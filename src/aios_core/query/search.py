@@ -1647,6 +1647,7 @@ class WorldSearchIndex:
             vec_candidates = vector_index.search(
                 query,
                 top_k=max(limit * 3, 50) if vector_limit is None else vector_limit,
+                subject=subject,
             )
         except Exception:
             return self.recall_candidates(
