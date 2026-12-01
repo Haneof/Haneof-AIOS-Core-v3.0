@@ -1865,9 +1865,10 @@ class WorldSearchIndex:
         time by the topic gate plus the seed-liveness check here), and
         semantic contradiction between two live facts (not
         deterministically detectable; that remains a documented gap).
-        Unexpected index-lookup failures fail OPEN with a logged
-        warning: the guard is a second layer behind recall, and a
-        broken auxiliary lookup must not silently empty the prompt.
+        Unexpected index-lookup failures fail CLOSED with a logged
+        warning: the affected memory card is refused, while the caller
+        preserves the rest of the prompt context. Semantic contradiction
+        between two live facts remains a separate documented gap.
         """
         cutoff = None if as_of is None else as_utc(as_of, "as_of")
 
@@ -1875,8 +1876,8 @@ class WorldSearchIndex:
         # WorldStore payload, so the payload checks below would wrongly
         # refuse them. Admit one when its annotation row exists (and was
         # knowable at the cutoff for historical views); the row itself is
-        # the authority. A failed annotation lookup does not admit or
-        # refuse here — the payload checks below still run.
+        # the authority. If the lookup fails, refuse this card: the guard
+        # cannot safely classify it as an annotation or a World object.
         try:
             with self._connect() as conn:
                 anno_row = conn.execute(
@@ -1884,12 +1885,13 @@ class WorldSearchIndex:
                     "WHERE annotation_id=?",
                     (object_id,),
                 ).fetchone()
-        except Exception:  # noqa: BLE001 - auxiliary lookup; fall through
+        except Exception:  # noqa: BLE001 - a safety-critical guard lookup
             _LOGGER.warning(
-                "prompt-guard annotation lookup failed for %s", object_id,
+                "prompt-guard annotation lookup failed for %s; refusing card",
+                object_id,
                 exc_info=True,
             )
-            anno_row = None
+            return PromptCardCheck(ok=False, reason="guard_error:annotation_lookup")
         if anno_row is not None:
             if cutoff is None:
                 return PromptCardCheck(ok=True, reason="ok")
@@ -1917,9 +1919,9 @@ class WorldSearchIndex:
         # a pre-existing upstream gap, not fixed here. Until that is
         # fixed, pruned objects are refused below as
         # "superseded_revision"; this branch is defense in depth for
-        # the day the projection is repaired. A failed tombstone lookup
-        # does not admit or refuse here: the payload checks below still
-        # catch a pruned object (revision mismatch / pruned flag).
+        # the day the projection is repaired. If the tombstone lookup
+        # itself fails, refuse the affected card rather than assuming it
+        # was not deleted.
         if cutoff is None:
             try:
                 with self._connect() as conn:
@@ -1930,13 +1932,13 @@ class WorldSearchIndex:
                         ).fetchone()
                         is not None
                     )
-            except Exception:  # noqa: BLE001 - auxiliary lookup; fall through
+            except Exception:  # noqa: BLE001 - a safety-critical guard lookup
                 _LOGGER.warning(
-                    "prompt-guard tombstone lookup failed for %s",
+                    "prompt-guard tombstone lookup failed for %s; refusing card",
                     object_id,
                     exc_info=True,
                 )
-                tombstoned = False
+                return PromptCardCheck(ok=False, reason="guard_error:tombstone_lookup")
             if tombstoned:
                 return PromptCardCheck(ok=False, reason="tombstoned")
 
@@ -1975,13 +1977,13 @@ class WorldSearchIndex:
                         continue
                     if created <= cutoff:
                         return PromptCardCheck(ok=False, reason="invalidated")
-        except Exception:  # noqa: BLE001 - auxiliary lookup; fail open, recall already filtered
+        except Exception:  # noqa: BLE001 - a safety-critical guard lookup
             _LOGGER.warning(
-                "prompt-guard auxiliary lookup failed for %s; admitting card",
+                "prompt-guard invalidation lookup failed for %s; refusing card",
                 object_id,
                 exc_info=True,
             )
-            return PromptCardCheck(ok=True, reason="ok")
+            return PromptCardCheck(ok=False, reason="guard_error:invalidation_lookup")
 
         if seed_object_id:
             try:
