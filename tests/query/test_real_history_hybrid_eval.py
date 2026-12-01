@@ -1,16 +1,6 @@
-"""Real-history hybrid recall eval (Step 1 wiring, task item 3).
+"""Fixture-based replay over synthetic habitation scenarios and a stub model.
 
-Replays all 7 habitation fixture scenarios into fresh worlds (real dialogue,
-calendar and note records with real timestamps — NOT the Step 1 constructed
-corpus), then compares keyword-only vs hybrid recall on hand-written queries
-with known target observations.
-
-Each scenario gets its own world: the harness virtual clock cannot move
-backwards, so scenarios with overlapping time ranges (e.g. cross-session
-Mar 1-12 vs longitudinal Mar 2-23) cannot share one world.
-
-Skipped (not failed) when the embedding model cannot be loaded, so a clean
-checkout without the model cache still passes the suite.
+This harness is not a production real-user-history evaluation.
 """
 
 from __future__ import annotations
@@ -243,8 +233,8 @@ def _find_target(store: SQLiteWorldStore, target_text: str) -> str:
     )
 
 
-def test_real_history_hybrid_eval(tmp_path, capsys):
-    """Keyword-only vs hybrid recall on real fixture conversation history."""
+def test_fixture_replay_hybrid_eval(tmp_path, capsys):
+    """Keyword-only vs hybrid recall on synthetic habitation fixture replay."""
     try:
         from aios_core.query.vector_index import FastEmbedProvider
     except ImportError:
@@ -354,7 +344,7 @@ def test_real_history_hybrid_eval(tmp_path, capsys):
     def _ms(xs: list[float]) -> float:
         return 1000.0 * sum(xs) / len(xs)
 
-    print("\n--- real-history eval: keyword-only vs hybrid "
+    print("\n--- fixture-based replay eval: keyword-only vs hybrid "
           f"({sum(world_sizes.values())} docs across 7 worlds, "
           f"{len(rows)} queries; replay {replay_s:.1f}s) ---")
     print(f"world sizes: {world_sizes}")
