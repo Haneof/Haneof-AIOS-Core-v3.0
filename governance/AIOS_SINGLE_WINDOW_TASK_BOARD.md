@@ -1,3 +1,21 @@
+## 2026-12-01 — CURRENT PM CONTROL / MEMORY OPTIMIZATION CORRECTIONS DISPATCHED
+
+- **Effectiveness:** this dispatch becomes active only after this governance change is integrated into main. It does not retroactively authorize existing commits.
+- **Owner instruction:** continue autonomous Core work toward the constitution's goals; stop before UI development and report that boundary.
+- **Current hold:** PR #415 (`step1-hybrid-vector-recall`) is Draft/HOLD. The feature commit `b26f97e0d738bc6a2cfd62aa3108c36106ef8201` has no `Authorized-Task` trailer. Do not merge it or advance `pinned_sha` to silence governance drift.
+- **Unique current engineering task: `PM-MEMORY-OPTIMIZATION-CORRECTIONS-001` = READY_FOR_ASSIGNMENT.** Registered in `governance/baseline.json` `task_id`. Scope:
+  1. In `context/controller.py`, make prompt-card guard exceptions fail closed for the affected memory card only; preserve user input and all unrelated context; record a diagnosable refusal/error reason; add exception-injection regression tests.
+  2. In hybrid vector recall, prevent global Top-K candidates from other subjects starving a requested subject. Prefer subject filtering before Top-K where supported, otherwise use bounded over-fetch with an explicit cap; add multi-subject regression tests demonstrating no cross-subject output and no target-subject starvation under adversarial candidate distributions.
+  3. Correct benchmark naming and claims: the current 7-scenario / 24-query harness uses synthetic habitation fixtures and a Stub model. It must be labelled fixture-based replay, not production real-history evidence; retain the metrics only with that qualification.
+  4. Correct Step-4 scope statements: the current code provides dimension-change trigger, Step-0 rules, verdict contract and channel interface, but no real outbound dispatcher/transport/receipt loop. Keep this PR's claim at scaffold level; a concrete channel adapter is a separate deployment task, not an arbitrary choice made here.
+  5. Rebuild the ready-to-review implementation on a clean branch/commit with the registered trailer. Do not force-push or rewrite the owner's existing branch. The original #415 commit remains unauthorized unless separately accepted through the repository's explicit PM ratification process after independent verification.
+- **Authorization:** every new commit touching protected paths must contain exactly `Authorized-Task: PM-MEMORY-OPTIMIZATION-CORRECTIONS-001`.
+- **Next gate:** after implementation, dispatch independent acceptance in a separate review window; verify test genuineness, exact changed-file scope, multi-subject behavior, guard failure behavior, fixture metric reproduction, full Core suite, and `tools/check.py --quick` / governance PASS. The PM does not self-certify independent acceptance.
+- **P16 status:** P16 provider-backed real-model habitation remains a separate open gate; P17 remains HOLD until P16 is closed with auditable evidence.
+- **Baseline:** preserve the current `pinned_sha`; this dispatch adds task authorization only and is not a baseline ratification.
+
+---
+
 ## 2026-11-20 — CURRENT PM CONTROL / GATE FIX ACCEPTED (9da1355), TASK CLOSED
 
 - **Effectiveness:** this block is the sole current dispatch authority and supersedes every launch permission in the historical blocks below. It takes effect on normal main integration.
