@@ -364,25 +364,49 @@ def test_assemble_refuses_bad_cards_and_records_rejections(tmp_path):
     )
 
 
-def test_assemble_guard_failure_fails_open(tmp_path):
+def test_assemble_guard_failure_fails_closed_for_one_card(tmp_path):
     store, index = _world(tmp_path)
-    oid = new_object_id(ObjectType.OBSERVATION)
-    _commit(store, [_obs(oid, "弟弟的生日是五月三号")], key="live")
+    good = new_object_id(ObjectType.OBSERVATION)
+    rejected = new_object_id(ObjectType.OBSERVATION)
+    _commit(store, [_obs(good, "妈妈喜欢吃辣的川菜")], key="guard-good")
+    _commit(store, [_obs(rejected, "弟弟的生日是五月三号")], key="guard-error")
     index.rebuild()
 
-    def _raising_guard(card):  # noqa: ARG001 - the guard itself is the fault
-        raise RuntimeError("guard unavailable (test)")
+    def _guard(card):
+        if card.object_id == rejected:
+            raise RuntimeError("guard unavailable (test)")
+        return index.check_prompt_card(card.object_id, card.revision, card.object_type)
 
+    recent_turns = ({"user": "上一轮上下文必须保留"},)
+    task_context = {"unrelated_note": "keep-this-context"}
     bundle = ContextController().assemble(
         user_input="弟弟生日",
         current_topic="弟弟生日",
-        recommendation=_bundle([_card(oid, 1, "弟弟的生日是五月三号")]),
-        card_guard=_raising_guard,
+        recommendation=_bundle(
+            [
+                _card(good, 1, "妈妈喜欢吃辣的川菜"),
+                _card(rejected, 1, "弟弟的生日是五月三号"),
+            ]
+        ),
+        recent_turns=recent_turns,
+        task_context=task_context,
+        card_guard=_guard,
     )
 
-    # A broken guard must not empty the prompt: the card is admitted.
-    assert {c.object_id for c in bundle.memory_cards} == {oid}
-    assert bundle.guard_rejections == ()
+    # Only the card whose guard failed is refused; unrelated context survives.
+    assert {card.object_id for card in bundle.memory_cards} == {good}
+    assert bundle.user_input == "弟弟生日"
+    assert bundle.recent_turns == recent_turns
+    assert bundle.task_context == task_context
+    assert bundle.dropped_sections.get("memory_cards_rejected") == 1
+    assert bundle.guard_rejections == (
+        {
+            "object_id": rejected,
+            "revision": 1,
+            "reason": "guard_error:RuntimeError",
+        },
+    )
+    assert "弟弟的生日是五月三号" not in str(bundle.as_cockpit())
 
 
 def test_assemble_without_guard_admits_everything(tmp_path):
