@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -137,6 +138,73 @@ def test_subject_filter_precedes_vector_top_k(tmp_path):
     assert all(hit.subject_id == "resident-1" for hit in hybrid.hits)
 
 
+
+
+def test_subject_scoped_search_rebuilds_legacy_vector_sidecar(tmp_path):
+    """Legacy sidecars without subject_id are rebuilt before scoped search."""
+    target_text = "current resident memory"
+    store, _index, ids = _build(tmp_path, [target_text])
+    vector_path = tmp_path / "legacy-vectors.db"
+
+    # Simulate a prior-release sidecar with a completed watermark but no
+    # subject_id column. The stale row must be discarded during migration.
+    conn = sqlite3.connect(vector_path)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE vector_docs(
+                object_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                model_id TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                vector BLOB NOT NULL,
+                text_sha256 TEXT NOT NULL,
+                PRIMARY KEY(object_id, revision)
+            );
+            CREATE TABLE vector_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """
+        )
+        conn.executemany(
+            "INSERT INTO vector_meta(key, value) VALUES(?, ?)",
+            [
+                ("vector_watermark_world_revision", str(store.current_world_revision())),
+                ("vector_model_id", "stub/test-v1"),
+                ("vector_dim", "4"),
+            ],
+        )
+        conn.execute(
+            "INSERT INTO vector_docs VALUES(?,?,?,?,?,?)",
+            (
+                "legacy-stale-object",
+                1,
+                "stub/test-v1",
+                4,
+                sqlite3.Binary(b"\\x00" * 16),
+                "legacy",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    provider = StubProvider(
+        {
+            target_text: [1.0, 0.0, 0.0, 0.0],
+            "legacy migration query": [1.0, 0.0, 0.0, 0.0],
+        }
+    )
+    vector_index = WorldVectorIndex(vector_path, store=store, provider=provider)
+    hits = vector_index.search(
+        "legacy migration query", top_k=5, subject="resident-1"
+    )
+
+    assert ids[0] in {hit.object_id for hit in hits}
+    assert "legacy-stale-object" not in {hit.object_id for hit in hits}
+    with sqlite3.connect(vector_path) as conn:
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(vector_docs)")
+        }
+    assert "subject_id" in columns
 
 
 # ---------------------------------------------------------------------------
