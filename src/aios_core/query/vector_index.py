@@ -184,6 +184,10 @@ class WorldVectorIndex:
                     "INSERT OR REPLACE INTO vector_meta(key, value) VALUES(?, ?)",
                     ("subject_filter_backfill_required", "1"),
                 )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_vector_docs_subject "
+                "ON vector_docs(subject_id)"
+            )
 
     def drop_projection(self) -> None:
         """Vector index is droppable (projection, not truth): drop + rebuild."""
