@@ -152,23 +152,20 @@ class ContextController:
         rejections: list[Mapping[str, Any]] = []
         for card in recommendation.cards:
             # Step-3 prompt guard: re-verify each card against the store
-            # before it enters the bundle. A refused card is dropped
-            # silently — the model is never told to go recover it — but
-            # the refusal is recorded in guard_rejections and counted in
-            # dropped_sections, so the audit trail can tell a refusal
-            # apart from a budget cut. A guard that raises fails open
-            # (the card is admitted): the guard is a second layer behind
-            # recall, and a broken guard must not empty the prompt.
+            # before it enters the bundle. Guard errors fail closed for
+            # this card only; user input and unrelated context remain intact.
             if card_guard is not None:
                 try:
                     check = card_guard(card)
-                except Exception:
+                except Exception as exc:
+                    reason = f"guard_error:{type(exc).__name__}"
                     _LOGGER.warning(
-                        "prompt-guard raised for %s; admitting card",
+                        "prompt-guard failed for %s; refusing memory card (%s)",
                         card.object_id,
+                        reason,
                         exc_info=True,
                     )
-                    check = PromptCardCheck(ok=True, reason="ok")
+                    check = PromptCardCheck(ok=False, reason=reason)
                 if not check.ok:
                     dropped["memory_cards_rejected"] = (
                         dropped.get("memory_cards_rejected", 0) + 1
