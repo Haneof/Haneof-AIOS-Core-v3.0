@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: C14 scheduler and resident runtime
         run: |
           pytest -q             tests/integration/test_v3_c14_cognitive_derivation_scheduler.py             tests/integration/test_v3_c14_cognitive_derivation_runtime.py
@@ -43,7 +43,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Cognition write/revision/AI-world constitutional closure
         run: |
           pytest -q             tests/integration/test_v3_cognition_writeback.py             tests/integration/test_v3_cognition_revision.py             tests/integration/test_v3_ai_world.py             tests/integration/test_v3_constitutional_cognition_closure.py             tests/integration/test_v3_completeness_closure.py
@@ -56,7 +56,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Same resident runtime and Wake lifecycle
         run: |
           pytest -q             tests/runtime/test_cognitive_runtime.py             tests/integration/test_v3_wake_dispatch.py             tests/integration/test_v3_fused_turn_runtime.py
@@ -69,7 +69,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Summary, index and P12 execution regressions
         run: |
           pytest -q             tests/integration/test_v3_dimension_summary.py             tests/integration/test_v3_summary_hierarchy.py             tests/integration/test_m0_prime_store_delta_and_search.py             tests/integration/test_v3_execution_world.py
@@ -82,7 +82,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Periodic review, metering, continuity and T28
         run: |
           pytest -q             tests/integration/test_v3_periodic_review.py             tests/runtime/test_metering_ledger.py             tests/integration/test_v3_background_budget_gate.py             tests/integration/test_v3_long_context_continuity.py             tests/integration/test_v3_memory_recommendation.py             tests/habitation/test_t28_proactive_memory_boundary.py
@@ -95,7 +95,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - run: pytest -q tests/habitation
 
   p16-convergence:
@@ -107,6 +107,6 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Full AIOS Core and P16 regression
         run: pytest -q
