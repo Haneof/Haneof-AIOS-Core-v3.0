@@ -19,6 +19,9 @@
 - **P16 status:** P16 provider-backed real-model habitation remains a separate open gate; P17 remains HOLD until P16 is closed with auditable evidence.
 - **Baseline:** preserve the current `pinned_sha`; this dispatch adds task authorization only and is not a baseline ratification.
 
+
+- **Next queued (not active): `PM-VECTOR-CATCHUP-CONCURRENCY-001` for issue #418.** Confirmed race: an older `catch_up()` snapshot can finish after another writer advances the watermark and reinsert an old revision vector, which can crowd valid candidates from raw Top-K. Scope is limited to stale-snapshot rejection/retry plus deterministic two-thread regressions (stale writer ordering and same-cut idempotence). Registered in `baseline.json`; all protected-path commits must carry `Authorized-Task: PM-VECTOR-CATCHUP-CONCURRENCY-001`. **Do not start implementation until PR #417 passes its exact-head P16 gate and receives genuinely independent acceptance/integration**; do not fold #418 into #417, modify World truth, or change `pinned_sha`.
+
 ---
 
 ## 2026-11-20 — CURRENT PM CONTROL / GATE FIX ACCEPTED (9da1355), TASK CLOSED
