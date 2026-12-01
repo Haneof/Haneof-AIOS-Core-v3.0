@@ -157,6 +157,7 @@ class WorldVectorIndex:
                 CREATE TABLE IF NOT EXISTS vector_docs(
                     object_id TEXT NOT NULL,
                     revision INTEGER NOT NULL,
+                    subject_id TEXT NOT NULL DEFAULT '',
                     model_id TEXT NOT NULL,
                     dim INTEGER NOT NULL,
                     vector BLOB NOT NULL,
@@ -169,6 +170,20 @@ class WorldVectorIndex:
                 );
                 """
             )
+            columns = {
+                str(row["name"])
+                for row in conn.execute("PRAGMA table_info(vector_docs)").fetchall()
+            }
+            if "subject_id" not in columns:
+                # Legacy vector caches have no subject metadata. Mark them
+                # for a one-time rebuild from authoritative World revisions.
+                conn.execute(
+                    "ALTER TABLE vector_docs ADD COLUMN subject_id TEXT NOT NULL DEFAULT ''"
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO vector_meta(key, value) VALUES(?, ?)",
+                    ("subject_filter_backfill_required", "1"),
+                )
 
     def drop_projection(self) -> None:
         """Vector index is droppable (projection, not truth): drop + rebuild."""
@@ -231,10 +246,12 @@ class WorldVectorIndex:
             return 0
         cut = int(rows[-1]["world_revision"])
 
-        work: list[tuple[str, int, str, str, bool]] = []  # oid, rev, text, sha, pruned
+        work: list[tuple[str, int, str, str, str, bool]] = []
+        # oid, rev, subject_id, text, sha, pruned
         for row in rows:
             object_id = str(row["object_id"])
             revision = int(row["revision"])
+            subject_id = str(row["subject_id"])
             object_type = str(row["object_type"])
             try:
                 payload = json.loads(row["payload_json"])
@@ -243,17 +260,18 @@ class WorldVectorIndex:
             if not isinstance(payload, dict):
                 continue
             if bool(payload.get("pruned")):
-                work.append((object_id, revision, "", "", True))
+                work.append((object_id, revision, subject_id, "", "", True))
                 continue
             texts = index_texts_for(payload, object_type)
             if not texts:
-                work.append((object_id, revision, "", "", False))
+                work.append((object_id, revision, subject_id, "", "", False))
                 continue
             haystack = "\n".join(texts)
             work.append(
                 (
                     object_id,
                     revision,
+                    subject_id,
                     haystack,
                     hashlib.sha256(haystack.encode("utf-8")).hexdigest(),
                     False,
@@ -261,7 +279,11 @@ class WorldVectorIndex:
             )
 
         # Phase 2: embed (no locks held).
-        to_embed = [(oid, rev, text) for oid, rev, text, _sha, pruned in work if text and not pruned]
+        to_embed = [
+            (oid, rev, text)
+            for oid, rev, _subject, text, _sha, pruned in work
+            if text and not pruned
+        ]
         vectors: dict[tuple[str, int], bytes] = {}
         if to_embed:
             import numpy as np
@@ -295,7 +317,7 @@ class WorldVectorIndex:
                     "INSERT INTO vector_meta(key, value) VALUES(?, ?)",
                     (_DIM_KEY, str(self.provider.dim)),
                 )
-            for oid, rev, _text, sha, pruned in work:
+            for oid, rev, subject_id, _text, sha, pruned in work:
                 conn.execute(
                     "DELETE FROM vector_docs WHERE object_id=? AND revision<?",
                     (oid, rev),
@@ -308,9 +330,17 @@ class WorldVectorIndex:
                     continue
                 conn.execute(
                     """INSERT OR REPLACE INTO vector_docs
-                       (object_id, revision, model_id, dim, vector, text_sha256)
-                       VALUES(?,?,?,?,?,?)""",
-                    (oid, rev, self.provider.model_id, self.provider.dim, vec, sha),
+                       (object_id, revision, subject_id, model_id, dim, vector, text_sha256)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (
+                        oid,
+                        rev,
+                        subject_id,
+                        self.provider.model_id,
+                        self.provider.dim,
+                        vec,
+                        sha,
+                    ),
                 )
             if cut > current_wm:
                 conn.execute(
@@ -332,7 +362,12 @@ class WorldVectorIndex:
     # ---------------- query ----------------
 
     def search(
-        self, query_text: str, *, top_k: int = 20, min_cosine: float = 0.0
+        self,
+        query_text: str,
+        *,
+        top_k: int = 20,
+        min_cosine: float = 0.0,
+        subject: str | None = None,
     ) -> list[VectorHit]:
         """Brute-force cosine search over stored vectors (current view only).
 
@@ -355,6 +390,16 @@ class WorldVectorIndex:
         if type(top_k) is not int or top_k < 1:
             raise ValueError("top_k must be a positive integer")
 
+        if subject is not None:
+            with self._connect() as conn:
+                pending = conn.execute(
+                    "SELECT value FROM vector_meta WHERE key=?",
+                    ("subject_filter_backfill_required",),
+                ).fetchone()
+            if pending is not None and str(pending["value"]) == "1":
+                # Rebuild legacy rows from the authoritative World revisions.
+                self.rebuild()
+
         current = int(self._store.current_world_revision())
         if self.watermark() < current:
             self.catch_up()
@@ -376,9 +421,13 @@ class WorldVectorIndex:
         scored: list[tuple[float, str, int]] = []
         expected_dim = self.provider.dim
         with self._connect() as conn:
-            cursor = conn.execute(
-                "SELECT object_id, revision, dim, vector FROM vector_docs"
-            )
+            sql = "SELECT object_id, revision, dim, vector FROM vector_docs"
+            params: tuple[str, ...] = ()
+            if subject is not None:
+                # Filter before cosine ranking and Top-K truncation.
+                sql += " WHERE subject_id=?"
+                params = (subject,)
+            cursor = conn.execute(sql, params)
             while True:
                 chunk = cursor.fetchmany(_SCAN_CHUNK)
                 if not chunk:
