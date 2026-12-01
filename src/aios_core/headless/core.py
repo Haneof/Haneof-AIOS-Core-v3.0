@@ -13,6 +13,7 @@ from datetime import datetime
 import errno
 import importlib
 import json
+import logging
 import os
 from pathlib import Path
 import socket
@@ -25,6 +26,11 @@ from aios_core.ingest.reality import (
     RealityRecord,
     SourceAdapterSpec,
 )
+from aios_core.proactive.rules import ProactiveUserRules, step0_for_dimension
+from aios_core.proactive.trigger import (
+    DimensionChangeTriggerService,
+    DimensionTriggerConfig,
+)
 from aios_core.query.search import WorldSearchIndex
 from aios_core.runtime.cognitive_runtime import ModelHandler
 from aios_core.runtime.turn_runtime import (
@@ -34,6 +40,10 @@ from aios_core.runtime.turn_runtime import (
     WakeDispatchRunResult,
 )
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.wake.service import Step0GateInput
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class HeadlessConfigurationError(ValueError):
@@ -168,6 +178,35 @@ class HeadlessConfig:
     index_path: Path | None = None
     lock_path: Path | None = None
     subject_id: str = "user_1"
+    # Step-1 hybrid recall (optimisation plan §5 step 1). On by default
+    # (step-1 go-live): the local embedding model loads at startup and
+    # live turns use hybrid recall. Point vector_cache_dir at a
+    # pre-populated fastembed cache (or seed fastembed's default cache)
+    # so startup does not need a model download; without a usable model
+    # the build fails soft to keyword-only. Any build failure degrades
+    # to keyword-only; it never fails startup. Set
+    # vector_index_enabled=False to run keyword-only.
+    vector_index_enabled: bool = True
+    vector_index_path: Path | None = None
+    vector_cache_dir: Path | None = None
+    # Step-2/3 diffusion enrichment (optimisation plan §5 steps 2–3). On
+    # by default: live turns enrich the hybrid recall with weighted
+    # activation diffusion over the hyperlink graph. The traverser is
+    # built lazily by the runtime and rebuilt whenever the world
+    # revision moves; a failed build degrades to no diffusion and
+    # never fails startup. Set diffusion_enabled=False to run without
+    # diffusion enrichment.
+    diffusion_enabled: bool = True
+    # Step-4 proactive contact (optimisation plan §5 step 4). Off by
+    # default: nothing proactively contacts the user until they turn it
+    # on and pick a channel. The trigger is mechanical (per-dimension
+    # arrival rate vs its own history); the resident model judges
+    # contact-or-not after dispatch; the user rules gate delivery at
+    # Step-0. ``proactive_rules=None`` means default rules;
+    # ``proactive_trigger_config=None`` means default trigger params.
+    proactive_enabled: bool = False
+    proactive_rules: ProactiveUserRules | None = None
+    proactive_trigger_config: DimensionTriggerConfig | None = None
 
     def __post_init__(self) -> None:
         world = Path(self.world_path).expanduser().resolve()
@@ -198,10 +237,44 @@ class HeadlessConfig:
             raise HeadlessConfigurationError("index_path must not equal world_path")
         if lock in {world, index}:
             raise HeadlessConfigurationError("lock_path must not overlap SQLite files")
+        vector_index = (
+            Path(self.vector_index_path).expanduser().resolve()
+            if self.vector_index_path is not None
+            else Path(str(index) + ".vector")
+        )
+        if vector_index in {world, index, lock}:
+            raise HeadlessConfigurationError(
+                "vector_index_path must not overlap world/index/lock paths"
+            )
+        vector_cache = (
+            Path(self.vector_cache_dir).expanduser().resolve()
+            if self.vector_cache_dir is not None
+            else None
+        )
         object.__setattr__(self, "world_path", world)
         object.__setattr__(self, "index_path", index)
         object.__setattr__(self, "lock_path", lock)
         object.__setattr__(self, "subject_id", subject)
+        object.__setattr__(self, "vector_index_path", vector_index)
+        object.__setattr__(self, "vector_cache_dir", vector_cache)
+        object.__setattr__(
+            self,
+            "proactive_rules",
+            (
+                self.proactive_rules
+                if self.proactive_rules is not None
+                else ProactiveUserRules()
+            ),
+        )
+        object.__setattr__(
+            self,
+            "proactive_trigger_config",
+            (
+                self.proactive_trigger_config
+                if self.proactive_trigger_config is not None
+                else DimensionTriggerConfig()
+            ),
+        )
 
 
 class _WriterLease:
@@ -306,6 +379,11 @@ class DueWorkResult:
     # runtime has no ``dimension_summary_handler`` configured. Otherwise this is
     # the scheduler's ``SummaryScheduleResult``.
     dimension_summaries: Any | None = None
+    # Step-4 dimension-change trigger check. ``None`` when the caller asked
+    # to skip it; a small ``{"skipped": ...}`` mapping when proactive
+    # contact is disabled; otherwise the trigger run's status dict
+    # (checked dimensions, signals raised, Wake receipts).
+    dimension_trigger: Any | None = None
 
 
 class HeadlessCore:
@@ -328,7 +406,45 @@ class HeadlessCore:
         self._lease = _WriterLease(config.lock_path)
         self.store: SQLiteWorldStore | None = None
         self.index: WorldSearchIndex | None = None
+        self.vector_index: Any | None = None
         self.runtime: FusedTurnRuntime | None = None
+
+    def _build_vector_index(
+        self, store: SQLiteWorldStore, index: WorldSearchIndex
+    ) -> Any | None:
+        """Best-effort Step-1 vector index (optimisation plan §5 step 1).
+
+        Any failure (optional dependency missing, model unavailable,
+        corrupt sidecar) degrades to keyword-only: the headless process
+        must never fail to start because the semantic index is down.
+        """
+        if not self.config.vector_index_enabled:
+            return None
+        try:
+            from aios_core.query.vector_index import (
+                FastEmbedProvider,
+                WorldVectorIndex,
+            )
+
+            provider = FastEmbedProvider(
+                cache_dir=(
+                    str(self.config.vector_cache_dir)
+                    if self.config.vector_cache_dir is not None
+                    else None
+                )
+            )
+            vector_index = WorldVectorIndex(
+                self.config.vector_index_path,
+                store=store,
+                provider=provider,
+            )
+            vector_index.catch_up()
+            return vector_index
+        except Exception as exc:  # noqa: BLE001 - fail-soft by design
+            _LOGGER.warning(
+                "vector index unavailable, continuing keyword-only: %s", exc
+            )
+            return None
 
     def start(self) -> "HeadlessCore":
         if self.runtime is not None:
@@ -340,10 +456,13 @@ class HeadlessCore:
             store = SQLiteWorldStore(self.config.world_path)
             index = WorldSearchIndex(self.config.index_path, store=store)
             index.catch_up()
+            vector_index = self._build_vector_index(store, index)
             durable_extractor = getattr(self.model_handler, "extract_durable_facts", None)
             runtime = FusedTurnRuntime(
                 store=store,
                 index=index,
+                vector_index=vector_index,
+                diffusion_enabled=self.config.diffusion_enabled,
                 subject_id=self.config.subject_id,
                 model_handler=self.model_handler,
                 round_summary_handler=self.round_summary_handler,
@@ -354,11 +473,13 @@ class HeadlessCore:
             )
             self.store = store
             self.index = index
+            self.vector_index = vector_index
             self.runtime = runtime
             return self
         except Exception:
             self.store = None
             self.index = None
+            self.vector_index = None
             self.runtime = None
             self._lease.release()
             raise
@@ -372,6 +493,7 @@ class HeadlessCore:
         finally:
             self.runtime = None
             self.index = None
+            self.vector_index = None
             self.store = None
             self._lease.release()
 
@@ -390,6 +512,10 @@ class HeadlessCore:
 
     def status(self) -> dict[str, Any]:
         store, index, _runtime = self._require_started()
+        vector = self.vector_index
+        runtime = self.runtime
+        traverser = runtime.diffusion_traverser if runtime is not None else None
+        trav_wm = traverser.index_watermark() if traverser is not None else None
         return {
             "status": "ready",
             "subject_id": self.config.subject_id,
@@ -398,6 +524,39 @@ class HeadlessCore:
             "world_revision": int(store.current_world_revision()),
             "index_watermark": int(index.watermark()),
             "index_lag": int(index.lag()),
+            "vector_index_enabled": vector is not None,
+            "vector_index_path": (
+                str(self.config.vector_index_path)
+                if vector is not None
+                else None
+            ),
+            "vector_index_watermark": (
+                int(vector.watermark()) if vector is not None else None
+            ),
+            "vector_index_lag": int(vector.lag()) if vector is not None else None,
+            "diffusion_enabled": bool(self.config.diffusion_enabled),
+            "diffusion_traverser_built": traverser is not None,
+            "diffusion_traverser_world_revision": (
+                trav_wm.world_revision if trav_wm is not None else None
+            ),
+            "diffusion_traverser_edges": (
+                trav_wm.edges if trav_wm is not None else None
+            ),
+            "proactive_enabled": bool(self.config.proactive_enabled),
+            "proactive_quiet_hours": (
+                self.config.proactive_rules.quiet_hours_label()
+            ),
+            "proactive_pending_dimension_wakes": (
+                sum(
+                    1
+                    for wake in runtime.wake_bus.pending_wakes()
+                    if str(wake.rule_id).startswith(
+                        DimensionChangeTriggerService.RULE_ID_PREFIX
+                    )
+                )
+                if runtime is not None
+                else 0
+            ),
             "writer_lease_holder": self._lease.holder,
         }
 
@@ -442,16 +601,70 @@ class HeadlessCore:
         max_wakes: int = 8,
         include_periodic_review: bool = True,
         include_dimension_summaries: bool = True,
+        include_dimension_trigger_check: bool = True,
         token_budget: int | None = None,
     ) -> DueWorkResult:
         if type(max_wakes) is not int or max_wakes < 0:
             raise ValueError("max_wakes must be a non-negative integer")
-        _store, _index, runtime = self._require_started()
+        store, index, runtime = self._require_started()
         moment = as_utc(now, "now")
+        # Step-4 dimension-change trigger check (optimisation plan §5
+        # step 4). Runs before dispatch so freshly raised Wakes can be
+        # dispatched in this same cycle. Skipped entirely while
+        # proactive contact is disabled.
+        dimension_trigger: Any | None = None
+        step0_provider = None
+        if include_dimension_trigger_check:
+            if not self.config.proactive_enabled:
+                dimension_trigger = {
+                    "skipped": True,
+                    "reason": "proactive_disabled",
+                }
+            else:
+                service = DimensionChangeTriggerService(
+                    store=store,
+                    wake_bus=runtime.wake_bus,
+                    index=index,
+                    subject_id=self.config.subject_id,
+                )
+                run = service.check_and_emit(
+                    now=moment,
+                    config=self.config.proactive_trigger_config,
+                    rules=self.config.proactive_rules,
+                )
+                dimension_trigger = run.status_dict()
+
+                def step0_provider(
+                    wake,
+                    *,
+                    _rules=self.config.proactive_rules,
+                    _now=moment,
+                ):
+                    # User rules gate delivery only for dimension-change
+                    # Wakes; every other Wake kind keeps the default gate.
+                    if (
+                        str(wake.metadata.get("trigger_kind") or "")
+                        != DimensionChangeTriggerService.TRIGGER_KIND
+                    ):
+                        return None
+                    change = wake.metadata.get("dimension_change")
+                    dimension_key = (
+                        str(change.get("dimension_key"))
+                        if isinstance(change, Mapping)
+                        and change.get("dimension_key")
+                        else ""
+                    )
+                    if not dimension_key:
+                        return None
+                    return step0_for_dimension(
+                        _rules, dimension_key, now=_now
+                    )
+
         wakes: list[WakeDispatchRunResult] = []
         for _ in range(max_wakes):
             result = runtime.dispatch_next_pending_wake(
                 now=moment,
+                step0_provider=step0_provider,
                 token_budget=token_budget,
             )
             if result is None:
@@ -476,4 +689,5 @@ class HeadlessCore:
             wakes=tuple(wakes),
             periodic_review=review,
             dimension_summaries=dimension_summaries,
+            dimension_trigger=dimension_trigger,
         )
