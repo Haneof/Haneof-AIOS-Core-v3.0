@@ -37,7 +37,10 @@ resolvable fact id (anchor rate 1.0).
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from aios_core.context.controller import ContextController
 from aios_core.contracts import (
@@ -301,6 +304,52 @@ def test_guard_historical_view_uses_cutoff(tmp_path):
     current = index.check_prompt_card(oid, 1, "observation")
     assert current.ok is False
     assert current.reason == "superseded_revision"
+
+
+@pytest.mark.parametrize(
+    ("failed_query", "expected_reason"),
+    [
+        ("WHERE annotation_id=?", "guard_error:annotation_lookup"),
+        ("FROM search_tombstones WHERE object_id=?", "guard_error:tombstone_lookup"),
+        (
+            "WHERE target_object_id=? AND is_invalidating=1",
+            "guard_error:invalidation_lookup",
+        ),
+    ],
+)
+def test_guard_fails_closed_when_critical_index_lookup_raises(
+    tmp_path, monkeypatch, failed_query, expected_reason
+):
+    store, index = _world(tmp_path)
+    oid = new_object_id(ObjectType.OBSERVATION)
+    _commit(store, [_obs(oid, "弟弟的生日是五月三号")], key="lookup-failure")
+    index.rebuild()
+
+    original_connect = index._connect
+
+    class _FailingConnection:
+        def __init__(self, connection):
+            self._connection = connection
+
+        def execute(self, sql, parameters=()):
+            normalized = " ".join(sql.split())
+            if failed_query in normalized:
+                raise sqlite3.OperationalError("injected prompt-guard lookup failure")
+            return self._connection.execute(sql, parameters)
+
+        def __getattr__(self, name):
+            return getattr(self._connection, name)
+
+    @contextmanager
+    def _connect_with_injected_failure():
+        with original_connect() as connection:
+            yield _FailingConnection(connection)
+
+    monkeypatch.setattr(index, "_connect", _connect_with_injected_failure)
+    result = index.check_prompt_card(oid, 1, "observation")
+
+    assert result.ok is False
+    assert result.reason == expected_reason
 
 
 # ---------------------------------------------------------------------------
