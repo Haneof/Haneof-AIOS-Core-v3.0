@@ -34,7 +34,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: C14 LOOP scheduler runtime bundle restart and scale
         run: |
           pytest -q \
@@ -49,7 +49,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: CognitiveRuntime Wake AttentionBundle and BackgroundBudgetGate
         run: |
           pytest -q \
@@ -66,7 +66,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Cognition writeback revision AI-world and constitutional closure
         run: |
           pytest -q \
@@ -84,7 +84,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Dimension summaries world index and P12 execution
         run: |
           pytest -q \
@@ -101,7 +101,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Periodic Review metering long context and T28
         run: |
           pytest -q \
@@ -120,7 +120,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - run: pytest -q tests/habitation
 
   p16-convergence:
@@ -132,6 +132,6 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,vector]"
       - name: Full AIOS Core and P16 regression
         run: pytest -q
