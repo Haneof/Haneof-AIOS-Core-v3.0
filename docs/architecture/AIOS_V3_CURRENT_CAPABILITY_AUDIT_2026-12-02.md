@@ -53,7 +53,7 @@ AIOS v3.0 已经不是单纯的对话记忆项目。主分支有持久化 World�
 - 健康检查、日志轮转、告警、备份/恢复部署手册。
 - 长期无人值守运行。
 
-本次仓库树审计未发现 systemd unit、launchd plist、Windows service/Task Scheduler 安装定义或等价 watchdog 配置。对应任务：[#422](https://github.com/Haneof/AIOS-Core-v3.0/issues/422)。
+本次仓库树审计未发现 systemd unit、launchd plist、Windows service/Task Scheduler 安装定义或等价 watchdog 配置。对应任务：[#422](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/422)。
 
 ## 4. Action 与外部执行边界
 
@@ -83,7 +83,7 @@ Task 根据证据更新状态
 
 关键边界：Resident 不能给自己授权；Core 不伪称外部动作已经完成。Action Constitution 将 Gmail/Slack/Calendar/App/Device/OS 等真正副作用放在可信平台层。
 
-本次未发现已接入并通过真实 provider 回执验收的生产 Dispatcher/Connector。排队任务：[#421](https://github.com/Haneof/AIOS-Core-v3.0/issues/421)。
+本次未发现已接入并通过真实 provider 回执验收的生产 Dispatcher/Connector。排队任务：[#421](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/421)。
 
 ## 5. 学习、经验与 Skill 的真实状态
 
@@ -95,15 +95,15 @@ Task 根据证据更新状态
 
 `ExperienceTracker` 用 Bayesian/Laplace 平滑统计 ACCEPTED/RESISTED/IGNORED，并提供 `get_effective_communication_style` 模型可调用能力。该能力存在不等于每一轮自动正确应用；本次代码检索未发现其推荐值被无条件注入每轮 Context 的路径。
 
-更严重的是，当前 `_record_turn_experience()` 在生成当前助手回答后，用同一轮、回答之前的用户 Observation 作为反馈证据；多数没有命中抵触词的非空输入被默认标记 ACCEPTED。这是时间因果错误，会污染后续推荐。修复任务：[#423](https://github.com/Haneof/AIOS-Core-v3.0/issues/423)。
+更严重的是，当前 `_record_turn_experience()` 在生成当前助手回答后，用同一轮、回答之前的用户 Observation 作为反馈证据；多数没有命中抵触词的非空输入被默认标记 ACCEPTED。这是时间因果错误，会污染后续推荐。修复任务：[#423](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/423)。
 
 ### 5.3 OperationExperience 的检索覆盖不足
 
-当前 `_TEXT_FIELDS["operation_experience"]` 仅索引 `problem_type`、`result_summary`，周期复盘摘要也未显示完整 `method_path`。当查询词只存在于方法步骤或 misses 时，普通关键词检索可能找不到该经验。修复任务：[#424](https://github.com/Haneof/AIOS-Core-v3.0/issues/424)。
+当前 `_TEXT_FIELDS["operation_experience"]` 仅索引 `problem_type`、`result_summary`，周期复盘摘要也未显示完整 `method_path`。当查询词只存在于方法步骤或 misses 时，普通关键词检索可能找不到该经验。修复任务：[#424](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/424)。
 
 ### 5.4 从经验到可执行 Skill 尚未建立
 
-OperationExperience 是描述性经验对象。ToolProposalPipeline 的 `execute_proposal()` 明确只是向治理账本写入元数据，不是代码沙箱或技能挂载器。当前未发现独立的 Skill Registry、适用条件验证、审批晋级、版本化执行、逐步 Outcome 对账。后续任务：[#425](https://github.com/Haneof/AIOS-Core-v3.0/issues/425)。
+OperationExperience 是描述性经验对象。ToolProposalPipeline 的 `execute_proposal()` 明确只是向治理账本写入元数据，不是代码沙箱或技能挂载器。当前未发现独立的 Skill Registry、适用条件验证、审批晋级、版本化执行、逐步 Outcome 对账。后续任务：[#425](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/425)。
 
 ## 6. 认知修正传播
 
@@ -133,7 +133,7 @@ PR #417 分支 HEAD：`4c2718704f8e9373a37b384854b5aebd7a914b8a`。
 - P16 job log 获取返回 `BlobNotFound`；当前无法确认它停在具体哪项测试。不得将其算 PASS。
 - PR 仍为 Draft；独立验收尚未开始；不合并、不移动 `pinned_sha`。
 
-PR #417 的 Prompt Guard、subject-aware vector Top-K、fixture-replay 口径修正、vector 依赖门禁和 proactive trigger/channel scaffold 属于该 Draft 分支，不应描述为已进入 main。并发 `WorldVectorIndex.catch_up()` 写入者可能留下旧 revision vector row 的问题单独登记为 [#418](https://github.com/Haneof/AIOS-Core-v3.0/issues/418)，不得扩进 PR #417。
+PR #417 的 Prompt Guard、subject-aware vector Top-K、fixture-replay 口径修正、vector 依赖门禁和 proactive trigger/channel scaffold 属于该 Draft 分支，不应描述为已进入 main。并发 `WorldVectorIndex.catch_up()` 写入者可能留下旧 revision vector row 的问题单独登记为 [#418](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/418)，不得扩进 PR #417。
 
 ## 8. 后续队列
 
