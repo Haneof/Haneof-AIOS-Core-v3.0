@@ -101,6 +101,43 @@ def _vector_index(tmp_path, store, provider) -> WorldVectorIndex:
     assert vec.rebuild() > 0
     return vec
 
+def test_subject_filter_precedes_vector_top_k(tmp_path):
+    """Foreign-subject near-neighbours must not starve the requested subject."""
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    foreign_texts = [f"foreign document {number}" for number in range(60)]
+    for text in foreign_texts:
+        _commit_observation(store, text, subject_id="resident-2")
+    target_text = "semantic memory item"
+    target_id = _commit_observation(store, target_text, subject_id="resident-1")
+    index = WorldSearchIndex(store.db_path, store=store)
+    assert index.rebuild() == len(foreign_texts) + 1
+
+    vectors = {text: [1.0, 0.0, 0.0, 0.0] for text in foreign_texts}
+    vectors[target_text] = [0.8, 0.6, 0.0, 0.0]
+    query = "unrelated retrieval prompt"
+    vectors[query] = [1.0, 0.0, 0.0, 0.0]
+    vector_index = _vector_index(tmp_path, store, StubProvider(vectors))
+
+    # The global Top-K is crowded by 60 higher-scoring foreign rows.
+    assert target_id not in {
+        hit.object_id for hit in vector_index.search(query, top_k=50)
+    }
+
+    scoped = vector_index.search(query, top_k=10, subject="resident-1")
+    assert target_id in {hit.object_id for hit in scoped}
+    assert all(hit.object_id == target_id for hit in scoped)
+
+    hybrid = index.hybrid_recall(
+        query,
+        vector_index=vector_index,
+        subject="resident-1",
+        limit=10,
+    )
+    assert target_id in {hit.object_id for hit in hybrid.hits}
+    assert all(hit.subject_id == "resident-1" for hit in hybrid.hits)
+
+
+
 
 # ---------------------------------------------------------------------------
 # Fallback behaviour
