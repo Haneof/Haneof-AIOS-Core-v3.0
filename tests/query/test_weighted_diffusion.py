@@ -121,6 +121,8 @@ def test_build_from_store_skips_invalid_persisted_relation_confidence():
                 return [
                     {"object_id": "entity-a", "aliases": [], "canonical_name": "A", "entity_kind": "person"},
                     {"object_id": "entity-b", "aliases": [], "canonical_name": "B", "entity_kind": "person"},
+                    {"object_id": "entity-c", "aliases": [], "canonical_name": "C", "entity_kind": "person"},
+                    {"object_id": "entity-d", "aliases": [], "canonical_name": "D", "entity_kind": "person"},
                 ]
             if object_type == ObjectType.RELATION:
                 return [
@@ -129,7 +131,13 @@ def test_build_from_store_skips_invalid_persisted_relation_confidence():
                         "left": {"object_id": "entity-a"},
                         "right": {"object_id": "entity-b"},
                         "confidence": 1.5,
-                    }
+                    },
+                    {
+                        "object_id": "relation-valid",
+                        "left": {"object_id": "entity-c"},
+                        "right": {"object_id": "entity-d"},
+                        "confidence": 0.8,
+                    },
                 ]
             return []
 
@@ -139,10 +147,11 @@ def test_build_from_store_skips_invalid_persisted_relation_confidence():
     traverser = EntityHyperlinkGraphTraverser()
     report = traverser.build_from_store(InvalidRelationStore())
 
-    assert report.entities_loaded == 2
-    assert report.relations_loaded == 0
+    assert report.entities_loaded == 4
+    assert report.relations_loaded == 1
     assert report.payloads_skipped == 1
     assert traverser.edge_weight("entity-a", "entity-b") == 0.0
+    assert traverser.edge_weight("entity-c", "entity-d") == 0.8
 
 
 def test_edge_weight_hub_weaker_than_specific():
