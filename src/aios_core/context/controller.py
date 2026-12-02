@@ -8,11 +8,12 @@ empty.
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aios_core.context.budget_policy import resolve_context_budget_policy
+from aios_core.query.search import PromptCardCheck
 from aios_core.recommendation.proactive import MemoryCard, RecommendationBundle
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,14 @@ class ModelContextBundle(BaseModel):
     # truncation is invisible: `truncated` never reaches the prompt, so the model
     # experiences silent amnesia it cannot explain.
     dropped_sections: Mapping[str, int] = Field(default_factory=dict)
+    # Step-3 prompt-guard refusals: one entry per card the guard refused,
+    # {"object_id", "revision", "reason"}. No excerpt — a refused card's
+    # text must not leak into the bundle. The count also lands in
+    # dropped_sections under "memory_cards_rejected" so the refusal is
+    # visible in the same audit surface as budget cuts; the prompt
+    # renderer deliberately does NOT tell the model about refusals (a
+    # refused card is not a cut to recover, it is a decision).
+    guard_rejections: tuple[Mapping[str, Any], ...] = ()
 
     def as_cockpit(self) -> dict[str, Any]:
         return self.model_dump(mode="python")
@@ -84,6 +93,7 @@ class ContextController:
         task_context: Mapping[str, Any] | None = None,
         capability_catalog: Sequence[Mapping[str, Any]] = (),
         token_budget: int | None = None,
+        card_guard: Callable[[MemoryCard], PromptCardCheck] | None = None,
     ) -> ModelContextBundle:
         if not user_input.strip():
             raise ValueError("user_input must be non-blank")
@@ -139,7 +149,35 @@ class ContextController:
         selected_summaries.reverse()
 
         selected_cards: list[MemoryCard] = []
+        rejections: list[Mapping[str, Any]] = []
         for card in recommendation.cards:
+            # Step-3 prompt guard: re-verify each card against the store
+            # before it enters the bundle. Guard errors fail closed for
+            # this card only; user input and unrelated context remain intact.
+            if card_guard is not None:
+                try:
+                    check = card_guard(card)
+                except Exception as exc:
+                    reason = f"guard_error:{type(exc).__name__}"
+                    _LOGGER.warning(
+                        "prompt-guard failed for %s; refusing memory card (%s)",
+                        card.object_id,
+                        reason,
+                        exc_info=True,
+                    )
+                    check = PromptCardCheck(ok=False, reason=reason)
+                if not check.ok:
+                    dropped["memory_cards_rejected"] = (
+                        dropped.get("memory_cards_rejected", 0) + 1
+                    )
+                    rejections.append(
+                        {
+                            "object_id": card.object_id,
+                            "revision": card.revision,
+                            "reason": check.reason,
+                        }
+                    )
+                    continue
             cost = estimate_tokens(card.model_dump(mode="python"))
             if used + cost > budget:
                 truncated = True
@@ -162,4 +200,5 @@ class ContextController:
             estimated_tokens=used,
             truncated=truncated,
             dropped_sections=dict(dropped),
+            guard_rejections=tuple(rejections),
         )
