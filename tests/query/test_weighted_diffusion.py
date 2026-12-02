@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from aios_core.contracts import (
     ObjectType,
     Observation,
@@ -33,6 +35,7 @@ from aios_core.contracts import (
 from aios_core.contracts.models import Entity, EventAnchor, EvidenceSet, Relation
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow
+from aios_core.errors import AIOSProtocolError
 from aios_core.query.hyperlink_traverser import EntityHyperlinkGraphTraverser
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage import SQLiteWorldStore
@@ -95,6 +98,79 @@ def test_edge_weight_relation_is_confidence():
     t = _build_synthetic_traverser()
     assert t.edge_weight("P1", "P2") == 0.9
     assert t.edge_weight("P2", "P1") == 0.9  # symmetric
+
+
+def test_register_relation_link_invalid_endpoints_raise_protocol_error():
+    t = EntityHyperlinkGraphTraverser()
+    with pytest.raises(AIOSProtocolError) as exc_info:
+        t.register_relation_link("P1", "P1", confidence=0.9)
+    assert exc_info.value.context["reason"] == "invalid_relation_endpoints"
+
+
+def test_register_relation_link_invalid_confidence_raises_protocol_error():
+    t = EntityHyperlinkGraphTraverser()
+    with pytest.raises(AIOSProtocolError) as exc_info:
+        t.register_relation_link("P1", "P2", confidence=1.5)
+    assert exc_info.value.context["reason"] == "invalid_relation_confidence"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "seed_score", "reason"),
+    [
+        ({"decay": 0.0}, 1.0, "invalid_diffusion_decay"),
+        ({"min_score": 1.0}, 1.0, "invalid_diffusion_min_score"),
+        ({"max_hops": 0}, 1.0, "invalid_diffusion_budget"),
+        ({"max_expansions": 0}, 1.0, "invalid_diffusion_budget"),
+        ({"max_results": 0}, 1.0, "invalid_diffusion_budget"),
+        ({}, 1.5, "invalid_diffusion_seed_score"),
+    ],
+)
+def test_diffuse_invalid_parameters_raise_protocol_error(kwargs, seed_score, reason):
+    t = EntityHyperlinkGraphTraverser()
+    t.register_observation("seed", content="seed")
+    with pytest.raises(AIOSProtocolError) as exc_info:
+        t.diffuse([("seed", seed_score)], **kwargs)
+    assert exc_info.value.context["reason"] == reason
+
+
+def test_build_from_store_skips_invalid_persisted_relation_confidence():
+    class InvalidRelationStore:
+        def list_payloads(self, *, object_type):
+            if object_type == ObjectType.ENTITY:
+                return [
+                    {"object_id": "entity-a", "aliases": [], "canonical_name": "A", "entity_kind": "person"},
+                    {"object_id": "entity-b", "aliases": [], "canonical_name": "B", "entity_kind": "person"},
+                    {"object_id": "entity-c", "aliases": [], "canonical_name": "C", "entity_kind": "person"},
+                    {"object_id": "entity-d", "aliases": [], "canonical_name": "D", "entity_kind": "person"},
+                ]
+            if object_type == ObjectType.RELATION:
+                return [
+                    {
+                        "object_id": "relation-invalid",
+                        "left": {"object_id": "entity-a"},
+                        "right": {"object_id": "entity-b"},
+                        "confidence": 1.5,
+                    },
+                    {
+                        "object_id": "relation-valid",
+                        "left": {"object_id": "entity-c"},
+                        "right": {"object_id": "entity-d"},
+                        "confidence": 0.8,
+                    },
+                ]
+            return []
+
+        def current_world_revision(self):
+            return 7
+
+    traverser = EntityHyperlinkGraphTraverser()
+    report = traverser.build_from_store(InvalidRelationStore())
+
+    assert report.entities_loaded == 4
+    assert report.relations_loaded == 1
+    assert report.payloads_skipped == 1
+    assert traverser.edge_weight("entity-a", "entity-b") == 0.0
+    assert traverser.edge_weight("entity-c", "entity-d") == 0.8
 
 
 def test_edge_weight_hub_weaker_than_specific():
