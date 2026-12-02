@@ -6,6 +6,7 @@
 - **Authorization:** all four PR #428 commits carry exactly `Authorized-Task: PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001`. No unrelated protected paths changed.
 - **Exact-head CI:** GitHub API reports **14/14 check runs SUCCESS** across 8 workflows on exact head `e1937ec91024918736d61913358e7b3b74cf3bc3`. P16 full-core run `46824431277`, downloaded JUnit artifact `15577854657`: **1870 tests / 0 failures / 0 errors / 3 skipped** in 752.154s. Formal Python 3.12 full-suite also reports 1870 / 0 / 0 / 3 and SUCCESS. The three skips are explicitly the live Grok/provider tests requiring `AIOS_LIVE_PROVIDER=1` and reachable `AIOS_GROK_BASE_URL`.
 - **Acceptance:** CI and artifact verification are complete, but non-implementer review is still pending (reviews=0). Keep PR #428 Draft; do not merge it automatically, do not merge PR #417, and do not advance `pinned_sha`.
+- **Integration drift (2026-12-02):** PR #417 branch head `8a583cfdeeeb88e49cc8163aa86a624a81d7de5c` is 25 commits ahead / 24 commits behind current `main` `d9a4870906b33ec223f306e1e6fa0b06d3b678c2`; GitHub reports `mergeable=false` / `dirty`. This is separate from PR #428 code CI. After independent review of #428, re-sync the authorized PR #417 branch with current main, resolve conflicts without scope expansion, and rerun exact-head CI. No force-push, merge, or pin change now.
 - **Next:** obtain independent review of exact head `e1937ec...`, then adjudicate #426. #427 remains a separate, narrowed test-reliability issue.
 ---
 
