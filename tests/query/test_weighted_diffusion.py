@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from aios_core.contracts import (
     ObjectType,
     Observation,
@@ -33,6 +35,7 @@ from aios_core.contracts import (
 from aios_core.contracts.models import Entity, EventAnchor, EvidenceSet, Relation
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow
+from aios_core.errors import AIOSProtocolError
 from aios_core.query.hyperlink_traverser import EntityHyperlinkGraphTraverser
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage import SQLiteWorldStore
@@ -95,6 +98,51 @@ def test_edge_weight_relation_is_confidence():
     t = _build_synthetic_traverser()
     assert t.edge_weight("P1", "P2") == 0.9
     assert t.edge_weight("P2", "P1") == 0.9  # symmetric
+
+
+def test_register_relation_link_invalid_endpoints_raise_protocol_error():
+    t = EntityHyperlinkGraphTraverser()
+    with pytest.raises(AIOSProtocolError) as exc_info:
+        t.register_relation_link("P1", "P1", confidence=0.9)
+    assert exc_info.value.context["reason"] == "invalid_relation_endpoints"
+
+
+def test_register_relation_link_invalid_confidence_raises_protocol_error():
+    t = EntityHyperlinkGraphTraverser()
+    with pytest.raises(AIOSProtocolError) as exc_info:
+        t.register_relation_link("P1", "P2", confidence=1.5)
+    assert exc_info.value.context["reason"] == "invalid_relation_confidence"
+
+
+def test_build_from_store_skips_invalid_persisted_relation_confidence():
+    class InvalidRelationStore:
+        def list_payloads(self, *, object_type):
+            if object_type == ObjectType.ENTITY:
+                return [
+                    {"object_id": "entity-a", "aliases": [], "canonical_name": "A", "entity_kind": "person"},
+                    {"object_id": "entity-b", "aliases": [], "canonical_name": "B", "entity_kind": "person"},
+                ]
+            if object_type == ObjectType.RELATION:
+                return [
+                    {
+                        "object_id": "relation-invalid",
+                        "left": {"object_id": "entity-a"},
+                        "right": {"object_id": "entity-b"},
+                        "confidence": 1.5,
+                    }
+                ]
+            return []
+
+        def current_world_revision(self):
+            return 7
+
+    traverser = EntityHyperlinkGraphTraverser()
+    report = traverser.build_from_store(InvalidRelationStore())
+
+    assert report.entities_loaded == 2
+    assert report.relations_loaded == 0
+    assert report.payloads_skipped == 1
+    assert traverser.edge_weight("entity-a", "entity-b") == 0.0
 
 
 def test_edge_weight_hub_weaker_than_specific():
