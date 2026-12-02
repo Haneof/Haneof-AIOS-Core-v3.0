@@ -124,13 +124,15 @@ Claim 修正/撤销通过 `CognitionRevisionService.apply()` 完成。系统根�
 
 PR #417 分支 HEAD：`8d50311695f41b99d94cc523e93fbee40ef49b26`。
 
-截至 2026-12-02 08:15（Asia/Singapore）：
+截至 2026-12-02 10:07（Asia/Singapore）：
 
-- 前一 head `4c2718704f8e9373a37b384854b5aebd7a914b8a` 的 24 个关联 workflow 中，23 个成功；唯一的 canonical P16 run #610 最终为 `cancelled`，对应 job 持续约六小时后终止。Job log 返回 `BlobNotFound`，没有 artifact，因此测试挂起原因未知。此前同一 head 的正式 CPython 3.12 全量 suite 成功：1,861 passed、0 failures、0 errors、3 skipped。
-- PM 已在新 head 增加 P16 诊断护栏，提交 `8d50311695f41b99d94cc523e93fbee40ef49b26`，父提交正是上述前一 head，只修改 `.github/workflows/p16-convergence-gate.yml` 一个文件并保留准确的 `Authorized-Task` trailer。现在设有 45 分钟 job timeout、180 秒 faulthandler traceback、最慢 50 项测试报告，以及 always-upload JUnit artifact。
-- 新 head 的 canonical P16 run #46777469673 状态为 `IN_PROGRESS`；正式 CPython 3.12 run #46777469668 状态为 `IN_PROGRESS`；governance drift run #46777469939 已成功。其余关联工作流仍有 queued/in-progress 项。
-- 新 head 的 P16 job log 当前仍返回 `BlobNotFound`，所以新的 faulthandler/JUnit 证据尚未产生。不得将 P16 标为 PASS。
-- PR 仍为 Draft；独立验收尚未开始；不合并、不推进 `pinned_sha`。
+- 当前 PR head：`8d50311695f41b99d94cc523e93fbee40ef49b26`。
+- 前一 head `4c2718704f8e9373a37b384854b5aebd7a914b8a` 的 canonical P16 run #610 最终被取消，测试级原因未知；该旧结果不代表当前 head。
+- 为诊断未来挂起，新 head 的 P16 workflow 增加 45 分钟 job timeout、180 秒 faulthandler traceback、最慢 50 项报告和 always-upload JUnit artifact；仅改动 `.github/workflows/p16-convergence-gate.yml`，提交带正确 task trailer。
+- 新 head 的 canonical P16 run #46777469673 已 **SUCCESS**。JUnit 报告：**1861 tests / 0 failures / 0 errors / 3 skipped**，耗时约 673.30 秒；`p16-full-core-diagnostics` artifact 已上传。
+- Formal CPython 3.12 freeze run #46777469668 已 **SUCCESS**，JUnit 同样为 **1861 / 0 / 0 / 3**，耗时约 912.10 秒；Python 3.12.14、Pydantic 2.14.4、pytest 8.4.2。注意该 workflow 测试 GitHub PR merge-test commit `44f7ac099643d147d02c4ab7769e6dffe2ef82fd`，不是分支 head SHA；focused recovery/headless/scale/writer 测试步骤通过。
+- Governance drift run #46777469939 = **SUCCESS**。从精确 PR head 查询到的关联工作流为 **24/24 completed SUCCESS**。
+- 当前 PR review submissions = 0，inline review threads = 0。独立验收尚未开始；PR 仍 Draft/HOLD，不合并、不推进 `pinned_sha`。
 
 PR #417 的 Prompt Guard、subject-aware vector Top-K、fixture-replay 口径修正、vector 依赖门禁和 proactive trigger/channel scaffold 均属于 Draft 分支，不应描述为已进入 main。并发 `WorldVectorIndex.catch_up()` 写入者可能留下旧 revision vector row 的问题单独登记为 [#418](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/418)，但该任务 ID 当前尚未进入 `governance/baseline.json` 授权列表，仍是 queued / not dispatched，不得改动受保护代码。
  
@@ -154,4 +156,4 @@ PR #417 的 Prompt Guard、subject-aware vector Top-K、fixture-replay 口径修
 - 没有声称已能真实发送邮件、操作浏览器、控制桌面或设备。
 - 没有声称仅凭模型写入 OperationExperience 就形成可执行技能。
 - 没有声称常驻循环具备生产级 OS 守护。
-- 没有声称 PR #417 已合并或 P16 已通过。
+- 没有声称 PR #417 已合并。P16 canonical full-core CI 已通过，但这不替代独立验收或 provider-backed real-model habitation。
