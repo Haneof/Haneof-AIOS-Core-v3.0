@@ -1,14 +1,12 @@
-## 2026-12-02 — ACTIVE CORRECTIVE TASK / PR #417 MERGE BLOCKER
+## 2026-12-02 — PR #417 CORRECTIVE CI PASS / AWAITING INDEPENDENT ACCEPTANCE
 
-- **Unique current engineering task:** `PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001` = IMPLEMENTATION_COMPLETE / DRAFT_PR_OPEN / CI_IN_PROGRESS. Registered in `governance/baseline.json` (23 task IDs). Corrective PR [#428](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/428) targets the PR #417 branch; current head `82cd64ad33fa4e7c06fcf7595961d2e6fd42d40b`. CI currently has 14 checks queued/in progress and no reported failures. Scope implemented:
-  1. Replace the six misspelled `AIOSprotocolError` references with `AIOSProtocolError` in `src/aios_core/query/hyperlink_traverser.py`.
-  2. Ensure `build_from_store()` treats invalid persisted relation confidence (including values > 1.0) as a skipped invalid edge rather than aborting the entire index build.
-  3. Add focused regression tests in `tests/query/test_weighted_diffusion.py` for invalid direct relation registration and invalid persisted relation data.
-- **Authorization:** every commit touching protected paths for this task must contain exactly `Authorized-Task: PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001`. No other source/test files are in scope.
-- **Acceptance:** code now corrects the six names; invalid persisted relation edge is skipped while a separate valid edge still loads; three regression tests are added. Execution evidence remains pending: CI must complete on exact head, and a non-implementer must inspect the corrective diff before the task is accepted.
-- **Dependency:** this corrective closes independent-audit blocker #426. PR #417 remains Draft/HOLD until this task is implemented and verified. Issue #427 (FastEmbed offline skip guards) is tracked separately and is not authorized by this task. No merge or `pinned_sha` change is authorized by this registration.
-- **Branch base:** implementation must be based on PR #417 head `8d50311695f41b99d94cc523e93fbee40ef49b26`; do not rewrite the existing PR branch.
-
+- **Task:** `PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001` = IMPLEMENTATION_COMPLETE / EXACT_HEAD_CI_PASS / AWAITING_INDEPENDENT_ACCEPTANCE. Registered in `governance/baseline.json` (23 task IDs). Corrective PR [#428](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/428) targets PR #417 branch `pm-memory-optimization-corrections-001`.
+- **Exact corrective head:** `82cd64ad33fa4e7c06fcf7595961d2e6fd42d40b`. PR #428 remains OPEN / Draft. Diff is exactly two protected files: `src/aios_core/query/hyperlink_traverser.py` and `tests/query/test_weighted_diffusion.py`.
+- **Implementation:** all six `AIOSprotocolError` misspellings corrected to `AIOSProtocolError`; invalid persisted Relation confidence outside `(0, 1]` is skipped and counted without aborting traversal build; regression coverage checks invalid self-edge, invalid direct confidence, and a store containing both invalid and valid relation edges.
+- **Authorization:** all three PR #428 commits carry exactly `Authorized-Task: PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001`. No unrelated protected paths changed.
+- **Exact-head CI:** GitHub API reports **14/14 check runs SUCCESS** across 8 workflow runs on exact head `82cd64ad33fa4e7c06fcf7595961d2e6fd42d40b`. P16 full-core job log reports **1864 tests / 0 failures / 0 errors / 3 skipped** in 967.81s; Formal Python 3.12 full-suite and focused recovery/authenticity/headless/scale/writer jobs SUCCESS. These are CI facts, not independent acceptance.
+- **Acceptance:** still awaiting a non-implementer review of the corrective diff and exact evidence. PR #428 reviews currently 0. Keep PR #428 Draft; do not merge it automatically, do not merge PR #417, and do not advance `pinned_sha`.
+- **Next:** obtain independent review of PR #428; then adjudicate #426 as fixed/accepted. #427 remains a separate test-reliability issue and is not included in this corrective task.
 ---
 
 ## 2026-12-02 — EXTERNAL INDEPENDENT AUDIT RECEIVED / PR #417 CONDITIONAL HOLD
