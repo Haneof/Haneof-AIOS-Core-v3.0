@@ -114,6 +114,25 @@ def test_register_relation_link_invalid_confidence_raises_protocol_error():
     assert exc_info.value.context["reason"] == "invalid_relation_confidence"
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "seed_score", "reason"),
+    [
+        ({"decay": 0.0}, 1.0, "invalid_diffusion_decay"),
+        ({"min_score": 1.0}, 1.0, "invalid_diffusion_min_score"),
+        ({"max_hops": 0}, 1.0, "invalid_diffusion_budget"),
+        ({"max_expansions": 0}, 1.0, "invalid_diffusion_budget"),
+        ({"max_results": 0}, 1.0, "invalid_diffusion_budget"),
+        ({}, 1.5, "invalid_diffusion_seed_score"),
+    ],
+)
+def test_diffuse_invalid_parameters_raise_protocol_error(kwargs, seed_score, reason):
+    t = EntityHyperlinkGraphTraverser()
+    t.register_observation("seed", content="seed")
+    with pytest.raises(AIOSProtocolError) as exc_info:
+        t.diffuse([("seed", seed_score)], **kwargs)
+    assert exc_info.value.context["reason"] == reason
+
+
 def test_build_from_store_skips_invalid_persisted_relation_confidence():
     class InvalidRelationStore:
         def list_payloads(self, *, object_type):
