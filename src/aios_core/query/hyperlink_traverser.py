@@ -740,7 +740,7 @@ class EntityHyperlinkGraphTraverser:
         self._require_id(entity_a, "entity_a")
         self._require_id(entity_b, "entity_b")
         if entity_a == entity_b:
-            raise AIOSprotocolError(
+            raise AIOSProtocolError(
                 ErrorCode.INVALID_ARGUMENT,
                 "relation endpoints must be distinct entities",
                 context={"reason": "invalid_relation_endpoints"},
@@ -750,7 +750,7 @@ class EntityHyperlinkGraphTraverser:
             or isinstance(confidence, bool)
             or not (0.0 < float(confidence) <= 1.0)
         ):
-            raise AIOSprotocolError(
+            raise AIOSProtocolError(
                 ErrorCode.INVALID_ARGUMENT,
                 "relation confidence must be within (0, 1]",
                 context={"reason": "invalid_relation_confidence"},
@@ -937,8 +937,9 @@ class EntityHyperlinkGraphTraverser:
             if (
                 not isinstance(confidence, (int, float))
                 or isinstance(confidence, bool)
-                or float(confidence) <= 0.0
+                or not (0.0 < float(confidence) <= 1.0)
             ):
+                skipped += 1
                 continue
             self.register_relation_link(left_id, right_id, confidence=float(confidence))
             relation_ids.add(relation_id)
@@ -1309,13 +1310,13 @@ class EntityHyperlinkGraphTraverser:
         if require_fresh_store is not None:
             self._assert_fresh(require_fresh_store)
         if not isinstance(decay, (int, float)) or isinstance(decay, bool) or not (0.0 < float(decay) <= 1.0):
-            raise AIOSprotocolError(
+            raise AIOSProtocolError(
                 ErrorCode.INVALID_ARGUMENT,
                 "decay must be within (0, 1]",
                 context={"reason": "invalid_diffusion_decay", "decay": decay},
             )
         if not isinstance(min_score, (int, float)) or isinstance(min_score, bool) or not (0.0 <= float(min_score) < 1.0):
-            raise AIOSprotocolError(
+            raise AIOSProtocolError(
                 ErrorCode.INVALID_ARGUMENT,
                 "min_score must be within [0, 1)",
                 context={"reason": "invalid_diffusion_min_score", "min_score": min_score},
@@ -1326,7 +1327,7 @@ class EntityHyperlinkGraphTraverser:
             ("max_results", max_results),
         ):
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-                raise AIOSprotocolError(
+                raise AIOSProtocolError(
                     ErrorCode.INVALID_ARGUMENT,
                     f"{name} must be a positive integer",
                     context={"reason": "invalid_diffusion_budget", "field": name},
@@ -1347,7 +1348,7 @@ class EntityHyperlinkGraphTraverser:
                 skipped_seeds.append(str(node_id))
                 continue
             if not isinstance(score, (int, float)) or isinstance(score, bool) or not (0.0 < float(score) <= 1.0):
-                raise AIOSprotocolError(
+                raise AIOSProtocolError(
                     ErrorCode.INVALID_ARGUMENT,
                     "seed score must be within (0, 1]",
                     context={"reason": "invalid_diffusion_seed_score", "seed": node_id},
