@@ -1,3 +1,16 @@
+## 2026-12-02 — ACTIVE CORRECTIVE TASK / PR #417 MERGE BLOCKER
+
+- **Unique current engineering task:** `PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001` = REGISTERED / READY_FOR_IMPLEMENTATION. Registered in `governance/baseline.json` (23 task IDs). Scope is limited to:
+  1. Replace the six misspelled `AIOSprotocolError` references with `AIOSProtocolError` in `src/aios_core/query/hyperlink_traverser.py`.
+  2. Ensure `build_from_store()` treats invalid persisted relation confidence (including values > 1.0) as a skipped invalid edge rather than aborting the entire index build.
+  3. Add focused regression tests in `tests/query/test_weighted_diffusion.py` for invalid direct relation registration and invalid persisted relation data.
+- **Authorization:** every commit touching protected paths for this task must contain exactly `Authorized-Task: PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001`. No other source/test files are in scope.
+- **Acceptance:** invalid direct calls raise `AIOSProtocolError` (never `NameError`); invalid persisted relation edge is skipped, traversal build completes, valid edges still load; focused tests and exact-head CI pass; governance checks pass.
+- **Dependency:** this corrective closes independent-audit blocker #426. PR #417 remains Draft/HOLD until this task is implemented and verified. Issue #427 (FastEmbed offline skip guards) is tracked separately and is not authorized by this task. No merge or `pinned_sha` change is authorized by this registration.
+- **Branch base:** implementation must be based on PR #417 head `8d50311695f41b99d94cc523e93fbee40ef49b26`; do not rewrite the existing PR branch.
+
+---
+
 ## 2026-12-02 — EXTERNAL INDEPENDENT AUDIT RECEIVED / PR #417 CONDITIONAL HOLD
 
 - **Audit input:** repository owner supplied an Arena.ai Agent Mode independent technical report covering PR #417 exact head `8d50311695f41b99d94cc523e93fbee40ef49b26` and the wider architecture. The report states the auditor did not implement the PR and did not modify the repository. This is an external audit report received by the PM; it is not a GitHub review submitted by the auditor. `muse` remains a candidate only: read access, no implementation participation, but no actual review activity.
