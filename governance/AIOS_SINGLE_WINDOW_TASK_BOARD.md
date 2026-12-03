@@ -1,12 +1,11 @@
-## 2026-12-03 — FASTEMBED OFFLINE TEST GUARD TASK DISPATCHED
+## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / CI RUNNING
 
-- **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` = REGISTERED / READY_FOR_IMPLEMENTATION. It is registered in `governance/baseline.json` (24 task IDs).
-- **Finding:** lazy model initialization means constructing `FastEmbedProvider` does not prove that the model can be loaded. Two query evaluation tests called the first real `embed()` only after leaving the skip guard.
-- **Exact scope:** `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval` only.
-- **Implementation rule:** perform one real probe embedding inside the prerequisite guard; skip only recognized model-cache / model-download / network prerequisite errors; re-raise unrelated provider/runtime errors. The two tests in `tests/runtime/test_turn_vector_wiring.py` are explicitly excluded because they already call `provider.embed(["probe"])` inside their try/except.
-- **No production code changes.** Protected test commits must carry exactly `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`.
-- **Acceptance:** verify dev-only / missing optional dependency; vector-enabled / no model cache; cached model path (when available); unrelated RuntimeError is not swallowed. The exact test scope and governance must pass.
-- **Integration:** this follow-up branch is based on PR #417 head `8a583cfdeeeb88e49cc8163aa86a624a81d7de5c` and is intended to target that feature branch as a separate Draft PR. It does not merge PR #417, update `pinned_sha`, or authorize production code changes.
+- **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` = IMPLEMENTATION_COMPLETE / DRAFT_PR_OPEN / CI_IN_PROGRESS. It is registered in `governance/baseline.json` (24 task IDs). Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430) targets PR #417's feature branch.
+- **Exact scope:** `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval` only. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already probe the first embedding inside their guard.
+- **Implementation:** both query evaluation tests now run a real `provider.embed()` prerequisite probe inside the guard; only recognized missing optional dependency / model-cache / model-download / offline-network errors are skippable; unrelated RuntimeErrors are re-raised. Deterministic classification tests are added for recognized prerequisite errors and unrelated failures.
+- **Authorization:** all protected-path commits carry exactly `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`. No production source changes.
+- **Exact-head CI:** PR #430 head `8ca1c9d74154f32421fe99e4da71537700a73d12`; 10 checks, with 6 SUCCESS and 4 in progress at last poll. Full-core/P16 and formal Python 3.12 jobs are still running.
+- **Acceptance:** independent review and exact-head JUnit remain pending. PR #430 stays Draft; no merge or pin change.
 
 ---
 
