@@ -283,10 +283,10 @@ def test_fixture_replay_hybrid_eval(tmp_path, capsys):
         pytest.skip("fastembed not installed")
     cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
     kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
-    provider = FastEmbedProvider(**kwargs)
     try:
         # FastEmbed loads the model lazily: construction alone is not a
         # prerequisite check. Probe the first real embedding inside this guard.
+        provider = FastEmbedProvider(**kwargs)
         provider.embed(["AIOS FastEmbed prerequisite probe"])
     except Exception as exc:
         if not _is_fastembed_prerequisite_error(exc):
