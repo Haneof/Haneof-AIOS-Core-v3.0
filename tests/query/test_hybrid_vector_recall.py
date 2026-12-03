@@ -606,10 +606,31 @@ def test_offline_eval_real_provider(tmp_path, capsys):
     # Prefer the durable model cache over fastembed's /tmp default.
     cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
     kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
+    provider = FastEmbedProvider(**kwargs)
     try:
-        provider = FastEmbedProvider(**kwargs)
-    except Exception as exc:  # model download / cache unavailable
-        pytest.skip(f"embedding model unavailable: {exc}")
+        # FastEmbed loads the model lazily: construction alone is not a
+        # prerequisite check. Probe the first real embedding inside this guard.
+        provider.embed(["AIOS FastEmbed prerequisite probe"])
+    except Exception as exc:
+        module = type(exc).__module__
+        message = str(exc).lower()
+        model_prerequisite_error = (
+            isinstance(exc, (ImportError, OSError, TimeoutError))
+            or module.startswith(("huggingface_hub", "requests", "httpx"))
+            or (
+                isinstance(exc, RuntimeError)
+                and any(
+                    marker in message
+                    for marker in (
+                        "model", "download", "cache", "offline",
+                        "connection", "network", "fastembed", "onnx",
+                    )
+                )
+            )
+        )
+        if not model_prerequisite_error:
+            raise
+        pytest.skip(f"embedding model prerequisite unavailable: {type(exc).__name__}: {exc}")
 
     store = SQLiteWorldStore(tmp_path / "world.db")
     targets: dict[str, str] = {}
