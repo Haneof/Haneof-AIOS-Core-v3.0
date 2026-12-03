@@ -2,9 +2,9 @@
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
 - **Exact scope:** only `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval`. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already perform an embedding probe inside their guard.
-- **Implementation:** each query-eval test now constructs the provider and performs the first real `provider.embed()` inside the prerequisite guard. The classifier recognizes missing optional dependency via wrapped `ImportError`, transport/cache failures, and explicit FastEmbed "could not load model" `ValueError`/download errors; unrelated runtime/value errors are re-raised. Deterministic classification tests cover accepted and rejected cases. No production source changed.
+- **Implementation:** each query-eval test now constructs the provider and performs the first real `provider.embed()` inside the prerequisite guard. The classifier recognizes missing optional dependency via wrapped `ImportError`, transport/cache failures, and explicit FastEmbed `ValueError` messages for "could not load/find model" or download failure; unrelated runtime/value errors are re-raised. Deterministic classification tests cover accepted and rejected cases. No production source changed.
 - **Authorization:** all protected-path commits carry `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`.
-- **Current exact head:** `002891a2f595e6b46fe66ced8a356687ab962022`; GitHub has queued 10/10 checks for this head. Full-core/P16 and formal suites have not completed yet. All earlier head CI results are superseded.
+- **Current exact head:** `e3cc7470c610401cf64afb06438ed0dd773dd2f0`; six workflow runs are queued for this head. Exact-head checks and P16 JUnit have not completed. All earlier head CI results are superseded.
 - **Acceptance:** final-head JUnit, complete CI and non-implementer review remain pending. PR stays Draft; no merge or pin change. This follow-up does not unblock PR #417's branch integration drift by itself.
 
 
