@@ -1,3 +1,15 @@
+## 2026-12-03 — FASTEMBED OFFLINE TEST GUARD TASK DISPATCHED
+
+- **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` = REGISTERED / READY_FOR_IMPLEMENTATION. It is registered in `governance/baseline.json` (24 task IDs).
+- **Finding:** lazy model initialization means constructing `FastEmbedProvider` does not prove that the model can be loaded. Two query evaluation tests called the first real `embed()` only after leaving the skip guard.
+- **Exact scope:** `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval` only.
+- **Implementation rule:** perform one real probe embedding inside the prerequisite guard; skip only recognized model-cache / model-download / network prerequisite errors; re-raise unrelated provider/runtime errors. The two tests in `tests/runtime/test_turn_vector_wiring.py` are explicitly excluded because they already call `provider.embed(["probe"])` inside their try/except.
+- **No production code changes.** Protected test commits must carry exactly `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`.
+- **Acceptance:** verify dev-only / missing optional dependency; vector-enabled / no model cache; cached model path (when available); unrelated RuntimeError is not swallowed. The exact test scope and governance must pass.
+- **Integration:** this follow-up branch is based on PR #417 head `8a583cfdeeeb88e49cc8163aa86a624a81d7de5c` and is intended to target that feature branch as a separate Draft PR. It does not merge PR #417, update `pinned_sha`, or authorize production code changes.
+
+---
+
 ## 2026-12-02 — PR #417 CORRECTIVE / EXPANDED ERROR-PATH TESTS IN CI
 
 - **Task:** `PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001` = IMPLEMENTATION_COMPLETE / CI_RERUN_PENDING / AWAITING_INDEPENDENT_ACCEPTANCE. Registered in `governance/baseline.json` (23 task IDs). Corrective PR [#428](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/428) targets PR #417 branch `pm-memory-optimization-corrections-001`.
