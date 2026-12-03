@@ -243,6 +243,10 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
     message = str(exc).lower()
     if isinstance(exc, (ImportError, OSError, TimeoutError)):
         return True
+    if isinstance(exc.__cause__, ImportError):
+        # FastEmbedProvider wraps its deferred optional-dependency import
+        # failure in RuntimeError; preserve the original cause classification.
+        return True
     if module.startswith(("huggingface_hub", "requests", "httpx")):
         return True
     if isinstance(exc, RuntimeError):
@@ -273,6 +277,12 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
 )
 def test_fastembed_prerequisite_error_classification(error, expected):
     assert _is_fastembed_prerequisite_error(error) is expected
+
+
+def test_fastembed_missing_optional_dependency_is_skippable():
+    error = RuntimeError("fastembed is not installed; install the vector extra")
+    error.__cause__ = ImportError("No module named 'fastembed'")
+    assert _is_fastembed_prerequisite_error(error)
 
 
 def test_fixture_replay_hybrid_eval(tmp_path, capsys):
