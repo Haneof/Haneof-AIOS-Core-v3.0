@@ -1,3 +1,31 @@
+## 2026-12-03 — PM LIVE STATUS SNAPSHOT (GITHUB-VERIFIED)
+
+> 只读核验时间：2026-12-03（本快照记录当前 GitHub 可见状态；不是独立验收、合并授权或基线推进）。
+
+### Repository / governance
+- Repository default branch `main` 当前 HEAD：`b4c3aa456968800530ffb2e4cbc7984758e46818`。
+- `governance/baseline.json` 的 `pinned_sha` 仍为 `defddddde9396b7291f50914e393641c8036edaf`。本快照不修改 pin。
+- 以下 PR #417/#428/#430/#432/#419 均未合并；本快照不改变它们的状态。
+
+### Exact PR heads and CI
+- **PR #417** — current head `8a583cfdeeeb88e49cc8163aa86a624a81d7de5c`; GitHub compare against current main: 25 commits ahead / 31 behind. Exact-head Checks API: 55 check runs, 53 success / 2 failure. The two failures are `c15-rcc-fixture-mechanical-gate` and `semantic-repair-mechanical-gate`; they were triggered by the generic task-board path and fail their fixture-only whole-PR Core-source guard. Therefore #417 is NOT currently CI-green on its current head and is not merge-ready.
+- **PR #428** — current head `e1937ec91024918736d61913358e7b3b74cf3bc3`; 14/14 check runs successful (8 workflow runs). Still Draft; no GitHub review submission recorded.
+- **PR #430** — current head `4b6172d386e27f03f12a2b26e651623a0f2fb988`; 10/10 check runs successful (6 workflow runs). Still Draft; no GitHub review submission recorded.
+- **PR #432** — current head `dcfd6d91350a3f473754d62ed306606e1dd4d1f7`; 3/3 check runs successful. Its diff against main is limited to the two fixture workflow path filters plus governance task registration/task-board entries; the existing Core-source zero-diff guards are required to remain unchanged. It is the corrective PR for the two #417 trigger failures. Still Draft; no GitHub review submission recorded.
+- **Independent-review state:** PR #417, #428, #430 and #432 currently have zero submitted PR reviews. CI results are not independent acceptance. No merge or `pinned_sha` advancement is authorized by these results.
+
+### Queued findings / authorization boundaries
+- **Issue #433** — malformed or missing invalidation timestamps in historical Prompt Guard checks. It is a separate finding, not implementation authorization. Do not change protected paths until its own task is registered; keep it outside #417.
+- **Issue #418 / PR #419** — concurrent vector `catch_up()` stale-writer race remains queued. PR #419 (governance registration only) is still Draft, unmerged and currently diverged from main; `PM-VECTOR-CATCHUP-CONCURRENCY-001` is not present in main's active `baseline.json`. Therefore #418 is NOT authorized for implementation on main.
+- **Issue #421 / #420** — trusted external Action dispatch/reconciliation remains a later architecture workstream; no dispatcher implementation is authorized here.
+
+### PM sequence (do not bypass)
+1. Obtain a real non-implementer reviewer who can be formally requested on GitHub; review the exact heads of #428, #430 and #432. Do not self-approve.
+2. Adjudicate #428/#430 and land the narrow #432 workflow-trigger correction only after independent review and its exact-head evidence are accepted.
+3. Re-sync the authorized #417 feature branch with the then-current main without force-pushing or rewriting history; resolve only integration conflicts, then rerun all exact-head checks. The #417 branch must have zero unrelated fixture-gate failures.
+4. Obtain independent review of the resulting exact #417 head; only then decide integration/pin movement.
+5. Register and dispatch #433 and #418 as separate tasks in the approved sequence. No protected-path implementation before its own active task ID and required `Authorized-Task` trailer exist.
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
