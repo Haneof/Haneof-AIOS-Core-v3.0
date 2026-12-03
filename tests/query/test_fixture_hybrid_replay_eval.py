@@ -257,8 +257,8 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
             marker in message
             for marker in (
                 "download", "cache", "offline", "connection",
-                "network", "not found", "unavailable", "missing",
-                "fetch", "huggingface", "could not load", "could not find",
+                "network", "unavailable", "huggingface",
+                "could not load", "could not find",
             )
         )
         return has_model_reference and has_availability_signal
@@ -275,6 +275,7 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
         (ValueError("Could not load model BAAI/bge-small-zh-v1.5 from any source"), True),
         (ValueError("Could not find model files in the offline cache"), True),
         (ValueError("model metadata has an invalid field"), False),
+        (ValueError("model metadata is missing a required field"), False),
         (OSError("model cache file is missing"), True),
     ],
 )
