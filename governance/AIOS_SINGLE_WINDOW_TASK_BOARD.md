@@ -1,3 +1,14 @@
+## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / CI RUNNING
+
+- **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
+- **Exact scope:** only `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval`. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already perform an embedding probe inside their guard.
+- **Implementation:** each query-eval test now performs the first real `provider.embed()` inside the prerequisite guard; deterministic classification cases prove known missing-model/cache/download/network conditions are skippable while unrelated RuntimeErrors are re-raised. No production source changed.
+- **Authorization:** all protected-path commits carry `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`.
+- **Current status:** PR #430 head `8ca1c9d74154f32421fe99e4da71537700a73d12`; exact-head checks are running (10 total; at last poll 5 SUCCESS / 5 in progress). PR remains Draft; no merge or pin change.
+- **Acceptance:** verify the full CI/JUnit, check offline behavior, and obtain non-implementer review. This follow-up does not unblock PR #417's branch integration drift by itself.
+
+---
+
 ## 2026-12-02 — PR #417 CORRECTIVE / EXPANDED ERROR-PATH TESTS IN CI
 
 - **Task:** `PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001` = IMPLEMENTATION_COMPLETE / EXACT_HEAD_CI_PASS / AWAITING_INDEPENDENT_ACCEPTANCE. Registered in `governance/baseline.json` (23 task IDs). Corrective PR [#428](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/428) targets PR #417 branch `pm-memory-optimization-corrections-001`.
