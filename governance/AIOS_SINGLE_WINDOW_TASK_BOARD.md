@@ -4,7 +4,7 @@
 - **Exact scope:** `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval` only. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already probe the first embedding inside their guard.
 - **Implementation:** both query evaluation tests now run a real `provider.embed()` prerequisite probe inside the guard; only recognized missing optional dependency / model-cache / model-download / offline-network errors are skippable; unrelated RuntimeErrors are re-raised. Deterministic classification tests are added for recognized prerequisite errors and unrelated failures.
 - **Authorization:** all protected-path commits carry exactly `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`. No production source changes.
-- **Exact-head CI:** code now includes constructor + lazy-probe guarding in both tests. New current head will be recorded after the task-board commit; exact-head CI must rerun and be verified on that final head.
+- **Exact-head CI:** code now keeps provider construction and the first lazy embedding probe inside one guard; a wrapped `ImportError` cause from the missing optional `fastembed` dependency is recognized, while unrelated RuntimeErrors still propagate. This governance update triggers another exact-head CI run; acceptance requires checking the resulting head's JUnit and all checks.
 - **Acceptance:** independent review and exact-head JUnit remain pending. PR #430 stays Draft; no merge or pin change.
 
 ---
