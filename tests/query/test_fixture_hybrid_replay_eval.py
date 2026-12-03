@@ -233,6 +233,90 @@ def _find_target(store: SQLiteWorldStore, target_text: str) -> str:
     )
 
 
+def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
+    """Return True only for unavailable FastEmbed/model prerequisites.
+
+    Do not turn arbitrary filesystem, HTTP-client, or import failures into
+    skips: those can be real test or product defects.
+    """
+    message = str(exc).lower()
+    import_error = exc if isinstance(exc, ImportError) else exc.__cause__
+    if isinstance(import_error, ImportError):
+        missing_name = getattr(import_error, "name", None)
+        import_message = str(import_error).lower()
+        optional_modules = ("fastembed", "onnxruntime", "tokenizers")
+        if missing_name in optional_modules or any(
+            f"no module named '{name}'" in import_message
+            or f'no module named "{name}"' in import_message
+            for name in optional_modules
+        ):
+            return True
+
+    # Only recognized network failure types from the model-download stack
+    # qualify. Do not skip every exception merely because it came from an
+    # HTTP/Hugging Face package.
+    module = type(exc).__module__
+    error_name = type(exc).__name__
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if module.startswith("requests.exceptions") and error_name in {
+        "ConnectionError", "ConnectTimeout", "ReadTimeout", "Timeout"
+    }:
+        return True
+    if module.startswith("httpx") and error_name in {
+        "ConnectError", "ConnectTimeout", "ReadTimeout", "TimeoutException",
+        "NetworkError"
+    }:
+        return True
+    if module.startswith("huggingface_hub") and error_name == "LocalEntryNotFoundError":
+        return True
+
+    if isinstance(exc, FileNotFoundError):
+        return any(marker in message for marker in ("model", "fastembed", "onnx", "cache"))
+
+    if isinstance(exc, (RuntimeError, ValueError)):
+        has_model_reference = any(
+            marker in message for marker in ("model", "fastembed", "onnx")
+        )
+        has_availability_signal = any(
+            marker in message
+            for marker in (
+                "download", "cache", "offline", "connection",
+                "network", "unavailable", "huggingface",
+                "could not load", "could not find",
+            )
+        )
+        return has_model_reference and has_availability_signal
+    return False
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RuntimeError("model download failed: cache entry missing"), True),
+        (RuntimeError("FastEmbed model unavailable in offline mode"), True),
+        (RuntimeError("model returned an invalid vector dimension"), False),
+        (RuntimeError("unexpected arithmetic failure"), False),
+        (ValueError("Could not load model BAAI/bge-small-zh-v1.5 from any source"), True),
+        (ValueError("Could not find model files in the offline cache"), True),
+        (ValueError("model metadata has an invalid field"), False),
+        (ValueError("model metadata is missing a required field"), False),
+        (FileNotFoundError("model cache file is missing"), True),
+        (OSError("unexpected disk failure"), False),
+        (PermissionError("permission denied while reading model cache"), False),
+        (ImportError("No module named 'unrelated_optional_module'"), False),
+    ],
+)
+def test_fastembed_prerequisite_error_classification(error, expected):
+    assert _is_fastembed_prerequisite_error(error) is expected
+
+
+def test_fastembed_missing_optional_dependency_is_skippable():
+    error = RuntimeError("fastembed is not installed; install the vector extra")
+    error.__cause__ = ImportError("No module named 'fastembed'")
+    assert _is_fastembed_prerequisite_error(error)
+
+
 def test_fixture_replay_hybrid_eval(tmp_path, capsys):
     """Keyword-only vs hybrid recall on synthetic habitation fixture replay."""
     try:
@@ -242,9 +326,14 @@ def test_fixture_replay_hybrid_eval(tmp_path, capsys):
     cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
     kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
     try:
+        # FastEmbed loads the model lazily: construction alone is not a
+        # prerequisite check. Probe the first real embedding inside this guard.
         provider = FastEmbedProvider(**kwargs)
-    except Exception as exc:  # model download / cache unavailable
-        pytest.skip(f"embedding model unavailable: {exc}")
+        provider.embed(["AIOS FastEmbed prerequisite probe"])
+    except Exception as exc:
+        if not _is_fastembed_prerequisite_error(exc):
+            raise
+        pytest.skip(f"embedding model prerequisite unavailable: {type(exc).__name__}: {exc}")
 
     # Paraphrase queries must share no token with their target, or the
     # paraphrase subset is meaningless.
