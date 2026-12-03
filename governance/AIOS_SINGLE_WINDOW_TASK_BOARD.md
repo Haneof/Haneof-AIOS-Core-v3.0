@@ -4,7 +4,8 @@
 - **Exact scope:** only `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval`. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already perform an embedding probe inside their guard.
 - **Implementation:** each query-eval test now constructs the provider and performs the first real `provider.embed()` inside the prerequisite guard. The classifier recognizes missing optional dependency via wrapped `ImportError`, transport/cache failures, and explicit FastEmbed `ValueError` messages for "could not load/find model" or download failure; unrelated runtime/value errors are re-raised. Deterministic classification tests cover accepted and rejected cases. No production source changed.
 - **Authorization:** all protected-path commits carry `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`.
-- **Current exact head:** `e3cc7470c610401cf64afb06438ed0dd773dd2f0`; six workflow runs are queued for this head. Exact-head checks and P16 JUnit have not completed. All earlier head CI results are superseded.
+- **Current exact head:** `39ff99836e8b6e78b2886313c68465f4b50fb89e`; GitHub reports 10/10 check runs queued (six workflow runs). Exact-head checks and P16 JUnit have not started/completed in the latest poll. All earlier head CI results are superseded.
+- **Scope check:** compare against the PR #417 feature branch confirms exactly four files in this Draft PR: the two query test modules plus governance task board and baseline; no production source paths. All protected-test commits carry the required task trailer; task ID is registered on main.
 - **Acceptance:** final-head JUnit, complete CI and non-implementer review remain pending. PR stays Draft; no merge or pin change. This follow-up does not unblock PR #417's branch integration drift by itself.
 
 
