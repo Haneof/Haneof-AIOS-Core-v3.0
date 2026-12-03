@@ -609,7 +609,7 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
         return True
     if module.startswith(("huggingface_hub", "requests", "httpx")):
         return True
-    if isinstance(exc, RuntimeError):
+    if isinstance(exc, (RuntimeError, ValueError)):
         has_model_reference = any(
             marker in message for marker in ("model", "fastembed", "onnx")
         )
@@ -618,7 +618,7 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
             for marker in (
                 "download", "cache", "offline", "connection",
                 "network", "not found", "unavailable", "missing",
-                "fetch", "huggingface",
+                "fetch", "huggingface", "could not load",
             )
         )
         return has_model_reference and has_availability_signal
@@ -632,6 +632,8 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
         (RuntimeError("FastEmbed model unavailable in offline mode"), True),
         (RuntimeError("model returned an invalid vector dimension"), False),
         (RuntimeError("unexpected arithmetic failure"), False),
+        (ValueError("Could not load model BAAI/bge-small-zh-v1.5 from any source"), True),
+        (ValueError("model metadata has an invalid field"), False),
         (OSError("model cache file is missing"), True),
     ],
 )
