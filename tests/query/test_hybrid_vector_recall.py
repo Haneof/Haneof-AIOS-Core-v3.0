@@ -593,6 +593,48 @@ def _reciprocal_rank(hits: list[str], target: str) -> float:
     return 1.0 / (hits.index(target) + 1)
 
 
+def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
+    """Return True only for unavailable FastEmbed/model prerequisites.
+
+    Unexpected RuntimeErrors from embedding logic must fail the test rather
+    than be mislabeled as an environment skip.
+    """
+    module = type(exc).__module__
+    message = str(exc).lower()
+    if isinstance(exc, (ImportError, OSError, TimeoutError)):
+        return True
+    if module.startswith(("huggingface_hub", "requests", "httpx")):
+        return True
+    if isinstance(exc, RuntimeError):
+        has_model_reference = any(
+            marker in message for marker in ("model", "fastembed", "onnx")
+        )
+        has_availability_signal = any(
+            marker in message
+            for marker in (
+                "download", "cache", "offline", "connection",
+                "network", "not found", "unavailable", "missing",
+                "fetch", "huggingface",
+            )
+        )
+        return has_model_reference and has_availability_signal
+    return False
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RuntimeError("model download failed: cache entry missing"), True),
+        (RuntimeError("FastEmbed model unavailable in offline mode"), True),
+        (RuntimeError("model returned an invalid vector dimension"), False),
+        (RuntimeError("unexpected arithmetic failure"), False),
+        (OSError("model cache file is missing"), True),
+    ],
+)
+def test_fastembed_prerequisite_error_classification(error, expected):
+    assert _is_fastembed_prerequisite_error(error) is expected
+
+
 def test_offline_eval_real_provider(tmp_path, capsys):
     """Offline eval: keyword-only vs hybrid on 48 observations, 24 queries.
 
@@ -612,23 +654,7 @@ def test_offline_eval_real_provider(tmp_path, capsys):
         # prerequisite check. Probe the first real embedding inside this guard.
         provider.embed(["AIOS FastEmbed prerequisite probe"])
     except Exception as exc:
-        module = type(exc).__module__
-        message = str(exc).lower()
-        model_prerequisite_error = (
-            isinstance(exc, (ImportError, OSError, TimeoutError))
-            or module.startswith(("huggingface_hub", "requests", "httpx"))
-            or (
-                isinstance(exc, RuntimeError)
-                and any(
-                    marker in message
-                    for marker in (
-                        "model", "download", "cache", "offline",
-                        "connection", "network", "fastembed", "onnx",
-                    )
-                )
-            )
-        )
-        if not model_prerequisite_error:
+        if not _is_fastembed_prerequisite_error(exc):
             raise
         pytest.skip(f"embedding model prerequisite unavailable: {type(exc).__name__}: {exc}")
 
