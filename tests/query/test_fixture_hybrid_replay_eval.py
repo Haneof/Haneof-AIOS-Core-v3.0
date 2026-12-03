@@ -236,19 +236,44 @@ def _find_target(store: SQLiteWorldStore, target_text: str) -> str:
 def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
     """Return True only for unavailable FastEmbed/model prerequisites.
 
-    Unexpected RuntimeErrors from embedding logic must fail the test rather
-    than be mislabeled as an environment skip.
+    Do not turn arbitrary filesystem, HTTP-client, or import failures into
+    skips: those can be real test or product defects.
     """
-    module = type(exc).__module__
     message = str(exc).lower()
-    if isinstance(exc, (ImportError, OSError, TimeoutError)):
+    import_error = exc if isinstance(exc, ImportError) else exc.__cause__
+    if isinstance(import_error, ImportError):
+        missing_name = getattr(import_error, "name", None)
+        import_message = str(import_error).lower()
+        optional_modules = ("fastembed", "onnxruntime", "tokenizers")
+        if missing_name in optional_modules or any(
+            f"no module named '{name}'" in import_message
+            or f'no module named "{name}"' in import_message
+            for name in optional_modules
+        ):
+            return True
+
+    # Only recognized network failure types from the model-download stack
+    # qualify. Do not skip every exception merely because it came from an
+    # HTTP/Hugging Face package.
+    module = type(exc).__module__
+    error_name = type(exc).__name__
+    if isinstance(exc, (TimeoutError, ConnectionError)):
         return True
-    if isinstance(exc.__cause__, ImportError):
-        # FastEmbedProvider wraps its deferred optional-dependency import
-        # failure in RuntimeError; preserve the original cause classification.
+    if module.startswith("requests.exceptions") and error_name in {
+        "ConnectionError", "ConnectTimeout", "ReadTimeout", "Timeout"
+    }:
         return True
-    if module.startswith(("huggingface_hub", "requests", "httpx")):
+    if module.startswith("httpx") and error_name in {
+        "ConnectError", "ConnectTimeout", "ReadTimeout", "TimeoutException",
+        "NetworkError"
+    }:
         return True
+    if module.startswith("huggingface_hub") and error_name == "LocalEntryNotFoundError":
+        return True
+
+    if isinstance(exc, FileNotFoundError):
+        return any(marker in message for marker in ("model", "fastembed", "onnx", "cache"))
+
     if isinstance(exc, (RuntimeError, ValueError)):
         has_model_reference = any(
             marker in message for marker in ("model", "fastembed", "onnx")
@@ -276,7 +301,10 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
         (ValueError("Could not find model files in the offline cache"), True),
         (ValueError("model metadata has an invalid field"), False),
         (ValueError("model metadata is missing a required field"), False),
-        (OSError("model cache file is missing"), True),
+        (FileNotFoundError("model cache file is missing"), True),
+        (OSError("unexpected disk failure"), False),
+        (PermissionError("permission denied while reading model cache"), False),
+        (ImportError("No module named 'unrelated_optional_module'"), False),
     ],
 )
 def test_fastembed_prerequisite_error_classification(error, expected):
