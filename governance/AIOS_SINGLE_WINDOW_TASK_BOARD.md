@@ -2,9 +2,9 @@
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
 - **Exact scope:** only `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval`. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already perform an embedding probe inside their guard.
-- **Implementation:** each query-eval test now constructs the provider and performs the first real `provider.embed()` inside the prerequisite guard; deterministic classification cases prove known missing-model/cache/download/network conditions are skippable while unrelated RuntimeErrors are re-raised. No production source changed.
+- **Implementation:** each query-eval test now constructs the provider and performs the first real `provider.embed()` inside the prerequisite guard. The classifier recognizes missing optional dependency via wrapped `ImportError`, transport/cache failures, and explicit FastEmbed "could not load model" `ValueError`/download errors; unrelated runtime/value errors are re-raised. Deterministic classification tests cover accepted and rejected cases. No production source changed.
 - **Authorization:** all protected-path commits carry `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`.
-- **Current exact head:** `2aa0c25db72fb3bbab2580a66d1900c8ebbf5316`; GitHub reports 10 checks, with **6 SUCCESS / 4 IN_PROGRESS** at last poll. Full-core/P16, formal Python 3.12 and formal core gates are still running. Earlier head results are superseded.
+- **Current exact head:** `002891a2f595e6b46fe66ced8a356687ab962022`; GitHub has queued 10/10 checks for this head. Full-core/P16 and formal suites have not completed yet. All earlier head CI results are superseded.
 - **Acceptance:** final-head JUnit, complete CI and non-implementer review remain pending. PR stays Draft; no merge or pin change. This follow-up does not unblock PR #417's branch integration drift by itself.
 
 
