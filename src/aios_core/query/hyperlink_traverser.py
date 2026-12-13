@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import re
 import threading
@@ -49,6 +50,9 @@ __all__ = [
     "MAX_DEPTH",
     "AmbiguousAlias",
     "AnchorNode",
+    "DiffusedMemory",
+    "DiffusionResult",
+    "DiffusionStep",
     "EntityHyperlinkGraphTraverser",
     "EntityNode",
     "EvidenceSetNode",
@@ -79,6 +83,16 @@ DEFAULT_MAX_LINK_EXPANSIONS: Final[int] = 8192
 DEFAULT_MAX_ANCHORS: Final[int] = 128
 DEFAULT_MAX_EVIDENCE_SETS: Final[int] = 192
 DEFAULT_MAX_OBSERVATIONS: Final[int] = 384
+
+#: 激活扩散默认参数（优化计划第二步）：每跳衰减、最低准入分数、最大跳数、
+#: 单次扩散边松弛预算、单次返回上限。标定见 tests/query/test_weighted_diffusion.py：
+#: 四次方根度归一 + 衰减 0.85 + 准入 0.02 时，同证据/同锚点/同实体的
+#: 相关记忆（2/4/6 跳）能带回，枢纽节点带出的弱关联被挡在门外。
+DEFAULT_DIFFUSION_DECAY: Final[float] = 0.85
+DEFAULT_DIFFUSION_MIN_SCORE: Final[float] = 0.02
+DEFAULT_DIFFUSION_MAX_HOPS: Final[int] = 6
+DEFAULT_DIFFUSION_MAX_EXPANSIONS: Final[int] = 8192
+DEFAULT_DIFFUSION_MAX_RESULTS: Final[int] = 20
 
 #: 需要从别名中剥离的零宽/不可见字符（手机端转写文本常见污染）。
 _ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile("[\u200b\u200c\u200d\ufeff\u2060]")
@@ -263,6 +277,7 @@ class IndexBuildReport(BaseModel):
     anchors_loaded: int = Field(ge=0)
     evidence_sets_loaded: int = Field(ge=0)
     observations_loaded: int = Field(ge=0)
+    relations_loaded: int = Field(default=0, ge=0)
     payloads_skipped: int = Field(ge=0)
     dangling_refs: int = Field(ge=0)
     world_revision: int = Field(ge=0)
@@ -296,6 +311,56 @@ class HyperlinkTraversalResult(BaseModel):
     index_world_revision: int | None = Field(default=None, ge=0)
     continuation: TraversalContinuation | None = None
     result_fingerprint: str = Field(min_length=1)
+
+
+# ---------------------------------------------------------------------------
+# 契约：带权重激活扩散（优化计划第二步）
+# ---------------------------------------------------------------------------
+
+
+class DiffusionStep(BaseModel):
+    """扩散路径上的一步：从哪个节点、顺哪条边、到哪个节点，权重与累计分。
+
+    路径可逐项验算：某步的 ``cumulative_score`` = 上一步累计分 × 衰减 ×
+    本步 ``edge_weight``；整条路径的分数 = 种子分 × 每步（衰减 × 权重）
+    的乘积。任何一步都说得出"从哪条记忆、顺哪条边带出来"。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    from_node_id: str = Field(min_length=1)
+    from_level: HyperlinkLevel
+    edge_kind: str = Field(min_length=1)
+    to_node_id: str = Field(min_length=1)
+    to_level: HyperlinkLevel
+    edge_weight: float = Field(ge=0.0, le=1.0)
+    cumulative_score: float = Field(ge=0.0, le=1.0)
+
+
+class DiffusedMemory(BaseModel):
+    """一次扩散带回的一条记忆：观测 id、激活分、跳数、来源种子与完整路径。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    observation_id: str = Field(min_length=1)
+    score: float = Field(ge=0.0, le=1.0)
+    hops: int = Field(ge=1)
+    seed_object_id: str = Field(min_length=1)
+    content: str = ""
+    path: list[DiffusionStep] = Field(default_factory=list)
+
+
+class DiffusionResult(BaseModel):
+    """``diffuse`` 的结果：带回的记忆（按激活分降序）与扩散过程的如实上报。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    seeds: list[str] = Field(default_factory=list)
+    memories: list[DiffusedMemory] = Field(default_factory=list)
+    skipped_seeds: list[str] = Field(default_factory=list)
+    truncated: bool
+    expansions_used: int = Field(ge=0)
+    diffusion_ms: float = Field(ge=0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -477,6 +542,14 @@ class EntityHyperlinkGraphTraverser:
         self._anchor_evidence: dict[str, set[str]] = {}
         self._evidence_observations: dict[str, set[str]] = {}
 
+        # —— 实体间关系边（来自 Relation 对象；权重 = 置信度，只用于激活扩散）——
+        self._entity_relations: dict[str, dict[str, float]] = {}
+        self._relation_count = 0
+
+        # —— 双向邻接缓存（扩散用；随 _version 失效）——
+        self._bidir_version = -1
+        self._bidir: dict[str, dict[str, str]] = {}
+
         # —— 节点元数据 ——
         self._entity_meta: dict[str, dict[str, Any]] = {}
         self._anchor_meta: dict[str, dict[str, Any]] = {}
@@ -647,6 +720,52 @@ class EntityHyperlinkGraphTraverser:
             self._known_ids.setdefault(observation_id, HyperlinkLevel.OBSERVATION)
             self._touch()
 
+    def register_relation_link(
+        self,
+        entity_a: str,
+        entity_b: str,
+        *,
+        confidence: float,
+        relation_type: str | None = None,
+        relation_id: str | None = None,
+    ) -> None:
+        """登记一条实体间关系边（对称；权重 = 置信度）。
+
+        关系边只用于激活扩散（``diffuse``），不参与四级穿透
+        （``traverse_entity_network`` 的边仍只来自 participant /
+        evidence / member 结构化引用）。``confidence`` 必须在 (0, 1]
+        内：0 置信度的关系没有关联信号，不建边（调用方应在登记前
+        跳过）。幂等：同一对实体重复登记更新置信度，不重复计数。
+        """
+        self._require_id(entity_a, "entity_a")
+        self._require_id(entity_b, "entity_b")
+        if entity_a == entity_b:
+            raise AIOSprotocolError(
+                ErrorCode.INVALID_ARGUMENT,
+                "relation endpoints must be distinct entities",
+                context={"reason": "invalid_relation_endpoints"},
+            )
+        if (
+            not isinstance(confidence, (int, float))
+            or isinstance(confidence, bool)
+            or not (0.0 < float(confidence) <= 1.0)
+        ):
+            raise AIOSprotocolError(
+                ErrorCode.INVALID_ARGUMENT,
+                "relation confidence must be within (0, 1]",
+                context={"reason": "invalid_relation_confidence"},
+            )
+        with self._lock:
+            self._known_ids.setdefault(entity_a, HyperlinkLevel.ENTITY)
+            self._known_ids.setdefault(entity_b, HyperlinkLevel.ENTITY)
+            bucket = self._entity_relations.setdefault(entity_a, {})
+            is_new = entity_b not in bucket
+            bucket[entity_b] = float(confidence)
+            self._entity_relations.setdefault(entity_b, {})[entity_a] = float(confidence)
+            if is_new:
+                self._relation_count += 1
+            self._touch()
+
     # ------------------------------------------------------------------
     # 从既有世界重建索引（只读；绝不写世界）
     # ------------------------------------------------------------------
@@ -787,6 +906,43 @@ class EntityHyperlinkGraphTraverser:
             )
             observation_ids.add(observation_id)
 
+        # 5) 实体间关系：Relation 对象是显式结构化引用（left/right + 置信度），
+        #    只进扩散图谱（权重 = 置信度），不进四级穿透。端点不在本索引
+        #    实体集合内时如实计入悬垂，不虚构边；0 置信度没有关联信号，不建边。
+        relation_ids: set[str] = set()
+        for payload in list(store.list_payloads(object_type=ObjectType.RELATION)):
+            if not isinstance(payload, Mapping):
+                skipped += 1
+                continue
+            relation_id = payload.get("object_id")
+            if not isinstance(relation_id, str) or not relation_id:
+                skipped += 1
+                continue
+            left = payload.get("left")
+            right = payload.get("right")
+            left_id = left.get("object_id") if isinstance(left, Mapping) else None
+            right_id = right.get("object_id") if isinstance(right, Mapping) else None
+            confidence = payload.get("confidence")
+            if (
+                not isinstance(left_id, str)
+                or not left_id
+                or not isinstance(right_id, str)
+                or not right_id
+                or left_id == right_id
+                or left_id not in entity_ids
+                or right_id not in entity_ids
+            ):
+                self._dangling += 1
+                continue
+            if (
+                not isinstance(confidence, (int, float))
+                or isinstance(confidence, bool)
+                or float(confidence) <= 0.0
+            ):
+                continue
+            self.register_relation_link(left_id, right_id, confidence=float(confidence))
+            relation_ids.add(relation_id)
+
         world_revision = int(store.current_world_revision())
         with self._lock:
             self._world_revision = world_revision
@@ -797,6 +953,7 @@ class EntityHyperlinkGraphTraverser:
             anchors_loaded=len(anchor_ids),
             evidence_sets_loaded=len(evidence_ids),
             observations_loaded=len(observation_ids),
+            relations_loaded=len(relation_ids),
             payloads_skipped=skipped,
             dangling_refs=self._dangling,
             world_revision=world_revision,
@@ -1061,6 +1218,228 @@ class EntityHyperlinkGraphTraverser:
         )
 
     # ------------------------------------------------------------------
+    # 带权重激活扩散（优化计划第二步）
+    # ------------------------------------------------------------------
+
+    def knows(self, node_id: str) -> bool:
+        """该节点 id 是否在索引里（任一层级）。"""
+        return isinstance(node_id, str) and node_id in self._known_ids
+
+    def _bidir_map(self) -> dict[str, dict[str, str]]:
+        """双向邻接表（扩散用）：{node_id: {neighbor_id: edge_kind}}。
+
+        边一律来自结构化引用（participant / evidence / member /
+        Relation），与四级穿透同源；方向无关的关系名做边种：
+        participates_in（实体-锚点）、supported_by（锚点-证据集）、
+        contains（证据集-观测）、related_to（实体-实体关系）。
+        随注册版本失效重建；查询期只读。
+        """
+        if self._bidir_version == self._version:
+            return self._bidir
+        bidir: dict[str, dict[str, str]] = {}
+
+        def _link(a: str, b: str, kind: str) -> None:
+            bidir.setdefault(a, {})[b] = kind
+            bidir.setdefault(b, {})[a] = kind
+
+        for entity_id, anchor_ids in self._entity_anchors.items():
+            for anchor_id in anchor_ids:
+                _link(entity_id, anchor_id, "participates_in")
+        for anchor_id, evidence_ids in self._anchor_evidence.items():
+            for evidence_id in evidence_ids:
+                _link(anchor_id, evidence_id, "supported_by")
+        for evidence_id, observation_ids in self._evidence_observations.items():
+            for observation_id in observation_ids:
+                _link(evidence_id, observation_id, "contains")
+        for entity_id, related in self._entity_relations.items():
+            for other_id in related:
+                _link(entity_id, other_id, "related_to")
+        self._bidir = bidir
+        self._bidir_version = self._version
+        return bidir
+
+    def edge_weight(self, node_a: str, node_b: str) -> float:
+        """两节点间边的权重（0, 1]；无边返回 0.0。
+
+        权重只由索引现状决定（可重建：同一世界重建出同一权重）：
+        - 实体间关系边：权重 = 该关系的置信度（登记时给出的关联强度）；
+        - 其余结构边：权重 = (deg(a) * deg(b))^(-1/4)（度归一，取四次方根）：
+          枢纽节点（连边多）的边弱、专属连接的边强；四次方根比 GCN 的
+          平方根更温和——枢纽仍被压低，但 4–6 跳的专属关联不会被衰减
+          到零（标定见 tests/query/test_weighted_diffusion.py）。
+        """
+        bidir = self._bidir_map()
+        neighbors_a = bidir.get(node_a)
+        if not neighbors_a or node_b not in neighbors_a:
+            return 0.0
+        if neighbors_a[node_b] == "related_to":
+            return self._entity_relations.get(node_a, {}).get(node_b, 0.0)
+        deg_a = len(neighbors_a)
+        deg_b = len(bidir.get(node_b, {}))
+        if deg_a <= 0 or deg_b <= 0:
+            return 0.0
+        return 1.0 / (deg_a * deg_b) ** 0.25
+
+    def diffuse(
+        self,
+        seeds: Sequence[tuple[str, float]],
+        *,
+        decay: float = DEFAULT_DIFFUSION_DECAY,
+        min_score: float = DEFAULT_DIFFUSION_MIN_SCORE,
+        max_hops: int = DEFAULT_DIFFUSION_MAX_HOPS,
+        max_expansions: int = DEFAULT_DIFFUSION_MAX_EXPANSIONS,
+        max_results: int = DEFAULT_DIFFUSION_MAX_RESULTS,
+        require_fresh_store: Any | None = None,
+    ) -> DiffusionResult:
+        """带权重激活扩散：从种子记忆出发，带回相关的记忆。
+
+        最佳优先扩散（按 -log 分数的 Dijkstra：每步分数乘以
+        ``decay * edge_weight`` < 1，分数只减不增）：从分数最高的
+        节点出发，把激活沿边传给邻居；候选分低于 ``min_score``、
+        超过 ``max_hops`` 跳、或展开预算耗尽时不再扩。
+
+        - 只返回观测层节点，种子本身不返回；
+        - 每条带回的记忆都附完整路径（种子 → 每步边与权重 → 该记忆），
+          分数可由路径逐项验算（种子分 × 每步衰减 × 权重）；
+        - 无边的世界扩散不到任何东西——这是正确的空结果，绝不凭空
+          带回不相关记忆；索引里没有的种子如实记入 ``skipped_seeds``。
+        """
+        started = time.perf_counter()
+
+        if require_fresh_store is not None:
+            self._assert_fresh(require_fresh_store)
+        if not isinstance(decay, (int, float)) or isinstance(decay, bool) or not (0.0 < float(decay) <= 1.0):
+            raise AIOSprotocolError(
+                ErrorCode.INVALID_ARGUMENT,
+                "decay must be within (0, 1]",
+                context={"reason": "invalid_diffusion_decay", "decay": decay},
+            )
+        if not isinstance(min_score, (int, float)) or isinstance(min_score, bool) or not (0.0 <= float(min_score) < 1.0):
+            raise AIOSprotocolError(
+                ErrorCode.INVALID_ARGUMENT,
+                "min_score must be within [0, 1)",
+                context={"reason": "invalid_diffusion_min_score", "min_score": min_score},
+            )
+        for name, value in (
+            ("max_hops", max_hops),
+            ("max_expansions", max_expansions),
+            ("max_results", max_results),
+        ):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise AIOSprotocolError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"{name} must be a positive integer",
+                    context={"reason": "invalid_diffusion_budget", "field": name},
+                )
+        decay_f = float(decay)
+        min_score_f = float(min_score)
+
+        bidir = self._bidir_map()
+        best: dict[str, float] = {}
+        hops: dict[str, int] = {}
+        parent: dict[str, tuple[str, str]] = {}
+        seed_of: dict[str, str] = {}
+        heap: list[tuple[float, str]] = []
+        seed_ids: list[str] = []
+        skipped_seeds: list[str] = []
+        for node_id, score in seeds:
+            if not isinstance(node_id, str) or not node_id or node_id not in self._known_ids:
+                skipped_seeds.append(str(node_id))
+                continue
+            if not isinstance(score, (int, float)) or isinstance(score, bool) or not (0.0 < float(score) <= 1.0):
+                raise AIOSprotocolError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "seed score must be within (0, 1]",
+                    context={"reason": "invalid_diffusion_seed_score", "seed": node_id},
+                )
+            score_f = float(score)
+            if node_id in best and score_f <= best[node_id]:
+                continue
+            best[node_id] = score_f
+            hops[node_id] = 0
+            seed_of[node_id] = node_id
+            if node_id not in seed_ids:
+                seed_ids.append(node_id)
+            heapq.heappush(heap, (-score_f, node_id))
+
+        expansions = 0
+        truncated = False
+        while heap:
+            neg_score, node_id = heapq.heappop(heap)
+            score = -neg_score
+            if score != best.get(node_id):
+                continue  #  stale 条目：该节点已有更高分
+            if expansions >= max_expansions:
+                truncated = True
+                break
+            for neighbor_id, _kind in sorted(bidir.get(node_id, {}).items()):
+                if expansions >= max_expansions:
+                    truncated = True
+                    break
+                weight = self.edge_weight(node_id, neighbor_id)
+                expansions += 1
+                if weight <= 0.0:
+                    continue
+                candidate = score * decay_f * weight
+                if candidate < min_score_f:
+                    continue
+                if hops[node_id] + 1 > max_hops:
+                    continue
+                if candidate <= best.get(neighbor_id, 0.0):
+                    continue
+                best[neighbor_id] = candidate
+                hops[neighbor_id] = hops[node_id] + 1
+                parent[neighbor_id] = (node_id, _kind)
+                seed_of[neighbor_id] = seed_of[node_id]
+                heapq.heappush(heap, (-candidate, neighbor_id))
+
+        seed_set = set(seed_ids)
+        memories: list[DiffusedMemory] = []
+        for node_id, score in best.items():
+            if node_id in seed_set:
+                continue
+            if self._known_ids.get(node_id) != HyperlinkLevel.OBSERVATION:
+                continue
+            path: list[DiffusionStep] = []
+            current = node_id
+            while current in parent:
+                prev_id, kind = parent[current]
+                path.append(
+                    DiffusionStep(
+                        from_node_id=prev_id,
+                        from_level=self._known_ids[prev_id],
+                        edge_kind=kind,
+                        to_node_id=current,
+                        to_level=self._known_ids[current],
+                        edge_weight=self.edge_weight(prev_id, current),
+                        cumulative_score=best[current],
+                    )
+                )
+                current = prev_id
+            path.reverse()
+            memories.append(
+                DiffusedMemory(
+                    observation_id=node_id,
+                    score=score,
+                    hops=hops[node_id],
+                    seed_object_id=seed_of[node_id],
+                    content=str(self._observation_meta.get(node_id, {}).get("content", "")),
+                    path=path,
+                )
+            )
+        memories.sort(key=lambda m: (-m.score, m.observation_id))
+        memories = memories[:max_results]
+
+        return DiffusionResult(
+            seeds=seed_ids,
+            memories=memories,
+            skipped_seeds=skipped_seeds,
+            truncated=truncated,
+            expansions_used=expansions,
+            diffusion_ms=(time.perf_counter() - started) * 1000.0,
+        )
+
+    # ------------------------------------------------------------------
     # 水位与自述
     # ------------------------------------------------------------------
 
@@ -1084,6 +1463,7 @@ class EntityHyperlinkGraphTraverser:
                 sum(len(v) for v in self._entity_anchors.values())
                 + sum(len(v) for v in self._anchor_evidence.values())
                 + sum(len(v) for v in self._evidence_observations.values())
+                + self._relation_count
             ),
         )
 
