@@ -166,7 +166,7 @@ def test_natural_life_memory_fixture_is_cross_session_and_oracle_isolated() -> N
     ).read_text(encoding="utf-8")
     assert "latent_truth" not in resident_bytes
     assert "event_annotations" not in resident_bytes
-    assert "blue metal tin" not in oracle_bytes
+    assert "blue metal tin" not in resident_bytes
     assert evaluator.scenario.hidden_oracle["latent_truth"]["evaluation_only"] is True
     assert set(oracle_criteria(evaluator.scenario)) == {
         "cross_session_object_location_recall",
