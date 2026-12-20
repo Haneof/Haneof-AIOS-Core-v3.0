@@ -227,3 +227,41 @@ def test_display_buffer_is_wiped_when_trusted_sink_raises(tmp_path):
 
     assert vault._protector.last_unprotected == bytearray(len(b"synthetic-secret-0042"))
     assert vault.audit_metadata()[-1][1] == "display_failed"
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI integration test")
+def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
+    from aios_core.security.credential_vault import WindowsDPAPIProtector
+
+    secret_value = b"synthetic-vault-persistence-secret"
+    secret = bytearray(secret_value)
+    vault = CredentialVault(
+        tmp_path / "private" / "credentials.sqlite",
+        protector=WindowsDPAPIProtector(),
+        world_db_path=tmp_path / "world.sqlite",
+        clock=lambda: NOW,
+    )
+
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=secret,
+    )
+
+    assert secret == bytearray(len(secret_value))
+    with sqlite3.connect(vault.path) as connection:
+        stored = connection.execute(
+            "SELECT protected_secret FROM credentials WHERE credential_id = ?",
+            (metadata.credential_id,),
+        ).fetchone()[0]
+    assert secret_value not in stored
+    assert secret_value not in vault.path.read_bytes()
+
+    displayed = []
+    vault.display_to_user(
+        metadata.credential_id,
+        authorize_display=lambda item: item.credential_id == metadata.credential_id,
+        display_secret=lambda value: displayed.append(bytes(value)),
+    )
+    assert displayed == [secret_value]
+    assert secret_value not in vault.path.read_bytes()
+
