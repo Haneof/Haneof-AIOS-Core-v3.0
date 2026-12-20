@@ -29,6 +29,7 @@ from .io import (
     scenario_public_fingerprint,
 )
 from .provider_runtime import ProviderConfig, make_provider_handlers
+from .nvidia_provider_runtime import NVIDIAProviderConfig, make_nvidia_provider_handlers
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -40,7 +41,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         required=True,
-        choices=("openai", "anthropic", "gemini"),
+        choices=("openai", "anthropic", "gemini", "nvidia"),
     )
     parser.add_argument("--model", required=True)
     parser.add_argument("--output-dir", required=True)
