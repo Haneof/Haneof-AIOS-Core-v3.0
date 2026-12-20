@@ -18,6 +18,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+from aios_core.security.sensitive_input import reject_credential_material
 
 INTERACTION_DIMENSION = "dim:user_ai_interaction"
 
@@ -97,6 +98,7 @@ class ConversationIngestor:
         session_id = session_id.strip()
         if turn_index < 1:
             raise ValueError("turn_index must be >= 1")
+        reject_credential_material(user_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -166,6 +168,7 @@ class ConversationIngestor:
         session_id = session_id.strip()
         if turn_index < 1:
             raise ValueError("turn_index must be >= 1")
+        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
