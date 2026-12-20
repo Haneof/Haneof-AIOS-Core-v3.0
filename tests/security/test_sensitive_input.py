@@ -285,3 +285,36 @@ def test_storage_boundary_rejects_secret_even_for_direct_world_commit(tmp_path):
     assert store.current_world_revision() == before
     assert store.list_payloads() == []
 
+def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    before = store.current_world_revision()
+    observation = Observation(
+        object_id="obs_safe-direct",
+        subject_id="synthetic-user",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="security_test",
+        source_kind="test",
+        modality="text",
+        value="ordinary synthetic observation",
+        raw_locator="test://safe-direct",
+        metadata={"dimension": "dim:test"},
+    )
+    operation = OperationRequest(
+        operation_id="op_sensitive_arguments",
+        session_id="synthetic-session",
+        operation_name="security.direct_world_commit",
+        arguments={"credential": {"api_key": "nvapi-synthetic0123456789abcdef"}},
+        expected_world_revision=before,
+        reason="verify operation metadata is scanned",
+        idempotency_key="security-operation-metadata",
+        source_class=SourceClass.USER,
+    )
+
+    with pytest.raises(SensitiveInputBlocked):
+        store.commit([observation], operation)
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
+
