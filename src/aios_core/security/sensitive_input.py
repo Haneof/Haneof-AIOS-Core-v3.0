@@ -1,8 +1,8 @@
 """Fail-closed guard against credential material entering ordinary chat memory.
 
 This is a narrow high-confidence boundary, not a general secret scanner. Credential
-enrollment must use the local vault's transient trusted capture path; normal chat is
-never a password-entry interface. No matched text is included in errors or telemetry.
+enrollment must use a transient trusted capture path; this runtime does not yet
+provide that UI, and ordinary chat is never a password-entry interface. No matched text is included in errors or telemetry.
 """
 
 from __future__ import annotations
@@ -73,5 +73,6 @@ def reject_credential_material(text: str) -> None:
     if contains_credential_material(text):
         raise SensitiveInputBlocked(
             "Credential-like content cannot enter ordinary AIOS chat. "
-            "Use a trusted local credential-vault capture flow instead."
+            "The trusted local vault capture UI is not available in this build; "
+            "do not paste or dictate secrets into chat."
         )
