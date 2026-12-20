@@ -7,27 +7,17 @@ on:
         description: "Provider to run"
         required: true
         type: choice
+        default: nvidia
         options:
+          - nvidia
           - openai
           - anthropic
           - gemini
-          - nvidia
       model:
         description: "Exact provider model ID"
         required: true
         type: string
-      manifest:
-        description: "Sealed resident-life manifest"
-        required: true
-        type: choice
-        options:
-          - learning_independence_v1.manifest.json
-          - cross_session_continuity_v1.manifest.json
-          - cognition_revision_v1.manifest.json
-          - uncertainty_restraint_v1.manifest.json
-          - cognition_system_closure_v1.manifest.json
-          - dimension_discovery_v1.manifest.json
-          - longitudinal_multiscale_v1.manifest.json
+        default: qwen/qwen4-35b-a3b
       max_output_tokens:
         description: "Per provider response token ceiling"
         required: true
@@ -37,6 +27,17 @@ on:
 jobs:
   real-provider-resident:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        manifest:
+          - learning_independence_v1.manifest.json
+          - cross_session_continuity_v1.manifest.json
+          - cognition_revision_v1.manifest.json
+          - uncertainty_restraint_v1.manifest.json
+          - cognition_system_closure_v1.manifest.json
+          - dimension_discovery_v1.manifest.json
+          - longitudinal_multiscale_v1.manifest.json
     permissions:
       contents: read
     env:
@@ -46,9 +47,9 @@ jobs:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       P16_PROVIDER: ${{ inputs.provider }}
       P16_MODEL: ${{ inputs.model }}
-      P16_MANIFEST: ${{ inputs.manifest }}
+      P16_MANIFEST: ${{ matrix.manifest }}
       P16_MAX_OUTPUT_TOKENS: ${{ inputs.max_output_tokens }}
-      P16_OUTPUT_DIR: artifacts/p16/${{ github.run_id }}-${{ inputs.provider }}
+      P16_OUTPUT_DIR: artifacts/p16/${{ github.run_id }}-${{ inputs.provider }}/${{ matrix.manifest }}
 
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +97,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: p16-${{ inputs.provider }}-${{ github.run_id }}
+          name: p16-${{ inputs.provider }}-${{ github.run_id }}-${{ matrix.manifest }}
           path: artifacts/p16/
           if-no-files-found: error
