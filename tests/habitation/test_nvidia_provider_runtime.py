@@ -79,6 +79,8 @@ def test_nvidia_chat_completions_tool_loop_and_secret_safe_provenance():
     assert second.response == "I found your Seattle plan."
     assert second.usage.total_tokens == 25
 
+    assert transport.calls[0][0] == config.endpoint
+    assert transport.calls[0][1]["Authorization"] == "Bearer do-not-leak"
     first_payload = transport.calls[0][2]
     assert first_payload["tools"][0]["function"]["name"] == "search_world"
     continuation = transport.calls[1][2]["messages"]
