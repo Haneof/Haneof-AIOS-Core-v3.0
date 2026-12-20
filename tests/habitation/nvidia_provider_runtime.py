@@ -1,4 +1,7 @@
-"""NVIDIA OpenAI-compatible Chat Completions adapter for P16."""
+"""NVIDIA OpenAI-compatible Chat Completions adapter for P16.
+
+Qwen4 requests omit provider-specific reasoning_effort unless explicitly configured.
+"""
 
 from __future__ import annotations
 
