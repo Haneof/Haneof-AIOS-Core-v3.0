@@ -181,3 +181,49 @@ def test_windows_dpapi_round_trip_uses_current_user_protection():
     finally:
         for index in range(len(recovered)):
             recovered[index] = 0
+
+
+def test_deletion_during_authorization_prompt_cancels_display(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-secret-0042"),
+    )
+    displayed = []
+
+    def authorize(item):
+        vault.delete(item.credential_id)
+        return True
+
+    with pytest.raises(KeyError, match="credential not found"):
+        vault.display_to_user(
+            metadata.credential_id,
+            authorize_display=authorize,
+            display_secret=lambda value: displayed.append(bytes(value)),
+        )
+
+    assert displayed == []
+    assert vault.audit_metadata()[-1][1] == "deleted"
+
+
+def test_display_buffer_is_wiped_when_trusted_sink_raises(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-secret-0042"),
+    )
+
+    def broken_display(_value):
+        raise RuntimeError("synthetic display failure")
+
+    with pytest.raises(RuntimeError, match="synthetic display failure"):
+        vault.display_to_user(
+            metadata.credential_id,
+            authorize_display=lambda _item: True,
+            display_secret=broken_display,
+        )
+
+    assert vault._protector.last_unprotected == bytearray(len(b"synthetic-secret-0042"))
+    assert vault.audit_metadata()[-1][1] == "display_failed"
