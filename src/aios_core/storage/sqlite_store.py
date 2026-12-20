@@ -18,6 +18,7 @@ from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import as_utc, canonical_utc_iso, utc_now
 from aios_core.dependency import validate_dependency_graph_acyclic
 from aios_core.errors import AIOSProtocolError
+from aios_core.security.sensitive_input import reject_credential_material_in_value
 from aios_core.storage.idempotency import (
     DurableJSONError,
     canonical_json_dumps,
@@ -942,6 +943,11 @@ class SQLiteWorldStore:
         operation: OperationRequest,
     ) -> CommitResult:
         object_list = list(objects)
+        # The storage boundary is the final defense: no direct caller, alternate
+        # ingestion adapter, or future runtime path may persist credential material
+        # in World objects or operation metadata.
+        reject_credential_material_in_value(object_list)
+        reject_credential_material_in_value(operation)
         if not object_list:
             raise StoreError(
                 ErrorCode.INVALID_ARGUMENT,
