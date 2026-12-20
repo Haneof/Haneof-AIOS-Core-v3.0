@@ -16,7 +16,6 @@ class SensitiveInputBlocked(ValueError):
 
 _CREDENTIAL_ASSIGNMENT = re.compile(
     r"""
-    (?ix)
     (?:
         \b(?:password|passwd|passphrase|secret|api[\s_-]*key|
         access[\s_-]*token|refresh[\s_-]*token|recovery[\s_-]*code|
@@ -33,6 +32,7 @@ _CREDENTIAL_ASSIGNMENT = re.compile(
         [^\s,;，；"'\x60]{4,}
     )
     """,
+    re.IGNORECASE | re.VERBOSE,
 )
 
 _CREDENTIAL_PATTERNS = (
