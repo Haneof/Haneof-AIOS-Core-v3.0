@@ -28,6 +28,7 @@ on:
           - cognition_system_closure_v1.manifest.json
           - dimension_discovery_v1.manifest.json
           - longitudinal_multiscale_v1.manifest.json
+          - natural_life_memory_v1.manifest.json
       evaluator_provider:
         description: "Independent evaluator provider"
         required: true
