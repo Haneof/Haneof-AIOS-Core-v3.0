@@ -106,6 +106,7 @@ def test_hidden_secret_reader_fails_closed_off_windows():
     with pytest.raises(OSError, match="only on Windows"):
         read_hidden_secret()
 
+
 def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatch):
     import ctypes
     import io
@@ -158,7 +159,12 @@ def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatc
         ReadConsoleW = FakeFunction(read_console)
 
     monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: FakeKernel32, raising=False)
+    monkeypatch.setattr(
+        ctypes,
+        "WinDLL",
+        lambda *_args, **_kwargs: FakeKernel32,
+        raising=False,
+    )
     monkeypatch.setattr(credential_vault_cli.sys, "stdout", io.StringIO())
 
     secret = credential_vault_cli.read_hidden_secret("Password: ")
