@@ -38,6 +38,12 @@ _CREDENTIAL_ASSIGNMENT = re.compile(
 _CREDENTIAL_PATTERNS = (
     _CREDENTIAL_ASSIGNMENT,
     re.compile(
+        r"(?i)(?:^|[^A-Za-z0-9])(?:[A-Z][A-Z0-9_]*_)?"
+        r"(?:PASSWORD|PASSWD|PASSPHRASE|API_KEY|ACCESS_TOKEN|"
+        r"REFRESH_TOKEN|CLIENT_SECRET|PRIVATE_KEY)"
+        r"\\s*=\\s*[^\\s,;]{4,}"
+    ),
+    re.compile(
         r"\b[A-Z0-9_]*(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|AUTH_TOKEN|BEARER_TOKEN|RECOVERY_CODE|PRIVATE_KEY)"
         r"\s*=\s*[^\s,;]{4,}",
         re.IGNORECASE,
