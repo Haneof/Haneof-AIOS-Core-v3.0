@@ -28,6 +28,7 @@ from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import WorldSearchIndex
+from aios_core.security.sensitive_input import reject_credential_material_in_value
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -208,6 +209,10 @@ class RealityRecord(BaseModel):
             )
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
+        reject_credential_material_in_value(self.value)
+        reject_credential_material_in_value(self.provenance)
+        reject_credential_material_in_value(self.data_quality)
+        reject_credential_material_in_value(self.source_locator)
         return self
 
 
@@ -270,6 +275,11 @@ class MediaDescriptorRecord(BaseModel):
             as_utc(self.received_at, "received_at")
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
+        reject_credential_material_in_value(self.descriptor)
+        reject_credential_material_in_value(self.object_facts)
+        reject_credential_material_in_value(self.provenance)
+        reject_credential_material_in_value(self.data_quality)
+        reject_credential_material_in_value(self.source_locator)
         return self
 
 
@@ -295,6 +305,7 @@ class NumericSample(BaseModel):
         if self.source_locator is not None and not self.source_locator:
             raise ValueError("source_locator must not be blank")
         as_utc(self.occurred_at, "occurred_at")
+        reject_credential_material_in_value(self.source_locator)
         return self
 
 
