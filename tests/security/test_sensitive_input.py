@@ -121,3 +121,20 @@ def test_runtime_blocks_credentials_before_turn_claim_or_model_dispatch(tmp_path
         assistant_id=runtime.ingestor._turn_identity("credential-session", 1)[2],
     )
     assert status.state == "not_started"
+
+def test_atomic_conversation_commit_rejects_credentials_in_either_message(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    ingestor = ConversationIngestor(store)
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        ingestor.commit_turn(
+            session_id="credential-session",
+            turn_index=1,
+            user_text="普通聊天内容",
+            assistant_text="Your password is synthetic-password-0042",
+            occurred_at=NOW,
+        )
+
+    assert store.current_world_revision() == before
+
