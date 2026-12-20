@@ -12,6 +12,7 @@ on:
         required: true
         type: choice
         options:
+          - nvidia
           - openai
           - anthropic
           - gemini
@@ -25,6 +26,8 @@ on:
           - cognition_revision_v1.manifest.json
           - uncertainty_restraint_v1.manifest.json
           - cognition_system_closure_v1.manifest.json
+          - dimension_discovery_v1.manifest.json
+          - longitudinal_multiscale_v1.manifest.json
       evaluator_provider:
         description: "Independent evaluator provider"
         required: true
@@ -99,7 +102,7 @@ jobs:
       - name: Download immutable resident artifact from prior run
         uses: actions/download-artifact@v5
         with:
-          name: p16-${{ inputs.resident_provider }}-${{ inputs.resident_run_id }}
+          name: p16-${{ inputs.resident_provider }}-${{ inputs.resident_run_id }}-${{ inputs.manifest }}
           path: downloaded-resident
           run-id: ${{ inputs.resident_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
