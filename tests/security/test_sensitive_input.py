@@ -6,6 +6,9 @@ import pytest
 
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.contracts.enums import SourceClass
+from aios_core.contracts.models import Observation
+from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.reality import (
     MediaDescriptorRecord,
     RealityIngestService,
@@ -242,6 +245,39 @@ def test_reality_mapping_rejects_secret_without_creating_failure_audit(tmp_path)
             },
             failure_time=NOW,
         )
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
+
+def test_storage_boundary_rejects_secret_even_for_direct_world_commit(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    before = store.current_world_revision()
+    observation = Observation(
+        object_id="obs_sensitive-direct",
+        subject_id="synthetic-user",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="security_test",
+        source_kind="test",
+        modality="text",
+        value="password: synthetic-password-0042",
+        raw_locator="test://sensitive-direct",
+        metadata={"dimension": "dim:test"},
+    )
+    operation = OperationRequest(
+        operation_id="op_sensitive_direct",
+        session_id="synthetic-session",
+        operation_name="security.direct_world_commit",
+        arguments={},
+        expected_world_revision=before,
+        reason="verify the final persistence boundary",
+        idempotency_key="security-direct-world-commit",
+        source_class=SourceClass.USER,
+    )
+
+    with pytest.raises(SensitiveInputBlocked):
+        store.commit([observation], operation)
 
     assert store.current_world_revision() == before
     assert store.list_payloads() == []
