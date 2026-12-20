@@ -28,7 +28,10 @@ from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import WorldSearchIndex
-from aios_core.security.sensitive_input import reject_credential_material_in_value
+from aios_core.security.sensitive_input import (
+    SensitiveInputBlocked,
+    reject_credential_material_in_value,
+)
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -616,8 +619,13 @@ class RealityIngestService:
         failure_time: datetime | None = None,
     ) -> IngestReceipt | IngestFailureReceipt:
         try:
+            reject_credential_material_in_value(payload)
             record = RealityRecord.model_validate(dict(payload))
             return self.ingest_record(spec, record)
+        except SensitiveInputBlocked:
+            # Never create a durable failure audit from a payload that contains
+            # a credential: its locator/identity fields may themselves contain it.
+            raise
         except (ValidationError, ValueError) as exc:
             errors: list[dict[str, str]] = []
             if isinstance(exc, ValidationError):
@@ -672,6 +680,9 @@ class RealityIngestService:
         external_revision: str = "1",
         field_errors: Sequence[Mapping[str, str]] = (),
     ) -> IngestFailureReceipt:
+        reject_credential_material_in_value(external_record_id)
+        reject_credential_material_in_value(source_locator)
+        reject_credential_material_in_value(field_errors)
         spec = self._validated_spec(spec)
         occurred = as_utc(occurred_at, "occurred_at")
         external_record_id = str(external_record_id).strip()
