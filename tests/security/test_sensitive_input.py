@@ -122,6 +122,7 @@ def test_runtime_blocks_credentials_before_turn_claim_or_model_dispatch(tmp_path
     )
     assert status.state == "not_started"
 
+
 def test_atomic_conversation_commit_rejects_credentials_in_either_message(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     ingestor = ConversationIngestor(store)
@@ -137,6 +138,7 @@ def test_atomic_conversation_commit_rejects_credentials_in_either_message(tmp_pa
         )
 
     assert store.current_world_revision() == before
+
 
 def test_proactive_assistant_delivery_rejects_credential_echo_before_commit(tmp_path):
     from aios_core.contracts.refs import ObjectRef
