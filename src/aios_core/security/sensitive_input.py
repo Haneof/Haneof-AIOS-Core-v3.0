@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 
 
-class SensitiveInputBlocked(TypeError):
+class SensitiveInputBlocked(Exception):
     """Credential-like content was blocked before chat persistence or inference."""
 
 
