@@ -41,8 +41,7 @@ class CredentialMetadata:
     updated_at: str
 
 
-@dataclass(ctypes.Structure):
-class _DataBlob:
+class _DataBlob(ctypes.Structure):
     _fields_ = [
         ("cbData", wintypes.DWORD),
         ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
