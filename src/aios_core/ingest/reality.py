@@ -701,9 +701,9 @@ class RealityIngestService:
         external_revision: str = "1",
         field_errors: Sequence[Mapping[str, str]] = (),
     ) -> IngestFailureReceipt:
-        reject_credential_material_in_value(external_record_id)
-        reject_credential_material_in_value(source_locator)
-        reject_credential_material_in_value(field_errors)
+        reject_credential_material_in_value(
+            (external_record_id, external_revision, source_locator, error_type, field_errors)
+        )
         spec = self._validated_spec(spec)
         occurred = as_utc(occurred_at, "occurred_at")
         external_record_id = str(external_record_id).strip()
@@ -865,6 +865,7 @@ class RealityIngestService:
         unit, adapter semantics, or source locators change, callers must use a
         new series_id; reusing the old identity fails closed.
         """
+        reject_credential_material_in_value((series_id, unit))
         spec = self._validated_spec(spec)
         policy = self._validated_policy(policy)
         samples = tuple(self._validated_sample(sample) for sample in samples)
