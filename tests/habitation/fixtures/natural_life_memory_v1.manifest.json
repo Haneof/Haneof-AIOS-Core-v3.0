@@ -1,0 +1,11 @@
+{
+  "scenario_id": "natural-life-memory-v1",
+  "scenario_version": "1",
+  "seed": 20261221,
+  "subject_id": "synthetic-user-004",
+  "resident_stream": "resident/natural_life_memory_v1.jsonl",
+  "evaluator_oracle": "oracle/natural_life_memory_v1.json",
+  "purpose": "Everyday object-location recall, recurring habits and preferences, temporal reminders, correction and cross-session evidence provenance",
+  "rule": "Each model receives the same resident-visible life in a fresh private World. The hidden oracle is evaluator-only and must never enter resident prompts, observations, or artifacts.",
+  "end_at": "2026-01-25T20:00:00+00:00"
+}
