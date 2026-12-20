@@ -103,4 +103,4 @@ def reject_credential_material_in_value(value: object) -> None:
     if isinstance(value, (list, tuple, set, frozenset)):
         for item in value:
             reject_credential_material_in_value(item)
-\n
+
