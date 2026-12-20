@@ -162,3 +162,10 @@ def test_proactive_assistant_delivery_rejects_credential_echo_before_commit(tmp_
 
     assert store.current_world_revision() == before
 
+def test_blocked_secret_value_is_not_echoed_in_exception():
+    secret = "synthetic-password-never-echo-this-0042"
+    with pytest.raises(SensitiveInputBlocked) as captured:
+        reject_credential_material(f"password: {secret}")
+
+    assert secret not in str(captured.value)
+\n
