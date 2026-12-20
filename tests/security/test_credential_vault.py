@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 import sqlite3
 
 import pytest
@@ -17,11 +18,15 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 class ReversibleTestProtector:
     """Test-only stand-in; production default is Windows DPAPI."""
 
+    def __init__(self):
+        self.last_unprotected = None
+
     def protect(self, plaintext: bytearray) -> bytes:
         return bytes(reversed(plaintext))
 
     def unprotect(self, ciphertext: bytes) -> bytearray:
-        return bytearray(reversed(ciphertext))
+        self.last_unprotected = bytearray(reversed(ciphertext))
+        return self.last_unprotected
 
 
 def _vault(tmp_path):
@@ -92,6 +97,8 @@ def test_display_requires_fresh_authorization_and_never_returns_secret(tmp_path)
     assert result is None
     assert displayed == [b"synthetic-secret-0042"]
     assert authorization_calls == [metadata.credential_id]
+    # The same mutable buffer exposed through the read-only view is wiped on return.
+    assert vault._protector.last_unprotected == bytearray(len(b"synthetic-secret-0042"))
     assert [item[1] for item in vault.audit_metadata()] == [
         "enrolled",
         "display_authorized",
@@ -155,3 +162,22 @@ def test_vault_audit_never_contains_secret_material(tmp_path):
     )
     audit = repr(vault.audit_metadata())
     assert "synthetic-secret-0042" not in audit
+
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI integration test")
+def test_windows_dpapi_round_trip_uses_current_user_protection():
+    from aios_core.security.credential_vault import WindowsDPAPIProtector
+
+    protector = WindowsDPAPIProtector()
+    plaintext = bytearray(b"synthetic-dpapi-secret")
+    ciphertext = protector.protect(plaintext)
+    assert plaintext == bytearray(len(plaintext))
+    assert b"synthetic-dpapi-secret" not in ciphertext
+
+    recovered = protector.unprotect(ciphertext)
+    try:
+        assert recovered == bytearray(b"synthetic-dpapi-secret")
+    finally:
+        for index in range(len(recovered)):
+            recovered[index] = 0
