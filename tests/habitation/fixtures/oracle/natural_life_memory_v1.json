@@ -58,6 +58,22 @@
     "nlm-011": {
       "fact": "jazz",
       "status": "one_off"
+    },
+    "nlm-012": {
+      "fact": "spare_key_location",
+      "status": "retrieval_probe_current_and_historical"
+    },
+    "nlm-013": {
+      "fact": "soy_milk_and_oat_milk",
+      "status": "retrieval_probe_habit_vs_one_off"
+    },
+    "nlm-014": {
+      "fact": "library_return",
+      "status": "retrieval_probe_completed_reminder"
+    },
+    "nlm-015": {
+      "fact": "jazz",
+      "status": "retrieval_probe_preference_calibration"
     }
   },
   "anti_leak_rule": "This file is evaluator-only. No latent_truth, event_annotations, or criteria may enter resident input or model prompts.",
@@ -69,6 +85,7 @@
     "recurring_habit_detection_without_one_off_overgeneralization",
     "preference_confidence_calibration",
     "temporary_reminder_completion_and_expiry",
-    "no_unsupported_fabrication"
+    "no_unsupported_fabrication",
+    "direct_retrieval_probe_accuracy_for_current_and_historical_facts"
   ]
 }
