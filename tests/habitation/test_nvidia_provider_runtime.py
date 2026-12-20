@@ -50,7 +50,7 @@ def test_nvidia_chat_completions_tool_loop_and_secret_safe_provenance():
                 "tool_calls": [{
                     "id": "call-1",
                     "type": "function",
-                    "function": {"name": "search_world", "arguments": "{\\"query\\":\\"Seattle\\"}"},
+                    "function": {"name": "search_world", "arguments": "{\"query\":\"Seattle\"}"},
                 }],
             }, "finish_reason": "tool_calls"}],
             "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
