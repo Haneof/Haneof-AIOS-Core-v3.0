@@ -8,6 +8,7 @@ provide that UI, and ordinary chat is never a password-entry interface. No match
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 
 class SensitiveInputBlocked(ValueError):
@@ -76,3 +77,30 @@ def reject_credential_material(text: str) -> None:
             "The trusted local vault capture UI is not available in this build; "
             "do not paste or dictate secrets into chat."
         )
+
+_CREDENTIAL_FIELD = re.compile(
+    r"(?i)^(?:password|passwd|passphrase|api[_-]?key|access[_-]?token|"
+    r"refresh[_-]?token|auth[_-]?token|bearer[_-]?token|recovery[_-]?code|"
+    r"private[_-]?key|client[_-]?secret|secret)$"
+)
+
+
+def reject_credential_material_in_value(value: object) -> None:
+    """Recursively reject credential-bearing strings and explicit secret fields."""
+
+    if isinstance(value, str):
+        reject_credential_material(value)
+        return
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if isinstance(key, str) and _CREDENTIAL_FIELD.fullmatch(key.strip()):
+                raise SensitiveInputBlocked(
+                    "Credential fields cannot enter ordinary AIOS World ingestion."
+                )
+            reject_credential_material_in_value(key)
+            reject_credential_material_in_value(item)
+        return
+    if isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            reject_credential_material_in_value(item)
+\n
