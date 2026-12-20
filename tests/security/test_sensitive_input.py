@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from pydantic import ValidationError
 
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.contracts.enums import SourceClass
@@ -187,7 +186,7 @@ def test_blocked_secret_value_is_not_echoed_in_exception():
     ],
 )
 def test_structured_reality_record_rejects_credential_values(field_value):
-    with pytest.raises(ValidationError):
+    with pytest.raises(SensitiveInputBlocked):
         RealityRecord(
             external_record_id="synthetic-record",
             occurred_at=NOW,
@@ -196,7 +195,7 @@ def test_structured_reality_record_rejects_credential_values(field_value):
 
 
 def test_reality_media_descriptor_rejects_credentials_in_object_facts():
-    with pytest.raises(ValidationError):
+    with pytest.raises(SensitiveInputBlocked):
         MediaDescriptorRecord(
             external_record_id="synthetic-media",
             occurred_at=NOW,
@@ -208,7 +207,7 @@ def test_reality_media_descriptor_rejects_credentials_in_object_facts():
 
 
 def test_reality_source_locator_rejects_embedded_bearer_token():
-    with pytest.raises(ValidationError):
+    with pytest.raises(SensitiveInputBlocked):
         RealityRecord(
             external_record_id="synthetic-record",
             occurred_at=NOW,
