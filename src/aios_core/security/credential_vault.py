@@ -129,6 +129,7 @@ class WindowsDPAPIProtector:
             finally:
                 _wipe_bytearray(protected)
         finally:
+            _wipe_bytearray(plaintext)
             ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
             if output.pbData:
                 self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
