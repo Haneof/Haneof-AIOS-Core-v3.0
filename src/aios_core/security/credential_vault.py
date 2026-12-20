@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
@@ -206,12 +207,17 @@ class CredentialVault:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         connection = sqlite3.connect(self.path, timeout=10.0)
-        connection.execute("PRAGMA journal_mode=DELETE")
-        connection.execute("PRAGMA synchronous=FULL")
-        connection.execute("PRAGMA secure_delete=ON")
-        return connection
+        try:
+            connection.execute("PRAGMA journal_mode=DELETE")
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("PRAGMA secure_delete=ON")
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _now(self) -> str:
         value = self._clock()
@@ -282,6 +288,7 @@ class CredentialVault:
         display_secret: Callable[[memoryview], None],
     ) -> None:
         """Require fresh local authorization and display without returning plaintext."""
+        denied = False
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -295,17 +302,30 @@ class CredentialVault:
             metadata = self._metadata(row[:5])
             if not authorize_display(metadata):
                 self._audit(connection, credential_id, "display_denied")
-                raise VaultAuthorizationError("credential display was not authorized")
-            self._audit(connection, credential_id, "display_authorized")
-            ciphertext = bytes(row[5])
+                denied = True
+                ciphertext = b""
+            else:
+                self._audit(connection, credential_id, "display_authorized")
+                ciphertext = bytes(row[5])
+        if denied:
+            raise VaultAuthorizationError("credential display was not authorized")
 
-        secret = self._protector.unprotect(ciphertext)
-        if not isinstance(secret, bytearray) or not secret:
-            raise VaultError("secret protector returned an invalid plaintext buffer")
+        try:
+            secret = self._protector.unprotect(ciphertext)
+            if not isinstance(secret, bytearray) or not secret:
+                raise VaultError("secret protector returned an invalid plaintext buffer")
+        except Exception:
+            with self._connect() as connection:
+                self._audit(connection, credential_id, "display_failed")
+            raise
         try:
             display_secret(memoryview(secret).toreadonly())
             with self._connect() as connection:
                 self._audit(connection, credential_id, "display_completed")
+        except Exception:
+            with self._connect() as connection:
+                self._audit(connection, credential_id, "display_failed")
+            raise
         finally:
             _wipe_bytearray(secret)
 
