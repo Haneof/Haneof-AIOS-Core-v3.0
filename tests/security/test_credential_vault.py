@@ -265,3 +265,29 @@ def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
     assert displayed == [secret_value]
     assert secret_value not in vault.path.read_bytes()
 
+def test_enrollment_wipes_input_when_protector_raises(tmp_path):
+    class FailingProtector:
+        def protect(self, plaintext):
+            raise RuntimeError("synthetic protector failure")
+
+        def unprotect(self, ciphertext):
+            raise AssertionError("unprotect must not be called")
+
+    vault = CredentialVault(
+        tmp_path / "private" / "credentials.sqlite",
+        protector=FailingProtector(),
+        world_db_path=tmp_path / "world.sqlite",
+        clock=lambda: NOW,
+    )
+    secret = bytearray(b"synthetic-secret-that-must-be-wiped")
+
+    with pytest.raises(RuntimeError, match="synthetic protector failure"):
+        vault.enroll(
+            platform="Example Service",
+            account="synthetic-user",
+            secret=secret,
+        )
+
+    assert secret == bytearray(len(secret))
+    assert vault.list_metadata() == ()
+
