@@ -9,10 +9,22 @@ RESIDENT_WORKFLOW = ROOT / ".github" / "workflows" / "p16-provider-habitation-ma
 EVALUATOR_WORKFLOW = ROOT / ".github" / "workflows" / "p16-provider-evaluation-manual.yml"
 
 
-def _choice_options(workflow: str, input_name: str) -> set[str]:
+def _input_block(workflow: str, input_name: str) -> str:
     match = re.search(
-        rf"(?ms)^      {re.escape(input_name)}:\n.*?^        options:\n(?P<items>(?:^          - .+\n)+)",
+        rf"(?ms)^      {re.escape(input_name)}:\\n"
+        rf"(?P<body>.*?)"
+        rf"(?=^      [A-Za-z0-9_-]+:\\n|^jobs:)",
         workflow,
+    )
+    assert match is not None, f"workflow input {input_name!r} must exist"
+    return match.group("body")
+
+
+def _choice_options(workflow: str, input_name: str) -> set[str]:
+    block = _input_block(workflow, input_name)
+    match = re.search(
+        r"(?m)^        options:\\n(?P<items>(?:^          - .+\\n)+)",
+        block,
     )
     assert match is not None, f"workflow input {input_name!r} must expose choice options"
     return {
@@ -23,7 +35,7 @@ def _choice_options(workflow: str, input_name: str) -> set[str]:
 
 def _resident_manifests(workflow: str) -> set[str]:
     match = re.search(
-        r"(?ms)^      matrix:\n        manifest:\n(?P<items>(?:          - .+\n)+)",
+        r"(?ms)^      matrix:\\n        manifest:\\n(?P<items>(?:          - .+\\n)+)",
         workflow,
     )
     assert match is not None, "resident matrix must declare its manifest list"
