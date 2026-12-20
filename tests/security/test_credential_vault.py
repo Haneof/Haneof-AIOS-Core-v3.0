@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import sqlite3
+
+import pytest
+
+from aios_core.security.credential_vault import (
+    CredentialVault,
+    VaultAuthorizationError,
+)
+
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+
+
+class ReversibleTestProtector:
+    """Test-only stand-in; production default is Windows DPAPI."""
+
+    def protect(self, plaintext: bytearray) -> bytes:
+        return bytes(reversed(plaintext))
+
+    def unprotect(self, ciphertext: bytes) -> bytearray:
+        return bytearray(reversed(ciphertext))
+
+
+def _vault(tmp_path):
+    return CredentialVault(
+        tmp_path / "private" / "credentials.sqlite",
+        protector=ReversibleTestProtector(),
+        world_db_path=tmp_path / "world.sqlite",
+        clock=lambda: NOW,
+    )
+
+
+def test_enrollment_wipes_input_and_persists_only_protected_secret(tmp_path):
+    vault = _vault(tmp_path)
+    secret = bytearray(b"synthetic-secret-0042")
+
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=secret,
+    )
+
+    assert secret == bytearray(len(secret))
+    assert metadata.platform == "Example Service"
+    assert metadata.account == "synthetic-user"
+    with sqlite3.connect(vault.path) as connection:
+        stored = connection.execute(
+            "SELECT protected_secret FROM credentials WHERE credential_id = ?",
+            (metadata.credential_id,),
+        ).fetchone()[0]
+    assert b"synthetic-secret-0042" not in stored
+    assert stored == bytes(reversed(b"synthetic-secret-0042"))
+    assert not hasattr(vault, "get_secret")
+    assert not hasattr(vault, "read_secret")
+
+
+def test_enrollment_rejects_immutable_or_string_secrets(tmp_path):
+    vault = _vault(tmp_path)
+    with pytest.raises(TypeError, match="mutable bytearray"):
+        vault.enroll(platform="Example", account="user", secret="plain-text")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="mutable bytearray"):
+        vault.enroll(platform="Example", account="user", secret=b"plain-text")  # type: ignore[arg-type]
+
+
+def test_display_requires_fresh_authorization_and_never_returns_secret(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-secret-0042"),
+    )
+    displayed = []
+    authorization_calls = []
+
+    def authorize(item):
+        authorization_calls.append(item.credential_id)
+        return True
+
+    def display(buffer):
+        assert buffer.readonly
+        displayed.append(bytes(buffer))
+
+    result = vault.display_to_user(
+        metadata.credential_id,
+        authorize_display=authorize,
+        display_secret=display,
+    )
+
+    assert result is None
+    assert displayed == [b"synthetic-secret-0042"]
+    assert authorization_calls == [metadata.credential_id]
+    assert [item[1] for item in vault.audit_metadata()] == [
+        "enrolled",
+        "display_authorized",
+        "display_completed",
+    ]
+
+
+def test_denied_display_does_not_call_display_sink(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-secret-0042"),
+    )
+    displayed = []
+
+    with pytest.raises(VaultAuthorizationError):
+        vault.display_to_user(
+            metadata.credential_id,
+            authorize_display=lambda _item: False,
+            display_secret=lambda value: displayed.append(bytes(value)),
+        )
+
+    assert displayed == []
+    assert vault.audit_metadata()[-1][1] == "display_denied"
+
+
+def test_each_display_invocation_requires_a_new_authorization(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-secret-0042"),
+    )
+    calls = []
+    for _ in range(2):
+        vault.display_to_user(
+            metadata.credential_id,
+            authorize_display=lambda item: calls.append(item.credential_id) or True,
+            display_secret=lambda _value: None,
+        )
+    assert calls == [metadata.credential_id, metadata.credential_id]
+
+
+def test_vault_refuses_to_use_the_world_database_path(tmp_path):
+    world_path = tmp_path / "world.sqlite"
+    with pytest.raises(ValueError, match="must not share"):
+        CredentialVault(
+            world_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=world_path,
+        )
+
+
+def test_vault_audit_never_contains_secret_material(tmp_path):
+    vault = _vault(tmp_path)
+    vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-secret-0042"),
+    )
+    audit = repr(vault.audit_metadata())
+    assert "synthetic-secret-0042" not in audit
