@@ -10,7 +10,8 @@ Usage example (requires the corresponding API key environment variable):
     --output-dir artifacts/p16/openai-cognition-revision
 
 This runner intentionally loads only the resident stream. Evaluator oracle bytes are
-never opened by this process.
+never opened by this process. NVIDIA Chat Completions uses its dedicated adapter; the
+other providers continue through the shared provider runtime.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from .io import (
     scenario_public_fingerprint,
 )
 from .provider_runtime import ProviderConfig, make_provider_handlers
+from .nvidia_provider_runtime import NVIDIA_ENDPOINT, NVIDIAProviderConfig, make_nvidia_provider_handlers
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -40,7 +42,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         required=True,
-        choices=("openai", "anthropic", "gemini"),
+        choices=("openai", "anthropic", "gemini", "nvidia"),
     )
     parser.add_argument("--model", required=True)
     parser.add_argument("--output-dir", required=True)
@@ -74,18 +76,31 @@ def run(args: argparse.Namespace) -> Path:
 
     loaded = load_resident_fixture(args.fixture_root, args.manifest)
     scenario = loaded.scenario
-    config = ProviderConfig(
-        provider=args.provider,
-        model=args.model,
-        endpoint=args.endpoint,
-        api_key_env=args.api_key_env,
-        api_version=args.api_version,
-        max_output_tokens=args.max_output_tokens,
-        timeout_seconds=args.timeout_seconds,
-        temperature=args.temperature,
-        store=True,
-    )
-    resident_handler, summary_handler = make_provider_handlers(config)
+    if args.provider == "nvidia":
+        config = NVIDIAProviderConfig(
+            provider="nvidia",
+            model=args.model,
+            endpoint=args.endpoint or NVIDIA_ENDPOINT,
+            api_key_env=args.api_key_env or "NVIDIA_API_KEY",
+            max_output_tokens=args.max_output_tokens,
+            timeout_seconds=args.timeout_seconds,
+            temperature=args.temperature,
+            store=False,
+        )
+        resident_handler, summary_handler = make_nvidia_provider_handlers(config)
+    else:
+        config = ProviderConfig(
+            provider=args.provider,
+            model=args.model,
+            endpoint=args.endpoint,
+            api_key_env=args.api_key_env,
+            api_version=args.api_version,
+            max_output_tokens=args.max_output_tokens,
+            timeout_seconds=args.timeout_seconds,
+            temperature=args.temperature,
+            store=True,
+        )
+        resident_handler, summary_handler = make_provider_handlers(config)
 
     target = CurrentCoreHabitationTarget(
         model_id=config.model_id,
