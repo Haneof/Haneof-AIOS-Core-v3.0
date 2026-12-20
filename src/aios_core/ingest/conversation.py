@@ -399,6 +399,8 @@ class ConversationIngestor:
         session_id = session_id.strip()
         if turn_index < 1:
             raise ValueError("turn_index must be >= 1")
+        reject_credential_material(user_text)
+        reject_credential_material(assistant_text)
 
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
