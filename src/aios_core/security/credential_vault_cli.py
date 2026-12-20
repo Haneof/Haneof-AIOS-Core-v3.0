@@ -93,13 +93,13 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
             char_count -= 1
         if char_count == 0:
             raise ValueError("password must not be empty")
+        if char_count >= len(buffer) - 1:
+            raise ValueError("password exceeds the hidden console input limit")
 
         byte_count = char_count * ctypes.sizeof(wintypes.WCHAR)
         secret = bytearray(byte_count)
         destination = (ctypes.c_ubyte * byte_count).from_buffer(secret)
         ctypes.memmove(destination, ctypes.addressof(buffer), byte_count)
-        sys.stdout.write("\\n")
-        sys.stdout.flush()
         return secret
     except Exception:
         _wipe(secret)
@@ -107,6 +107,8 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
     finally:
         ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
         kernel32.SetConsoleMode(stdin_handle, original_mode.value)
+        sys.stdout.write("\\n")
+        sys.stdout.flush()
 
 
 def enroll_interactive(
