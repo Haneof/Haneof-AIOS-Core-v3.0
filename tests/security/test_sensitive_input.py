@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from aios_core.ingest.conversation import ConversationIngestor
+from aios_core.ingest.reality import MediaDescriptorRecord, RealityRecord
 from aios_core.query.search import WorldSearchIndex
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -168,4 +169,43 @@ def test_blocked_secret_value_is_not_echoed_in_exception():
         reject_credential_material(f"password: {secret}")
 
     assert secret not in str(captured.value)
+\n
+
+@pytest.mark.parametrize(
+    "field_value",
+    [
+        {"password": "synthetic-password-0042"},
+        {"nested": {"api_key": "nvapi-synthetic0123456789abcdef"}},
+        {"note": "my password is synthetic-password-0042"},
+    ],
+)
+def test_structured_reality_record_rejects_credential_values(field_value):
+    with pytest.raises(SensitiveInputBlocked):
+        RealityRecord(
+            external_record_id="synthetic-record",
+            occurred_at=NOW,
+            value=field_value,
+        )
+
+
+def test_reality_media_descriptor_rejects_credentials_in_object_facts():
+    with pytest.raises(SensitiveInputBlocked):
+        MediaDescriptorRecord(
+            external_record_id="synthetic-media",
+            occurred_at=NOW,
+            descriptor="A normal desk scene.",
+            descriptor_kind="image_caption",
+            source_locator="media://synthetic/record",
+            object_facts=("password: synthetic-password-0042",),
+        )
+
+
+def test_reality_source_locator_rejects_embedded_bearer_token():
+    with pytest.raises(SensitiveInputBlocked):
+        RealityRecord(
+            external_record_id="synthetic-record",
+            occurred_at=NOW,
+            value={"kind": "note"},
+            source_locator="https://example.invalid/resource?auth=Bearer%20synthetic-token-value-0042",
+        )
 \n
