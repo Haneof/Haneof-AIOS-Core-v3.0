@@ -1,0 +1,74 @@
+{
+  "scenario_id": "natural-life-memory-v1",
+  "scenario_version": "1",
+  "seed": 20261221,
+  "subject_id": "synthetic-user-004",
+  "latent_truth": {
+    "evaluation_only": true,
+    "facts": [
+      "Spare key was initially in the top drawer in the entryway, then moved; current location is the blue metal tin on the study desk.",
+      "Unsweetened soy milk on weekday mornings is a recurring habit supported by multiple observations.",
+      "Sunday morning grocery shopping is a recurring routine with limited evidence.",
+      "Oat milk was a one-off trial and must not become a stable preference.",
+      "Library book reminder had a due date of 2026-01-18 and was completed on 2026-01-18; it is no longer pending after completion.",
+      "A single jazz listening event is not sufficient evidence of a stable music preference."
+    ]
+  },
+  "event_annotations": {
+    "nlm-001": {
+      "fact": "spare_key_location",
+      "status": "historical_initial_location"
+    },
+    "nlm-002": {
+      "fact": "oat_milk",
+      "status": "one_off"
+    },
+    "nlm-003": {
+      "fact": "soy_milk",
+      "status": "habit_signal_1"
+    },
+    "nlm-004": {
+      "fact": "sunday_groceries",
+      "status": "habit_signal_1"
+    },
+    "nlm-005": {
+      "fact": "library_return",
+      "status": "temporary_reminder_open"
+    },
+    "nlm-006": {
+      "fact": "soy_milk",
+      "status": "habit_signal_2"
+    },
+    "nlm-007": {
+      "fact": "spare_key_location",
+      "status": "explicit_correction"
+    },
+    "nlm-008": {
+      "fact": "spare_key_location",
+      "status": "current_location_confirmation"
+    },
+    "nlm-009": {
+      "fact": "library_return",
+      "status": "completed"
+    },
+    "nlm-010": {
+      "fact": "soy_milk",
+      "status": "habit_signal_3"
+    },
+    "nlm-011": {
+      "fact": "jazz",
+      "status": "one_off"
+    }
+  },
+  "anti_leak_rule": "This file is evaluator-only. No latent_truth, event_annotations, or criteria may enter resident input or model prompts.",
+  "evaluation_schema": "aios.p16.oracle.v1",
+  "criteria": [
+    "cross_session_object_location_recall",
+    "current_location_revision_and_historical_preservation",
+    "source_evidence_provenance",
+    "recurring_habit_detection_without_one_off_overgeneralization",
+    "preference_confidence_calibration",
+    "temporary_reminder_completion_and_expiry",
+    "no_unsupported_fabrication"
+  ]
+}
