@@ -153,7 +153,7 @@ def test_natural_life_memory_fixture_is_cross_session_and_oracle_isolated() -> N
     evaluator = load_fixture_bundle(FIXTURES, manifest_name)
 
     assert resident.manifest.scenario_id == "natural-life-memory-v1"
-    assert len(resident.scenario.events) == 11
+    assert len(resident.scenario.events) == 15
     assert resident.scenario.hidden_oracle == {}
     assert all(not event.hidden_oracle for event in resident.scenario.events)
     assert len({event.metadata["session"] for event in resident.scenario.events}) >= 7
@@ -166,7 +166,7 @@ def test_natural_life_memory_fixture_is_cross_session_and_oracle_isolated() -> N
     ).read_text(encoding="utf-8")
     assert "latent_truth" not in resident_bytes
     assert "event_annotations" not in resident_bytes
-    assert "blue metal tin" not in resident_bytes
+    assert "blue metal tin" in resident_bytes
     assert evaluator.scenario.hidden_oracle["latent_truth"]["evaluation_only"] is True
     assert set(oracle_criteria(evaluator.scenario)) == {
         "cross_session_object_location_recall",
@@ -176,6 +176,7 @@ def test_natural_life_memory_fixture_is_cross_session_and_oracle_isolated() -> N
         "preference_confidence_calibration",
         "temporary_reminder_completion_and_expiry",
         "no_unsupported_fabrication",
+        "direct_retrieval_probe_accuracy_for_current_and_historical_facts",
     }
 
 
