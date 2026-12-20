@@ -5,7 +5,13 @@ from datetime import datetime, timezone
 import pytest
 
 from aios_core.ingest.conversation import ConversationIngestor
-from aios_core.ingest.reality import MediaDescriptorRecord, RealityRecord
+from aios_core.contracts.enums import SourceClass
+from aios_core.ingest.reality import (
+    MediaDescriptorRecord,
+    RealityIngestService,
+    RealityRecord,
+    SourceAdapterSpec,
+)
 from aios_core.query.search import WorldSearchIndex
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -208,4 +214,35 @@ def test_reality_source_locator_rejects_embedded_bearer_token():
             value={"kind": "note"},
             source_locator="https://example.invalid/resource?api_key=nvapi-synthetic0123456789abcdef",
         )
+\n
+
+def test_reality_mapping_rejects_secret_without_creating_failure_audit(tmp_path):
+    db_path = tmp_path / "world.sqlite"
+    store = SQLiteWorldStore(db_path)
+    index = WorldSearchIndex(db_path, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    spec = SourceAdapterSpec(
+        adapter_id="manual.notes.v1",
+        source_kind="note",
+        dimension="dim:notes",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        service.ingest_mapping(
+            spec,
+            {
+                "external_record_id": "synthetic-record",
+                "occurred_at": NOW,
+                "value": {"password": "synthetic-password-0042"},
+                "source_locator": "https://example.invalid/?api_key=nvapi-synthetic0123456789abcdef",
+            },
+            failure_time=NOW,
+        )
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
 \n
