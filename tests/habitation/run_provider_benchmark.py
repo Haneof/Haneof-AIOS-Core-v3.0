@@ -29,7 +29,7 @@ from .io import (
     scenario_public_fingerprint,
 )
 from .provider_runtime import ProviderConfig, make_provider_handlers
-from .nvidia_provider_runtime import NVIDIAProviderConfig, make_nvidia_provider_handlers
+from .nvidia_provider_runtime import NVIDIA_ENDPOINT, NVIDIAProviderConfig, make_nvidia_provider_handlers
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -79,7 +79,7 @@ def run(args: argparse.Namespace) -> Path:
         config = NVIDIAProviderConfig(
             provider="nvidia",
             model=args.model,
-            endpoint=args.endpoint or NVIDIAProviderConfig.__dataclass_fields__["endpoint"].default,
+            endpoint=args.endpoint or NVIDIA_ENDPOINT,
             api_key_env=args.api_key_env or "NVIDIA_API_KEY",
             max_output_tokens=args.max_output_tokens,
             timeout_seconds=args.timeout_seconds,
