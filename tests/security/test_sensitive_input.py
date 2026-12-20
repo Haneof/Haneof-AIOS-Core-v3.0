@@ -245,4 +245,4 @@ def test_reality_mapping_rejects_secret_without_creating_failure_audit(tmp_path)
 
     assert store.current_world_revision() == before
     assert store.list_payloads() == []
-\n
+
