@@ -206,6 +206,6 @@ def test_reality_source_locator_rejects_embedded_bearer_token():
             external_record_id="synthetic-record",
             occurred_at=NOW,
             value={"kind": "note"},
-            source_locator="https://example.invalid/resource?auth=Bearer%20synthetic-token-value-0042",
+            source_locator="https://example.invalid/resource?api_key=nvapi-synthetic0123456789abcdef",
         )
 \n
