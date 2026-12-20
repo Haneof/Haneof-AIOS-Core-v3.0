@@ -157,6 +157,15 @@ class SourceAdapterSpec(BaseModel):
             raise ValueError(
                 "reality adapters may only write USER or SENSOR source classes"
             )
+        reject_credential_material_in_value(
+            (
+                self.adapter_id,
+                self.source_kind,
+                self.dimension,
+                self.schema_version,
+                self.default_modality,
+            )
+        )
         return self
 
 
@@ -212,6 +221,14 @@ class RealityRecord(BaseModel):
             )
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
+        reject_credential_material_in_value(
+            (
+                self.external_record_id,
+                self.external_revision,
+                self.modality,
+                self.unit,
+            )
+        )
         reject_credential_material_in_value(self.value)
         reject_credential_material_in_value(self.provenance)
         reject_credential_material_in_value(self.data_quality)
@@ -278,6 +295,9 @@ class MediaDescriptorRecord(BaseModel):
             as_utc(self.received_at, "received_at")
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
+        reject_credential_material_in_value(
+            (self.external_record_id, self.external_revision, self.descriptor_kind)
+        )
         reject_credential_material_in_value(self.descriptor)
         reject_credential_material_in_value(self.object_facts)
         reject_credential_material_in_value(self.provenance)
@@ -308,6 +328,7 @@ class NumericSample(BaseModel):
         if self.source_locator is not None and not self.source_locator:
             raise ValueError("source_locator must not be blank")
         as_utc(self.occurred_at, "occurred_at")
+        reject_credential_material_in_value(self.external_record_id)
         reject_credential_material_in_value(self.source_locator)
         return self
 
