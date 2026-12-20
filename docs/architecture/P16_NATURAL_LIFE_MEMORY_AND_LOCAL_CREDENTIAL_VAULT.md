@@ -95,3 +95,16 @@ This is display authorization, not model-read authorization. The model must rema
 This design must reuse the existing World, evidence, index, and P9 revision infrastructure for ordinary life facts. The credential vault is the sole exception: it is a separate local security boundary and must not become another AIOS World, index, or CognitiveRuntime.
 
 Do not weaken constitutional evidence/revision rules. Do not use real credentials in tests. Use synthetic secrets and assert absence from every persistence and telemetry surface. P16 remains open until the evaluator independently verifies these properties with isolated resident/evaluator worlds and retained evidence.
+
+## 6. Current local implementation status
+
+The initial Windows local-vault implementation provides a backend plus a trusted console flow:
+
+- Enroll: `python -m aios_core.security.credential_vault_cli enroll`
+- List non-secret metadata: `python -m aios_core.security.credential_vault_cli list`
+- Reveal one credential after typing the exact confirmation `SHOW`: `python -m aios_core.security.credential_vault_cli reveal CREDENTIAL_ID`
+
+The default database path is under the current user's `%LOCALAPPDATA%\\AIOS\\CredentialVault\\credentials.sqlite`. Password entry uses the Windows console API with echo disabled and stores the input as a mutable UTF-16LE buffer passed directly to the DPAPI-backed vault. The console reveal path requests a fresh confirmation for each display and does not return plaintext to AIOS model code.
+
+This implementation does **not** yet provide speech/dictation enrollment, a graphical desktop UI, automatic backup exclusion, or model-side non-secret enrollment markers. The ordinary-chat guard is separate defense in depth and only recognizes high-confidence credential representations; it is not a complete detector for arbitrary unlabeled passwords. These limitations remain open acceptance items and must not be reported as complete.
+
