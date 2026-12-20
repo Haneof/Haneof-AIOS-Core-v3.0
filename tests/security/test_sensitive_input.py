@@ -25,6 +25,7 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
         "my password is synthetic-password-0042",
         "密码是synthetic-password-0042",
         "API key: sk-synthetic0123456789abcdef",
+        "NVIDIA_API_KEY=nvapi-synthetic0123456789abcdef",
         "Authorization: Bearer synthetic-token-value-0042",
         "-----BEGIN PRIVATE KEY-----",
         "ghp_synthetic012345678901234567890123456789",
