@@ -112,11 +112,12 @@ def test_runtime_blocks_credentials_before_turn_claim_or_model_dispatch(tmp_path
 
     assert model_calls == []
     assert store.current_world_revision() == before
-    assert not runtime.turn_executions.inspect(
+    status = runtime.turn_executions.inspect(
         subject_id="synthetic-user",
         session_id="credential-session",
         turn_index=1,
         user_input="我的密码是synthetic-password-0042",
         occurred_at=NOW.isoformat(),
         assistant_id=runtime.ingestor._turn_identity("credential-session", 1)[2],
-    ).state != "not_started"
+    )
+    assert status.state == "not_started"
