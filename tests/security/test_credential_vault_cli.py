@@ -105,3 +105,66 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
 def test_hidden_secret_reader_fails_closed_off_windows():
     with pytest.raises(OSError, match="only on Windows"):
         read_hidden_secret()
+
+def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatch):
+    import ctypes
+    import io
+    import os
+    from ctypes import wintypes
+
+    from aios_core.security import credential_vault_cli
+
+    mode_calls = []
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    def get_std_handle(value):
+        assert value == 0xFFFFFFF6
+        return 123
+
+    def get_console_mode(_handle, output):
+        ctypes.cast(output, ctypes.POINTER(wintypes.DWORD)).contents.value = 0x0007
+        return 1
+
+    def set_console_mode(_handle, mode):
+        mode_calls.append(mode)
+        return 1
+
+    def read_console(_handle, output, _capacity, chars_read, _control):
+        typed = "synthetic-password-0042\\r\\n"
+        source = ctypes.create_unicode_buffer(typed)
+        ctypes.memmove(
+            ctypes.cast(output, ctypes.c_void_p).value,
+            ctypes.addressof(source),
+            len(typed) * ctypes.sizeof(wintypes.WCHAR),
+        )
+        ctypes.cast(
+            chars_read,
+            ctypes.POINTER(wintypes.DWORD),
+        ).contents.value = len(typed)
+        return 1
+
+    class FakeKernel32:
+        GetStdHandle = FakeFunction(get_std_handle)
+        GetConsoleMode = FakeFunction(get_console_mode)
+        SetConsoleMode = FakeFunction(set_console_mode)
+        ReadConsoleW = FakeFunction(read_console)
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: FakeKernel32, raising=False)
+    monkeypatch.setattr(credential_vault_cli.sys, "stdout", io.StringIO())
+
+    secret = credential_vault_cli.read_hidden_secret("Password: ")
+
+    assert secret == bytearray("synthetic-password-0042".encode("utf-16-le"))
+    assert mode_calls == [0x0003, 0x0007]
+    for index in range(len(secret)):
+        secret[index] = 0
+
