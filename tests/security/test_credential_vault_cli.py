@@ -107,6 +107,7 @@ def test_hidden_secret_reader_fails_closed_off_windows():
         read_hidden_secret()
 
 
+@pytest.mark.skipif(__import__("os").name != "nt", reason="requires Windows WCHAR layout")
 def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatch):
     import ctypes
     import io
