@@ -1,0 +1,62 @@
+"""Fail-closed guard against credential material entering ordinary chat memory.
+
+This is a narrow high-confidence boundary, not a general secret scanner. Credential
+enrollment must use the local vault's transient trusted capture path; normal chat is
+never a password-entry interface. No matched text is included in errors or telemetry.
+"""
+
+from __future__ import annotations
+
+import re
+
+
+class SensitiveInputBlocked(ValueError):
+    """Credential-like content was blocked before chat persistence or inference."""
+
+
+_CREDENTIAL_ASSIGNMENT = re.compile(
+    r"""
+    (?ix)
+    (?:
+        \b(?:password|passwd|passphrase|secret|api[\s_-]*key|
+        access[\s_-]*token|refresh[\s_-]*token|recovery[\s_-]*code|
+        private[\s_-]*key|client[\s_-]*secret|authorization|token)\b
+        |
+        (?:密码|密碼|口令|API密钥|API金鑰|访问令牌|存取權杖|恢复码|私钥)
+    )
+    \s*(?:is\b|=|:|：|是|为|為)\s*
+    (?:
+        "[^"\r\n]{4,}"
+        |
+        '[^'\r\n]{4,}'
+        |
+        [^\s,;，；"'\x60]{4,}
+    )
+    """,
+)
+
+_CREDENTIAL_PATTERNS = (
+    _CREDENTIAL_ASSIGNMENT,
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{12,}", re.IGNORECASE),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16})\b"),
+)
+
+
+def contains_credential_material(text: str) -> bool:
+    """Return whether text contains a high-confidence credential representation."""
+
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    return any(pattern.search(text) is not None for pattern in _CREDENTIAL_PATTERNS)
+
+
+def reject_credential_material(text: str) -> None:
+    """Reject credential-bearing text without retaining or echoing the matched value."""
+
+    if contains_credential_material(text):
+        raise SensitiveInputBlocked(
+            "Credential-like content cannot enter ordinary AIOS chat. "
+            "Use a trusted local credential-vault capture flow instead."
+        )
