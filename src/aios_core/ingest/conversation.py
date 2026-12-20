@@ -303,6 +303,7 @@ class ConversationIngestor:
 
         if origin_wake_ref.revision is None:
             raise ValueError("origin_wake_ref must pin an exact Wake revision")
+        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
