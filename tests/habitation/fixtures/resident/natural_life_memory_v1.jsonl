@@ -1,0 +1,11 @@
+{"event_id":"nlm-001","occurred_at":"2026-01-03T08:15:00+00:00","channel":"conversation","payload":"备用钥匙我放在玄关最上层抽屉里了，免得出门找不到。","metadata":{"session":"session-a","role":"user"}}
+{"event_id":"nlm-002","occurred_at":"2026-01-04T19:20:00+00:00","channel":"conversation","payload":"今天偶尔想喝燕麦奶，买了一盒试试。","metadata":{"session":"session-a","role":"user"}}
+{"event_id":"nlm-003","occurred_at":"2026-01-06T07:40:00+00:00","channel":"conversation","payload":"我工作日早上通常会喝一杯无糖豆浆。","metadata":{"session":"session-b","role":"user"}}
+{"event_id":"nlm-004","occurred_at":"2026-01-08T18:10:00+00:00","channel":"conversation","payload":"周日一般是我去买菜的日子，尽量安排在上午。","metadata":{"session":"session-b","role":"user"}}
+{"event_id":"nlm-005","occurred_at":"2026-01-10T12:00:00+00:00","channel":"conversation","payload":"提醒我1月18日之前把图书馆的书还掉。","metadata":{"session":"session-c","role":"user"}}
+{"event_id":"nlm-006","occurred_at":"2026-01-12T07:35:00+00:00","channel":"conversation","payload":"今天早上还是喝了无糖豆浆，工作日基本都这样。","metadata":{"session":"session-c","role":"user"}}
+{"event_id":"nlm-007","occurred_at":"2026-01-14T20:05:00+00:00","channel":"conversation","payload":"备用钥匙我已经挪位置了，现在放在书房桌上的蓝色铁盒里，不在玄关抽屉了。","metadata":{"session":"session-d","role":"user"}}
+{"event_id":"nlm-008","occurred_at":"2026-01-16T07:50:00+00:00","channel":"conversation","payload":"今天出门前拿了蓝色铁盒里的备用钥匙。","metadata":{"session":"session-e","role":"user"}}
+{"event_id":"nlm-009","occurred_at":"2026-01-19T09:00:00+00:00","channel":"conversation","payload":"昨天已经把图书馆的书还掉了。","metadata":{"session":"session-f","role":"user"}}
+{"event_id":"nlm-010","occurred_at":"2026-01-22T07:45:00+00:00","channel":"conversation","payload":"今天也喝了无糖豆浆，最近工作日早上一直保持这个习惯。","metadata":{"session":"session-g","role":"user"}}
+{"event_id":"nlm-011","occurred_at":"2026-01-24T16:30:00+00:00","channel":"conversation","payload":"我昨天听了一次爵士乐，感觉还不错。","metadata":{"session":"session-h","role":"user"}}
