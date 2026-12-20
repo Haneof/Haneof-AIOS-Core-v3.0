@@ -1,0 +1,216 @@
+"""Trusted local console flows for enrolling and revealing vault credentials.
+
+This module is intentionally Windows-console-only for password entry. It disables
+console echo and returns a mutable UTF-16LE byte buffer directly to the vault. It
+never routes password material through AIOS chat, prompts, World storage, or logs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+from ctypes import wintypes
+import os
+from pathlib import Path
+import sys
+from typing import Callable, Sequence
+
+from .credential_vault import (
+    CredentialMetadata,
+    CredentialVault,
+    VaultAuthorizationError,
+)
+
+
+def default_vault_path() -> Path:
+    """Return a per-user local path outside the AIOS World database."""
+
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if not local_app_data:
+        raise OSError("LOCALAPPDATA is required for the Windows credential vault")
+    return Path(local_app_data) / "AIOS" / "CredentialVault" / "credentials.sqlite"
+
+
+def _wipe(value: bytearray) -> None:
+    for index in range(len(value)):
+        value[index] = 0
+
+
+def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
+    """Read a password from a Windows console with echo disabled.
+
+    The returned bytes are UTF-16LE, matching the Windows console's native WCHAR
+    representation. The temporary native input buffer is wiped before returning.
+    """
+
+    if os.name != "nt":
+        raise OSError("hidden credential entry is available only on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetConsoleMode.restype = wintypes.BOOL
+    kernel32.ReadConsoleW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.ReadConsoleW.restype = wintypes.BOOL
+
+    stdin_handle = kernel32.GetStdHandle(0xFFFFFFF6)  # STD_INPUT_HANDLE
+    if not stdin_handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    original_mode = wintypes.DWORD()
+    if not kernel32.GetConsoleMode(stdin_handle, ctypes.byref(original_mode)):
+        raise OSError("password input requires an interactive Windows console")
+
+    no_echo_mode = original_mode.value & ~0x0004  # ENABLE_ECHO_INPUT
+    if not kernel32.SetConsoleMode(stdin_handle, no_echo_mode):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    buffer = ctypes.create_unicode_buffer(2048)
+    chars_read = wintypes.DWORD()
+    secret = bytearray()
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    try:
+        if not kernel32.ReadConsoleW(
+            stdin_handle,
+            ctypes.cast(buffer, wintypes.LPWSTR),
+            len(buffer) - 1,
+            ctypes.byref(chars_read),
+            None,
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        char_count = int(chars_read.value)
+        while char_count and buffer[char_count - 1] in ("\\r", "\\n"):
+            char_count -= 1
+        if char_count == 0:
+            raise ValueError("password must not be empty")
+
+        byte_count = char_count * ctypes.sizeof(wintypes.WCHAR)
+        secret = bytearray(byte_count)
+        destination = (ctypes.c_ubyte * byte_count).from_buffer(secret)
+        ctypes.memmove(destination, ctypes.addressof(buffer), byte_count)
+        sys.stdout.write("\\n")
+        sys.stdout.flush()
+        return secret
+    except Exception:
+        _wipe(secret)
+        raise
+    finally:
+        ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+        kernel32.SetConsoleMode(stdin_handle, original_mode.value)
+
+
+def enroll_interactive(
+    vault: CredentialVault,
+    *,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+    secret_reader: Callable[[str], bytearray] = read_hidden_secret,
+) -> CredentialMetadata:
+    """Collect platform/account normally and password only through hidden capture."""
+
+    platform = input_fn("Platform: ").strip()
+    account = input_fn("Account: ").strip()
+    secret = secret_reader("Password (hidden): ")
+    if not isinstance(secret, bytearray) or not secret:
+        if isinstance(secret, bytearray):
+            _wipe(secret)
+        raise TypeError("secret reader must return a non-empty bytearray")
+    try:
+        metadata = vault.enroll(
+            platform=platform,
+            account=account,
+            secret=secret,
+        )
+    finally:
+        _wipe(secret)
+    output_fn(
+        f"Credential enrolled: {metadata.platform} / {metadata.account} "
+        f"({metadata.credential_id})"
+    )
+    return metadata
+
+
+def list_interactive(
+    vault: CredentialVault,
+    *,
+    output_fn: Callable[[str], None] = print,
+) -> tuple[CredentialMetadata, ...]:
+    """List metadata only; this function has no path to plaintext secrets."""
+
+    items = vault.list_metadata()
+    for item in items:
+        output_fn(
+            f"{item.credential_id} | {item.platform} | {item.account} | "
+            f"updated {item.updated_at}"
+        )
+    return items
+
+
+def reveal_interactive(
+    vault: CredentialVault,
+    credential_id: str,
+    *,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+) -> None:
+    """Require a fresh explicit SHOW confirmation and display once to the console."""
+
+    def authorize(item: CredentialMetadata) -> bool:
+        output_fn(f"Credential: {item.platform} / {item.account}")
+        return input_fn("Type SHOW to reveal this credential once: ") == "SHOW"
+
+    def display(secret: memoryview) -> None:
+        # Decoding occurs only in this explicitly authorized local display callback.
+        output_fn(bytes(secret).decode("utf-16-le"))
+
+    vault.display_to_user(
+        credential_id,
+        authorize_display=authorize,
+        display_secret=display,
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Local Windows credential-vault console (secrets never enter AIOS chat)."
+    )
+    parser.add_argument("--db", default=None, help="Vault database path")
+    parser.add_argument("--world-db", default=os.environ.get("AIOS_WORLD_DB"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("enroll", help="Enroll a credential using hidden password input")
+    commands.add_parser("list", help="List credential metadata only")
+    reveal = commands.add_parser("reveal", help="Reveal one credential after explicit confirmation")
+    reveal.add_argument("credential_id")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    db_path = Path(args.db).expanduser() if args.db else default_vault_path()
+    vault = CredentialVault(
+        db_path,
+        world_db_path=args.world_db,
+    )
+    if args.command == "enroll":
+        enroll_interactive(vault)
+    elif args.command == "list":
+        list_interactive(vault)
+    elif args.command == "reveal":
+        reveal_interactive(vault, args.credential_id)
+    else:
+        raise AssertionError("unreachable command")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
