@@ -76,6 +76,9 @@ jobs:
             gemini)
               test -n "$GEMINI_API_KEY" || { echo "GEMINI_API_KEY is not configured"; exit 2; }
               ;;
+            nvidia)
+              test -n "$NVIDIA_API_KEY" || { echo "NVIDIA_API_KEY is not configured"; exit 2; }
+              ;;
             *)
               echo "Unsupported provider"
               exit 2
