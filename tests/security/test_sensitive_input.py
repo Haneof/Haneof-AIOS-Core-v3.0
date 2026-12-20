@@ -43,6 +43,7 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
         "eyJsyntheticHeader.eyJsyntheticPayload.syntheticSignature",
     ],
 )
+
 def test_high_confidence_credential_material_is_detected(text):
     assert contains_credential_material(text)
     with pytest.raises(SensitiveInputBlocked):
@@ -59,6 +60,7 @@ def test_high_confidence_credential_material_is_detected(text):
         "请教我如何设置密码管理器。",
     ],
 )
+
 def test_ordinary_security_discussion_is_not_blocked(text):
     assert not contains_credential_material(text)
     reject_credential_material(text)
@@ -178,7 +180,7 @@ def test_blocked_secret_value_is_not_echoed_in_exception():
         reject_credential_material(f"password: {secret}")
 
     assert secret not in str(captured.value)
-\n
+
 
 @pytest.mark.parametrize(
     "field_value",
@@ -188,6 +190,7 @@ def test_blocked_secret_value_is_not_echoed_in_exception():
         {"note": "my password is synthetic-password-0042"},
     ],
 )
+
 def test_structured_reality_record_rejects_credential_values(field_value):
     with pytest.raises(SensitiveInputBlocked):
         RealityRecord(
@@ -217,7 +220,7 @@ def test_reality_source_locator_rejects_embedded_bearer_token():
             value={"kind": "note"},
             source_locator="https://example.invalid/resource?api_key=nvapi-synthetic0123456789abcdef",
         )
-\n
+
 
 def test_reality_mapping_rejects_secret_without_creating_failure_audit(tmp_path):
     db_path = tmp_path / "world.sqlite"
