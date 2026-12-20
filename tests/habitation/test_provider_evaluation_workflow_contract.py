@@ -21,6 +21,18 @@ def _choice_options(workflow: str, input_name: str) -> set[str]:
     }
 
 
+def _resident_manifests(workflow: str) -> set[str]:
+    match = re.search(
+        r"(?ms)^      matrix:\n        manifest:\n(?P<items>(?:          - .+\n)+)",
+        workflow,
+    )
+    assert match is not None, "resident matrix must declare its manifest list"
+    return {
+        line.removeprefix("          - ").strip()
+        for line in match.group("items").splitlines()
+    }
+
+
 def test_evaluator_can_select_every_resident_provider() -> None:
     resident = RESIDENT_WORKFLOW.read_text(encoding="utf-8")
     evaluator = EVALUATOR_WORKFLOW.read_text(encoding="utf-8")
@@ -40,9 +52,7 @@ def test_evaluator_exposes_every_resident_manifest() -> None:
     resident = RESIDENT_WORKFLOW.read_text(encoding="utf-8")
     evaluator = EVALUATOR_WORKFLOW.read_text(encoding="utf-8")
 
-    assert _choice_options(evaluator, "manifest") == _choice_options(
-        resident, "manifest"
-    )
+    assert _choice_options(evaluator, "manifest") == _resident_manifests(resident)
 
 
 def test_evaluator_download_name_matches_resident_matrix_artifact() -> None:
