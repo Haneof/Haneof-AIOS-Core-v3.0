@@ -75,18 +75,31 @@ def run(args: argparse.Namespace) -> Path:
 
     loaded = load_resident_fixture(args.fixture_root, args.manifest)
     scenario = loaded.scenario
-    config = ProviderConfig(
-        provider=args.provider,
-        model=args.model,
-        endpoint=args.endpoint,
-        api_key_env=args.api_key_env,
-        api_version=args.api_version,
-        max_output_tokens=args.max_output_tokens,
-        timeout_seconds=args.timeout_seconds,
-        temperature=args.temperature,
-        store=True,
-    )
-    resident_handler, summary_handler = make_provider_handlers(config)
+    if args.provider == "nvidia":
+        config = NVIDIAProviderConfig(
+            provider="nvidia",
+            model=args.model,
+            endpoint=args.endpoint or NVIDIAProviderConfig.__dataclass_fields__["endpoint"].default,
+            api_key_env=args.api_key_env or "NVIDIA_API_KEY",
+            max_output_tokens=args.max_output_tokens,
+            timeout_seconds=args.timeout_seconds,
+            temperature=args.temperature,
+            store=False,
+        )
+        resident_handler, summary_handler = make_nvidia_provider_handlers(config)
+    else:
+        config = ProviderConfig(
+            provider=args.provider,
+            model=args.model,
+            endpoint=args.endpoint,
+            api_key_env=args.api_key_env,
+            api_version=args.api_version,
+            max_output_tokens=args.max_output_tokens,
+            timeout_seconds=args.timeout_seconds,
+            temperature=args.temperature,
+            store=True,
+        )
+        resident_handler, summary_handler = make_provider_handlers(config)
 
     target = CurrentCoreHabitationTarget(
         model_id=config.model_id,
