@@ -88,6 +88,10 @@ _CREDENTIAL_FIELD = re.compile(
 def reject_credential_material_in_value(value: object) -> None:
     """Recursively reject credential-bearing strings and explicit secret fields."""
 
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        reject_credential_material_in_value(model_dump(mode="python"))
+        return
     if isinstance(value, str):
         reject_credential_material(value)
         return
