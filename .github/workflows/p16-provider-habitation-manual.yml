@@ -11,6 +11,7 @@ on:
           - openai
           - anthropic
           - gemini
+          - nvidia
       model:
         description: "Exact provider model ID"
         required: true
@@ -40,6 +41,7 @@ jobs:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       P16_PROVIDER: ${{ inputs.provider }}
       P16_MODEL: ${{ inputs.model }}
       P16_MANIFEST: ${{ inputs.manifest }}
