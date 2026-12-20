@@ -76,9 +76,9 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
     buffer = ctypes.create_unicode_buffer(2048)
     chars_read = wintypes.DWORD()
     secret = bytearray()
-    sys.stdout.write(prompt)
-    sys.stdout.flush()
     try:
+        sys.stdout.write(prompt)
+        sys.stdout.flush()
         if not kernel32.ReadConsoleW(
             stdin_handle,
             ctypes.cast(buffer, wintypes.LPWSTR),
