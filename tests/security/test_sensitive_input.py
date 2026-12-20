@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from aios_core.ingest.conversation import ConversationIngestor
+from aios_core.query.search import WorldSearchIndex
+from aios_core.runtime.cognitive_runtime import ModelDirective
+from aios_core.runtime.turn_runtime import FusedTurnRuntime
+from aios_core.security.sensitive_input import (
+    SensitiveInputBlocked,
+    contains_credential_material,
+    reject_credential_material,
+)
+from aios_core.storage.sqlite_store import SQLiteWorldStore
+
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my password is synthetic-password-0042",
+        "密码是synthetic-password-0042",
+        "API key: sk-synthetic0123456789abcdef",
+        "Authorization: Bearer synthetic-token-value-0042",
+        "-----BEGIN PRIVATE KEY-----",
+        "ghp_synthetic012345678901234567890123456789",
+        "eyJsyntheticHeader.eyJsyntheticPayload.syntheticSignature",
+    ],
+)
+def test_high_confidence_credential_material_is_detected(text):
+    assert contains_credential_material(text)
+    with pytest.raises(SensitiveInputBlocked):
+        reject_credential_material(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Can you recommend a password manager?",
+        "I forgot my password and need to reset it.",
+        "My secret ingredient is cinnamon.",
+        "How should I rotate an API key safely?",
+        "请教我如何设置密码管理器。",
+    ],
+)
+def test_ordinary_security_discussion_is_not_blocked(text):
+    assert not contains_credential_material(text)
+    reject_credential_material(text)
+
+
+def test_conversation_ingestor_rejects_credentials_before_world_commit(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    ingestor = ConversationIngestor(store)
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        ingestor.commit_user_input(
+            session_id="credential-session",
+            turn_index=1,
+            user_text="password: synthetic-password-0042",
+            occurred_at=NOW,
+        )
+
+    assert store.current_world_revision() == before
+
+
+def test_assistant_credential_echo_is_not_persisted(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    ingestor = ConversationIngestor(store)
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        ingestor.commit_assistant_output(
+            session_id="credential-session",
+            turn_index=1,
+            assistant_text="Your password is synthetic-password-0042",
+            occurred_at=NOW,
+        )
+
+    assert store.current_world_revision() == before
+
+
+def test_runtime_blocks_credentials_before_turn_claim_or_model_dispatch(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    index = WorldSearchIndex(tmp_path / "index.sqlite", store=store)
+    index.rebuild()
+    model_calls = []
+
+    def model(snapshot):
+        model_calls.append(snapshot.user_input)
+        return ModelDirective(response="must not run")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="synthetic-user",
+    )
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        runtime.run_turn(
+            session_id="credential-session",
+            turn_index=1,
+            user_input="我的密码是synthetic-password-0042",
+            occurred_at=NOW,
+        )
+
+    assert model_calls == []
+    assert store.current_world_revision() == before
+    assert not runtime.turn_executions.inspect(
+        subject_id="synthetic-user",
+        session_id="credential-session",
+        turn_index=1,
+        user_input="我的密码是synthetic-password-0042",
+        occurred_at=NOW.isoformat(),
+        assistant_id=runtime.ingestor._turn_identity("credential-session", 1)[2],
+    ).state != "not_started"
