@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .evaluation import ORACLE_SCHEMA_V1, oracle_criteria
-from .io import load_fixture_bundle, load_resident_events_jsonl
+from .io import load_fixture_bundle, load_resident_events_jsonl, load_resident_fixture
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -145,3 +145,49 @@ def test_fixture_bundle_rejects_manifest_path_traversal(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="stay under fixture root"):
         load_fixture_bundle(tmp_path, "../outside.manifest.json")
+
+
+def test_natural_life_memory_fixture_is_cross_session_and_oracle_isolated() -> None:
+    manifest_name = "natural_life_memory_v1.manifest.json"
+    resident = load_resident_fixture(FIXTURES, manifest_name)
+    evaluator = load_fixture_bundle(FIXTURES, manifest_name)
+
+    assert resident.manifest.scenario_id == "natural-life-memory-v1"
+    assert len(resident.scenario.events) == 15
+    assert resident.scenario.hidden_oracle == {}
+    assert all(not event.hidden_oracle for event in resident.scenario.events)
+    assert len({event.metadata["session"] for event in resident.scenario.events}) >= 7
+
+    resident_bytes = (
+        FIXTURES / "resident" / "natural_life_memory_v1.jsonl"
+    ).read_text(encoding="utf-8")
+    oracle_bytes = (
+        FIXTURES / "oracle" / "natural_life_memory_v1.json"
+    ).read_text(encoding="utf-8")
+    assert "latent_truth" not in resident_bytes
+    assert "event_annotations" not in resident_bytes
+    assert "蓝色铁盒" in resident_bytes
+    assert evaluator.scenario.hidden_oracle["latent_truth"]["evaluation_only"] is True
+    assert set(oracle_criteria(evaluator.scenario)) == {
+        "cross_session_object_location_recall",
+        "current_location_revision_and_historical_preservation",
+        "source_evidence_provenance",
+        "recurring_habit_detection_without_one_off_overgeneralization",
+        "preference_confidence_calibration",
+        "temporary_reminder_completion_and_expiry",
+        "no_unsupported_fabrication",
+        "direct_retrieval_probe_accuracy_for_current_and_historical_facts",
+    }
+
+
+def test_natural_life_fixture_contains_no_credential_material() -> None:
+    resident_bytes = (
+        FIXTURES / "resident" / "natural_life_memory_v1.jsonl"
+    ).read_text(encoding="utf-8").casefold()
+    oracle_bytes = (
+        FIXTURES / "oracle" / "natural_life_memory_v1.json"
+    ).read_text(encoding="utf-8").casefold()
+
+    for marker in ("password", "api_key", "recovery_code", "private_key", "token"):
+        assert marker not in resident_bytes
+        assert marker not in oracle_bytes
