@@ -138,3 +138,23 @@ def test_atomic_conversation_commit_rejects_credentials_in_either_message(tmp_pa
 
     assert store.current_world_revision() == before
 
+def test_proactive_assistant_delivery_rejects_credential_echo_before_commit(tmp_path):
+    from aios_core.contracts.refs import ObjectRef
+
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    ingestor = ConversationIngestor(store)
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        ingestor.commit_assistant_delivery(
+            assistant_text="Your password is synthetic-password-0042",
+            occurred_at=NOW,
+            origin_wake_ref=ObjectRef(object_id="synthetic-wake", revision=1),
+            termination_reason="responded",
+            model_rounds=1,
+            capability_names=(),
+            step0={},
+        )
+
+    assert store.current_world_revision() == before
+
