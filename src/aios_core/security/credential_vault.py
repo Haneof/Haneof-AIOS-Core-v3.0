@@ -288,27 +288,32 @@ class CredentialVault:
         display_secret: Callable[[memoryview], None],
     ) -> None:
         """Require fresh local authorization and display without returning plaintext."""
-        denied = False
         with self._connect() as connection:
             row = connection.execute(
                 """
-                SELECT credential_id, platform, account, created_at, updated_at, protected_secret
+                SELECT credential_id, platform, account, created_at, updated_at
                 FROM credentials WHERE credential_id = ?
                 """,
                 (credential_id,),
             ).fetchone()
+        if row is None:
+            raise KeyError("credential not found")
+        metadata = self._metadata(row)
+        if authorize_display(metadata) is not True:
+            with self._connect() as connection:
+                self._audit(connection, credential_id, "display_denied")
+            raise VaultAuthorizationError("credential display was not authorized")
+
+        # Re-read after the UI prompt: deletion while the prompt was open cancels reveal.
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT protected_secret FROM credentials WHERE credential_id = ?",
+                (credential_id,),
+            ).fetchone()
             if row is None:
                 raise KeyError("credential not found")
-            metadata = self._metadata(row[:5])
-            if not authorize_display(metadata):
-                self._audit(connection, credential_id, "display_denied")
-                denied = True
-                ciphertext = b""
-            else:
-                self._audit(connection, credential_id, "display_authorized")
-                ciphertext = bytes(row[5])
-        if denied:
-            raise VaultAuthorizationError("credential display was not authorized")
+            ciphertext = bytes(row[0])
+            self._audit(connection, credential_id, "display_authorized")
 
         try:
             secret = self._protector.unprotect(ciphertext)
