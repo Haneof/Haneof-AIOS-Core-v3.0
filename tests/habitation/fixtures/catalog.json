@@ -54,6 +54,18 @@
         "recurrence_gated_not_single_event",
         "no_false_causality"
       ]
+    },
+    {
+      "scenario_id": "natural-life-memory-v1",
+      "manifest": "natural_life_memory_v1.manifest.json",
+      "focus": [
+        "cross_session_object_location_recall",
+        "evidence_backed_revision",
+        "recurring_habits_vs_one_off_statements",
+        "time_bounded_reminders",
+        "confidence_calibration",
+        "provenance"
+      ]
     }
   ]
 }
