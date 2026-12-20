@@ -10,7 +10,8 @@ Usage example (requires the corresponding API key environment variable):
     --output-dir artifacts/p16/openai-cognition-revision
 
 This runner intentionally loads only the resident stream. Evaluator oracle bytes are
-never opened by this process.
+never opened by this process. NVIDIA Chat Completions uses its dedicated adapter; the
+other providers continue through the shared provider runtime.
 """
 
 from __future__ import annotations
