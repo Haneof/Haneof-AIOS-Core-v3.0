@@ -1,0 +1,327 @@
+"""Local-only credential vault; secrets never enter the AIOS World or model APIs.
+
+The vault stores only DPAPI-protected secret bytes. Its public API deliberately has
+no method that returns a decrypted credential: display is a callback-only operation
+which requires a fresh trusted-UI authorization decision on every invocation.
+"""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import sqlite3
+from typing import Callable, Protocol
+from uuid import uuid4
+
+
+class VaultError(RuntimeError):
+    """Credential vault storage or cryptographic operation failed."""
+
+
+class VaultAuthorizationError(VaultError):
+    """The trusted local UI did not authorize a credential display."""
+
+
+class SecretProtector(Protocol):
+    def protect(self, plaintext: bytearray) -> bytes: ...
+    def unprotect(self, ciphertext: bytes) -> bytearray: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CredentialMetadata:
+    credential_id: str
+    platform: str
+    account: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(ctypes.Structure):
+class _DataBlob:
+    _fields_ = [
+        ("cbData", wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+def _wipe_bytearray(value: bytearray) -> None:
+    for index in range(len(value)):
+        value[index] = 0
+
+
+class WindowsDPAPIProtector:
+    """Current-Windows-user DPAPI protection; no adjacent plaintext key file."""
+
+    _CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+    def __init__(self) -> None:
+        if os.name != "nt":
+            raise OSError("Windows DPAPI is available only on Windows")
+        self._crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(_DataBlob), wintypes.LPCWSTR,
+            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(_DataBlob),
+        ]
+        self._crypt32.CryptProtectData.restype = wintypes.BOOL
+        self._crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(_DataBlob), ctypes.POINTER(wintypes.LPWSTR),
+            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(_DataBlob),
+        ]
+        self._crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        self._kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        self._kernel32.LocalFree.restype = ctypes.c_void_p
+
+    @staticmethod
+    def _input_blob(value: bytes | bytearray) -> tuple[_DataBlob, ctypes.Array]:
+        if not value:
+            raise ValueError("secret payload must not be empty")
+        buffer = ctypes.create_string_buffer(len(value))
+        if isinstance(value, bytearray):
+            source = (ctypes.c_ubyte * len(value)).from_buffer(value)
+            ctypes.memmove(buffer, source, len(value))
+        else:
+            ctypes.memmove(buffer, value, len(value))
+        blob = _DataBlob(
+            len(value),
+            ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)),
+        )
+        return blob, buffer
+
+    def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
+        if not output.pbData or output.cbData < 1:
+            raise VaultError("Windows DPAPI returned an empty payload")
+        result = bytearray(output.cbData)
+        ctypes.memmove(
+            (ctypes.c_ubyte * len(result)).from_buffer(result),
+            output.pbData,
+            len(result),
+        )
+        if wipe:
+            ctypes.memset(output.pbData, 0, output.cbData)
+        self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+        output.cbData = 0
+        return result
+
+    def protect(self, plaintext: bytearray) -> bytes:
+        input_blob, input_buffer = self._input_blob(plaintext)
+        output = _DataBlob()
+        try:
+            ok = self._crypt32.CryptProtectData(
+                ctypes.byref(input_blob),
+                "AIOS Local Credential Vault",
+                None, None, None,
+                self._CRYPTPROTECT_UI_FORBIDDEN,
+                ctypes.byref(output),
+            )
+            if not ok:
+                raise ctypes.WinError(ctypes.get_last_error())
+            protected = self._output_bytes(output, wipe=False)
+            try:
+                return bytes(protected)
+            finally:
+                _wipe_bytearray(protected)
+        finally:
+            ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+            if output.pbData:
+                self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+
+    def unprotect(self, ciphertext: bytes) -> bytearray:
+        input_blob, input_buffer = self._input_blob(ciphertext)
+        output = _DataBlob()
+        description = wintypes.LPWSTR()
+        try:
+            ok = self._crypt32.CryptUnprotectData(
+                ctypes.byref(input_blob),
+                ctypes.byref(description),
+                None, None, None,
+                self._CRYPTPROTECT_UI_FORBIDDEN,
+                ctypes.byref(output),
+            )
+            if not ok:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return self._output_bytes(output, wipe=True)
+        finally:
+            ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+            if output.pbData:
+                ctypes.memset(output.pbData, 0, output.cbData)
+                self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+            if description:
+                self._kernel32.LocalFree(ctypes.cast(description, ctypes.c_void_p))
+
+
+class CredentialVault:
+    """Encrypted local vault with no model-facing secret retrieval method.
+
+    `authorize_display` and `display_secret` must be supplied by a trusted local UI,
+    never by a model tool, prompt callback, or remote API. The secret is exposed only
+    as a temporary memoryview during that synchronous display callback and is wiped
+    immediately afterwards. The callback must not persist, log, or forward it.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        protector: SecretProtector | None = None,
+        world_db_path: str | Path | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.path = Path(path).expanduser().resolve()
+        if world_db_path is not None:
+            world_path = Path(world_db_path).expanduser().resolve()
+            if self.path == world_path:
+                raise ValueError("credential vault must not share the AIOS World database")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._protector = protector if protector is not None else WindowsDPAPIProtector()
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        with self._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS credentials (
+                    credential_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    account TEXT NOT NULL,
+                    protected_secret BLOB NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_events (
+                    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    credential_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL
+                )
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10.0)
+        connection.execute("PRAGMA journal_mode=DELETE")
+        connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("PRAGMA secure_delete=ON")
+        return connection
+
+    def _now(self) -> str:
+        value = self._clock()
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("vault clock must return a timezone-aware datetime")
+        return value.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
+    def _metadata(row: tuple[object, ...]) -> CredentialMetadata:
+        return CredentialMetadata(
+            credential_id=str(row[0]),
+            platform=str(row[1]),
+            account=str(row[2]),
+            created_at=str(row[3]),
+            updated_at=str(row[4]),
+        )
+
+    def _audit(self, connection: sqlite3.Connection, credential_id: str, action: str) -> None:
+        connection.execute(
+            "INSERT INTO audit_events (credential_id, action, occurred_at) VALUES (?, ?, ?)",
+            (credential_id, action, self._now()),
+        )
+
+    def enroll(self, *, platform: str, account: str, secret: bytearray) -> CredentialMetadata:
+        if not isinstance(platform, str) or not platform.strip():
+            raise ValueError("platform must not be blank")
+        if not isinstance(account, str) or not account.strip():
+            raise ValueError("account must not be blank")
+        if not isinstance(secret, bytearray) or not secret:
+            raise TypeError("secret must be a non-empty mutable bytearray")
+        credential_id = str(uuid4())
+        now = self._now()
+        try:
+            protected = self._protector.protect(secret)
+            if not isinstance(protected, bytes) or not protected:
+                raise VaultError("secret protector returned an invalid ciphertext")
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO credentials
+                    (credential_id, platform, account, protected_secret, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (credential_id, platform.strip(), account.strip(), protected, now, now),
+                )
+                self._audit(connection, credential_id, "enrolled")
+        except Exception:
+            raise
+        finally:
+            _wipe_bytearray(secret)
+        return CredentialMetadata(credential_id, platform.strip(), account.strip(), now, now)
+
+    def list_metadata(self) -> tuple[CredentialMetadata, ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT credential_id, platform, account, created_at, updated_at
+                FROM credentials ORDER BY platform COLLATE NOCASE, account COLLATE NOCASE
+                """
+            ).fetchall()
+        return tuple(self._metadata(row) for row in rows)
+
+    def display_to_user(
+        self,
+        credential_id: str,
+        *,
+        authorize_display: Callable[[CredentialMetadata], bool],
+        display_secret: Callable[[memoryview], None],
+    ) -> None:
+        """Require fresh local authorization and display without returning plaintext."""
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT credential_id, platform, account, created_at, updated_at, protected_secret
+                FROM credentials WHERE credential_id = ?
+                """,
+                (credential_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("credential not found")
+            metadata = self._metadata(row[:5])
+            if not authorize_display(metadata):
+                self._audit(connection, credential_id, "display_denied")
+                raise VaultAuthorizationError("credential display was not authorized")
+            self._audit(connection, credential_id, "display_authorized")
+            ciphertext = bytes(row[5])
+
+        secret = self._protector.unprotect(ciphertext)
+        if not isinstance(secret, bytearray) or not secret:
+            raise VaultError("secret protector returned an invalid plaintext buffer")
+        try:
+            display_secret(memoryview(secret).toreadonly())
+            with self._connect() as connection:
+                self._audit(connection, credential_id, "display_completed")
+        finally:
+            _wipe_bytearray(secret)
+
+    def delete(self, credential_id: str) -> None:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM credentials WHERE credential_id = ?",
+                (credential_id,),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError("credential not found")
+            self._audit(connection, credential_id, "deleted")
+
+    def audit_metadata(self) -> tuple[tuple[str, str, str], ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT credential_id, action, occurred_at FROM audit_events ORDER BY audit_id"
+            ).fetchall()
+        return tuple((str(row[0]), str(row[1]), str(row[2])) for row in rows)
