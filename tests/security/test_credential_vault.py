@@ -221,6 +221,10 @@ def test_enrollment_wipes_input_and_persists_only_protected_secret(tmp_path):
         ("API密钥是synthetic-api-key-material-0042", "synthetic-user"),
         ("Example Service", "口令：synthetic-passphrase-0042"),
         ("Example Service", "私钥: synthetic-private-key-material-0042"),
+        ("Example Service", "-----BEGIN DSA PRIVATE KEY-----"),
+        ("Example Service", "-----BEGIN ENCRYPTED PRIVATE KEY-----"),
+        ("Example Service", "-----BEGIN OPENSSH PRIVATE KEY-----"),
+        ("Example Service", "-----BEGIN PRIVATE KEY-----"),
     ],
 )
 def test_enrollment_rejects_credential_material_in_plaintext_metadata(
