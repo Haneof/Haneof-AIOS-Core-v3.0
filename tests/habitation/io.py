@@ -526,7 +526,7 @@ def _safe_provider_provenance(
 
     if "reasoning_effort" in serialized:
         effort = serialized["reasoning_effort"]
-        if effort is None or effort in {"low", "medium", "high"}:
+        if effort is None or (isinstance(effort, str) and effort in {"low", "medium", "high"}):
             safe["reasoning_effort"] = effort
         else:
             safe["reasoning_effort"] = _SYNTHETIC_REDACTION_MARKER
