@@ -215,8 +215,14 @@ class CredentialVault:
             return
         try:
             os.chmod(self.path.parent, 0o700)
-            if self.path.exists():
-                os.chmod(self.path, 0o600)
+            if not self.path.exists():
+                descriptor = os.open(
+                    self.path,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                    0o600,
+                )
+                os.close(descriptor)
+            os.chmod(self.path, 0o600)
         except OSError as exc:
             raise VaultError("could not restrict local credential-vault permissions") from exc
 

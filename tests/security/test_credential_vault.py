@@ -304,3 +304,10 @@ def test_vault_restricts_parent_directory_and_database_permissions(tmp_path):
         secret=bytearray(b"synthetic-permission-check"),
     )
     assert vault.path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission semantics")
+def test_new_vault_database_is_created_with_private_mode(tmp_path):
+    vault = _vault(tmp_path)
+    assert vault.path.exists()
+    assert vault.path.stat().st_mode & 0o777 == 0o600
