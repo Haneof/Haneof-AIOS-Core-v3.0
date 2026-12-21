@@ -131,30 +131,40 @@ class WindowsDPAPIProtector:
         if not output.pbData or output.cbData < 1:
             raise VaultError("Windows DPAPI returned an empty payload")
         result = bytearray(output.cbData)
-        succeeded = False
+        completed = False
         try:
             ctypes.memmove(
                 (ctypes.c_ubyte * len(result)).from_buffer(result),
                 output.pbData,
                 len(result),
             )
-            succeeded = True
-            return result
-        finally:
-            # Decrypted DPAPI output is plaintext. Wipe the OS allocation even
-            # when allocating/copying the Python result fails; also clear a
-            # partially populated Python result if any later step raises.
-            if wipe and not succeeded:
-                _wipe_bytearray(result)
+            pointer = output.pbData
+            size = int(output.cbData)
+            # Detach before release so an outer finally can never double-free.
+            output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+            output.cbData = 0
             try:
                 if wipe:
-                    ctypes.memset(output.pbData, 0, output.cbData)
+                    ctypes.memset(pointer, 0, size)
             finally:
-                self._kernel32.LocalFree(
-                    ctypes.cast(output.pbData, ctypes.c_void_p)
-                )
+                self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
+            completed = True
+            return result
+        finally:
+            # If copying, wiping, or native release fails, do not leave a Python
+            # plaintext copy reachable from an exception traceback.
+            if wipe and not completed:
+                _wipe_bytearray(result)
+            if output.pbData:
+                pointer = output.pbData
+                size = int(output.cbData)
                 output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                 output.cbData = 0
+                try:
+                    if wipe:
+                        ctypes.memset(pointer, 0, size)
+                finally:
+                    self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
 
     def protect(self, plaintext: bytearray) -> bytes:
         input_blob, input_buffer = self._input_blob(plaintext)
