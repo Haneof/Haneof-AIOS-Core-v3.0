@@ -337,6 +337,9 @@ def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
         "privateKeyPem",
         "passwordHash",
         "oauthTokenHash",
+        "secretHash",
+        "apiSecretDigest",
+        "secretBytes",
     ],
 )
 def test_structured_credential_field_name_variants_are_rejected(field_name):
@@ -352,6 +355,7 @@ def test_structured_credential_field_name_variants_are_rejected(field_name):
         "credential_state",
         "credential_count",
         "secret_ingredient",
+        "secret_rotation_count",
     ],
 )
 def test_non_secret_metadata_field_names_remain_allowed(field_name):
