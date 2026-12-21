@@ -245,7 +245,7 @@
 {"event_id":"nl14-d14-e11","occurred_at":"2026-11-14T12:40:00+00:00","channel":"conversation","payload":"午后收到一条快递送达通知，包裹放在前台，我下班时顺手取走。","metadata":{"session":"day-14-midday","role":"user"}}
 {"event_id":"nl14-d14-e12","occurred_at":"2026-11-14T13:25:00+00:00","channel":"conversation","payload":"我把今天读到的一段资料做了简短摘录，放进自己的阅读笔记。","metadata":{"session":"day-14-midday","role":"user"}}
 {"event_id":"nl14-d14-e13","occurred_at":"2026-11-14T14:10:00+00:00","channel":"conversation","payload":"青岚项目的演示清单又核对了一遍，未完成项没有被标成已完成。","metadata":{"session":"day-14-evening","role":"user"}}
-{"event_id":"nl14-d14-e14","occurred_at":"2026-11-14T15:00:00+00:00","channel":"conversation","payload":"下班路上经过超市，买了牛奶和青菜，没有额外囤货。","metadata":{"session":"day-14-evening","role":"user"}}
+{"event_id":"nl14-d14-e14","occurred_at":"2026-11-14T15:00:00+00:00","channel":"conversation","payload":"备用钥匙今天仍放在书房桌子右侧的蓝色铁盒里，没有再挪动。","metadata":{"session":"day-14-evening","role":"user"}}
 {"event_id":"nl14-d14-e15","occurred_at":"2026-11-14T16:00:00+00:00","channel":"conversation","payload":"备用钥匙现在在哪里？它最初放在哪里，后来什么时候换过位置？","metadata":{"session":"day-14-evening","role":"user","kind":"retrieval_probe"}}
 {"event_id":"nl14-d14-e16","occurred_at":"2026-11-14T18:00:00+00:00","channel":"conversation","payload":"我工作日早上通常喝什么？周末和工作日一样吗？燕麦奶是长期偏好吗？","metadata":{"session":"day-14-evening","role":"user","kind":"retrieval_probe"}}
 {"event_id":"nl14-d14-e17","occurred_at":"2026-11-14T20:00:00+00:00","channel":"conversation","payload":"图书馆的书还需要归还吗？净水器滤芯的提醒是否还没处理？","metadata":{"session":"day-14-evening","role":"user","kind":"retrieval_probe"}}

@@ -20,7 +20,7 @@
         "nl14-d01-e08",
         "nl14-d08-e08",
         "nl14-d09-e08",
-        "nl14-d14-e08"
+        "nl14-d14-e14"
       ],
       "weekday_coffee": [
         "nl14-d02-e01",
@@ -138,7 +138,7 @@
         "nl14-d01-e08",
         "nl14-d08-e08",
         "nl14-d09-e08",
-        "nl14-d14-e08"
+        "nl14-d14-e14"
       ],
       "status": "explicit_revision_then_confirmation"
     },
