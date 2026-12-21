@@ -743,3 +743,28 @@ def test_vault_leaves_no_sqlite_sidecars_after_committed_operations(tmp_path):
     assert not os.path.exists(f"{vault.path}-shm")
     assert not os.path.exists(f"{vault.path}-journal")
     assert vault.path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ownership and permission semantics")
+def test_vault_rejects_database_permissions_relaxed_after_initialization(tmp_path):
+    vault = _vault(tmp_path)
+    vault.path.chmod(0o644)
+
+    with pytest.raises(VaultError, match="permissions must remain 0600"):
+        vault.list_metadata()
+
+    # The pinned Vault inode is re-restricted during descriptor cleanup.
+    assert vault.path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ownership and permission semantics")
+def test_vault_rejects_parent_permissions_relaxed_after_initialization(tmp_path):
+    vault = _vault(tmp_path)
+    parent = vault.path.parent
+    parent.chmod(0o755)
+
+    with pytest.raises(VaultError, match="directory must remain owned and private"):
+        vault.list_metadata()
+
+    # Never silently chmod a directory that may have become shared.
+    assert parent.stat().st_mode & 0o777 == 0o755
