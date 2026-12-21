@@ -40,6 +40,20 @@ def _wipe(value: bytearray) -> None:
         value[index] = 0
 
 
+def _console_code_unit(buffer: ctypes.Array, index: int) -> int:
+    """Read one WCHAR as an integer without materializing a Python string."""
+
+    width = ctypes.sizeof(wintypes.WCHAR)
+    if width == 2:
+        unit_type = ctypes.c_uint16
+    elif width == 4:
+        # The 4-byte form keeps fake-console tests portable on non-Windows hosts.
+        unit_type = ctypes.c_uint32
+    else:
+        raise OSError("unsupported Windows console WCHAR width")
+    return int(unit_type.from_address(ctypes.addressof(buffer) + index * width).value)
+
+
 def _write_console(text: str) -> None:
     """Write only to an attached Windows console; never fall back to redirected stdout."""
 
@@ -127,7 +141,7 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
         char_count = int(chars_read.value)
         if char_count > len(buffer) - 1:
             raise ValueError("Windows console returned an invalid password length")
-        while char_count and buffer[char_count - 1] in ("\r", "\n"):
+        while char_count and _console_code_unit(buffer, char_count - 1) in (0x0D, 0x0A):
             char_count -= 1
         if char_count == 0:
             raise ValueError("password must not be empty")
@@ -301,22 +315,25 @@ def _confirm_console_show() -> bool:
         char_count = int(chars_read.value)
         if char_count > len(buffer) - 1:
             return False
-        while char_count and buffer[char_count - 1] in ("\r", "\n"):
+        while char_count and _console_code_unit(buffer, char_count - 1) in (0x0D, 0x0A):
             char_count -= 1
-        # Compare directly in the mutable native buffer. Do not decode the
-        # confirmation input into an immutable Python string.
-        expected = ("S", "H", "O", "W")
+        # Compare raw WCHAR code units. Even a mistyped password is never turned
+        # into a Python string or one-character string objects.
+        expected = (0x0053, 0x0048, 0x004F, 0x0057)  # SHOW
         return char_count == len(expected) and all(
-            buffer[index] == expected[index] for index in range(len(expected))
+            _console_code_unit(buffer, index) == expected[index]
+            for index in range(len(expected))
         )
     finally:
         try:
             if buffer is not None:
                 ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
         finally:
-            if not kernel32.SetConsoleMode(stdin_handle, mode.value):
-                raise ctypes.WinError(ctypes.get_last_error())
-            _write_console("\n")
+            try:
+                if not kernel32.SetConsoleMode(stdin_handle, mode.value):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            finally:
+                _write_console("\\n")
 
 
 def reveal_interactive(
