@@ -199,10 +199,10 @@ def _write_secret_console(secret: memoryview) -> None:
     must be writable and is valid only for this synchronous console operation.
     """
 
-    if os.name != "nt":
-        raise OSError("credential display requires an interactive Windows console")
     if secret.readonly or len(secret) == 0 or len(secret) % 2:
         raise ValueError("secret must be a non-empty writable UTF-16LE buffer")
+    if os.name != "nt":
+        raise OSError("credential display requires an interactive Windows console")
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
