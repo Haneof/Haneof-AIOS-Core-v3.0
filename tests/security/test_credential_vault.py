@@ -66,6 +66,24 @@ def test_vault_detects_path_replacement_after_inode_is_pinned(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor pinning only")
+def test_vault_rejects_database_replacement_between_connections(tmp_path):
+    vault = _vault(tmp_path)
+    original = vault.path
+    displaced = original.with_name("credentials.original.sqlite")
+    original_identity = (original.stat().st_dev, original.stat().st_ino)
+
+    original.replace(displaced)
+    original.write_bytes(b"synthetic replacement database")
+    original.chmod(0o600)
+
+    with pytest.raises(VaultError, match="inode changed since initialization"):
+        vault.list_metadata()
+
+    assert (displaced.stat().st_dev, displaced.stat().st_ino) == original_identity
+    assert original.read_bytes() == b"synthetic replacement database"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor pinning only")
 def test_sqlite_descriptor_uri_opens_pinned_database(tmp_path):
     vault = _vault(tmp_path)
     descriptor = vault._open_pinned_vault_descriptor()
