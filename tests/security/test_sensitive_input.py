@@ -293,6 +293,50 @@ def test_storage_boundary_rejects_secret_even_for_direct_world_commit(tmp_path):
     assert store.current_world_revision() == before
     assert store.list_payloads() == []
 
+@pytest.mark.parametrize(
+    "sensitive_value",
+    [
+        b"password: synthetic-password-bytes-0042",
+        bytearray(b"Authorization: Bearer synthetic-token-bytes-0042"),
+        memoryview(b"api_key: synthetic-api-key-bytes-0042"),
+    ],
+)
+def test_storage_boundary_rejects_credentials_inside_bytes_like_values(
+    tmp_path, sensitive_value
+):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    before = store.current_world_revision()
+    observation = Observation(
+        object_id="obs_sensitive_bytes",
+        subject_id="synthetic-user",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="security_test",
+        source_kind="test",
+        modality="text",
+        value=sensitive_value,
+        raw_locator="test://sensitive-bytes",
+        metadata={"dimension": "dim:test"},
+    )
+    operation = OperationRequest(
+        operation_id="op_sensitive_bytes",
+        session_id="synthetic-session",
+        operation_name="security.bytes_world_commit",
+        arguments={},
+        expected_world_revision=before,
+        reason="verify bytes-like credentials are blocked before persistence",
+        idempotency_key="security-bytes-world-commit",
+        source_class=SourceClass.USER,
+    )
+
+    with pytest.raises(SensitiveInputBlocked):
+        store.commit([observation], operation)
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
+
+
 def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     before = store.current_world_revision()
