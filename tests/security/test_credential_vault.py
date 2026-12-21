@@ -513,7 +513,8 @@ def test_deleted_credential_ciphertext_is_removed_from_database_pages(tmp_path):
     assert not os.path.exists(f"{vault.path}-wal")
     assert not os.path.exists(f"{vault.path}-shm")
     assert not os.path.exists(f"{vault.path}-journal")
-    assert vault.path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert vault.path.stat().st_mode & 0o777 == 0o600
 
 
 def test_display_buffer_is_wiped_when_trusted_sink_raises(tmp_path):
