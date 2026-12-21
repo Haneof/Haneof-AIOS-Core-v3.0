@@ -65,6 +65,54 @@ _CREDENTIAL_PATTERNS = (
     ),
 )
 
+# Match byte buffers in place. Do not decode or copy secret-bearing bytes into
+# immutable bytes/str objects merely to inspect them.
+_CREDENTIAL_BYTE_PATTERNS = tuple(
+    re.compile(pattern.encode("utf-8"), flags)
+    for pattern, flags in (
+        (
+            r"""(?:\b(?:password|passwd|passphrase|api[\s_-]*key|access[\s_-]*token|refresh[\s_-]*token|recovery[\s_-]*code|private[\s_-]*key|client[\s_-]*secret|authorization|cookie|secret|credential)\b|密码|密碼|口令|API密钥|API金鑰|访问令牌|存取權杖|恢复码|私钥)\s*(?:is\b|=|:|：|是|为|為)\s*(?:"[^"\r\n]{4,}"|'[^'\r\n]{4,}'|[^\s,;，；"'\x60]{4,})""",
+            re.IGNORECASE | re.VERBOSE,
+        ),
+        (r"\b[a-z][a-z0-9+.-]*://[^/\s?#:@]+:[^/\s?#@]+@", re.IGNORECASE),
+        (
+            r"\b[A-Z0-9_]*(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|AUTH_TOKEN|BEARER_TOKEN|RECOVERY_CODE|PRIVATE_KEY)\s*=\s*[^\s,;]{4,}",
+            re.IGNORECASE,
+        ),
+        (r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE),
+        (r"\bBearer\s+[A-Za-z0-9._~+/-]{12,}", re.IGNORECASE),
+        (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", 0),
+        (
+            r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|"
+            r"xox[baprs]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{30,}|"
+            r"AKIA[0-9A-Z]{16}|nvapi-[A-Za-z0-9_-]{16,}|"
+            r"sk_(?:live|test)_[A-Za-z0-9]{16,})\b",
+            0,
+        ),
+    )
+)
+
+
+def _reject_credential_bytes(value: bytes | bytearray | memoryview) -> None:
+    """Scan a bytes-like value through its buffer without creating plaintext copies."""
+
+    view = memoryview(value)
+    if not view.contiguous:
+        raise SensitiveInputBlocked(
+            "Non-contiguous byte buffers cannot enter ordinary AIOS World ingestion."
+        )
+    try:
+        byte_view = view.cast("B") if view.format != "B" or view.ndim != 1 else view
+    except (TypeError, ValueError) as exc:
+        raise SensitiveInputBlocked(
+            "Unsupported byte-buffer layout cannot enter ordinary AIOS World ingestion."
+        ) from exc
+    if any(pattern.search(byte_view) is not None for pattern in _CREDENTIAL_BYTE_PATTERNS):
+        raise SensitiveInputBlocked(
+            "Credential-like byte content cannot enter ordinary AIOS World ingestion."
+        )
+
+
 
 def contains_credential_material(text: str) -> bool:
     """Return whether text contains a high-confidence credential representation."""
@@ -210,9 +258,9 @@ def reject_credential_material_in_value(value: object) -> None:
             reject_credential_material(item)
             return
         if isinstance(item, (bytes, bytearray, memoryview)):
-            # Bytes-like values can be serialized as UTF-8 JSON strings by the
-            # durable persistence adapter. Scan them before that conversion.
-            reject_credential_material(bytes(item).decode("utf-8", errors="replace"))
+            # Scan the original buffer before the durable adapter can serialize it;
+            # do not create immutable plaintext copies just for inspection.
+            _reject_credential_bytes(item)
             return
         if isinstance(item, Mapping):
             identity = id(item)
