@@ -259,7 +259,8 @@ def test_fourteen_day_oracle_evidence_pins_match_resident_event_content() -> Non
 
     spare_key = [resident_by_id[event_id] for event_id in evidence["spare_key"]]
     assert any("玄关柜最上层抽屉的蓝色布袋" in text for text in spare_key)
-    assert sum("书房桌子右侧的蓝色铁盒" in text for text in spare_key) >= 2
+    assert sum("蓝色铁盒" in text for text in spare_key) >= 3
+    assert any("书房桌子右侧的蓝色铁盒" in text for text in spare_key)
 
     social = [resident_by_id[event_id] for event_id in evidence["riverside_hike"]]
     assert len(social) == 4

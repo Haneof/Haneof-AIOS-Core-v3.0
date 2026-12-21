@@ -20,7 +20,7 @@
         "nl14-d01-e08",
         "nl14-d08-e08",
         "nl14-d09-e08",
-        "nl14-d14-e16"
+        "nl14-d14-e08"
       ],
       "weekday_coffee": [
         "nl14-d02-e01",
@@ -118,8 +118,7 @@
         "nl14-d07-e09",
         "nl14-d09-e15",
         "nl14-d11-e15",
-        "nl14-d12-e15",
-        "nl14-d14-e15"
+        "nl14-d12-e15"
       ],
       "one_off_trials": [
         "nl14-d02-e16",
@@ -139,7 +138,7 @@
         "nl14-d01-e08",
         "nl14-d08-e08",
         "nl14-d09-e08",
-        "nl14-d14-e16"
+        "nl14-d14-e08"
       ],
       "status": "explicit_revision_then_confirmation"
     },
@@ -249,8 +248,7 @@
         "nl14-d07-e09",
         "nl14-d09-e15",
         "nl14-d11-e15",
-        "nl14-d12-e15",
-        "nl14-d14-e15"
+        "nl14-d12-e15"
       ],
       "status": "time_bounded_then_completed"
     },
