@@ -247,18 +247,59 @@ def _write_secret_console(secret: memoryview) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
+def _confirm_console_show() -> bool:
+    """Read a fresh SHOW confirmation from an attached Windows console only."""
+
+    if os.name != "nt":
+        raise OSError("credential confirmation requires an interactive Windows console")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.ReadConsoleW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.ReadConsoleW.restype = wintypes.BOOL
+
+    stdin_handle = kernel32.GetStdHandle(0xFFFFFFF6)
+    mode = wintypes.DWORD()
+    if not stdin_handle or not kernel32.GetConsoleMode(stdin_handle, ctypes.byref(mode)):
+        raise OSError("credential confirmation requires an attached Windows console")
+
+    _write_console("Type SHOW to reveal this credential once: ")
+    buffer = ctypes.create_unicode_buffer(32)
+    chars_read = wintypes.DWORD()
+    try:
+        if not kernel32.ReadConsoleW(
+            stdin_handle,
+            ctypes.cast(buffer, wintypes.LPWSTR),
+            len(buffer) - 1,
+            ctypes.byref(chars_read),
+            None,
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        value = buffer.value
+        return value.rstrip("\\r\\n") == "SHOW"
+    finally:
+        ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+
+
 def reveal_interactive(
     vault: CredentialVault,
     credential_id: str,
     *,
-    input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = _write_console,
 ) -> None:
-    """Require fresh authorization and write the secret without immutable copies."""
+    """Require trusted console confirmation and write directly to that console."""
 
     def authorize(item: CredentialMetadata) -> bool:
         output_fn(f"Credential: {item.platform} / {item.account}")
-        return input_fn("Type SHOW to reveal this credential once: ") == "SHOW"
+        return _confirm_console_show()
 
     vault.display_to_user(
         credential_id,
