@@ -45,7 +45,14 @@ def _world_database_path(tmp_path):
 
     path = tmp_path / "world.sqlite"
     if not path.exists():
-        path.write_bytes(b"synthetic-world-database")
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "CREATE TABLE synthetic_world_identity (marker TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO synthetic_world_identity(marker) VALUES (?)",
+                ("synthetic-test-world",),
+            )
     return path
 
 
@@ -406,7 +413,7 @@ def test_vault_rejects_symlink_to_non_world_file_without_touching_target(tmp_pat
         CredentialVault(
             alias,
             protector=ReversibleTestProtector(),
-            world_db_path=tmp_path / "world.sqlite",
+            world_db_path=_world_database_path(tmp_path),
         )
 
     assert alias.is_symlink()
@@ -509,7 +516,7 @@ def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
     vault = CredentialVault(
         tmp_path / "private" / "credentials.sqlite",
         protector=WindowsDPAPIProtector(),
-        world_db_path=tmp_path / "world.sqlite",
+        world_db_path=_world_database_path(tmp_path),
         clock=lambda: NOW,
     )
 
@@ -781,7 +788,7 @@ def test_enrollment_wipes_input_when_protector_raises(tmp_path):
     vault = CredentialVault(
         tmp_path / "private" / "credentials.sqlite",
         protector=FailingProtector(),
-        world_db_path=tmp_path / "world.sqlite",
+        world_db_path=_world_database_path(tmp_path),
         clock=lambda: NOW,
     )
     secret = bytearray(b"synthetic-secret-that-must-be-wiped")
@@ -829,7 +836,7 @@ def test_vault_rejects_shared_parent_without_changing_its_permissions(tmp_path):
         CredentialVault(
             vault_path,
             protector=ReversibleTestProtector(),
-            world_db_path=tmp_path / "world.sqlite",
+            world_db_path=_world_database_path(tmp_path),
             clock=lambda: NOW,
         )
 
