@@ -250,7 +250,10 @@ class CredentialVault:
         world_db_path: str | Path | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self.path = Path(path).expanduser().resolve()
+        requested_path = Path(path).expanduser()
+        # Resolve the parent but preserve the final path component so lstat/O_NOFOLLOW
+        # can reject a symlink instead of silently operating on its target.
+        self.path = requested_path.parent.resolve() / requested_path.name
         self._world_db_path = (
             Path(world_db_path).expanduser().resolve()
             if world_db_path is not None
@@ -286,24 +289,23 @@ class CredentialVault:
             )
 
     def _assert_vault_file_identity(self) -> None:
-        """Reject non-regular or multiply-linked files before changing permissions."""
+        """Reject World aliases, symlinks, non-regular files and multiply-linked files."""
 
         try:
             if self._world_db_path is not None and self.path == self._world_db_path:
-                # Reject equal names even before either file exists, so the
-                # constructor never creates a Vault at the World DB path.
                 raise ValueError("credential vault must not share the AIOS World database")
+            path_exists = os.path.lexists(self.path)
             if (
                 self._world_db_path is not None
-                and self.path.exists()
+                and path_exists
                 and self._world_db_path.exists()
                 and os.path.samefile(self.path, self._world_db_path)
             ):
                 raise ValueError("credential vault must not share the AIOS World database")
-            if self.path.exists():
-                info = self.path.stat()
+            if path_exists:
+                info = self.path.lstat()
                 if not stat.S_ISREG(info.st_mode):
-                    raise VaultError("credential-vault path must be a regular file")
+                    raise VaultError("credential-vault path must be a regular non-symlink file")
                 if info.st_nlink != 1:
                     raise VaultError("credential-vault database must not have hard-link aliases")
         except OSError as exc:
@@ -312,30 +314,44 @@ class CredentialVault:
             ) from exc
 
     def _harden_local_permissions(self) -> None:
-        """Restrict vault files on POSIX; Windows relies on the per-user profile ACL."""
+        """Restrict Vault files without following a replaceable final path component."""
 
         self._assert_vault_file_identity()
         if os.name == "nt":
             return
+        descriptor: int | None = None
         try:
             directory_mode = self.path.parent.stat().st_mode & 0o777
             if directory_mode & 0o077:
                 raise VaultError(
                     "credential-vault directory is accessible by group or other users"
                 )
-            if not self.path.exists():
-                descriptor = os.open(
-                    self.path,
-                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                    0o600,
-                )
+            if not os.path.lexists(self.path):
+                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                flags |= getattr(os, "O_NOFOLLOW", 0)
+                descriptor = os.open(self.path, flags, 0o600)
                 os.close(descriptor)
-            # Re-check after exclusive creation and before chmod. This also
-            # rejects a path replaced with a hard link between constructor checks.
-            self._assert_vault_file_identity()
-            os.chmod(self.path, 0o600)
+                descriptor = None
+
+            # Open the existing inode itself without following a symlink, verify
+            # its identity/link count from the descriptor, and chmod that inode.
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            flags |= getattr(os, "O_CLOEXEC", 0)
+            descriptor = os.open(self.path, flags)
+            opened = os.fstat(descriptor)
+            named = self.path.lstat()
+            if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode):
+                raise VaultError("credential-vault path must be a regular non-symlink file")
+            if opened.st_nlink != 1 or named.st_nlink != 1:
+                raise VaultError("credential-vault database must not have hard-link aliases")
+            if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
+                raise VaultError("credential-vault path changed during permission verification")
+            os.fchmod(descriptor, 0o600)
         except OSError as exc:
             raise VaultError("could not restrict local credential-vault permissions") from exc
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
 
     @contextmanager
     def _connect(self):
