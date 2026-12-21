@@ -346,6 +346,87 @@ def test_gemini_interactions_tool_loop_uses_previous_interaction() -> None:
 
 
 
+
+@pytest.mark.parametrize(
+    ("provider", "model", "responses"),
+    (
+        (
+            "openai",
+            "resume-openai",
+            [
+                {"id": "resp_a", "output": [{"type": "message", "content": [{"type": "output_text", "text": "first"}]}]},
+                {"id": "resp_b", "output": [{"type": "message", "content": [{"type": "output_text", "text": "resumed"}]}]},
+                {"id": "resp_c", "output": [{"type": "message", "content": [{"type": "output_text", "text": "fresh"}]}]},
+            ],
+        ),
+        (
+            "anthropic",
+            "resume-anthropic",
+            [
+                {"id": "msg_a", "stop_reason": "end_turn", "content": [{"type": "text", "text": "first"}]},
+                {"id": "msg_b", "stop_reason": "end_turn", "content": [{"type": "text", "text": "resumed"}]},
+                {"id": "msg_c", "stop_reason": "end_turn", "content": [{"type": "text", "text": "fresh"}]},
+            ],
+        ),
+        (
+            "gemini",
+            "resume-gemini",
+            [
+                {"id": "interaction_a", "steps": [], "output_text": "first"},
+                {"id": "interaction_b", "steps": [], "output_text": "resumed"},
+                {"id": "interaction_c", "steps": [], "output_text": "fresh"},
+            ],
+        ),
+    ),
+)
+def test_provider_budget_resume_resets_session_and_carries_segment_history(
+    # Regression for continuous Core round indices across budget-resumed segments.
+    provider: str, model: str, responses: list[dict[str, object]]
+) -> None:
+    persisted = CapabilityResult(
+        name="search_world",
+        ok=True,
+        data={"marker": "persisted-result"},
+        call_id="persisted-call",
+    )
+    transport = FakeTransport(responses)
+    handler = ProviderResidentHandler(
+        ProviderClient(
+            ProviderConfig(provider=provider, model=model),
+            transport=transport,
+            api_key="synthetic-test-key",
+        )
+    )
+
+    assert handler(_snapshot(0, (persisted,))).response == "first"
+    # Core keeps round_index continuous across a resumed segment. Equal history
+    # length must reset provider IDs and seed a new prompt with current results.
+    assert handler(_snapshot(9, (persisted,))).response == "resumed"
+    # An empty new-segment history is also a reset, not a backwards-history error.
+    assert handler(_snapshot(10, ())).response == "fresh"
+
+    resumed_payload = transport.calls[1]["payload"]
+    if provider == "openai":
+        assert "previous_response_id" not in resumed_payload
+        assert "persisted-result" in resumed_payload["input"]
+    elif provider == "anthropic":
+        assert resumed_payload["messages"] == [
+            {"role": "user", "content": resumed_payload["messages"][0]["content"]}
+        ]
+        assert "persisted-result" in resumed_payload["messages"][0]["content"]
+    else:
+        assert "previous_interaction_id" not in resumed_payload
+        assert "persisted-result" in resumed_payload["input"]
+
+    empty_segment_payload = transport.calls[2]["payload"]
+    if provider == "openai":
+        assert "previous_response_id" not in empty_segment_payload
+    elif provider == "anthropic":
+        assert len(empty_segment_payload["messages"]) == 1
+    else:
+        assert "previous_interaction_id" not in empty_segment_payload
+
+
 @pytest.mark.parametrize(
     ("provider", "model", "response", "response_id"),
     (

@@ -667,11 +667,15 @@ def _dimension_summary_system_instruction() -> str:
 
 
 def _snapshot_prompt(snapshot: RuntimeSnapshot) -> str:
+    """Build a fresh-segment prompt, including results already in its history."""
     return _canonical_json(
         {
             "wake_reason": snapshot.wake_reason,
             "user_input": snapshot.user_input,
             "cockpit": snapshot.cockpit,
+            "capability_results": [
+                _result_payload(result) for result in snapshot.capability_history
+            ],
         }
     )
 
@@ -799,8 +803,16 @@ class ProviderResidentHandler:
         self._anthropic_last_content = None
 
     def __call__(self, snapshot: RuntimeSnapshot) -> ModelDirective:
-        if snapshot.round_index == 0:
+        history_length = len(snapshot.capability_history)
+        # P16 continuation: Core rounds span resumptions, while capability history
+        # restarts per segment; a rewound cursor requires a fresh provider session.
+        if snapshot.round_index == 0 or history_length <= self._history_sent:
+            # Core round indices span budget-resumed runtime segments. A history
+            # rewind (including an empty history) is the reliable segment boundary.
             self._reset_for_turn()
+            # The initial prompt carries the whole current segment history, so do
+            # not resend those results as provider-native continuation items.
+            self._history_sent = history_length
         elif self._state_id is None and self.client.config.provider != "anthropic":
             raise ProviderProtocolError(
                 "provider continuation requested without prior response state"
@@ -841,7 +853,7 @@ class ProviderResidentHandler:
         if self.client.config.temperature is not None:
             body["temperature"] = self.client.config.temperature
 
-        if snapshot.round_index == 0:
+        if self._state_id is None:
             body["input"] = _snapshot_prompt(snapshot)
         else:
             body["previous_response_id"] = self._state_id
@@ -916,7 +928,7 @@ class ProviderResidentHandler:
             snapshot.capability_catalog,
             provider="anthropic",
         )
-        if snapshot.round_index == 0:
+        if self._state_id is None:
             self._anthropic_messages = [
                 {"role": "user", "content": _snapshot_prompt(snapshot)}
             ]
@@ -1030,7 +1042,7 @@ class ProviderResidentHandler:
             generation_config["temperature"] = self.client.config.temperature
         body["generation_config"] = generation_config
 
-        if snapshot.round_index == 0:
+        if self._state_id is None:
             body["input"] = _snapshot_prompt(snapshot)
         else:
             body["previous_interaction_id"] = self._state_id

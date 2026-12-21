@@ -703,3 +703,38 @@ def test_typed_mutation_rejects_malformed_ai_world_metadata(tmp_path, metadata, 
                 changed_at=NOW + timedelta(seconds=1),
             )
     assert store.get_payload(malformed.claim_id)["revision"] == 1
+
+
+def test_core_context_keeps_evidence_grounded_relationship_claim_without_scores(tmp_path):
+    store, index, facts = _seed(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+
+    relationship = service.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.RELATIONSHIP,
+            statement="长期协作关系建立在多次明确反馈与共同完成的事项之上。",
+            evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+            confidence=0.82,
+            scope_key="relationship.long_term_collaboration",
+            tags=("core_context",),
+            unknown_items=("未来合作方式仍可能变化",),
+        ),
+        learned_at=NOW,
+    )
+
+    context = service.core_context(per_domain=3)
+
+    assert "relationship" in context
+    assert [item["object_id"] for item in context["relationship"]] == [
+        relationship.claim.claim_id
+    ]
+    claim = context["relationship"][0]
+    assert claim["statement"] == "长期协作关系建立在多次明确反馈与共同完成的事项之上。"
+    assert claim["confidence"] == 0.82
+    assert claim["unknown_items"] == ["未来合作方式仍可能变化"]
+    assert claim["scope_key"] == "relationship.long_term_collaboration"
+    assert not {
+        "rapport_score",
+        "rapport_tier",
+        "symbiotic_posture",
+    }.intersection(claim)
