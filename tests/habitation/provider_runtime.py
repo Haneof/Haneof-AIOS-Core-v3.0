@@ -15,6 +15,7 @@ import json
 import os
 from typing import Any, Callable, Mapping, Sequence
 from urllib import error as urllib_error
+from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 
 from aios_core.runtime.capabilities import CapabilityCall, CapabilityResult
@@ -69,6 +70,53 @@ JsonTransport = Callable[
     [str, Mapping[str, str], Mapping[str, Any], float],
     Mapping[str, Any],
 ]
+
+
+
+_SENSITIVE_ENDPOINT_QUERY_KEYS = frozenset({
+    "api_key", "apikey", "key", "token", "access_token", "refresh_token",
+    "auth", "authorization", "password", "passwd", "secret", "client_secret",
+    "credential", "credentials", "signature", "sig",
+})
+
+
+def safe_endpoint_for_provenance(endpoint: str) -> str:
+    """Return a URL representation that cannot expose endpoint credentials."""
+
+    if not isinstance(endpoint, str):
+        return "redacted-endpoint"
+    try:
+        parts = urllib_parse.urlsplit(endpoint)
+        if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+            return "redacted-endpoint"
+        hostname = parts.hostname
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        try:
+            port = parts.port
+        except ValueError:
+            return "redacted-endpoint"
+        netloc = hostname if port is None else f"{hostname}:{port}"
+        query = [
+            (
+                key,
+                "[REDACTED]" if key.casefold() in _SENSITIVE_ENDPOINT_QUERY_KEYS else value,
+            )
+            for key, value in urllib_parse.parse_qsl(
+                parts.query, keep_blank_values=True
+            )
+        ]
+        return urllib_parse.urlunsplit(
+            (
+                parts.scheme.lower(),
+                netloc,
+                parts.path,
+                urllib_parse.urlencode(query, doseq=True),
+                "",
+            )
+        )
+    except (TypeError, ValueError):
+        return "redacted-endpoint"
 
 
 def _canonical_json(value: Any) -> str:
@@ -335,7 +383,7 @@ class ProviderConfig:
             "provider": self.provider,
             "model": self.model,
             "model_id": self.model_id,
-            "endpoint": self.endpoint,
+            "endpoint": safe_endpoint_for_provenance(str(self.endpoint)),
             "api_key_env": self.api_key_env,
             "api_version": self.api_version,
             "max_output_tokens": self.max_output_tokens,

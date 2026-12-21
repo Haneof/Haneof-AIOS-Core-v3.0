@@ -127,3 +127,29 @@ def test_nvidia_model_catalog_suppresses_raw_transport_exception_chain(monkeypat
         assert exc.__suppress_context__ is True
     else:
         raise AssertionError("synthetic URL error must propagate")
+
+
+def test_nvidia_public_config_and_provenance_redact_endpoint_credentials():
+    endpoint = (
+        "https://synthetic-user:synthetic-password@provider.invalid/v1"
+        "?api_key=SYNTHETIC_NVIDIA_QUERY_SECRET&tenant=synthetic-tenant"
+        "#SYNTHETIC_NVIDIA_FRAGMENT"
+    )
+    config = NVIDIAProviderConfig(
+        provider="nvidia", model="offline-endpoint-redaction", endpoint=endpoint
+    )
+    public = json.dumps(config.public_config(), sort_keys=True)
+    fingerprint = config.config_fingerprint
+
+    for marker in (
+        "synthetic-user",
+        "synthetic-password",
+        "SYNTHETIC_NVIDIA_QUERY_SECRET",
+        "SYNTHETIC_NVIDIA_FRAGMENT",
+    ):
+        assert marker not in public
+        assert marker not in fingerprint
+
+    assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
+    assert "tenant=synthetic-tenant" in config.public_config()["endpoint"]
+    assert "[REDACTED]" in config.public_config()["endpoint"]

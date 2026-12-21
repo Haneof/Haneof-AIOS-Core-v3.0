@@ -800,3 +800,34 @@ def test_provider_evaluator_failure_artifact_contains_only_sanitized_diagnostics
     assert marker not in failure
     assert "provider operation failed; diagnostic details omitted" in failure
     assert "api_key" not in failure.lower()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://synthetic-user:synthetic-password@provider.invalid/v1?api_key=SYNTHETIC_QUERY_SECRET&tenant=synthetic-tenant#SYNTHETIC_FRAGMENT_SECRET",
+        "https://provider.invalid/v1?access_token=SYNTHETIC_ACCESS_TOKEN&region=synthetic-region",
+    ],
+)
+def test_provider_public_config_and_fingerprint_redact_endpoint_credentials(endpoint):
+    config = ProviderConfig(
+        provider="openai",
+        model="offline-endpoint-redaction",
+        endpoint=endpoint,
+    )
+    encoded = json.dumps(config.public_config(), sort_keys=True)
+    fingerprint = config.config_fingerprint
+
+    for marker in (
+        "synthetic-user",
+        "synthetic-password",
+        "SYNTHETIC_QUERY_SECRET",
+        "SYNTHETIC_ACCESS_TOKEN",
+        "SYNTHETIC_FRAGMENT_SECRET",
+    ):
+        assert marker not in encoded
+        assert marker not in fingerprint
+
+    assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
+    assert "tenant=synthetic-tenant" in config.public_config()["endpoint"]
+    assert "[REDACTED]" in config.public_config()["endpoint"]
