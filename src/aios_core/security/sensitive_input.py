@@ -86,25 +86,47 @@ _CREDENTIAL_FIELD = re.compile(
 
 
 def reject_credential_material_in_value(value: object) -> None:
-    """Recursively reject credential-bearing strings and explicit secret fields."""
+    """Recursively reject credential material without looping on cyclic containers.
 
-    model_dump = getattr(value, "model_dump", None)
-    if callable(model_dump):
-        reject_credential_material_in_value(model_dump(mode="python"))
-        return
-    if isinstance(value, str):
-        reject_credential_material(value)
-        return
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            if isinstance(key, str) and _CREDENTIAL_FIELD.fullmatch(key.strip()):
-                raise SensitiveInputBlocked(
-                    "Credential fields cannot enter ordinary AIOS World ingestion."
-                )
-            reject_credential_material_in_value(key)
-            reject_credential_material_in_value(item)
-        return
-    if isinstance(value, (list, tuple, set, frozenset)):
-        for item in value:
-            reject_credential_material_in_value(item)
+    The identity set prevents malformed or adversarial object graphs from exhausting
+    the stack. It does not make cyclic payloads persistable: the normal AIOS schema
+    and canonical-serialization boundaries still reject those payloads.
+    """
+
+    visited: set[int] = set()
+
+    def inspect(item: object) -> None:
+        model_dump = getattr(item, "model_dump", None)
+        if callable(model_dump):
+            identity = id(item)
+            if identity in visited:
+                return
+            visited.add(identity)
+            inspect(model_dump(mode="python"))
+            return
+        if isinstance(item, str):
+            reject_credential_material(item)
+            return
+        if isinstance(item, Mapping):
+            identity = id(item)
+            if identity in visited:
+                return
+            visited.add(identity)
+            for key, child in item.items():
+                if isinstance(key, str) and _CREDENTIAL_FIELD.fullmatch(key.strip()):
+                    raise SensitiveInputBlocked(
+                        "Credential fields cannot enter ordinary AIOS World ingestion."
+                    )
+                inspect(key)
+                inspect(child)
+            return
+        if isinstance(item, (list, tuple, set, frozenset)):
+            identity = id(item)
+            if identity in visited:
+                return
+            visited.add(identity)
+            for child in item:
+                inspect(child)
+
+    inspect(value)
 

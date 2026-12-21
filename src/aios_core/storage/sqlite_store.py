@@ -945,7 +945,8 @@ class SQLiteWorldStore:
         object_list = list(objects)
         # The storage boundary is the final defense: no direct caller, alternate
         # ingestion adapter, or future runtime path may persist credential material
-        # in World objects or operation metadata.
+        # in World objects or operation metadata. This runs before idempotency work
+        # and before the write transaction, so rejected material leaves no audit row.
         reject_credential_material_in_value(object_list)
         reject_credential_material_in_value(operation)
         if not object_list:

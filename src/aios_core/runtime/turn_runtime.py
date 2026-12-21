@@ -3980,7 +3980,7 @@ class FusedTurnRuntime:
             raise ValueError("turn_index must be a positive integer")
         if not isinstance(user_input, str):
             raise ValueError("user_input must be text")
-        # Fail closed before any durable claim or model-facing context assembly.
+        # Fail closed before durable claims, memory retrieval, prompt assembly, or provider dispatch.
         reject_credential_material(user_input)
         occurred_iso = canonical_utc_iso(occurred_at, "occurred_at")
         _, _, assistant_id = self.ingestor._turn_identity(session, turn_index)

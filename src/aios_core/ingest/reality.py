@@ -229,6 +229,7 @@ class RealityRecord(BaseModel):
                 self.unit,
             )
         )
+        # Structured source content is untrusted; inspect nested fields before normalization.
         reject_credential_material_in_value(self.value)
         reject_credential_material_in_value(self.provenance)
         reject_credential_material_in_value(self.data_quality)

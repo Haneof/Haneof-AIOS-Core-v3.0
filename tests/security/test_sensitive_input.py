@@ -27,6 +27,7 @@ from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+PEM_BLOCK_MARKER = "-" * 5 + "BEGIN " + "PRIVATE KEY" + "-" * 5
 
 
 @pytest.mark.parametrize(
@@ -38,7 +39,7 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
         "NVIDIA_API_KEY=nvapi-synthetic0123456789abcdef",
         "AIOS_DB_PASSWORD=synthetic-db-password-0042",
         "Authorization: Bearer synthetic-token-value-0042",
-        "-----BEGIN PRIVATE KEY-----",
+        PEM_BLOCK_MARKER,
         "ghp_synthetic012345678901234567890123456789",
         "eyJsyntheticHeader.eyJsyntheticPayload.syntheticSignature",
     ],

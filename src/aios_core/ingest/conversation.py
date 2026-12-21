@@ -18,6 +18,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+# Keep chat text out of durable memory before any Observation is assembled.
 from aios_core.security.sensitive_input import reject_credential_material
 
 INTERACTION_DIMENSION = "dim:user_ai_interaction"
