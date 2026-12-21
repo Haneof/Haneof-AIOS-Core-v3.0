@@ -39,6 +39,21 @@ def _vault(tmp_path):
     )
 
 
+def test_vault_requires_explicit_world_database_identity(tmp_path):
+    with pytest.raises(TypeError, match="world_db_path"):
+        CredentialVault(
+            tmp_path / "private" / "credentials.sqlite",
+            protector=ReversibleTestProtector(),
+        )
+    with pytest.raises(ValueError, match="world_db_path"):
+        CredentialVault(
+            tmp_path / "private" / "credentials.sqlite",
+            protector=ReversibleTestProtector(),
+            world_db_path="",
+        )
+    assert not (tmp_path / "private").exists()
+
+
 def test_enrollment_wipes_input_and_persists_only_protected_secret(tmp_path):
     vault = _vault(tmp_path)
     secret = bytearray(b"synthetic-secret-0042")
