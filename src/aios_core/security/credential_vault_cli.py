@@ -143,8 +143,12 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
         raise
     finally:
         try:
-            if buffer is not None:
-                ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+            try:
+                if buffer is not None:
+                    ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+            except BaseException:
+                _wipe(secret)
+                raise
         finally:
             try:
                 if not kernel32.SetConsoleMode(stdin_handle, original_mode.value):
