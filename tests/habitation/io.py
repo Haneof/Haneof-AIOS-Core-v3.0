@@ -393,7 +393,9 @@ _PROVENANCE_SECRET_PATTERNS = (
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(
         r"(?i)\b(?:sk-[A-Za-z0-9_-]{12,}|sk_[A-Za-z0-9_-]{12,}|"
-        r"gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{12,})"
+        r"gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|"
+        r"nvapi-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|"
+        r"AIza[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16})"
     ),
     re.compile(
         r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
@@ -402,7 +404,7 @@ _PROVENANCE_SECRET_PATTERNS = (
 )
 _PROVENANCE_PATH_PATTERN = re.compile(
     r"(?i)(?:file://|(?:[A-Z]:\\|\\\\[^\\\s]+\\)[^\s]*|"
-    r"/(?:home|users|root|tmp|var|etc|mnt|workspace|workspaces|runner|github|build|private)/[^\s]*)"
+    r"/(?:home|users|root|tmp|var|etc|mnt|opt|srv|app|code|repo|proc|dev|workspace|workspaces|work|runner|github|build|private)/[^\s]*)"
 )
 _PROVENANCE_CLASS_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _PROVENANCE_ENV_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
