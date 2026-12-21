@@ -101,7 +101,7 @@ def _is_credential_field_name(value: str) -> bool:
     """Recognize credential field names across snake_case and camelCase schemas."""
 
     # Split camelCase before case-folding, then normalize punctuation consistently.
-    expanded = re.sub(r"([a-z0-9])([A-Z])", r"\\1_\\2", value.strip())
+    expanded = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value.strip())
     normalized = re.sub(r"[^a-z0-9]+", "_", expanded.casefold()).strip("_")
     if not normalized:
         return False
