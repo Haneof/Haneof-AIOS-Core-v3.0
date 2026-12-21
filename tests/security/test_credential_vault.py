@@ -12,10 +12,6 @@ from aios_core.security.credential_vault import (
     VaultError,
 )
 
-from aios_core.security.sensitive_input import SensitiveInputBlocked
-
-# TEST_IMPORT_ANCHOR
-()
 
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
@@ -223,7 +219,7 @@ def test_enrollment_rejects_credential_material_in_plaintext_metadata(
     vault = _vault(tmp_path)
     secret = bytearray(b"synthetic-secret-that-must-be-wiped")
 
-    with pytest.raises(SensitiveInputBlocked):
+    with pytest.raises(VaultError, match="credential-like material"):
         vault.enroll(platform=platform, account=account, secret=secret)
 
     assert secret == bytearray(len(secret))
