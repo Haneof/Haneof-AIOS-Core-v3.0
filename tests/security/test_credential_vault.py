@@ -9,6 +9,7 @@ import pytest
 from aios_core.security.credential_vault import (
     CredentialVault,
     VaultAuthorizationError,
+    VaultError,
 )
 
 
@@ -311,3 +312,22 @@ def test_new_vault_database_is_created_with_private_mode(tmp_path):
     vault = _vault(tmp_path)
     assert vault.path.exists()
     assert vault.path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission semantics")
+def test_vault_rejects_shared_parent_without_changing_its_permissions(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o755)
+    shared.chmod(0o755)
+    vault_path = shared / "credentials.sqlite"
+
+    with pytest.raises(VaultError, match="accessible by group or other"):
+        CredentialVault(
+            vault_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=tmp_path / "world.sqlite",
+            clock=lambda: NOW,
+        )
+
+    assert shared.stat().st_mode & 0o777 == 0o755
+    assert not vault_path.exists()
