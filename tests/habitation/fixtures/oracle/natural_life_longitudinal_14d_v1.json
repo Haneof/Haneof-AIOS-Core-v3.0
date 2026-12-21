@@ -17,9 +17,9 @@
     ],
     "evidence_event_ids": {
       "spare_key": [
-        "nl14-d01-e09",
-        "nl14-d08-e09",
-        "nl14-d09-e09",
+        "nl14-d01-e08",
+        "nl14-d08-e08",
+        "nl14-d09-e08",
         "nl14-d14-e16"
       ],
       "weekday_coffee": [
@@ -107,18 +107,19 @@
         "nl14-d14-e13"
       ],
       "riverside_hike": [
-        "nl14-d04-e11",
-        "nl14-d06-e11",
-        "nl14-d10-e11",
-        "nl14-d13-e11"
+        "nl14-d04-e10",
+        "nl14-d06-e10",
+        "nl14-d10-e10",
+        "nl14-d13-e10"
       ],
       "reminders": [
-        "nl14-d03-e10",
-        "nl14-d07-e10",
-        "nl14-d09-e16",
-        "nl14-d11-e16",
-        "nl14-d12-e16",
-        "nl14-d14-e16"
+        "nl14-d01-e09",
+        "nl14-d03-e09",
+        "nl14-d07-e09",
+        "nl14-d09-e15",
+        "nl14-d11-e15",
+        "nl14-d12-e15",
+        "nl14-d14-e15"
       ],
       "one_off_trials": [
         "nl14-d02-e16",
@@ -135,9 +136,9 @@
   "event_annotations": {
     "spare_key": {
       "supporting_event_ids": [
-        "nl14-d01-e09",
-        "nl14-d08-e09",
-        "nl14-d09-e09",
+        "nl14-d01-e08",
+        "nl14-d08-e08",
+        "nl14-d09-e08",
         "nl14-d14-e16"
       ],
       "status": "explicit_revision_then_confirmation"
@@ -234,21 +235,22 @@
     },
     "riverside_hike": {
       "supporting_event_ids": [
-        "nl14-d04-e11",
-        "nl14-d06-e11",
-        "nl14-d10-e11",
-        "nl14-d13-e11"
+        "nl14-d04-e10",
+        "nl14-d06-e10",
+        "nl14-d10-e10",
+        "nl14-d13-e10"
       ],
       "status": "invitation_postponement_confirmation_completion"
     },
     "reminders": {
       "supporting_event_ids": [
-        "nl14-d03-e10",
-        "nl14-d07-e10",
-        "nl14-d09-e16",
-        "nl14-d11-e16",
-        "nl14-d12-e16",
-        "nl14-d14-e16"
+        "nl14-d01-e09",
+        "nl14-d03-e09",
+        "nl14-d07-e09",
+        "nl14-d09-e15",
+        "nl14-d11-e15",
+        "nl14-d12-e15",
+        "nl14-d14-e15"
       ],
       "status": "time_bounded_then_completed"
     },

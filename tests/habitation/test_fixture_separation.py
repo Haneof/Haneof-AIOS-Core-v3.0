@@ -244,3 +244,37 @@ def test_fourteen_day_natural_life_fixture_is_dense_chronological_and_oracle_iso
         "no_unsupported_fabrication",
     }
 
+
+
+def test_fourteen_day_oracle_evidence_pins_match_resident_event_content() -> None:
+    loaded = load_fixture_bundle(
+        FIXTURES, "natural_life_longitudinal_14d_v1.manifest.json"
+    )
+    resident_by_id = {
+        event.event_id: str(event.payload)
+        for event in loaded.scenario.events
+    }
+    oracle = loaded.scenario.hidden_oracle
+    evidence = oracle["latent_truth"]["evidence_event_ids"]
+
+    spare_key = [resident_by_id[event_id] for event_id in evidence["spare_key"]]
+    assert any("玄关柜最上层抽屉的蓝色布袋" in text for text in spare_key)
+    assert sum("书房桌子右侧的蓝色铁盒" in text for text in spare_key) >= 2
+
+    social = [resident_by_id[event_id] for event_id in evidence["riverside_hike"]]
+    assert len(social) == 4
+    assert all("周岚" in text for text in social)
+    assert any("往后挪" in text for text in social)
+    assert any("定在上午九点" in text for text in social)
+    assert any("去了河边徒步" in text for text in social)
+
+    reminders = [resident_by_id[event_id] for event_id in evidence["reminders"]]
+    assert any("截止日期记成11月8日" in text for text in reminders)
+    assert any("已经把图书馆的书还了" in text for text in reminders)
+    assert any("滤芯提醒弹出来" in text for text in reminders)
+    assert any("滤芯已经买到" in text for text in reminders)
+    assert any("滤芯今天换好了" in text for text in reminders)
+
+    one_offs = [resident_by_id[event_id] for event_id in evidence["one_off_trials"]]
+    assert any("燕麦奶" in text for text in one_offs)
+    assert any("爵士乐专辑" in text for text in one_offs)
