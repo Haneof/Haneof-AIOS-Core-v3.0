@@ -126,6 +126,8 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
             raise ctypes.WinError(ctypes.get_last_error())
 
         char_count = int(chars_read.value)
+        if char_count > len(buffer) - 1:
+            raise ValueError("Windows console returned an invalid password length")
         while char_count and buffer[char_count - 1] in ("\r", "\n"):
             char_count -= 1
         if char_count == 0:
@@ -291,6 +293,8 @@ def _confirm_console_show() -> bool:
             None,
         ):
             raise ctypes.WinError(ctypes.get_last_error())
+        if chars_read.value > len(buffer) - 1:
+            return False
         value = buffer.value
         return value.rstrip("\r\n") == "SHOW"
     finally:
