@@ -45,7 +45,14 @@ def _world_database_path(tmp_path):
 
     path = tmp_path / "world.sqlite"
     if not path.exists():
-        path.write_bytes(b"synthetic-world-database")
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "CREATE TABLE synthetic_world_identity (marker TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO synthetic_world_identity(marker) VALUES (?)",
+                ("synthetic-test-world",),
+            )
     return path
 
 
