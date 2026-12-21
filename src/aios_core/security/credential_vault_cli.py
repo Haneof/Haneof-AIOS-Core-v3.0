@@ -149,6 +149,11 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
             try:
                 if not kernel32.SetConsoleMode(stdin_handle, original_mode.value):
                     raise ctypes.WinError(ctypes.get_last_error())
+            except BaseException:
+                # Do not return a captured password when restoring terminal echo
+                # failed; the pending return value must be wiped before propagating.
+                _wipe(secret)
+                raise
             finally:
                 sys.stdout.write("\\n")
                 sys.stdout.flush()
