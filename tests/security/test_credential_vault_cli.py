@@ -15,6 +15,7 @@ from aios_core.security.credential_vault import (
     VaultAuthorizationError,
 )
 from aios_core.security.credential_vault_cli import (
+    _write_console,
     enroll_interactive,
     list_interactive,
     read_hidden_secret,
@@ -181,3 +182,8 @@ def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatc
     for index in range(len(secret)):
         secret[index] = 0
 
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="non-Windows behavior")
+def test_console_output_fails_closed_off_windows():
+    with pytest.raises(OSError, match="interactive Windows console"):
+        _write_console("synthetic-output")

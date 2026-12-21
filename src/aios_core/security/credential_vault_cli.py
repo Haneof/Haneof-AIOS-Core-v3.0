@@ -40,6 +40,36 @@ def _wipe(value: bytearray) -> None:
         value[index] = 0
 
 
+def _write_console(text: str) -> None:
+    """Write only to an attached Windows console; never fall back to redirected stdout."""
+
+    if os.name != "nt":
+        raise OSError("credential display requires an interactive Windows console")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.WriteConsoleW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.WriteConsoleW.restype = wintypes.BOOL
+
+    stdout_handle = kernel32.GetStdHandle(0xFFFFFFF5)  # STD_OUTPUT_HANDLE
+    mode = wintypes.DWORD()
+    if not stdout_handle or not kernel32.GetConsoleMode(stdout_handle, ctypes.byref(mode)):
+        raise OSError("credential display requires an attached Windows console")
+    written = wintypes.DWORD()
+    if not kernel32.WriteConsoleW(
+        stdout_handle, text, len(text), ctypes.byref(written), None
+    ) or written.value != len(text):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
     """Read a password from a Windows console with echo disabled.
 
@@ -119,7 +149,7 @@ def enroll_interactive(
     vault: CredentialVault,
     *,
     input_fn: Callable[[str], str] = input,
-    output_fn: Callable[[str], None] = print,
+    output_fn: Callable[[str], None] = _write_console,
     secret_reader: Callable[[str], bytearray] = read_hidden_secret,
 ) -> CredentialMetadata:
     """Collect platform/account normally and password only through hidden capture."""
@@ -176,7 +206,8 @@ def reveal_interactive(
         return input_fn("Type SHOW to reveal this credential once: ") == "SHOW"
 
     def display(secret: memoryview) -> None:
-        # Decoding occurs only in this explicitly authorized local display callback.
+        # Decoding and output stay on the attached console. _write_console refuses
+        # redirected stdout, so plaintext cannot be piped into files or CI logs.
         output_fn(bytes(secret).decode("utf-16-le"))
 
     vault.display_to_user(
