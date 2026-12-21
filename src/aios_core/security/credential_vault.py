@@ -265,6 +265,288 @@ class WindowsDPAPIProtector:
             raise
 
 
+
+
+# Windows vault files use a protected DACL containing only the current user and
+# LocalSystem. A deny-delete handle is held for each SQLite connection so its
+# pathname cannot be renamed or replaced between verification and SQLite's open.
+class _WindowsByHandleFileInformation(ctypes.Structure):
+    _fields_ = [
+        ("dwFileAttributes", wintypes.DWORD),
+        ("ftCreationTime", wintypes.FILETIME),
+        ("ftLastAccessTime", wintypes.FILETIME),
+        ("ftLastWriteTime", wintypes.FILETIME),
+        ("dwVolumeSerialNumber", wintypes.DWORD),
+        ("nFileSizeHigh", wintypes.DWORD),
+        ("nFileSizeLow", wintypes.DWORD),
+        ("nNumberOfLinks", wintypes.DWORD),
+        ("nFileIndexHigh", wintypes.DWORD),
+        ("nFileIndexLow", wintypes.DWORD),
+    ]
+
+
+class _WindowsSidAndAttributes(ctypes.Structure):
+    _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+
+class _WindowsTokenUser(ctypes.Structure):
+    _fields_ = [("User", _WindowsSidAndAttributes)]
+
+
+class _WindowsAclSizeInformation(ctypes.Structure):
+    _fields_ = [
+        ("AceCount", wintypes.DWORD),
+        ("AclBytesInUse", wintypes.DWORD),
+        ("AclBytesFree", wintypes.DWORD),
+    ]
+
+
+def _windows_security_apis():
+    if os.name != "nt":
+        raise OSError("Windows security APIs are available only on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.GetFileInformationByHandle.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(_WindowsByHandleFileInformation)
+    ]
+    kernel32.GetFileInformationByHandle.restype = wintypes.BOOL
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)
+    ]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)
+    ]
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi32.ConvertStringSidToSidW.argtypes = [
+        wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)
+    ]
+    advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
+    advapi32.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    advapi32.EqualSid.restype = wintypes.BOOL
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    advapi32.GetSecurityInfo.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.GetSecurityInfo.restype = wintypes.DWORD
+    advapi32.GetSecurityDescriptorDacl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL),
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL),
+    ]
+    advapi32.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    advapi32.GetSecurityDescriptorControl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.WORD),
+        ctypes.POINTER(wintypes.WORD),
+    ]
+    advapi32.GetSecurityDescriptorControl.restype = wintypes.BOOL
+    advapi32.GetAclInformation.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int
+    ]
+    advapi32.GetAclInformation.restype = wintypes.BOOL
+    advapi32.GetAce.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)
+    ]
+    advapi32.GetAce.restype = wintypes.BOOL
+    advapi32.SetSecurityInfo.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    advapi32.SetSecurityInfo.restype = wintypes.DWORD
+    return kernel32, advapi32
+
+
+def _windows_current_user_sid(advapi32, kernel32) -> str:
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        required = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(required))
+        if required.value == 0:
+            raise ctypes.WinError(ctypes.get_last_error())
+        buffer = ctypes.create_string_buffer(required.value)
+        if not advapi32.GetTokenInformation(
+            token, 1, buffer, required.value, ctypes.byref(required)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sid = _WindowsTokenUser.from_buffer(buffer).User.Sid
+        sid_text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(sid_text)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return str(sid_text.value)
+        finally:
+            kernel32.LocalFree(ctypes.cast(sid_text, ctypes.c_void_p))
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _windows_file_identity(handle, *, directory: bool) -> tuple[int, int]:
+    kernel32, _ = _windows_security_apis()
+    info = _WindowsByHandleFileInformation()
+    if not kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    attributes = int(info.dwFileAttributes)
+    if attributes & 0x00000400:
+        raise VaultError("credential-vault paths must not be reparse points")
+    if bool(attributes & 0x00000010) != directory:
+        raise VaultError("credential-vault path has an unexpected file type")
+    if not directory and int(info.nNumberOfLinks) != 1:
+        raise VaultError("credential-vault database must not have hard-link aliases")
+    file_index = (int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow)
+    return int(info.dwVolumeSerialNumber), file_index
+
+
+def _windows_open_handle(
+    path: Path, *, directory: bool, create: bool = False, allow_delete: bool = False
+):
+    kernel32, _ = _windows_security_apis()
+    desired_access = 0x00020000 | 0x00040000 | 0x00000080
+    if allow_delete:
+        desired_access &= ~0x00040000
+    share_mode = 0x00000001 | 0x00000002
+    if allow_delete:
+        share_mode |= 0x00000004
+    flags = 0x00200000
+    if directory:
+        flags |= 0x02000000
+    disposition = 4 if create else 3
+    handle = kernel32.CreateFileW(
+        str(path), desired_access, share_mode, None, disposition, flags, None
+    )
+    invalid = ctypes.c_void_p(-1).value
+    if not handle or ctypes.cast(handle, ctypes.c_void_p).value == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
+    kernel32, advapi32 = _windows_security_apis()
+    current_sid = _windows_current_user_sid(advapi32, kernel32)
+    owner = ctypes.c_void_p()
+    descriptor = ctypes.c_void_p()
+    result = advapi32.GetSecurityInfo(
+        handle, 1, 0x00000001, ctypes.byref(owner), None, None, None,
+        ctypes.byref(descriptor),
+    )
+    if result != 0:
+        raise OSError(result, "could not read credential-vault owner")
+    current_sid_ptr = ctypes.c_void_p()
+    system_sid_ptr = ctypes.c_void_p()
+    try:
+        if not advapi32.ConvertStringSidToSidW(current_sid, ctypes.byref(current_sid_ptr)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not advapi32.EqualSid(owner, current_sid_ptr):
+            raise VaultError("credential-vault path must be owned by the current Windows user")
+
+        if apply:
+            inherited = ";OICI" if directory else ""
+            sddl = f"D:P(A{inherited};FA;;;SY)(A{inherited};FA;;;{current_sid})"
+            new_descriptor = ctypes.c_void_p()
+            if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl, 1, ctypes.byref(new_descriptor), None
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                present = wintypes.BOOL()
+                defaulted = wintypes.BOOL()
+                dacl = ctypes.c_void_p()
+                if not advapi32.GetSecurityDescriptorDacl(
+                    new_descriptor, ctypes.byref(present), ctypes.byref(dacl),
+                    ctypes.byref(defaulted)
+                ) or not present.value or not dacl.value:
+                    raise VaultError("could not construct the private credential-vault ACL")
+                result = advapi32.SetSecurityInfo(
+                    handle, 1, 0x00000004 | 0x80000000, None, None, dacl, None
+                )
+                if result != 0:
+                    raise OSError(result, "could not apply the private credential-vault ACL")
+            finally:
+                kernel32.LocalFree(new_descriptor)
+            _windows_private_acl(handle, directory=directory, apply=False)
+            return
+
+        if not descriptor.value:
+            raise VaultError("credential-vault security descriptor is unavailable")
+        present = wintypes.BOOL()
+        defaulted = wintypes.BOOL()
+        dacl = ctypes.c_void_p()
+        if not advapi32.GetSecurityDescriptorDacl(
+            descriptor, ctypes.byref(present), ctypes.byref(dacl),
+            ctypes.byref(defaulted)
+        ) or not present.value or not dacl.value:
+            raise VaultError("credential-vault DACL is missing")
+        control = wintypes.WORD()
+        revision = wintypes.WORD()
+        if not advapi32.GetSecurityDescriptorControl(
+            descriptor, ctypes.byref(control), ctypes.byref(revision)
+        ) or not (control.value & 0x1000):
+            raise VaultError("credential-vault DACL must be protected from inheritance")
+        acl_info = _WindowsAclSizeInformation()
+        if not advapi32.GetAclInformation(
+            dacl, ctypes.byref(acl_info), ctypes.sizeof(acl_info), 2
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if acl_info.AceCount != 2:
+            raise VaultError("credential-vault ACL contains unexpected access entries")
+        if not advapi32.ConvertStringSidToSidW("S-1-5-18", ctypes.byref(system_sid_ptr)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        seen: set[str] = set()
+        for index in range(int(acl_info.AceCount)):
+            ace = ctypes.c_void_p()
+            if not advapi32.GetAce(dacl, index, ctypes.byref(ace)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            address = ctypes.cast(ace, ctypes.c_void_p).value
+            ace_type = ctypes.c_ubyte.from_address(address).value
+            ace_flags = ctypes.c_ubyte.from_address(address + 1).value
+            access_mask = ctypes.c_uint32.from_address(address + 4).value
+            ace_sid = ctypes.c_void_p(address + 8)
+            if ace_type != 0 or access_mask != 0x001F01FF:
+                raise VaultError("credential-vault ACL contains a non-full-control or deny entry")
+            expected_flags = 0x03 if directory else 0
+            if ace_flags != expected_flags:
+                raise VaultError("credential-vault ACL inheritance flags are unexpected")
+            if advapi32.EqualSid(ace_sid, current_sid_ptr):
+                seen.add("current-user")
+            elif advapi32.EqualSid(ace_sid, system_sid_ptr):
+                seen.add("system")
+            else:
+                raise VaultError("credential-vault ACL grants access to an unexpected principal")
+        if seen != {"current-user", "system"}:
+            raise VaultError("credential-vault ACL is missing a required principal")
+    finally:
+        if system_sid_ptr.value:
+            kernel32.LocalFree(system_sid_ptr)
+        if current_sid_ptr.value:
+            kernel32.LocalFree(current_sid_ptr)
+        if descriptor.value:
+            kernel32.LocalFree(descriptor)
+
+
 class CredentialVault:
     """Encrypted local vault with no model-facing secret retrieval method.
 
