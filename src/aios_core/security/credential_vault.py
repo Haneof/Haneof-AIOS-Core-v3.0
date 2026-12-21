@@ -127,6 +127,13 @@ class WindowsDPAPIProtector:
             ctypes.memset(buffer, 0, ctypes.sizeof(buffer))
             raise
 
+    def _local_free(self, pointer: object) -> None:
+        """Release a LocalAlloc buffer and surface a Win32 LocalFree failure."""
+
+        remaining = self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
+        if remaining:
+            raise ctypes.WinError(ctypes.get_last_error())
+
     def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
         if not output.pbData or output.cbData < 1:
             raise VaultError("Windows DPAPI returned an empty payload")
@@ -147,24 +154,26 @@ class WindowsDPAPIProtector:
                 if wipe:
                     ctypes.memset(pointer, 0, size)
             finally:
-                self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
+                self._local_free(pointer)
             completed = True
             return result
         finally:
-            # If copying, wiping, or native release fails, do not leave a Python
-            # plaintext copy reachable from an exception traceback.
-            if wipe and not completed:
-                _wipe_bytearray(result)
-            if output.pbData:
-                pointer = output.pbData
-                size = int(output.cbData)
-                output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-                output.cbData = 0
-                try:
-                    if wipe:
-                        ctypes.memset(pointer, 0, size)
-                finally:
-                    self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
+            try:
+                # A failed copy, wipe, or release must not leave a Python plaintext
+                # copy reachable from the exception traceback.
+                if wipe and not completed:
+                    _wipe_bytearray(result)
+            finally:
+                if output.pbData:
+                    pointer = output.pbData
+                    size = int(output.cbData)
+                    output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                    output.cbData = 0
+                    try:
+                        if wipe:
+                            ctypes.memset(pointer, 0, size)
+                    finally:
+                        self._local_free(pointer)
 
     def protect(self, plaintext: bytearray) -> bytes:
         input_buffer: ctypes.Array | None = None
@@ -188,11 +197,18 @@ class WindowsDPAPIProtector:
             finally:
                 _wipe_bytearray(protected)
         finally:
-            _wipe_bytearray(plaintext)
-            if input_buffer is not None:
-                ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
-            if output.pbData:
-                self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+            try:
+                _wipe_bytearray(plaintext)
+            finally:
+                try:
+                    if input_buffer is not None:
+                        ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+                finally:
+                    if output.pbData:
+                        pointer = output.pbData
+                        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                        output.cbData = 0
+                        self._local_free(pointer)
 
     def unprotect(self, ciphertext: bytes) -> bytearray:
         input_blob, input_buffer = self._input_blob(ciphertext)
@@ -210,12 +226,22 @@ class WindowsDPAPIProtector:
                 raise ctypes.WinError(ctypes.get_last_error())
             return self._output_bytes(output, wipe=True)
         finally:
-            ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
-            if output.pbData:
-                ctypes.memset(output.pbData, 0, output.cbData)
-                self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
-            if description:
-                self._kernel32.LocalFree(ctypes.cast(description, ctypes.c_void_p))
+            try:
+                ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+            finally:
+                try:
+                    if output.pbData:
+                        pointer = output.pbData
+                        size = int(output.cbData)
+                        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                        output.cbData = 0
+                        try:
+                            ctypes.memset(pointer, 0, size)
+                        finally:
+                            self._local_free(pointer)
+                finally:
+                    if description:
+                        self._local_free(description)
 
 
 class CredentialVault:
