@@ -248,7 +248,6 @@ def reveal_interactive(
     *,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = _write_console,
-    secret_output_fn: Callable[[memoryview], None] = _write_secret_console,
 ) -> None:
     """Require fresh authorization and write the secret without immutable copies."""
 
@@ -259,7 +258,7 @@ def reveal_interactive(
     vault.display_to_user(
         credential_id,
         authorize_display=authorize,
-        display_secret=secret_output_fn,
+        display_secret=_write_secret_console,
     )
 
 
