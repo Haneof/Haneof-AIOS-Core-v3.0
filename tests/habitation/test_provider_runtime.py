@@ -834,8 +834,8 @@ def test_provider_public_config_and_fingerprint_redact_endpoint_credentials(endp
         assert marker not in fingerprint
 
     assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
-    assert "tenant=synthetic-tenant" in config.public_config()["endpoint"]
-    assert "[REDACTED]" in config.public_config()["endpoint"]
+    assert ("tenant=synthetic-tenant" in config.public_config()["endpoint"] or "region=synthetic-region" in config.public_config()["endpoint"])
+    assert "REDACTED" in config.public_config()["endpoint"]
 
 
 

@@ -118,7 +118,7 @@ def safe_endpoint_for_provenance(endpoint: str) -> str:
         query = [
             (
                 key,
-                "[REDACTED]"
+                "REDACTED"
                 if _is_sensitive_endpoint_query_key(key)
                 else value,
             )

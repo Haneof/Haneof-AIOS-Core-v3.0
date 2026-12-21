@@ -145,7 +145,7 @@ def run(args: argparse.Namespace) -> Path:
                 **launch,
                 "error_type": type(exc).__name__,
                 "error_message": safe_provider_failure_message(exc),
-                "provider_request_provenance": _safe_provider_provenance({"provider_provenance": evaluator.provider_provenance_snapshot()})["provider_provenance"],
+                "provider_request_provenance": _safe_provider_provenance({"provider_provenance": evaluator.provider_provenance_snapshot()}),
             },
         )
         raise

@@ -152,7 +152,7 @@ def test_nvidia_public_config_and_provenance_redact_endpoint_credentials():
 
     assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
     assert "tenant=synthetic-tenant" in config.public_config()["endpoint"]
-    assert "[REDACTED]" in config.public_config()["endpoint"]
+    assert "REDACTED" in config.public_config()["endpoint"]
 
 
 

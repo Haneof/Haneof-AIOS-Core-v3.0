@@ -443,9 +443,7 @@ def run_artifact(
         sanitized_snapshot_provenance = _safe_provider_provenance(
             {"provider_provenance": final_snapshot["provider_provenance"]}
         )
-        final_snapshot["provider_provenance"] = sanitized_snapshot_provenance[
-            "provider_provenance"
-        ]
+        final_snapshot["provider_provenance"] = sanitized_snapshot_provenance
 
     return {
         "artifact_schema": "aios.p16.habitation-run.v1",
