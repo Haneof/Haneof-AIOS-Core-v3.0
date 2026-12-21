@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import math
 import re
+import urllib.parse as urllib_parse
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -440,9 +442,30 @@ def _safe_provenance_int(value: object, *, minimum: int = 0) -> int | None:
 def _safe_provenance_number(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not (float("-inf") < float(value) < float("inf")):
+    try:
+        finite = math.isfinite(float(value))
+    except (OverflowError, ValueError):
         return None
-    return value
+    return value if finite else None
+
+
+def _safe_provenance_endpoint(value: object) -> str:
+    if not isinstance(value, str):
+        return _SYNTHETIC_REDACTION_MARKER
+    endpoint = safe_endpoint_for_provenance(value)
+    if endpoint == "redacted-endpoint":
+        return endpoint
+    try:
+        parts = urllib_parse.urlsplit(endpoint)
+    except ValueError:
+        return _SYNTHETIC_REDACTION_MARKER
+    # Query credentials have already been replaced by safe_endpoint_for_provenance.
+    # Validate the remaining path independently so opaque path tokens are rejected.
+    if any(pattern.search(parts.path) for pattern in _PROVENANCE_SECRET_PATTERNS):
+        return _SYNTHETIC_REDACTION_MARKER
+    if _PROVENANCE_PATH_PATTERN.search(parts.path):
+        return _SYNTHETIC_REDACTION_MARKER
+    return endpoint
 
 
 def _safe_provider_provenance(
@@ -483,13 +506,7 @@ def _safe_provider_provenance(
             safe[key] = _safe_provenance_text(serialized[key])
 
     if "endpoint" in serialized:
-        endpoint = serialized["endpoint"]
-        if isinstance(endpoint, str):
-            safe["endpoint"] = _safe_provenance_text(
-                safe_endpoint_for_provenance(endpoint)
-            )
-        else:
-            safe["endpoint"] = _SYNTHETIC_REDACTION_MARKER
+        safe["endpoint"] = _safe_provenance_endpoint(serialized["endpoint"])
 
     if "api_key_env" in serialized:
         env_name = serialized["api_key_env"]
