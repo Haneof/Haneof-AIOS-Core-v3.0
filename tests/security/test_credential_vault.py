@@ -48,6 +48,41 @@ def _world_database_path(tmp_path):
     return path
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor pinning only")
+def test_vault_detects_path_replacement_after_inode_is_pinned(tmp_path):
+    vault = _vault(tmp_path)
+    descriptor = vault._open_pinned_vault_descriptor()
+    original = vault.path
+    displaced = original.with_name("credentials.displaced.sqlite")
+    try:
+        original.replace(displaced)
+        original.write_bytes(b"attacker replacement")
+        with pytest.raises(VaultError, match="path changed"):
+            vault._verify_vault_descriptor(descriptor)
+        assert os.fstat(descriptor).st_ino == displaced.stat().st_ino
+        assert original.read_bytes() == b"attacker replacement"
+    finally:
+        os.close(descriptor)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor pinning only")
+def test_sqlite_descriptor_uri_opens_pinned_database(tmp_path):
+    vault = _vault(tmp_path)
+    descriptor = vault._open_pinned_vault_descriptor()
+    try:
+        uri = vault._sqlite_descriptor_uri(descriptor)
+        connection = sqlite3.connect(uri, uri=True, timeout=10.0)
+        try:
+            connection.execute("CREATE TABLE IF NOT EXISTS descriptor_probe (value TEXT)")
+            connection.execute("INSERT INTO descriptor_probe VALUES ('pinned')")
+            connection.commit()
+        finally:
+            connection.close()
+        vault._verify_vault_descriptor(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def test_vault_requires_existing_regular_world_database(tmp_path):
     vault_path = tmp_path / "private" / "credentials.sqlite"
     with pytest.raises(ValueError, match="existing regular AIOS World database"):
