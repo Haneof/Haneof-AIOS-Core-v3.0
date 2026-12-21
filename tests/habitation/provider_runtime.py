@@ -437,6 +437,36 @@ def _non_negative_int(value: object) -> int | None:
     return value
 
 
+_SAFE_PROVIDER_USAGE_COUNTERS = frozenset({
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_input_tokens",
+    "total_output_tokens",
+    "total_token_count",
+    "prompt_token_count",
+    "candidates_token_count",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+})
+
+
+def safe_provider_usage(value: object) -> dict[str, int]:
+    """Whitelist exact provider-reported token counters; discard all other fields."""
+
+    if not isinstance(value, Mapping):
+        return {}
+    safe: dict[str, int] = {}
+    for key, raw in value.items():
+        if not isinstance(key, str) or key not in _SAFE_PROVIDER_USAGE_COUNTERS:
+            continue
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            safe[key] = raw
+    return safe
+
+
 def _model_usage(
     provider: str,
     response: Mapping[str, Any],
@@ -643,8 +673,7 @@ class ProviderClient:
         usage = response.get("usage")
         if not isinstance(usage, Mapping):
             usage = response.get("usage_metadata")
-        if not isinstance(usage, Mapping):
-            usage = {}
+        usage = safe_provider_usage(usage)
         self._records.append(
             ProviderRequestRecord(
                 sequence=sequence,
@@ -652,7 +681,7 @@ class ProviderClient:
                 requested_at=started,
                 completed_at=_utc_now(),
                 response_id=response_id,
-                usage=_safe_json_value(dict(usage)),
+                usage=usage,
             )
         )
         return response

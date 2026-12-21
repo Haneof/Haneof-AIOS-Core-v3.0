@@ -341,6 +341,13 @@ def test_run_artifact_redacts_untrusted_provider_error_messages() -> None:
                             "error_type": "ProviderTransportError",
                             "error_message": marker,
                             "status_code": 503,
+                            "usage": {
+                                "input_tokens": 9,
+                                "output_tokens": 2,
+                                "total_tokens": 11,
+                                "provider_note": "SYNTHETIC_USAGE_ARTIFACT_MARKER",
+                                "api_key": "SYNTHETIC_USAGE_ARTIFACT_KEY",
+                            },
                         }
                     ],
                 },
@@ -355,4 +362,7 @@ def test_run_artifact_redacts_untrusted_provider_error_messages() -> None:
     encoded = run_artifact_json(scenario=scenario, run=run)
 
     assert marker not in encoded
+    assert "SYNTHETIC_USAGE_ARTIFACT_MARKER" not in encoded
+    assert "SYNTHETIC_USAGE_ARTIFACT_KEY" not in encoded
+    assert '"input_tokens": 9' in encoded
     assert encoded.count("provider HTTP error") >= 2

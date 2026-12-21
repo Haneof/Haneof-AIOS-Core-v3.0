@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .provider_runtime import safe_provider_usage
 from .harness import (
     HabitationRun,
     HabitationScenario,
@@ -415,6 +416,9 @@ def _safe_provider_provenance(
                         and 100 <= status_code <= 599
                         else "provider operation failed; diagnostic details omitted"
                     )
+                    continue
+                if normalized_key == "usage":
+                    value[key] = safe_provider_usage(child)
                     continue
                 stack.append(child)
         elif isinstance(value, list):

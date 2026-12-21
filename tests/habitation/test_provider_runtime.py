@@ -881,3 +881,41 @@ def test_provider_endpoint_redacts_unknown_vendor_auth_parameter_aliases():
     ):
         assert marker not in public
     assert "region=synthetic-region" in public
+
+
+
+def test_provider_usage_provenance_keeps_only_known_integer_counters():
+    marker = "SYNTHETIC_USAGE_METADATA_MUST_NOT_PERSIST"
+    client = ProviderClient(
+        ProviderConfig(provider="openai", model="offline-usage-whitelist"),
+        transport=FakeTransport([
+            {
+                "id": "synthetic-usage-response",
+                "usage": {
+                    "input_tokens": 17,
+                    "output_tokens": 5,
+                    "total_tokens": 22,
+                    "provider_note": marker,
+                    "api_key": "SYNTHETIC_USAGE_API_KEY",
+                    "nested": {"debug": marker},
+                    "negative_tokens": -1,
+                    "boolean_tokens": True,
+                },
+            }
+        ]),
+        api_key="synthetic-client-key",
+    )
+
+    client.request({"input": "synthetic"}, purpose="resident")
+    provenance = client.provenance_snapshot()
+    encoded = json.dumps(provenance, sort_keys=True)
+    usage = provenance["requests"][0]["usage"]
+
+    assert usage == {
+        "input_tokens": 17,
+        "output_tokens": 5,
+        "total_tokens": 22,
+    }
+    assert marker not in encoded
+    assert "SYNTHETIC_USAGE_API_KEY" not in encoded
+    assert "synthetic-client-key" not in encoded
