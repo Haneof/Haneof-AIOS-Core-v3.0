@@ -366,21 +366,95 @@ class CredentialVault:
             if descriptor is not None:
                 os.close(descriptor)
 
+    def _verify_vault_descriptor(self, descriptor: int) -> None:
+        """Verify SQLite's pinned inode still matches the sole Vault pathname."""
+
+        try:
+            opened = os.fstat(descriptor)
+            named = self.path.lstat()
+            world = self._world_db_path.stat()
+        except OSError as exc:
+            raise VaultError("could not verify pinned credential-vault file identity") from exc
+
+        if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode):
+            raise VaultError("credential-vault path must remain a regular non-symlink file")
+        if opened.st_nlink != 1 or named.st_nlink != 1:
+            raise VaultError("credential-vault database must not have hard-link aliases")
+        if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
+            raise VaultError("credential-vault path changed while SQLite connection was active")
+        if (opened.st_dev, opened.st_ino) == (world.st_dev, world.st_ino):
+            raise VaultError("credential vault must not share the AIOS World database")
+
+    def _open_pinned_vault_descriptor(self) -> int:
+        """Open the Vault inode without following a replaceable path component."""
+
+        flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        try:
+            descriptor = os.open(self.path, flags)
+        except OSError as exc:
+            raise VaultError("could not pin credential-vault database inode") from exc
+        try:
+            self._verify_vault_descriptor(descriptor)
+            return descriptor
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    @staticmethod
+    def _sqlite_descriptor_uri(descriptor: int) -> str:
+        """Return a stable SQLite URI for the already-open descriptor."""
+
+        for root in ("/proc/self/fd", "/dev/fd"):
+            if os.path.isdir(root):
+                return f"file:{root}/{descriptor}?mode=rw"
+        raise VaultError(
+            "this POSIX platform has no supported stable descriptor path for SQLite"
+        )
+
     @contextmanager
     def _connect(self):
-        connection = sqlite3.connect(self.path, timeout=10.0)
+        descriptor: int | None = None
+        connection: sqlite3.Connection | None = None
         try:
-            # SQLite has now opened the inode; verify the pathname still names
-            # a single-link regular file distinct from World before any query.
-            self._assert_vault_file_identity()
+            if os.name == "posix":
+                descriptor = self._open_pinned_vault_descriptor()
+                database_uri = self._sqlite_descriptor_uri(descriptor)
+                connection = sqlite3.connect(
+                    database_uri,
+                    uri=True,
+                    timeout=10.0,
+                )
+                # SQLite is attached to the descriptor's inode, not the mutable
+                # pathname. Verify that the canonical path has not been swapped.
+                self._verify_vault_descriptor(descriptor)
+            else:
+                connection = sqlite3.connect(self.path, timeout=10.0)
+                # Windows still needs a native SQLite VFS/handle binding to
+                # provide equivalent descriptor pinning; keep fail-closed path
+                # and link checks around the normal SQLite open for now.
+                self._assert_vault_file_identity()
+
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA synchronous=FULL")
             connection.execute("PRAGMA secure_delete=ON")
             with connection:
                 yield connection
         finally:
-            connection.close()
-            self._harden_local_permissions()
+            try:
+                if connection is not None:
+                    connection.close()
+            finally:
+                if descriptor is not None:
+                    try:
+                        # Restrict the inode that was actually opened, even if
+                        # its pathname was concurrently replaced.
+                        os.fchmod(descriptor, 0o600)
+                        self._verify_vault_descriptor(descriptor)
+                    finally:
+                        os.close(descriptor)
+                else:
+                    self._harden_local_permissions()
 
     def _now(self) -> str:
         value = self._clock()
