@@ -197,7 +197,7 @@ def reveal_interactive(
     credential_id: str,
     *,
     input_fn: Callable[[str], str] = input,
-    output_fn: Callable[[str], None] = print,
+    output_fn: Callable[[str], None] = _write_console,
 ) -> None:
     """Require a fresh explicit SHOW confirmation and display once to the console."""
 

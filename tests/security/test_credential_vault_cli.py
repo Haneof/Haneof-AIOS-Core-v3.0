@@ -187,3 +187,12 @@ def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatc
 def test_console_output_fails_closed_off_windows():
     with pytest.raises(OSError, match="interactive Windows console"):
         _write_console("synthetic-output")
+
+def test_reveal_defaults_to_console_only_output():
+    import inspect
+
+    from aios_core.security.credential_vault_cli import _write_console
+
+    default_output = inspect.signature(reveal_interactive).parameters["output_fn"].default
+    assert default_output is _write_console
+
