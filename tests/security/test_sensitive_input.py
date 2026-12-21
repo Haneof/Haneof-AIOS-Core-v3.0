@@ -326,26 +326,16 @@ def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
 
 
 
-def test_reality_source_locator_rejects_uri_userinfo_credentials(tmp_path):
-    store = SQLiteWorldStore(tmp_path / "world.sqlite")
-    before = store.current_world_revision()
-    record = RealityRecord(
-        object_id="obs_uri_userinfo",
-        subject_id="synthetic-user",
-        occurred=TemporalExtent.point(NOW),
-        learned_at=NOW,
-        recorded_at=NOW,
-        created_by="security_test",
-        source_kind="synthetic",
-        modality="text",
-        value="ordinary synthetic observation",
-        source_locator="https://synthetic-user:synthetic-password@example.invalid/private",
-        metadata={"dimension": "dim:test"},
-    )
+def test_reality_source_locator_rejects_uri_userinfo_credentials():
     with pytest.raises(SensitiveInputBlocked):
-        store.commit([record], None)
-    assert store.current_world_revision() == before
-    assert store.list_payloads() == []
+        RealityRecord(
+            external_record_id="synthetic-record",
+            occurred_at=NOW,
+            value={"kind": "note"},
+            source_locator=(
+                "https://synthetic-user:synthetic-password@example.invalid/private"
+            ),
+        )
 
 
 @pytest.mark.parametrize(
