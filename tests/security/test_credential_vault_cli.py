@@ -285,6 +285,7 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
     from aios_core.security import credential_vault_cli
 
     native_buffers = []
+    mode_calls = []
 
     class FakeFunction:
         def __init__(self, callback):
@@ -302,8 +303,14 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
         ctypes.cast(output, ctypes.POINTER(wintypes.DWORD)).contents.value = 0x0007
         return 1
 
+    def set_console_mode(_handle, mode):
+        mode_calls.append(mode)
+        return 1
+
+    original_create = ctypes.create_unicode_buffer
+
     def read_console(_handle, output, _capacity, chars_read, _control):
-        source = ctypes.create_unicode_buffer(typed_value)
+        source = original_create(typed_value)
         count = len(typed_value)
         ctypes.memmove(
             ctypes.cast(output, ctypes.c_void_p).value,
@@ -311,11 +318,13 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
             count * ctypes.sizeof(wintypes.WCHAR),
         )
         ctypes.cast(chars_read, ctypes.POINTER(wintypes.DWORD)).contents.value = count
+        ctypes.memset(ctypes.addressof(source), 0, ctypes.sizeof(source))
         return 1
 
     class FakeKernel32:
         GetStdHandle = FakeFunction(get_std_handle)
         GetConsoleMode = FakeFunction(get_console_mode)
+        SetConsoleMode = FakeFunction(set_console_mode)
         ReadConsoleW = FakeFunction(read_console)
 
     original_create = ctypes.create_unicode_buffer
