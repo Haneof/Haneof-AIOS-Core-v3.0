@@ -486,6 +486,36 @@ def test_deletion_during_authorization_prompt_cancels_display(tmp_path):
     assert vault.audit_metadata()[-1][1] == "deleted"
 
 
+def test_deleted_credential_ciphertext_is_removed_from_database_pages(tmp_path):
+    vault = _vault(tmp_path)
+    secret_value = b"synthetic-delete-residue-marker-20261221-0042"
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-delete-residue-check",
+        secret=bytearray(secret_value),
+    )
+
+    with sqlite3.connect(vault.path) as connection:
+        ciphertext = connection.execute(
+            "SELECT protected_secret FROM credentials WHERE credential_id = ?",
+            (metadata.credential_id,),
+        ).fetchone()[0]
+
+    # Prove the synthetic encrypted payload was actually stored before deletion.
+    assert ciphertext in vault.path.read_bytes()
+
+    vault.delete(metadata.credential_id)
+
+    # secure_delete=ON and DELETE journaling must remove the old record bytes from
+    # the committed database, not merely make the row unreachable by SQL queries.
+    database_image = vault.path.read_bytes()
+    assert ciphertext not in database_image
+    assert not os.path.exists(f"{vault.path}-wal")
+    assert not os.path.exists(f"{vault.path}-shm")
+    assert not os.path.exists(f"{vault.path}-journal")
+    assert vault.path.stat().st_mode & 0o777 == 0o600
+
+
 def test_display_buffer_is_wiped_when_trusted_sink_raises(tmp_path):
     vault = _vault(tmp_path)
     metadata = vault.enroll(
