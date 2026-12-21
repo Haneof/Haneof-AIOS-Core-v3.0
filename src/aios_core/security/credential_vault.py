@@ -165,7 +165,7 @@ class WindowsDPAPIProtector:
             )
             if not ok:
                 raise ctypes.WinError(ctypes.get_last_error())
-            protected = self._output_bytes(output, wipe=True)
+            protected = self._output_bytes(output, wipe=False)
             try:
                 return bytes(protected)
             finally:
