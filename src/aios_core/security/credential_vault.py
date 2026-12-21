@@ -247,18 +247,16 @@ class CredentialVault:
         path: str | Path,
         *,
         protector: SecretProtector | None = None,
-        world_db_path: str | Path | None = None,
+        world_db_path: str | Path,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         requested_path = Path(path).expanduser()
         # Resolve the parent but preserve the final path component so lstat/O_NOFOLLOW
         # can reject a symlink instead of silently operating on its target.
         self.path = requested_path.parent.resolve() / requested_path.name
-        self._world_db_path = (
-            Path(world_db_path).expanduser().resolve()
-            if world_db_path is not None
-            else None
-        )
+        if not str(world_db_path).strip():
+            raise ValueError("world_db_path must identify the AIOS World database")
+        self._world_db_path = Path(world_db_path).expanduser().resolve()
         self._assert_vault_file_identity()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
@@ -292,12 +290,11 @@ class CredentialVault:
         """Reject World aliases, symlinks, non-regular files and multiply-linked files."""
 
         try:
-            if self._world_db_path is not None and self.path == self._world_db_path:
+            if self.path == self._world_db_path:
                 raise ValueError("credential vault must not share the AIOS World database")
             path_exists = os.path.lexists(self.path)
             if (
-                self._world_db_path is not None
-                and path_exists
+                path_exists
                 and self._world_db_path.exists()
                 and os.path.samefile(self.path, self._world_db_path)
             ):
