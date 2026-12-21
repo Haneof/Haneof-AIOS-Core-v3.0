@@ -150,7 +150,10 @@ def _is_credential_field_name(value: str) -> bool:
         return True
     if "token" in tokens and tokens & {"hash", "digest", "bytes", "value", "text", "raw", "material"}:
         return True
-    if "secret" in tokens and tokens & {"key", "access", "token", "credential", "client", "value", "api", "shared"}:
+    if "secret" in tokens and tokens & {
+        "key", "access", "token", "credential", "client", "value",
+        "api", "shared", "hash", "digest", "bytes", "text", "raw",
+    }:
         return True
     return "api" in tokens and "key" in tokens
 
