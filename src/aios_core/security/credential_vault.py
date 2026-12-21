@@ -450,7 +450,7 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
     owner = ctypes.c_void_p()
     descriptor = ctypes.c_void_p()
     result = advapi32.GetSecurityInfo(
-        handle, 1, 0x00000001, ctypes.byref(owner), None, None, None,
+        handle, 1, 0x00000001 | 0x00000004, ctypes.byref(owner), None, None, None,
         ctypes.byref(descriptor),
     )
     if result != 0:
