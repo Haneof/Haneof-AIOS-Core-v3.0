@@ -209,6 +209,11 @@ def reject_credential_material_in_value(value: object) -> None:
         if isinstance(item, str):
             reject_credential_material(item)
             return
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            # Bytes-like values can be serialized as UTF-8 JSON strings by the
+            # durable persistence adapter. Scan them before that conversion.
+            reject_credential_material(bytes(item).decode("utf-8", errors="replace"))
+            return
         if isinstance(item, Mapping):
             identity = id(item)
             if identity in visited:
