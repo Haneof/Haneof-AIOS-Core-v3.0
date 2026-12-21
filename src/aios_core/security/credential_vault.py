@@ -751,6 +751,14 @@ class CredentialVault:
             raise VaultError("Windows credential-vault identity was not captured at initialization")
         if _windows_file_identity(vault_handle, directory=False) != expected:
             raise VaultError("Windows credential-vault file identity changed")
+        try:
+            world_info = self._world_db_path.stat()
+        except OSError as exc:
+            raise VaultError("AIOS World database identity could not be reverified") from exc
+        if (int(world_info.st_dev), int(world_info.st_ino)) != self._world_db_identity:
+            raise VaultError("AIOS World database identity changed since Vault initialization")
+        if (int(world_info.st_dev), int(world_info.st_ino)) == expected:
+            raise VaultError("credential vault must not share the AIOS World database")
         _windows_private_acl(vault_handle, directory=False, apply=False)
         _windows_private_acl(directory_handle, directory=True, apply=False)
         named = _windows_open_handle(
