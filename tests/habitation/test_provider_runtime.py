@@ -807,6 +807,7 @@ def test_provider_evaluator_failure_artifact_contains_only_sanitized_diagnostics
     [
         "https://synthetic-user:synthetic-password@provider.invalid/v1?api_key=SYNTHETIC_QUERY_SECRET&tenant=synthetic-tenant#SYNTHETIC_FRAGMENT_SECRET",
         "https://provider.invalid/v1?access_token=SYNTHETIC_ACCESS_TOKEN&region=synthetic-region",
+        "https://provider.invalid/v1?x-api-key=SYNTHETIC_X_API_KEY&x-goog-api-key=SYNTHETIC_GOOG_KEY&auth-token=SYNTHETIC_AUTH_TOKEN&x-amz-signature=SYNTHETIC_SIGNATURE&tenant=synthetic-tenant",
     ],
 )
 def test_provider_public_config_and_fingerprint_redact_endpoint_credentials(endpoint):
@@ -824,6 +825,10 @@ def test_provider_public_config_and_fingerprint_redact_endpoint_credentials(endp
         "SYNTHETIC_QUERY_SECRET",
         "SYNTHETIC_ACCESS_TOKEN",
         "SYNTHETIC_FRAGMENT_SECRET",
+        "SYNTHETIC_X_API_KEY",
+        "SYNTHETIC_GOOG_KEY",
+        "SYNTHETIC_AUTH_TOKEN",
+        "SYNTHETIC_SIGNATURE",
     ):
         assert marker not in encoded
         assert marker not in fingerprint

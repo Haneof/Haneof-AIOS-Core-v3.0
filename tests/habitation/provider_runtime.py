@@ -74,9 +74,12 @@ JsonTransport = Callable[
 
 
 _SENSITIVE_ENDPOINT_QUERY_KEYS = frozenset({
-    "api_key", "apikey", "key", "token", "access_token", "refresh_token",
-    "auth", "authorization", "password", "passwd", "secret", "client_secret",
-    "credential", "credentials", "signature", "sig",
+    "api_key", "apikey", "x_api_key", "x_goog_api_key", "key", "access_key",
+    "token", "api_token", "access_token", "refresh_token", "auth_token",
+    "bearer_token", "id_token", "session_token", "auth", "authorization",
+    "password", "passwd", "secret", "secret_key", "private_key", "client_secret",
+    "credential", "credentials", "signature", "sig", "x_amz_credential",
+    "x_amz_signature", "x_amz_security_token",
 })
 
 
@@ -100,7 +103,10 @@ def safe_endpoint_for_provenance(endpoint: str) -> str:
         query = [
             (
                 key,
-                "[REDACTED]" if key.casefold() in _SENSITIVE_ENDPOINT_QUERY_KEYS else value,
+                "[REDACTED]"
+                if key.casefold().replace("-", "_").replace(".", "_")
+                in _SENSITIVE_ENDPOINT_QUERY_KEYS
+                else value,
             )
             for key, value in urllib_parse.parse_qsl(
                 parts.query, keep_blank_values=True
