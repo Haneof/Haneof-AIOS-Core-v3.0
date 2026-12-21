@@ -83,16 +83,22 @@ class WindowsDPAPIProtector:
         if not value:
             raise ValueError("secret payload must not be empty")
         buffer = ctypes.create_string_buffer(len(value))
-        if isinstance(value, bytearray):
-            source = (ctypes.c_ubyte * len(value)).from_buffer(value)
-            ctypes.memmove(buffer, source, len(value))
-        else:
-            ctypes.memmove(buffer, value, len(value))
-        blob = _DataBlob(
-            len(value),
-            ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)),
-        )
-        return blob, buffer
+        try:
+            if isinstance(value, bytearray):
+                source = (ctypes.c_ubyte * len(value)).from_buffer(value)
+                ctypes.memmove(buffer, source, len(value))
+            else:
+                ctypes.memmove(buffer, value, len(value))
+            blob = _DataBlob(
+                len(value),
+                ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)),
+            )
+            return blob, buffer
+        except BaseException:
+            # The native staging copy may already contain plaintext even when
+            # buffer construction/copying fails. Clear it before releasing it.
+            ctypes.memset(buffer, 0, ctypes.sizeof(buffer))
+            raise
 
     def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
         if not output.pbData or output.cbData < 1:
