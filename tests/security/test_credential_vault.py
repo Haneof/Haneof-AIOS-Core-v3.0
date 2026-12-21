@@ -993,7 +993,7 @@ def test_windows_vault_rejects_reparse_point_database_path(tmp_path):
     except OSError as exc:
         pytest.skip(f"Windows symlink creation unavailable: {exc}")
 
-    with pytest.raises(VaultError, match="reparse point"):
+    with pytest.raises(VaultError, match="regular non-symlink"):
         CredentialVault(
             alias,
             protector=ReversibleTestProtector(),
