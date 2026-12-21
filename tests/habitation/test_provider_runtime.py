@@ -672,3 +672,131 @@ def test_safe_provider_failure_message_never_echoes_exception_text():
         "provider operation failed; diagnostic details omitted"
     )
     assert marker not in safe_provider_failure_message(RuntimeError(marker))
+
+
+
+def test_provider_run_failure_artifact_contains_only_sanitized_diagnostics(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from . import run_provider_benchmark
+
+    marker = "SYNTHETIC_FAILURE_FILE_SECRET_MARKER"
+
+    class FakeHandler:
+        def provenance_snapshot(self):
+            return {
+                "artifact_schema": "aios.p16.provider-provenance.v1",
+                "requests": [{"error_message": marker}],
+            }
+
+    class FailingRunner:
+        def run(self, **_kwargs):
+            raise RuntimeError(marker)
+
+    scenario = SimpleNamespace(
+        subject_id="synthetic-subject",
+        scenario_id="synthetic-scenario",
+        scenario_version="1",
+    )
+    loaded = SimpleNamespace(
+        scenario=scenario,
+        manifest=SimpleNamespace(resident_stream="resident/synthetic.jsonl"),
+    )
+    monkeypatch.setattr(run_provider_benchmark, "load_resident_fixture", lambda *_a: loaded)
+    monkeypatch.setattr(run_provider_benchmark, "make_provider_handlers", lambda _c: (FakeHandler(), object()))
+    monkeypatch.setattr(run_provider_benchmark, "CurrentCoreHabitationTarget", lambda **_kw: object())
+    monkeypatch.setattr(run_provider_benchmark, "HabitationRunner", FailingRunner)
+    monkeypatch.setattr(run_provider_benchmark, "scenario_public_fingerprint", lambda _s: "sha256:synthetic")
+
+    args = Namespace(
+        output_dir=str(tmp_path / "provider-run"),
+        fixture_root="unused",
+        manifest="synthetic.manifest.json",
+        provider="openai",
+        model="offline-synthetic-model",
+        endpoint=None,
+        api_key_env="SYNTHETIC_KEY_ENV",
+        api_version=None,
+        max_output_tokens=64,
+        timeout_seconds=1.0,
+        temperature=None,
+    )
+
+    with pytest.raises(RuntimeError, match=marker):
+        run_provider_benchmark.run(args)
+
+    failure = (tmp_path / "provider-run" / "failure.json").read_text(encoding="utf-8")
+    assert marker not in failure
+    assert "provider operation failed; diagnostic details omitted" in failure
+    assert "api_key" not in failure.lower()
+
+
+def test_provider_evaluator_failure_artifact_contains_only_sanitized_diagnostics(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from . import run_provider_evaluator
+
+    marker = "SYNTHETIC_EVALUATOR_FAILURE_MARKER"
+
+    class FakeClient:
+        def __init__(self, config):
+            self.config = config
+
+    class FakeEvaluator:
+        def __init__(self, client, *, evaluator_id):
+            self.client = client
+            self.evaluator_id = evaluator_id
+            self.provenance = object()
+
+        def provider_provenance_snapshot(self):
+            return {
+                "artifact_schema": "aios.p16.provider-provenance.v1",
+                "requests": [{"error_message": marker}],
+            }
+
+    scenario = SimpleNamespace(
+        scenario_id="synthetic-scenario",
+        scenario_version="1",
+    )
+    loaded_fixture = SimpleNamespace(scenario=scenario)
+    loaded_run = SimpleNamespace(
+        scenario_id="synthetic-scenario",
+        scenario_version="1",
+        scenario_public_fingerprint="sha256:synthetic",
+        model_id="offline-resident",
+        run=object(),
+    )
+    monkeypatch.setattr(run_provider_evaluator, "load_fixture_bundle", lambda *_a: loaded_fixture)
+    monkeypatch.setattr(run_provider_evaluator, "load_run_artifact", lambda *_a: loaded_run)
+    monkeypatch.setattr(run_provider_evaluator, "scenario_public_fingerprint", lambda _s: "sha256:synthetic")
+    monkeypatch.setattr(run_provider_evaluator, "ProviderClient", FakeClient)
+    monkeypatch.setattr(run_provider_evaluator, "ProviderOracleEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        run_provider_evaluator,
+        "evaluate_with_oracle",
+        lambda **_kw: (_ for _ in ()).throw(RuntimeError(marker)),
+    )
+
+    args = Namespace(
+        output_dir=str(tmp_path / "provider-eval"),
+        fixture_root="unused",
+        manifest="synthetic.manifest.json",
+        run_artifact="synthetic-run.json",
+        provider="openai",
+        model="offline-evaluator",
+        evaluator_id="offline-evaluator-id",
+        endpoint=None,
+        api_key_env="SYNTHETIC_KEY_ENV",
+        api_version=None,
+        max_output_tokens=64,
+        timeout_seconds=1.0,
+        temperature=None,
+    )
+
+    with pytest.raises(RuntimeError, match=marker):
+        run_provider_evaluator.run(args)
+
+    failure = (tmp_path / "provider-eval" / "evaluation_failure.json").read_text(encoding="utf-8")
+    assert marker not in failure
+    assert "provider operation failed; diagnostic details omitted" in failure
+    assert "api_key" not in failure.lower()
