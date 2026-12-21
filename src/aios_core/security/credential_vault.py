@@ -276,6 +276,18 @@ class CredentialVault:
         self._assert_vault_file_identity()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
+        self._vault_file_identity: tuple[int, int] | None = None
+        if os.name == "posix":
+            identity_fd = self._open_vault_identity_descriptor()
+            try:
+                identity_info = os.fstat(identity_fd)
+                self._verify_vault_descriptor(identity_fd)
+                self._vault_file_identity = (
+                    int(identity_info.st_dev),
+                    int(identity_info.st_ino),
+                )
+            finally:
+                os.close(identity_fd)
         self._protector = protector if protector is not None else WindowsDPAPIProtector()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         with self._connect() as connection:
@@ -366,6 +378,16 @@ class CredentialVault:
             if descriptor is not None:
                 os.close(descriptor)
 
+    def _open_vault_identity_descriptor(self) -> int:
+        """Open the initialized Vault inode without following a final symlink."""
+
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        try:
+            return os.open(self.path, flags)
+        except OSError as exc:
+            raise VaultError("could not capture credential-vault database identity") from exc
+
     def _verify_vault_descriptor(self, descriptor: int) -> None:
         """Verify SQLite's pinned inode still matches the sole Vault pathname."""
 
@@ -382,6 +404,9 @@ class CredentialVault:
             raise VaultError("credential-vault database must not have hard-link aliases")
         if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
             raise VaultError("credential-vault path changed while SQLite connection was active")
+        expected_identity = getattr(self, "_vault_file_identity", None)
+        if expected_identity is not None and (opened.st_dev, opened.st_ino) != expected_identity:
+            raise VaultError("credential-vault database inode changed since initialization")
         if (opened.st_dev, opened.st_ino) == (world.st_dev, world.st_ino):
             raise VaultError("credential vault must not share the AIOS World database")
 
