@@ -714,7 +714,7 @@ class CredentialVault:
 
 
     def _windows_harden_local_permissions(self) -> None:
-        """Apply and verify a private Windows DACL while pinning directory and file handles."""
+        """Apply and verify a private Windows DACL and capture file identity."""
 
         kernel32, _ = _windows_security_apis()
         directory_handle = None
@@ -730,15 +730,10 @@ class CredentialVault:
             vault_handle = _windows_open_handle(
                 self.path, directory=False, create=True
             )
-            _windows_file_identity(vault_handle, directory=False)
-            _windows_private_acl(vault_handle, directory=False, apply=True)
-            self._windows_directory_handle = directory_handle
-            self._windows_vault_handle = vault_handle
             self._windows_vault_identity = _windows_file_identity(
                 vault_handle, directory=False
             )
-            directory_handle = None
-            vault_handle = None
+            _windows_private_acl(vault_handle, directory=False, apply=True)
         except OSError as exc:
             raise VaultError("could not restrict local Windows credential-vault permissions") from exc
         finally:
@@ -747,42 +742,37 @@ class CredentialVault:
             if directory_handle is not None:
                 kernel32.CloseHandle(directory_handle)
 
-    def _verify_windows_vault_identity(self) -> None:
-        """Verify pinned Windows handles, canonical names, owner and exact private DACL."""
+    def _verify_windows_vault_identity(self, vault_handle, directory_handle) -> None:
+        """Verify open Windows handles, canonical names, owner and exact private DACL."""
 
         kernel32, _ = _windows_security_apis()
-        pinned = getattr(self, "_windows_vault_handle", None)
-        directory = getattr(self, "_windows_directory_handle", None)
         expected = getattr(self, "_windows_vault_identity", None)
-        if pinned is None or directory is None or expected is None:
-            raise VaultError("Windows credential-vault handles were not pinned at initialization")
+        if expected is None:
+            raise VaultError("Windows credential-vault identity was not captured at initialization")
+        if _windows_file_identity(vault_handle, directory=False) != expected:
+            raise VaultError("Windows credential-vault file identity changed")
+        _windows_private_acl(vault_handle, directory=False, apply=False)
+        _windows_private_acl(directory_handle, directory=True, apply=False)
+        named = _windows_open_handle(
+            self.path, directory=False, create=False, allow_delete=True
+        )
         try:
-            if _windows_file_identity(pinned, directory=False) != expected:
-                raise VaultError("Windows credential-vault file identity changed")
-            _windows_private_acl(pinned, directory=False, apply=False)
-            _windows_private_acl(directory, directory=True, apply=False)
-            named = _windows_open_handle(
-                self.path, directory=False, create=False, allow_delete=True
-            )
-            try:
-                if _windows_file_identity(named, directory=False) != expected:
-                    raise VaultError("Windows credential-vault path no longer names the pinned file")
-                _windows_private_acl(named, directory=False, apply=False)
-            finally:
-                kernel32.CloseHandle(named)
-            named_directory = _windows_open_handle(
-                self.path.parent, directory=True, create=False, allow_delete=True
-            )
-            try:
-                if _windows_file_identity(named_directory, directory=True) != _windows_file_identity(
-                    directory, directory=True
-                ):
-                    raise VaultError("Windows credential-vault directory identity changed")
-                _windows_private_acl(named_directory, directory=True, apply=False)
-            finally:
-                kernel32.CloseHandle(named_directory)
-        except OSError as exc:
-            raise VaultError("could not verify pinned Windows credential-vault identity") from exc
+            if _windows_file_identity(named, directory=False) != expected:
+                raise VaultError("Windows credential-vault path no longer names the pinned file")
+            _windows_private_acl(named, directory=False, apply=False)
+        finally:
+            kernel32.CloseHandle(named)
+        named_directory = _windows_open_handle(
+            self.path.parent, directory=True, create=False, allow_delete=True
+        )
+        try:
+            if _windows_file_identity(named_directory, directory=True) != _windows_file_identity(
+                directory_handle, directory=True
+            ):
+                raise VaultError("Windows credential-vault directory identity changed")
+            _windows_private_acl(named_directory, directory=True, apply=False)
+        finally:
+            kernel32.CloseHandle(named_directory)
 
     def _open_vault_identity_descriptor(self) -> int:
         """Open the initialized Vault inode without following a final symlink."""
@@ -873,11 +863,25 @@ class CredentialVault:
                 # pathname. Verify that the canonical path has not been swapped.
                 self._verify_vault_descriptor(descriptor)
             else:
-                connection = sqlite3.connect(self.path, timeout=10.0)
-                # Windows still needs a native SQLite VFS/handle binding to
-                # provide equivalent descriptor pinning; keep fail-closed path
-                # and link checks around the normal SQLite open for now.
-                self._assert_vault_file_identity()
+                kernel32, _ = _windows_security_apis()
+                directory_handle = _windows_open_handle(
+                    self.path.parent, directory=True, create=False
+                )
+                windows_handle = None
+                try:
+                    windows_handle = _windows_open_handle(
+                        self.path, directory=False, create=False
+                    )
+                    self._verify_windows_vault_identity(windows_handle, directory_handle)
+                    connection = sqlite3.connect(self.path, timeout=10.0)
+                    self._verify_windows_vault_identity(windows_handle, directory_handle)
+                except BaseException:
+                    if windows_handle is not None:
+                        kernel32.CloseHandle(windows_handle)
+                    kernel32.CloseHandle(directory_handle)
+                    raise
+                # Keep both no-delete-share handles open until SQLite closes.
+                self._windows_connection_handles = (windows_handle, directory_handle)
 
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA synchronous=FULL")
@@ -891,14 +895,19 @@ class CredentialVault:
             finally:
                 if descriptor is not None:
                     try:
-                        # Restrict the inode that was actually opened, even if
-                        # its pathname was concurrently replaced.
                         os.fchmod(descriptor, 0o600)
                         self._verify_vault_descriptor(descriptor)
                     finally:
                         os.close(descriptor)
-                # A failed POSIX descriptor open must remain fail-closed; do not
-                # repair or chmod a path after identity verification has failed.
+                windows_handles = getattr(self, "_windows_connection_handles", None)
+                if windows_handles is not None:
+                    self._windows_connection_handles = None
+                    try:
+                        self._verify_windows_vault_identity(*windows_handles)
+                    finally:
+                        for handle in windows_handles:
+                            kernel32, _ = _windows_security_apis()
+                            kernel32.CloseHandle(handle)
 
     def _now(self) -> str:
         value = self._clock()
