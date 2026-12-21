@@ -19,6 +19,8 @@ import stat
 from typing import Callable, Protocol
 from uuid import uuid4
 
+from .sensitive_input import reject_credential_material
+
 
 class VaultError(RuntimeError):
     """Credential vault storage or cryptographic operation failed."""
@@ -536,15 +538,19 @@ class CredentialVault:
         )
 
     def enroll(self, *, platform: str, account: str, secret: bytearray) -> CredentialMetadata:
-        if not isinstance(platform, str) or not platform.strip():
-            raise ValueError("platform must not be blank")
-        if not isinstance(account, str) or not account.strip():
-            raise ValueError("account must not be blank")
         if not isinstance(secret, bytearray) or not secret:
             raise TypeError("secret must be a non-empty mutable bytearray")
-        credential_id = str(uuid4())
-        now = self._now()
         try:
+            if not isinstance(platform, str) or not platform.strip():
+                raise ValueError("platform must not be blank")
+            if not isinstance(account, str) or not account.strip():
+                raise ValueError("account must not be blank")
+            # Platform and account are intentionally plaintext metadata. Apply the
+            # same high-confidence credential guard before either value is stored.
+            reject_credential_material(platform)
+            reject_credential_material(account)
+            credential_id = str(uuid4())
+            now = self._now()
             protected = self._protector.protect(secret)
             if not isinstance(protected, bytes) or not protected:
                 raise VaultError("secret protector returned an invalid ciphertext")
@@ -558,9 +564,9 @@ class CredentialVault:
                     (credential_id, platform.strip(), account.strip(), protected, now, now),
                 )
                 self._audit(connection, credential_id, "enrolled")
-        except Exception:
-            raise
         finally:
+            # Rejection before DPAPI protection must not leave the caller's
+            # mutable secret buffer populated.
             _wipe_bytearray(secret)
         return CredentialMetadata(credential_id, platform.strip(), account.strip(), now, now)
 
