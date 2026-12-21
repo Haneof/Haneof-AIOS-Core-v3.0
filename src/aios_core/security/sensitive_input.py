@@ -144,7 +144,7 @@ def _is_credential_field_name(value: str) -> bool:
     )
     if any(normalized.endswith(suffix) for suffix in sensitive_suffixes):
         return True
-    if "secret" in tokens and tokens & {"key", "access", "token", "credential", "client", "value"}:
+    if "secret" in tokens and tokens & {"key", "access", "token", "credential", "client", "value", "api", "shared"}:
         return True
     return "api" in tokens and "key" in tokens
 
