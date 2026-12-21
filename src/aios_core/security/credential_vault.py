@@ -28,12 +28,133 @@ class VaultAuthorizationError(VaultError):
 
 
 class SecretProtector(Protocol):
+    def protect(self, plaintext: bytearray) -> bytes: ...
+    def unprotect(self, ciphertext: bytes) -> bytearray: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CredentialMetadata:
+    credential_id: str
+    platform: str
+    account: str
+    created_at: str
+    updated_at: str
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [
+        ("cbData", wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+def _wipe_bytearray(value: bytearray) -> None:
+    for index in range(len(value)):
+        value[index] = 0
+
+
+class WindowsDPAPIProtector:
+    """Current-Windows-user DPAPI protection; no adjacent plaintext key file."""
+
+    _CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+    def __init__(self) -> None:
+        if os.name != "nt":
+            raise OSError("Windows DPAPI is available only on Windows")
+        self._crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(_DataBlob), wintypes.LPCWSTR,
+            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(_DataBlob),
+        ]
+        self._crypt32.CryptProtectData.restype = wintypes.BOOL
+        self._crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(_DataBlob), ctypes.POINTER(wintypes.LPWSTR),
+            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(_DataBlob),
+        ]
+        self._crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        self._kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        self._kernel32.LocalFree.restype = ctypes.c_void_p
+
+    def _local_free(self, pointer: object) -> None:
+        """Release a LocalAlloc buffer and fail closed if LocalFree reports failure."""
+
+        remaining = self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
+        if remaining:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    @staticmethod
+    def _input_blob(value: bytes | bytearray) -> tuple[_DataBlob, ctypes.Array]:
+        if not value:
+            raise ValueError("secret payload must not be empty")
+        buffer = ctypes.create_string_buffer(len(value))
+        try:
+            if isinstance(value, bytearray):
+                source = (ctypes.c_ubyte * len(value)).from_buffer(value)
+                ctypes.memmove(buffer, source, len(value))
+            else:
+                ctypes.memmove(buffer, value, len(value))
+            blob = _DataBlob(
+                len(value),
+                ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)),
+            )
+            return blob, buffer
+        except BaseException:
+            # The native staging copy may already contain plaintext if copying
+            # fails; clear it before releasing the Python-owned buffer.
+            ctypes.memset(buffer, 0, ctypes.sizeof(buffer))
+            raise
+
+    def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
+        if not output.pbData or output.cbData < 1:
+            raise VaultError("Windows DPAPI returned an empty payload")
+        result: bytearray | None = None
+        completed = False
+        try:
+            # Allocation and copy are both inside the cleanup scope. If either
+            # fails, the DPAPI-owned output is still wiped/freed in the finally.
+            result = bytearray(output.cbData)
+            ctypes.memmove(
+                (ctypes.c_ubyte * len(result)).from_buffer(result),
+                output.pbData,
+                len(result),
+            )
+            pointer = output.pbData
+            size = int(output.cbData)
+            # Detach before LocalFree: never attempt a second free after an error.
+            output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+            output.cbData = 0
+            try:
+                if wipe:
+                    ctypes.memset(pointer, 0, size)
+            finally:
+                self._local_free(pointer)
+            completed = True
+            return result
+        finally:
+            try:
+                if wipe and not completed and result is not None:
+                    _wipe_bytearray(result)
+            finally:
+                if output.pbData:
+                    pointer = output.pbData
+                    size = int(output.cbData)
+                    output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                    output.cbData = 0
+                    try:
+                        if wipe:
+                            ctypes.memset(pointer, 0, size)
+                    finally:
+                        self._local_free(pointer)
+
     def protect(self, plaintext: bytearray) -> bytes:
         input_buffer: ctypes.Array | None = None
         output = _DataBlob()
         try:
-            # Keep input preparation inside the wipe scope: even a failed native
-            # staging-buffer allocation must consume and clear the caller buffer.
+            # Include input preparation in the wipe scope. Even a failed native
+            # allocation/copy consumes and clears the caller's plaintext buffer.
             input_blob, input_buffer = self._input_blob(plaintext)
             ok = self._crypt32.CryptProtectData(
                 ctypes.byref(input_blob),
@@ -50,11 +171,18 @@ class SecretProtector(Protocol):
             finally:
                 _wipe_bytearray(protected)
         finally:
-            _wipe_bytearray(plaintext)
-            if input_buffer is not None:
-                ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
-            if output.pbData:
-                self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+            try:
+                _wipe_bytearray(plaintext)
+            finally:
+                try:
+                    if input_buffer is not None:
+                        ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+                finally:
+                    if output.pbData:
+                        pointer = output.pbData
+                        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                        output.cbData = 0
+                        self._local_free(pointer)
 
     def unprotect(self, ciphertext: bytes) -> bytearray:
         input_blob, input_buffer = self._input_blob(ciphertext)
@@ -73,7 +201,6 @@ class SecretProtector(Protocol):
                 if not ok:
                     raise ctypes.WinError(ctypes.get_last_error())
                 plaintext = self._output_bytes(output, wipe=True)
-                return plaintext
             finally:
                 try:
                     ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
@@ -91,9 +218,10 @@ class SecretProtector(Protocol):
                     finally:
                         if description:
                             self._local_free(description)
+            return plaintext
         except BaseException:
-            # If any cleanup step fails after decryption succeeded, do not let
-            # the pending return value escape with plaintext still in memory.
+            # If any cleanup fails after a successful decrypt, don't let a pending
+            # return value escape while the Python-owned plaintext remains intact.
             if plaintext is not None:
                 _wipe_bytearray(plaintext)
             raise
