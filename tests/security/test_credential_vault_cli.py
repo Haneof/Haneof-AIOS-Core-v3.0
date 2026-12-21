@@ -80,7 +80,7 @@ def test_list_interactive_discloses_metadata_but_not_secret(tmp_path):
     assert "synthetic-password-0042" not in repr(output)
 
 
-def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_path):
+def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_path, monkeypatch):
     vault = _vault(tmp_path)
     metadata = vault.enroll(
         platform="Example Service",
@@ -101,15 +101,23 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
     shown_output = []
     shown_secret = []
     retained_view = []
+
+    from aios_core.security import credential_vault_cli
+
+    def capture_console_buffer(value):
+        shown_secret.append((value.readonly, bytes(value)))
+        retained_view.append(value)
+
+    monkeypatch.setattr(
+        credential_vault_cli,
+        "_write_secret_console",
+        capture_console_buffer,
+    )
     reveal_interactive(
         vault,
         metadata.credential_id,
         input_fn=lambda _prompt: "SHOW",
         output_fn=shown_output.append,
-        secret_output_fn=lambda value: (
-            shown_secret.append((value.readonly, bytes(value))),
-            retained_view.append(value),
-        ),
     )
     assert shown_secret == [
         (False, "synthetic-password-0042".encode("utf-16-le"))
