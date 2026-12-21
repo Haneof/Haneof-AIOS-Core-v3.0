@@ -337,6 +337,26 @@ def test_storage_boundary_rejects_credentials_inside_bytes_like_values(
     assert store.list_payloads() == []
 
 
+@pytest.mark.parametrize(
+    "safe_value",
+    [
+        b"ordinary synthetic observation bytes",
+        bytearray(b"ordinary synthetic metadata bytes"),
+        memoryview(b"ordinary synthetic view bytes"),
+    ],
+)
+def test_credential_guard_allows_non_secret_bytes_without_mutation(safe_value):
+    before = bytes(safe_value)
+    reject_credential_material_in_value(safe_value)
+    assert bytes(safe_value) == before
+
+
+def test_credential_guard_rejects_non_contiguous_byte_views_fail_closed():
+    view = memoryview(b"p a s s w o r d")[::2]
+    with pytest.raises(SensitiveInputBlocked, match="Non-contiguous"):
+        reject_credential_material_in_value(view)
+
+
 def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     before = store.current_world_revision()
