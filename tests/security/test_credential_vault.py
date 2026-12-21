@@ -174,7 +174,32 @@ def test_vault_rejects_hard_link_alias_to_world_database(tmp_path):
     assert vault_path.stat().st_mode & 0o777 == original_mode
 
 
-def test_vault_refuses_to_use_the_world_database_path(tmp_path):
+
+def test_vault_rejects_symlink_alias_to_world_database_without_modifying_target(tmp_path):
+    world_path = tmp_path / "world.sqlite"
+    world_path.write_bytes(b"synthetic-world-database")
+    vault_directory = tmp_path / "private"
+    vault_directory.mkdir(mode=0o700)
+    vault_directory.chmod(0o700)
+    vault_path = vault_directory / "vault.sqlite"
+    try:
+        vault_path.symlink_to(world_path)
+    except OSError as exc:
+        pytest.skip(f"symlinks are unavailable on this filesystem: {exc}")
+
+    original_world = world_path.read_bytes()
+    with pytest.raises(ValueError, match="must not share"):
+        CredentialVault(
+            vault_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=world_path,
+        )
+
+    assert vault_path.is_symlink()
+    assert world_path.read_bytes() == original_world
+    assert vault_path.read_bytes() == original_world
+
+def test_vault_refuses_to_use_the_world_database_path_before_creating_files(tmp_path):
     world_path = tmp_path / "world.sqlite"
     with pytest.raises(ValueError, match="must not share"):
         CredentialVault(
@@ -182,6 +207,8 @@ def test_vault_refuses_to_use_the_world_database_path(tmp_path):
             protector=ReversibleTestProtector(),
             world_db_path=world_path,
         )
+
+    assert not world_path.exists()
 
 
 def test_vault_audit_never_contains_secret_material(tmp_path):
