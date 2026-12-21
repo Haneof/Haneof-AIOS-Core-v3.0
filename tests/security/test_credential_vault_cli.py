@@ -164,7 +164,7 @@ def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatc
         return 1
 
     def read_console(_handle, output, _capacity, chars_read, _control):
-        typed = "synthetic-password-0042\\r\\n"
+        typed = "synthetic-password-0042\r\n"
         source = ctypes.create_unicode_buffer(typed)
         ctypes.memmove(
             ctypes.cast(output, ctypes.c_void_p).value,
