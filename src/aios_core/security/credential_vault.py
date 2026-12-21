@@ -273,6 +273,16 @@ class CredentialVault:
                 "world_db_path must identify an existing regular AIOS World database file"
             )
         self._world_db_path = requested_world_path.resolve(strict=True)
+        try:
+            pinned_world_info = self._world_db_path.stat()
+        except OSError as exc:
+            raise ValueError("world_db_path must remain an existing regular AIOS World database file") from exc
+        if not stat.S_ISREG(pinned_world_info.st_mode):
+            raise ValueError("world_db_path must identify an existing regular AIOS World database file")
+        self._world_db_identity = (
+            int(pinned_world_info.st_dev),
+            int(pinned_world_info.st_ino),
+        )
         self._assert_vault_file_identity()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
@@ -318,6 +328,12 @@ class CredentialVault:
         """Reject World aliases, symlinks, non-regular files and multiply-linked files."""
 
         try:
+            world_info = self._world_db_path.stat()
+            expected_world_identity = getattr(self, "_world_db_identity", None)
+            if expected_world_identity is not None and (
+                int(world_info.st_dev), int(world_info.st_ino)
+            ) != expected_world_identity:
+                raise VaultError("AIOS World database identity changed since Vault initialization")
             if self.path == self._world_db_path:
                 raise ValueError("credential vault must not share the AIOS World database")
             path_exists = os.path.lexists(self.path)
@@ -403,6 +419,11 @@ class CredentialVault:
         except OSError as exc:
             raise VaultError("could not verify pinned credential-vault file identity and permissions") from exc
 
+        expected_world_identity = getattr(self, "_world_db_identity", None)
+        if expected_world_identity is not None and (
+            int(world.st_dev), int(world.st_ino)
+        ) != expected_world_identity:
+            raise VaultError("AIOS World database identity changed since Vault initialization")
         if opened.st_uid != owner_uid or named.st_uid != owner_uid:
             raise VaultError("credential-vault database must be owned by the current user")
         if stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600:
