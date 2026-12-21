@@ -98,9 +98,8 @@ _CREDENTIAL_FIELD_NAMES = {
 
 
 def _is_credential_field_name(value: str) -> bool:
-    """Recognize credential field names across snake_case and camelCase schemas."""
+    """Recognize credential fields across snake_case, kebab-case and camelCase."""
 
-    # Split camelCase before case-folding, then normalize punctuation consistently.
     expanded = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value.strip())
     normalized = re.sub(r"[^a-z0-9]+", "_", expanded.casefold()).strip("_")
     if not normalized:
@@ -108,8 +107,24 @@ def _is_credential_field_name(value: str) -> bool:
     if normalized in _CREDENTIAL_FIELD_NAMES:
         return True
 
-    tokens = {token for token in normalized.split("_") if token}
-    if tokens & {"password", "passwd", "passphrase", "token", "credential", "credentials"}:
+    tokens = tuple(token for token in normalized.split("_") if token)
+    # Explicit password/token/credential components are sensitive when the name
+    # denotes the value itself, not metadata such as token_count or credential_state.
+    sensitive_suffixes = (
+        "password",
+        "passwd",
+        "passphrase",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "bearer_token",
+        "recovery_code",
+        "private_key",
+        "client_secret",
+        "credential",
+        "credentials",
+    )
+    if any(normalized.endswith(suffix) for suffix in sensitive_suffixes):
         return True
     if "secret" in tokens and tokens & {"key", "access", "token", "credential", "client", "value"}:
         return True
