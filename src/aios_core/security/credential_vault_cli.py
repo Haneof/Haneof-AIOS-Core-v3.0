@@ -107,10 +107,13 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
     if not kernel32.SetConsoleMode(stdin_handle, no_echo_mode):
         raise ctypes.WinError(ctypes.get_last_error())
 
-    buffer = ctypes.create_unicode_buffer(2048)
+    buffer: ctypes.Array | None = None
     chars_read = wintypes.DWORD()
     secret = bytearray()
     try:
+        # Buffer allocation is inside the protected scope: even allocation failure
+        # must restore console echo to its exact original mode.
+        buffer = ctypes.create_unicode_buffer(2048)
         sys.stdout.write(prompt)
         sys.stdout.flush()
         if not kernel32.ReadConsoleW(
@@ -123,7 +126,7 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
             raise ctypes.WinError(ctypes.get_last_error())
 
         char_count = int(chars_read.value)
-        while char_count and buffer[char_count - 1] in ("\r", "\n"):
+        while char_count and buffer[char_count - 1] in ("\\r", "\\n"):
             char_count -= 1
         if char_count == 0:
             raise ValueError("password must not be empty")
@@ -135,14 +138,21 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
         destination = (ctypes.c_ubyte * byte_count).from_buffer(secret)
         ctypes.memmove(destination, ctypes.addressof(buffer), byte_count)
         return secret
-    except Exception:
+    except BaseException:
         _wipe(secret)
         raise
     finally:
-        ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
-        kernel32.SetConsoleMode(stdin_handle, original_mode.value)
-        sys.stdout.write("\n")
-        sys.stdout.flush()
+        try:
+            if buffer is not None:
+                ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+        finally:
+            try:
+                if not kernel32.SetConsoleMode(stdin_handle, original_mode.value):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            finally:
+                sys.stdout.write("\\n")
+                sys.stdout.flush()
+
 
 
 def enroll_interactive(
