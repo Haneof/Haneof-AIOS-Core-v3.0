@@ -2612,3 +2612,41 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **下一步：** 门禁可靠后，可令第一遍标注更激进提 recall（误标由门禁+护栏兜底）；可选换异构模型跑第二遍验证稳定性。
 - 证据：`experiments/cleaning_ab/RESULT_v5.md`、`/workspace/AIOS_数据清洗AB实测_v5_二次审核门禁_2026-10-30.md`。
 - Next unique READY after this state-writeback PR is merged: **C15-RCC-RES-B-PREFLIGHT-001**. No Resident experiment is released.
+
+---
+
+## 2026-12-21 — PM-P16-CREDENTIAL-ISOLATION-AND-VAULT-001 — P16 Credential Vault / ordinary-World secret boundary corrective
+
+- **Status:** implementation authorization registered in #449 baseline; task-board scope recorded in this governance-only Draft PR. Neither PR is merged into `main`.
+- **Starting main:** `ef37feddc82494fea0c735068b1318c294024761`.
+- **Purpose:** consolidate the local Credential Vault and chat/ingest secret boundary from the existing #440/#442/#447/#448 lineages into a clean, independently authorized increment. Existing PR histories remain unchanged and are not retroactively authorized.
+- **Confirmed exact-head blockers from the old lineage:** mocked DPAPI failure raised `AttributeError: ctypes has no attribute get_last_error`; shared POSIX parent rejection hit the owner/mode combined branch before reporting group/other permissions; the whole-repository zero-private-key scan found complete synthetic PEM private-key header literals in `tests/security/test_credential_vault.py`; C15 resident-surface rejected the untrailed Core change.
+- **Protected-path scope authorized by this task:**
+  - `src/aios_core/security/credential_vault.py`
+  - `src/aios_core/security/credential_vault_cli.py`
+  - `src/aios_core/security/sensitive_input.py`
+  - `src/aios_core/ingest/conversation.py`
+  - `src/aios_core/ingest/reality.py`
+  - `src/aios_core/runtime/turn_runtime.py`
+  - `src/aios_core/storage/sqlite_store.py`
+  - `tests/security/test_credential_vault.py`
+  - `tests/security/test_credential_vault_cli.py`
+  - `tests/security/test_sensitive_input.py`
+  - `.github/workflows/credential-vault-windows.yml`
+- **Implementation acceptance conditions:** preserve DPAPI native output/input zeroing on all exception paths; avoid references to absent non-Windows ctypes last-error helpers in mocked tests while retaining genuine Windows error information when available; distinguish POSIX ownership errors from group/other access errors while rejecting both; retain all PEM formats as runtime negative test cases without writing full PEM private-key headers into repository source; retain no-plaintext-to-ordinary-World protections and existing current-user Vault ACL restrictions.
+- **Commit authorization:** each implementation commit touching a protected path must carry `Authorized-Task: PM-P16-CREDENTIAL-ISOLATION-AND-VAULT-001`. Governance registration precedes implementation. No unrelated task IDs may authorize this scope.
+- **Explicit exclusions:** no real secret values, secret CI injection, live provider/model calls, paid benchmarks/services, `reviews/internal_habitation/` edits, merge, or `pinned_sha` advancement.
+- **Implementation:** #449 carries the protected-path code under the matching trailer. Windows DPAPI passed on #449's previous exact head; the full-suite run found a tuple/set regression which was fixed in commit `68273f9b`. The new exact-head CI is pending; no full-gate pass is claimed.
+
+
+---
+
+## 2026-12-21 — PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001 — rate-limit isolation test determinism
+
+- **Status:** registered in companion candidate `#449` baseline; task-board documentation supplied by this governance-only Draft PR. No production runtime code is authorized.
+- **Scope:** `tests/runtime/test_resilient_rate_limit_isolation.py` only.
+- **Observed failure:** the #442 P16 convergence regression failed `test_different_endpoints_are_isolated` because a 50 ms wall-clock assertion measured 14.5 ms under runner scheduling. The test was depending on scheduler timing rather than persisted quota semantics.
+- **Correction in #449:** seed a future timestamp in the selected limiter bucket. An independent bucket must remain immediately available; another handle for the shared bucket must observe the same reservation and wait. The old 50 ms assertion is removed.
+- **Authorization:** implementation commit carries `Authorized-Task: PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001`. No production limiter code is changed.
+- **Explicit exclusions:** no provider API calls, real keys, paid services, merge, or pin advancement.
+- **Verification status:** exact-head workflow after #449 commit `68273f9b` is pending; no test pass is claimed.
