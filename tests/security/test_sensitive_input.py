@@ -22,6 +22,7 @@ from aios_core.security.sensitive_input import (
     SensitiveInputBlocked,
     contains_credential_material,
     reject_credential_material,
+    reject_credential_material_in_value,
 )
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
@@ -319,3 +320,33 @@ def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
     assert store.current_world_revision() == before
     assert store.list_payloads() == []
 
+
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "AWS_SECRET_ACCESS_KEY",
+        "databasePassword",
+        "my_api_key_value",
+        "clientSecret",
+        "refresh-token",
+    ],
+)
+def test_structured_credential_field_name_variants_are_rejected(field_name):
+    with pytest.raises(SensitiveInputBlocked):
+        reject_credential_material_in_value({field_name: "synthetic-placeholder"})
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "token_count",
+        "token_expiry",
+        "credential_state",
+        "credential_count",
+        "secret_ingredient",
+    ],
+)
+def test_non_secret_metadata_field_names_remain_allowed(field_name):
+    reject_credential_material_in_value({field_name: "ordinary-metadata"})
