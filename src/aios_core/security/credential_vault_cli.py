@@ -165,13 +165,12 @@ def enroll_interactive(
     *,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = _write_console,
-    secret_reader: Callable[[str], bytearray] = read_hidden_secret,
 ) -> CredentialMetadata:
     """Collect platform/account normally and password only through hidden capture."""
 
     platform = input_fn("Platform: ").strip()
     account = input_fn("Account: ").strip()
-    secret = secret_reader("Password (hidden): ")
+    secret = read_hidden_secret("Password (hidden): ")
     if not isinstance(secret, bytearray) or not secret:
         if isinstance(secret, bytearray):
             _wipe(secret)
@@ -284,7 +283,7 @@ def _confirm_console_show() -> bool:
         ):
             raise ctypes.WinError(ctypes.get_last_error())
         value = buffer.value
-        return value.rstrip("\\r\\n") == "SHOW"
+        return value.rstrip("\r\n") == "SHOW"
     finally:
         ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
 
