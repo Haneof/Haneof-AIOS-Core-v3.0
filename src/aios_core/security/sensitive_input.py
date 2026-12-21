@@ -78,11 +78,42 @@ def reject_credential_material(text: str) -> None:
             "do not paste or dictate secrets into chat."
         )
 
-_CREDENTIAL_FIELD = re.compile(
-    r"(?i)^(?:password|passwd|passphrase|api[_-]?key|access[_-]?token|"
-    r"refresh[_-]?token|auth[_-]?token|bearer[_-]?token|recovery[_-]?code|"
-    r"private[_-]?key|client[_-]?secret|secret)$"
-)
+_CREDENTIAL_FIELD_NAMES = {
+    "password",
+    "passwd",
+    "passphrase",
+    "api_key",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "bearer_token",
+    "recovery_code",
+    "private_key",
+    "client_secret",
+    "secret",
+    "token",
+    "credential",
+    "credentials",
+}
+
+
+def _is_credential_field_name(value: str) -> bool:
+    """Recognize credential field names across snake_case and camelCase schemas."""
+
+    # Split camelCase before case-folding, then normalize punctuation consistently.
+    expanded = re.sub(r"([a-z0-9])([A-Z])", r"\\1_\\2", value.strip())
+    normalized = re.sub(r"[^a-z0-9]+", "_", expanded.casefold()).strip("_")
+    if not normalized:
+        return False
+    if normalized in _CREDENTIAL_FIELD_NAMES:
+        return True
+
+    tokens = {token for token in normalized.split("_") if token}
+    if tokens & {"password", "passwd", "passphrase", "token", "credential", "credentials"}:
+        return True
+    if "secret" in tokens and tokens & {"key", "access", "token", "credential", "client", "value"}:
+        return True
+    return "api" in tokens and "key" in tokens
 
 
 def reject_credential_material_in_value(value: object) -> None:
@@ -113,7 +144,7 @@ def reject_credential_material_in_value(value: object) -> None:
                 return
             visited.add(identity)
             for key, child in item.items():
-                if isinstance(key, str) and _CREDENTIAL_FIELD.fullmatch(key.strip()):
+                if isinstance(key, str) and _is_credential_field_name(key):
                     raise SensitiveInputBlocked(
                         "Credential fields cannot enter ordinary AIOS World ingestion."
                     )
