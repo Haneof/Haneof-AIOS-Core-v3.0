@@ -340,6 +340,16 @@ def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
         "secretHash",
         "apiSecretDigest",
         "secretBytes",
+        "Authorization",
+        "AuthorizationHeader",
+        "proxy-authorization",
+        "Proxy-Authorization-Header",
+        "authHeader",
+        "Cookie",
+        "Set-Cookie",
+        "sessionCookie",
+        "X-API-Key",
+        "myAuthorizationHeader",
     ],
 )
 def test_structured_credential_field_name_variants_are_rejected(field_name):
@@ -356,6 +366,9 @@ def test_structured_credential_field_name_variants_are_rejected(field_name):
         "credential_count",
         "secret_ingredient",
         "secret_rotation_count",
+        "cookie_count",
+        "authorization_policy",
+        "auth_header_count",
     ],
 )
 def test_non_secret_metadata_field_names_remain_allowed(field_name):
