@@ -211,7 +211,7 @@ def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatc
 
     secret = credential_vault_cli.read_hidden_secret("Password: ")
 
-    assert console_writes == ["Password: ", "\\n"]
+    assert console_writes == ["Password: ", "\n"]
     assert secret == bytearray("synthetic-password-0042".encode("utf-16-le"))
     assert mode_calls == [0x0003, 0x0007]
     for index in range(len(secret)):
@@ -338,9 +338,11 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
     monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: FakeKernel32, raising=False)
     monkeypatch.setattr(ctypes, "create_unicode_buffer", capture_buffer)
-    monkeypatch.setattr(credential_vault_cli, "_write_console", lambda _text: None)
+    console_writes = []
+    monkeypatch.setattr(credential_vault_cli, "_write_console", console_writes.append)
 
     assert credential_vault_cli._confirm_console_show() is expected
+    assert console_writes == ["\n"]
     assert native_buffers
     assert all(buffer[index] == "\x00" for index in range(len(buffer)))
 
