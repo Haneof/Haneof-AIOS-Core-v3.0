@@ -348,7 +348,7 @@ class CredentialVault:
                 self._audit(connection, credential_id, "display_failed")
             raise
         try:
-            display_secret(memoryview(secret).toreadonly())
+            display_secret(memoryview(secret))
             with self._connect() as connection:
                 self._audit(connection, credential_id, "display_completed")
         except Exception:
