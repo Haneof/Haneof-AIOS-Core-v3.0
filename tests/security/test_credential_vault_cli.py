@@ -99,13 +99,19 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
     assert "synthetic-password-0042" not in repr(denied_output)
 
     shown_output = []
+    shown_secret = []
     reveal_interactive(
         vault,
         metadata.credential_id,
         input_fn=lambda _prompt: "SHOW",
         output_fn=shown_output.append,
+        secret_output_fn=lambda value: shown_secret.append(
+            (value.readonly, bytes(value))
+        ),
     )
-    assert shown_output[-1] == "synthetic-password-0042"
+    assert shown_secret == [
+        (True, "synthetic-password-0042".encode("utf-16-le"))
+    ]
 
 
 @pytest.mark.skipif(__import__("os").name == "nt", reason="non-Windows behavior")
@@ -196,3 +202,10 @@ def test_reveal_defaults_to_console_only_output():
     default_output = inspect.signature(reveal_interactive).parameters["output_fn"].default
     assert default_output is _write_console
 
+
+
+def test_secret_console_writer_requires_writable_utf16_buffer():
+    from aios_core.security.credential_vault_cli import _write_secret_console
+
+    with pytest.raises(ValueError, match="writable UTF-16LE"):
+        _write_secret_console(memoryview(b"synthetic"))
