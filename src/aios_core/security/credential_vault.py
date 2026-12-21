@@ -181,6 +181,7 @@ class CredentialVault:
             if self.path == world_path:
                 raise ValueError("credential vault must not share the AIOS World database")
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._harden_local_permissions()
         self._protector = protector if protector is not None else WindowsDPAPIProtector()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         with self._connect() as connection:
@@ -207,6 +208,18 @@ class CredentialVault:
                 """
             )
 
+    def _harden_local_permissions(self) -> None:
+        """Restrict vault files on POSIX; Windows relies on the per-user profile ACL."""
+
+        if os.name == "nt":
+            return
+        try:
+            os.chmod(self.path.parent, 0o700)
+            if self.path.exists():
+                os.chmod(self.path, 0o600)
+        except OSError as exc:
+            raise VaultError("could not restrict local credential-vault permissions") from exc
+
     @contextmanager
     def _connect(self):
         connection = sqlite3.connect(self.path, timeout=10.0)
@@ -218,6 +231,7 @@ class CredentialVault:
                 yield connection
         finally:
             connection.close()
+            self._harden_local_permissions()
 
     def _now(self) -> str:
         value = self._clock()

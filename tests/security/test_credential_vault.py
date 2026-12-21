@@ -291,3 +291,16 @@ def test_enrollment_wipes_input_when_protector_raises(tmp_path):
     assert secret == bytearray(len(secret))
     assert vault.list_metadata() == ()
 
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission semantics")
+def test_vault_restricts_parent_directory_and_database_permissions(tmp_path):
+    vault = _vault(tmp_path)
+    assert vault.path.parent.stat().st_mode & 0o777 == 0o700
+    assert vault.path.stat().st_mode & 0o777 == 0o600
+    vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-permission-check"),
+    )
+    assert vault.path.stat().st_mode & 0o777 == 0o600
