@@ -50,7 +50,8 @@ _CREDENTIAL_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(
-        r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        # Include legacy DSA and encrypted PKCS#8 PEM headers too.
+        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----",
         re.IGNORECASE,
     ),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{12,}", re.IGNORECASE),
