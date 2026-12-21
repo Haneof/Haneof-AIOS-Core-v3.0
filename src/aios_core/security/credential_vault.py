@@ -480,8 +480,18 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
                     ctypes.byref(defaulted)
                 ) or not present.value or not dacl.value:
                     raise VaultError("could not construct the private credential-vault ACL")
+                # Set the owner explicitly as well as the protected DACL.
+                # On elevated Windows runners the inherited/default owner can
+                # otherwise be BUILTIN\\Administrators rather than the user
+                # whose DPAPI profile protects the credential material.
                 result = advapi32.SetSecurityInfo(
-                    handle, 1, 0x00000004 | 0x80000000, None, None, dacl, None
+                    handle,
+                    1,
+                    0x00000001 | 0x00000004 | 0x80000000,
+                    current_sid_ptr,
+                    None,
+                    dacl,
+                    None,
                 )
                 if result != 0:
                     raise OSError(result, "could not apply the private credential-vault ACL")
