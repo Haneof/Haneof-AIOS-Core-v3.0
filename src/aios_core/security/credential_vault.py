@@ -180,7 +180,7 @@ class CredentialVault:
             world_path = Path(world_db_path).expanduser().resolve()
             if self.path == world_path:
                 raise ValueError("credential vault must not share the AIOS World database")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
         self._protector = protector if protector is not None else WindowsDPAPIProtector()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -214,7 +214,11 @@ class CredentialVault:
         if os.name == "nt":
             return
         try:
-            os.chmod(self.path.parent, 0o700)
+            directory_mode = self.path.parent.stat().st_mode & 0o777
+            if directory_mode & 0o077:
+                raise VaultError(
+                    "credential-vault directory is accessible by group or other users"
+                )
             if not self.path.exists():
                 descriptor = os.open(
                     self.path,
