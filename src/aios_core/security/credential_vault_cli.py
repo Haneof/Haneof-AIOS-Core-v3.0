@@ -295,7 +295,6 @@ def _confirm_console_show() -> bool:
     if not stdin_handle or not kernel32.GetConsoleMode(stdin_handle, ctypes.byref(mode)):
         raise OSError("credential confirmation requires an attached Windows console")
 
-                _write_console("\n")
     no_echo_mode = mode.value & ~0x0004  # ENABLE_ECHO_INPUT
     if not kernel32.SetConsoleMode(stdin_handle, no_echo_mode):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -333,7 +332,7 @@ def _confirm_console_show() -> bool:
                 if not kernel32.SetConsoleMode(stdin_handle, mode.value):
                     raise ctypes.WinError(ctypes.get_last_error())
             finally:
-                _write_console("\\n")
+                _write_console("\n")
 
 
 def reveal_interactive(
