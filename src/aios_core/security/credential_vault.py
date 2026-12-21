@@ -165,7 +165,7 @@ class WindowsDPAPIProtector:
             )
             if not ok:
                 raise ctypes.WinError(ctypes.get_last_error())
-            protected = self._output_bytes(output, wipe=False)
+            protected = self._output_bytes(output, wipe=True)
             try:
                 return bytes(protected)
             finally:
@@ -180,9 +180,14 @@ class WindowsDPAPIProtector:
                 finally:
                     if output.pbData:
                         pointer = output.pbData
+                        size = int(output.cbData)
                         output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                         output.cbData = 0
-                        self._local_free(pointer)
+                        try:
+                            if size > 0:
+                                ctypes.memset(pointer, 0, size)
+                        finally:
+                            self._local_free(pointer)
 
     def unprotect(self, ciphertext: bytes) -> bytearray:
         input_blob, input_buffer = self._input_blob(ciphertext)
