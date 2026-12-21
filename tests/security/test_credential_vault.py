@@ -770,30 +770,63 @@ def test_vault_rejects_parent_permissions_relaxed_after_initialization(tmp_path)
     assert parent.stat().st_mode & 0o777 == 0o755
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires POSIX root to simulate a foreign-owned Vault")
-def test_vault_rejects_foreign_owned_database_before_chmod(tmp_path):
-    vault = _vault(tmp_path)
-    os.chown(vault.path, 65534, -1)
-    vault.path.chmod(0o644)
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ownership semantics")
+def test_vault_rejects_foreign_owned_database_before_chmod(tmp_path, monkeypatch):
+    from types import SimpleNamespace
 
+    import aios_core.security.credential_vault as vault_module
+
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+    parent.chmod(0o700)
+    vault_path = parent / "credentials.sqlite"
+    vault_path.write_bytes(b"synthetic-existing-vault")
+    vault_path.chmod(0o644)
+    original_mode = vault_path.stat().st_mode & 0o777
+    real_fstat = os.fstat
+
+    def foreign_owned_fstat(descriptor):
+        info = real_fstat(descriptor)
+        return SimpleNamespace(
+            st_mode=info.st_mode,
+            st_ino=info.st_ino,
+            st_dev=info.st_dev,
+            st_nlink=info.st_nlink,
+            st_uid=info.st_uid + 1,
+        )
+
+    monkeypatch.setattr(vault_module.os, "fstat", foreign_owned_fstat)
     with pytest.raises(VaultError, match="database must be owned by the current user"):
-        vault.list_metadata()
+        CredentialVault(
+            vault_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=_world_database_path(tmp_path),
+            clock=lambda: NOW,
+        )
 
-    assert vault.path.stat().st_uid == 65534
-    assert vault.path.stat().st_mode & 0o777 == 0o644
+    assert vault_path.stat().st_mode & 0o777 == original_mode
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires POSIX root to simulate a foreign-owned Vault")
-def test_vault_rejects_foreign_owned_parent_before_creating_database(tmp_path):
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ownership semantics")
+def test_vault_rejects_foreign_owned_parent_before_creating_database(tmp_path, monkeypatch):
+    import aios_core.security.credential_vault as vault_module
+
     parent = tmp_path / "foreign-vault"
     parent.mkdir(mode=0o700)
-    os.chown(parent, 65534, -1)
+    parent.chmod(0o700)
     path = parent / "vault.sqlite3"
+    real_geteuid = os.geteuid
+    monkeypatch.setattr(vault_module.os, "geteuid", lambda: real_geteuid() + 1)
 
     with pytest.raises(VaultError, match="directory must be owned by the current user"):
-        CredentialVault(path=path, world_db_path=_world_database_path(tmp_path))
+        CredentialVault(
+            path=path,
+            protector=ReversibleTestProtector(),
+            world_db_path=_world_database_path(tmp_path),
+            clock=lambda: NOW,
+        )
 
-    assert parent.stat().st_uid == 65534
+    assert parent.stat().st_mode & 0o777 == 0o700
     assert not path.exists()
 
 
