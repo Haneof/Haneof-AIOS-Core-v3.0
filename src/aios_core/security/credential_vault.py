@@ -673,6 +673,7 @@ class CredentialVault:
 
         self._assert_vault_file_identity()
         if os.name == "nt":
+            self._windows_harden_local_permissions()
             return
         descriptor: int | None = None
         try:
@@ -710,6 +711,78 @@ class CredentialVault:
         finally:
             if descriptor is not None:
                 os.close(descriptor)
+
+
+    def _windows_harden_local_permissions(self) -> None:
+        """Apply and verify a private Windows DACL while pinning directory and file handles."""
+
+        kernel32, _ = _windows_security_apis()
+        directory_handle = None
+        vault_handle = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            directory_handle = _windows_open_handle(
+                self.path.parent, directory=True, create=False
+            )
+            _windows_file_identity(directory_handle, directory=True)
+            _windows_private_acl(directory_handle, directory=True, apply=True)
+
+            vault_handle = _windows_open_handle(
+                self.path, directory=False, create=True
+            )
+            _windows_file_identity(vault_handle, directory=False)
+            _windows_private_acl(vault_handle, directory=False, apply=True)
+            self._windows_directory_handle = directory_handle
+            self._windows_vault_handle = vault_handle
+            self._windows_vault_identity = _windows_file_identity(
+                vault_handle, directory=False
+            )
+            directory_handle = None
+            vault_handle = None
+        except OSError as exc:
+            raise VaultError("could not restrict local Windows credential-vault permissions") from exc
+        finally:
+            if vault_handle is not None:
+                kernel32.CloseHandle(vault_handle)
+            if directory_handle is not None:
+                kernel32.CloseHandle(directory_handle)
+
+    def _verify_windows_vault_identity(self) -> None:
+        """Verify pinned Windows handles, canonical names, owner and exact private DACL."""
+
+        kernel32, _ = _windows_security_apis()
+        pinned = getattr(self, "_windows_vault_handle", None)
+        directory = getattr(self, "_windows_directory_handle", None)
+        expected = getattr(self, "_windows_vault_identity", None)
+        if pinned is None or directory is None or expected is None:
+            raise VaultError("Windows credential-vault handles were not pinned at initialization")
+        try:
+            if _windows_file_identity(pinned, directory=False) != expected:
+                raise VaultError("Windows credential-vault file identity changed")
+            _windows_private_acl(pinned, directory=False, apply=False)
+            _windows_private_acl(directory, directory=True, apply=False)
+            named = _windows_open_handle(
+                self.path, directory=False, create=False, allow_delete=True
+            )
+            try:
+                if _windows_file_identity(named, directory=False) != expected:
+                    raise VaultError("Windows credential-vault path no longer names the pinned file")
+                _windows_private_acl(named, directory=False, apply=False)
+            finally:
+                kernel32.CloseHandle(named)
+            named_directory = _windows_open_handle(
+                self.path.parent, directory=True, create=False, allow_delete=True
+            )
+            try:
+                if _windows_file_identity(named_directory, directory=True) != _windows_file_identity(
+                    directory, directory=True
+                ):
+                    raise VaultError("Windows credential-vault directory identity changed")
+                _windows_private_acl(named_directory, directory=True, apply=False)
+            finally:
+                kernel32.CloseHandle(named_directory)
+        except OSError as exc:
+            raise VaultError("could not verify pinned Windows credential-vault identity") from exc
 
     def _open_vault_identity_descriptor(self) -> int:
         """Open the initialized Vault inode without following a final symlink."""
