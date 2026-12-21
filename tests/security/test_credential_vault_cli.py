@@ -265,3 +265,71 @@ def test_enrollment_does_not_accept_injected_secret_reader():
 
     parameters = inspect.signature(enroll_interactive).parameters
     assert "secret_reader" not in parameters
+
+
+@pytest.mark.parametrize(
+    ("typed_value", "expected"),
+    [
+        ("SHOW\\r\\n", True),
+        ("NO\\r\\n", False),
+        ("synthetic-password-0042\\r\\n", False),
+    ],
+)
+def test_console_confirmation_compares_mutable_buffer_without_string_decode(
+    monkeypatch, typed_value, expected
+):
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    from aios_core.security import credential_vault_cli
+
+    native_buffers = []
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    def get_std_handle(_kind):
+        return 10
+
+    def get_console_mode(_handle, output):
+        ctypes.cast(output, ctypes.POINTER(wintypes.DWORD)).contents.value = 0x0007
+        return 1
+
+    def read_console(_handle, output, _capacity, chars_read, _control):
+        source = ctypes.create_unicode_buffer(typed_value)
+        count = len(typed_value)
+        ctypes.memmove(
+            ctypes.cast(output, ctypes.c_void_p).value,
+            ctypes.addressof(source),
+            count * ctypes.sizeof(wintypes.WCHAR),
+        )
+        ctypes.cast(chars_read, ctypes.POINTER(wintypes.DWORD)).contents.value = count
+        return 1
+
+    class FakeKernel32:
+        GetStdHandle = FakeFunction(get_std_handle)
+        GetConsoleMode = FakeFunction(get_console_mode)
+        ReadConsoleW = FakeFunction(read_console)
+
+    original_create = ctypes.create_unicode_buffer
+
+    def capture_buffer(*args, **kwargs):
+        buffer = original_create(*args, **kwargs)
+        native_buffers.append(buffer)
+        return buffer
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: FakeKernel32, raising=False)
+    monkeypatch.setattr(ctypes, "create_unicode_buffer", capture_buffer)
+    monkeypatch.setattr(credential_vault_cli, "_write_console", lambda _text: None)
+
+    assert credential_vault_cli._confirm_console_show() is expected
+    assert native_buffers
+    assert all(buffer[index] == "\\x00" for index in range(len(buffer)))
