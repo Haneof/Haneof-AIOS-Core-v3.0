@@ -425,7 +425,8 @@ def _windows_open_handle(
     path: Path, *, directory: bool, create: bool = False, allow_delete: bool = False
 ):
     kernel32, _ = _windows_security_apis()
-    desired_access = 0x00020000 | 0x00040000 | 0x00000080
+    # WRITE_OWNER is required when assigning the DPAPI user's owner SID.
+    desired_access = 0x00080000 | 0x00020000 | 0x00040000 | 0x00000080
     if allow_delete:
         desired_access &= ~0x00040000
     share_mode = 0x00000001 | 0x00000002
