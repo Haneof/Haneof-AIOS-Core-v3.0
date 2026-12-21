@@ -170,7 +170,7 @@ def _is_credential_field_name(value: str) -> bool:
     if normalized in _CREDENTIAL_FIELD_NAMES:
         return True
 
-    tokens = tuple(token for token in normalized.split("_") if token)
+    tokens = {token for token in normalized.split("_") if token}
     # Explicit password/token/credential components are sensitive when the name
     # denotes the value itself, not metadata such as token_count or credential_state.
     sensitive_suffixes = (
