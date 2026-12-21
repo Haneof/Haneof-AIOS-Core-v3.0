@@ -154,16 +154,19 @@ class NVIDIAProviderResidentHandler:
         return self.client.provenance_snapshot()
 
     def __call__(self, snapshot: Any) -> ModelDirective:
-        if snapshot.round_index == 0:
-            self._messages = [{"role": "system", "content": _resident_system_instruction()},
-                              {"role": "user", "content": _snapshot_prompt(snapshot)}]
-            self._history_sent = 0
+        history = snapshot.capability_history
+        history_length = len(history)
+        if snapshot.round_index == 0 or history_length <= self._history_sent:
+            # Round indices span budget-resumed segments; a history rewind starts
+            # a new provider conversation even when round_index remains nonzero.
+            self._messages = [
+                {"role": "system", "content": _resident_system_instruction()},
+                {"role": "user", "content": _snapshot_prompt(snapshot)},
+            ]
+            self._history_sent = history_length
         else:
-            history = snapshot.capability_history
-            if self._history_sent > len(history):
-                raise ProviderProtocolError("capability history moved backwards")
             results = history[self._history_sent:]
-            self._history_sent = len(history)
+            self._history_sent = history_length
             if not results:
                 raise ProviderProtocolError("NVIDIA continuation has no new capability results")
             for result in results:
