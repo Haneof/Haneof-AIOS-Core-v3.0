@@ -959,3 +959,45 @@ def test_vault_rejects_world_database_replacement_after_initialization(tmp_path)
 
     assert (displaced.stat().st_dev, displaced.stat().st_ino) == original_identity
     assert world_path.read_bytes() == b"synthetic replacement World database"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL and native handle integration test")
+def test_windows_vault_uses_private_acl_and_blocks_path_replacement(tmp_path):
+    vault = CredentialVault(
+        tmp_path / "private" / "credentials.sqlite",
+        protector=ReversibleTestProtector(),
+        world_db_path=_world_database_path(tmp_path),
+        clock=lambda: NOW,
+    )
+    assert vault._windows_vault_identity
+    with vault._connect():
+        replacement = vault.path.with_name("credentials.replacement.sqlite")
+        with pytest.raises(OSError):
+            vault.path.replace(replacement)
+        assert vault.path.exists()
+        assert not replacement.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL integration test")
+def test_windows_vault_rejects_reparse_point_database_path(tmp_path):
+    import aios_core.security.credential_vault as vault_module
+
+    world = _world_database_path(tmp_path)
+    private = tmp_path / "private"
+    private.mkdir()
+    target = tmp_path / "unrelated.sqlite"
+    target.write_bytes(b"synthetic unrelated database")
+    alias = private / "credentials.sqlite"
+    try:
+        alias.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Windows symlink creation unavailable: {exc}")
+
+    with pytest.raises(VaultError, match="reparse point"):
+        CredentialVault(
+            alias,
+            protector=ReversibleTestProtector(),
+            world_db_path=world,
+            clock=lambda: NOW,
+        )
+    assert target.read_bytes() == b"synthetic unrelated database"
