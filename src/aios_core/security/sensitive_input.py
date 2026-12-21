@@ -20,7 +20,7 @@ _CREDENTIAL_ASSIGNMENT = re.compile(
     (?:
         \b(?:password|passwd|passphrase|api[\s_-]*key|
         access[\s_-]*token|refresh[\s_-]*token|recovery[\s_-]*code|
-        private[\s_-]*key|client[\s_-]*secret|authorization)\b
+        private[\s_-]*key|client[\s_-]*secret|authorization|cookie)\b
         |
         (?:密码|密碼|口令|API密钥|API金鑰|访问令牌|存取權杖|恢复码|私钥)
     )
