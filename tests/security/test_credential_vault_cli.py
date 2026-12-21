@@ -18,6 +18,7 @@ from aios_core.security.credential_vault_cli import (
     _write_console,
     enroll_interactive,
     list_interactive,
+    main,
     read_hidden_secret,
     reveal_interactive,
 )
@@ -350,9 +351,33 @@ def test_console_code_unit_reads_numeric_units_without_string_conversion():
 
     from aios_core.security.credential_vault_cli import _console_code_unit
 
-    buffer = ctypes.create_unicode_buffer("SHOW\\r\\n")
+    buffer = ctypes.create_unicode_buffer("SHOW\r\n")
     assert [_console_code_unit(buffer, index) for index in range(4)] == [
         0x0053, 0x0048, 0x004F, 0x0057
     ]
     assert _console_code_unit(buffer, 4) == 0x000D
     assert _console_code_unit(buffer, 5) == 0x000A
+
+
+
+def test_cli_requires_world_database_path(monkeypatch):
+    monkeypatch.delenv("AIOS_WORLD_DB", raising=False)
+    with pytest.raises(SystemExit) as error:
+        main(["list"])
+    assert error.value.code == 2
+
+
+def test_cli_accepts_explicit_world_database_path(monkeypatch, tmp_path):
+    from aios_core.security import credential_vault_cli
+
+    created = []
+    class FakeVault:
+        def __init__(self, path, *, world_db_path):
+            created.append((path, world_db_path))
+
+    monkeypatch.setattr(credential_vault_cli, "CredentialVault", FakeVault)
+    monkeypatch.setattr(credential_vault_cli, "list_interactive", lambda _vault: None)
+    world_path = tmp_path / "world.sqlite"
+    assert main(["--world-db", str(world_path), "list"]) == 0
+    assert len(created) == 1
+    assert created[0][1] == str(world_path)
