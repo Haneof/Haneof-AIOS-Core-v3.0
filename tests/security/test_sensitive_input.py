@@ -331,6 +331,9 @@ def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
         "my_api_key_value",
         "clientSecret",
         "refresh-token",
+        "api_secret",
+        "sharedSecret",
+        "sessionTokenValue",
     ],
 )
 def test_structured_credential_field_name_variants_are_rejected(field_name):
