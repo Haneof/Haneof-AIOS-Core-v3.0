@@ -270,6 +270,41 @@ def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
     assert displayed == [secret_value]
     assert secret_value not in vault.path.read_bytes()
 
+def test_dpapi_output_allocation_failure_wipes_native_plaintext(monkeypatch):
+    import ctypes
+
+    from aios_core.security import credential_vault
+
+    protector = object.__new__(credential_vault.WindowsDPAPIProtector)
+    native = ctypes.create_string_buffer(b"synthetic-dpapi-output")
+    output = credential_vault._DataBlob(
+        len(b"synthetic-dpapi-output"),
+        ctypes.cast(native, ctypes.POINTER(ctypes.c_ubyte)),
+    )
+    freed = []
+
+    class Kernel32:
+        @staticmethod
+        def LocalFree(pointer):
+            freed.append(pointer.value)
+
+    protector._kernel32 = Kernel32()
+
+    def fail_allocation(_size):
+        raise MemoryError("synthetic DPAPI output allocation failure")
+
+    monkeypatch.setattr(credential_vault, "bytearray", fail_allocation, raising=False)
+    with pytest.raises(MemoryError, match="synthetic DPAPI output allocation failure"):
+        protector._output_bytes(output, wipe=True)
+
+    assert ctypes.string_at(native, len(b"synthetic-dpapi-output")) == bytes(
+        len(b"synthetic-dpapi-output")
+    )
+    assert len(freed) == 1
+    assert not output.pbData
+    assert output.cbData == 0
+
+
 def test_dpapi_output_copy_failure_wipes_native_plaintext(monkeypatch):
     import ctypes
 
