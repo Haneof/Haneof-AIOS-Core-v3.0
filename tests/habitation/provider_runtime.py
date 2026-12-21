@@ -804,6 +804,8 @@ class ProviderResidentHandler:
 
     def __call__(self, snapshot: RuntimeSnapshot) -> ModelDirective:
         history_length = len(snapshot.capability_history)
+        # P16 continuation: Core rounds span resumptions, while capability history
+        # restarts per segment; a rewound cursor requires a fresh provider session.
         if snapshot.round_index == 0 or history_length <= self._history_sent:
             # Core round indices span budget-resumed runtime segments. A history
             # rewind (including an empty history) is the reliable segment boundary.

@@ -380,6 +380,7 @@ def test_gemini_interactions_tool_loop_uses_previous_interaction() -> None:
     ),
 )
 def test_provider_budget_resume_resets_session_and_carries_segment_history(
+    # Regression for continuous Core round indices across budget-resumed segments.
     provider: str, model: str, responses: list[dict[str, object]]
 ) -> None:
     persisted = CapabilityResult(

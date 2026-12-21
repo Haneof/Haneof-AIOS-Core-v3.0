@@ -156,6 +156,8 @@ class NVIDIAProviderResidentHandler:
     def __call__(self, snapshot: Any) -> ModelDirective:
         history = snapshot.capability_history
         history_length = len(history)
+        # P16 continuation: the per-segment history cursor, not round_index alone,
+        # decides whether provider-side conversation state can be reused.
         if snapshot.round_index == 0 or history_length <= self._history_sent:
             # Round indices span budget-resumed segments; a history rewind starts
             # a new provider conversation even when round_index remains nonzero.

@@ -1,8 +1,9 @@
 """AI self commitments ledger backed by the shared AIOS World.
 
 This module records explicit AI commitments and their append-only status
-revisions. Relationship understanding is not scored or tiered here: it belongs to
-the evidence-grounded AI relationship cognition module.
+revisions. It is deliberately limited to accountability facts; relationship
+understanding is not scored or tiered here and belongs to the shared,
+evidence-grounded AI relationship cognition module.
 """
 
 from __future__ import annotations

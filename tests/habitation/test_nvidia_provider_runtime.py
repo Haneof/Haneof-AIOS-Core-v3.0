@@ -95,6 +95,7 @@ def test_nvidia_chat_completions_tool_loop_and_secret_safe_provenance():
 
 
 def test_nvidia_budget_resume_resets_state_and_carries_segment_history():
+    """A resumed Core round with reset history starts a fresh provider segment."""
     persisted = CapabilityResult(
         name="search_world",
         ok=True,

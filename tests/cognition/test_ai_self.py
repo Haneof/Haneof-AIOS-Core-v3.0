@@ -8,6 +8,8 @@ from aios_core.cognition.ai_self import (
 from aios_core.contracts.models import ObjectRef
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
+
+# Regression contract: self context carries commitments, never relationship grades.
 NOW = datetime(2026, 10, 19, 10, 0, tzinfo=timezone.utc)
 
 
