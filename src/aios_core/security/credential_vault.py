@@ -479,8 +479,13 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
         if not advapi32.ConvertStringSidToSidW(current_sid, ctypes.byref(current_sid_ptr)):
             raise ctypes.WinError(ctypes.get_last_error())
         if apply:
-            inherited = ";OICI" if directory else ""
-            sddl = f"D:P(A{inherited};FA;;;SY)(A{inherited};FA;;;{current_sid})"
+            # SDDL ACE fields are type;flags;rights;object-guid;inherit-guid;SID.
+            # Files need an empty flags field; directories add OI|CI inheritance.
+            inherited = "OICI" if directory else ""
+            sddl = (
+                f"D:P(A;{inherited};FA;;;SY)"
+                f"(A;{inherited};FA;;;{current_sid})"
+            )
             new_descriptor = ctypes.c_void_p()
             if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl, 1, ctypes.byref(new_descriptor), None
