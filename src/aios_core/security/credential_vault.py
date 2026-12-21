@@ -127,7 +127,7 @@ class WindowsDPAPIProtector:
 
         remaining = self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
         if remaining:
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise ctypes.WinError(getattr(ctypes, "get_last_error", lambda: 0)())
 
     @staticmethod
     def _input_blob(value: bytes | bytearray) -> tuple[_DataBlob, ctypes.Array]:
@@ -843,12 +843,6 @@ class CredentialVault:
             int(world.st_dev), int(world.st_ino)
         ) != expected_world_identity:
             raise VaultError("AIOS World database identity changed since Vault initialization")
-        if opened.st_uid != owner_uid or named.st_uid != owner_uid:
-            raise VaultError("credential-vault database must be owned by the current user")
-        if stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600:
-            raise VaultError("credential-vault database permissions must remain 0600")
-        if parent.st_uid != owner_uid or stat.S_IMODE(parent.st_mode) != 0o700:
-            raise VaultError("credential-vault directory must remain owned and private at mode 0700")
         if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode):
             raise VaultError("credential-vault path must remain a regular non-symlink file")
         if opened.st_nlink != 1 or named.st_nlink != 1:
@@ -858,6 +852,12 @@ class CredentialVault:
         expected_identity = getattr(self, "_vault_file_identity", None)
         if expected_identity is not None and (opened.st_dev, opened.st_ino) != expected_identity:
             raise VaultError("credential-vault database inode changed since initialization")
+        if opened.st_uid != owner_uid or named.st_uid != owner_uid:
+            raise VaultError("credential-vault database must be owned by the current user")
+        if stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600:
+            raise VaultError("credential-vault database permissions must remain 0600")
+        if parent.st_uid != owner_uid or stat.S_IMODE(parent.st_mode) != 0o700:
+            raise VaultError("credential-vault directory must remain owned and private at mode 0700")
         if (opened.st_dev, opened.st_ino) == (world.st_dev, world.st_ino):
             raise VaultError("credential vault must not share the AIOS World database")
 
@@ -874,7 +874,21 @@ class CredentialVault:
             self._verify_vault_descriptor(descriptor)
             return descriptor
         except BaseException:
-            os.close(descriptor)
+            # If only the mode was relaxed, restore the already-pinned original
+            # inode before closing; never chmod a replacement pathname target.
+            try:
+                opened = os.fstat(descriptor)
+                expected = getattr(self, "_vault_file_identity", None)
+                if (
+                    expected is not None
+                    and (opened.st_dev, opened.st_ino) == expected
+                    and stat.S_ISREG(opened.st_mode)
+                    and opened.st_nlink == 1
+                    and opened.st_uid == os.geteuid()
+                ):
+                    os.fchmod(descriptor, 0o600)
+            finally:
+                os.close(descriptor)
             raise
 
     @staticmethod
