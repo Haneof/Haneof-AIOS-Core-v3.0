@@ -164,6 +164,7 @@ class WindowsDPAPIProtector:
         )
         result: bytearray | None = None
         copied = False
+        native_wiped = not wipe
         released = False
         try:
             result = bytearray(size)
@@ -180,13 +181,14 @@ class WindowsDPAPIProtector:
             try:
                 if wipe:
                     _wipe_native_buffer(pointer, size)
+                    native_wiped = True
             finally:
                 try:
                     self._local_free(pointer)
                     released = True
                 finally:
-                    # If copying or release failed, do not leave a Python plaintext copy.
-                    if wipe and (not copied or not released) and result is not None:
+                    # Never retain a Python plaintext copy if any native cleanup failed.
+                    if wipe and (not copied or not native_wiped or not released) and result is not None:
                         _wipe_bytearray(result)
         assert result is not None
         return result
