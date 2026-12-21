@@ -28,7 +28,34 @@ class VaultAuthorizationError(VaultError):
 
 
 class SecretProtector(Protocol):
-    def protect(self, plaintext: bytearray) -> bytes: ...
+    def protect(self, plaintext: bytearray) -> bytes:
+        input_buffer: ctypes.Array | None = None
+        output = _DataBlob()
+        try:
+            # Keep input preparation inside the wipe scope: even a failed native
+            # staging-buffer allocation must consume and clear the caller buffer.
+            input_blob, input_buffer = self._input_blob(plaintext)
+            ok = self._crypt32.CryptProtectData(
+                ctypes.byref(input_blob),
+                "AIOS Local Credential Vault",
+                None, None, None,
+                self._CRYPTPROTECT_UI_FORBIDDEN,
+                ctypes.byref(output),
+            )
+            if not ok:
+                raise ctypes.WinError(ctypes.get_last_error())
+            protected = self._output_bytes(output, wipe=False)
+            try:
+                return bytes(protected)
+            finally:
+                _wipe_bytearray(protected)
+        finally:
+            _wipe_bytearray(plaintext)
+            if input_buffer is not None:
+                ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+            if output.pbData:
+                self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+
     def unprotect(self, ciphertext: bytes) -> bytearray: ...
 
 
