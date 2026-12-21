@@ -49,6 +49,53 @@ def _world_database_path(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor pinning only")
+def test_sqlite_connect_uses_pinned_inode_if_path_is_swapped_before_open(tmp_path, monkeypatch):
+    import aios_core.security.credential_vault as vault_module
+
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Synthetic",
+        account="inode-race",
+        secret=bytearray(b"synthetic-race-secret"),
+    )
+    original_path = vault.path
+    displaced_path = original_path.with_name("credentials.pinned.sqlite")
+    replacement_bytes = b"attacker-controlled-replacement"
+    observed = {}
+
+    original_uri = vault._sqlite_descriptor_uri
+
+    def replace_path_after_descriptor_open(descriptor):
+        original_path.replace(displaced_path)
+        original_path.write_bytes(replacement_bytes)
+        original_path.chmod(0o600)
+        return original_uri(descriptor)
+
+    real_connect = sqlite3.connect
+
+    def observe_sqlite_open(database, *args, **kwargs):
+        connection = real_connect(database, *args, **kwargs)
+        observed["database_path"] = connection.execute(
+            "PRAGMA database_list"
+        ).fetchone()[2]
+        observed["credential_count"] = connection.execute(
+            "SELECT COUNT(*) FROM credentials"
+        ).fetchone()[0]
+        return connection
+
+    monkeypatch.setattr(vault, "_sqlite_descriptor_uri", replace_path_after_descriptor_open)
+    monkeypatch.setattr(vault_module.sqlite3, "connect", observe_sqlite_open)
+
+    with pytest.raises(VaultError, match="path changed"):
+        vault.list_metadata()
+
+    assert os.path.samefile(observed["database_path"], displaced_path)
+    assert observed["credential_count"] == 1
+    assert original_path.read_bytes() == replacement_bytes
+    assert metadata.credential_id
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor pinning only")
 def test_vault_detects_path_replacement_after_inode_is_pinned(tmp_path):
     vault = _vault(tmp_path)
     descriptor = vault._open_pinned_vault_descriptor()
