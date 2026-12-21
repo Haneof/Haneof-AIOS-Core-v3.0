@@ -2651,3 +2651,20 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Authorization:** implementation commit carries `Authorized-Task: PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001`. No production limiter code is changed.
 - **Explicit exclusions:** no provider API calls, real keys, paid services, merge, or pin advancement.
 - **Verification status:** #449 exact-head regression, P16 convergence, and C14 cognitive-derivation runtime/loop/scheduler workflows all passed. The test is covered by the full Python 3.12 suite (1,947 tests, zero failures) and the relevant runtime workflows. No production limiter code was modified.
+
+
+---
+
+## 2026-12-21 — PM-SECURITY-ENV-ONLY-PROVIDER-CREDENTIALS-001 — remove hardcoded provider credentials and require environment-only configuration
+
+- **Status:** implementation authorization registered in #449 baseline; scope and acceptance recorded in this governance-only PR. Neither PR is merged.
+- **Observed issue:** `src/aios_core/runtime/resilient_handler.py` previously supplied a source-code default for the primary provider key when `AIOS_PRIMARY_API_KEY` was absent; the secondary key also implicitly inherited the primary key. The baseline carried a matching `secret_allowlist` exception.
+- **Exact protected scope:**
+  - `src/aios_core/runtime/resilient_handler.py`
+  - `tests/runtime/test_resilient_provider_credentials.py`
+- **Required behavior:** primary and secondary provider credentials are read independently from `AIOS_PRIMARY_API_KEY` and `AIOS_SECONDARY_API_KEY`; missing primary key fails closed before request construction; secondary key absence never falls back to primary; credentials are not written into logs, tests, artifacts, prompts or provenance.
+- **Implementation:** #449 commit `fcfb3ffadd0425babc17b3a778ec399e5dc08ed3` carries `Authorized-Task: PM-SECURITY-ENV-ONLY-PROVIDER-CREDENTIALS-001`. It removes the source-code fallback, removes implicit secondary-key inheritance, and adds four synthetic-only tests covering absent credentials, independent values and fail-closed behavior.
+- **Governance:** the legacy `secret_allowlist` entry for this source file has been removed from the #449 candidate baseline. Candidate `secret_allowlist` count is zero; `pinned_sha` is unchanged. No hardcoded-key exception is added.
+- **Historical security note:** removing a secret from the current tree does not erase prior Git objects. A provider credential that was previously committed must be treated as exposed and revoked/rotated through its provider control plane; do not reuse it or inject it into CI.
+- **Explicit exclusions:** no real provider key is copied into this task, CI, tests, issue text, comments, or artifacts; no live provider calls; no paid services/benchmarks; no secret-history rewrite or force-push; no merge or pin advancement.
+- **Verification:** exact-head CI for #449 is pending after this task's implementation commit; no test pass is claimed yet.
