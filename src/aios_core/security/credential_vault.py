@@ -289,19 +289,23 @@ class CredentialVault:
         """Reject non-regular or multiply-linked files before changing permissions."""
 
         try:
-            if self.path.exists():
-                info = self.path.stat()
-                if not stat.S_ISREG(info.st_mode):
-                    raise VaultError("credential-vault path must be a regular file")
-                if info.st_nlink != 1:
-                    raise VaultError("credential-vault database must not have hard-link aliases")
+            if self._world_db_path is not None and self.path == self._world_db_path:
+                # Reject equal names even before either file exists, so the
+                # constructor never creates a Vault at the World DB path.
+                raise ValueError("credential vault must not share the AIOS World database")
             if (
                 self._world_db_path is not None
                 and self.path.exists()
                 and self._world_db_path.exists()
                 and os.path.samefile(self.path, self._world_db_path)
             ):
-                raise VaultError("credential vault must not share the AIOS World database")
+                raise ValueError("credential vault must not share the AIOS World database")
+            if self.path.exists():
+                info = self.path.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise VaultError("credential-vault path must be a regular file")
+                if info.st_nlink != 1:
+                    raise VaultError("credential-vault database must not have hard-link aliases")
         except OSError as exc:
             raise VaultError(
                 "could not verify credential-vault file identity and link count"
