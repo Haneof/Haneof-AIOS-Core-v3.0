@@ -30,16 +30,16 @@ class VaultError(RuntimeError):
 
 _CREDENTIAL_METADATA_PATTERNS = (
     re.compile(
-        r"\\b(?:password|passwd|passphrase|api[\\s_-]*key|access[\\s_-]*token|"
-        r"refresh[\\s_-]*token|recovery[\\s_-]*code|private[\\s_-]*key|"
-        r"client[\\s_-]*secret|authorization|cookie|secret|credential)\\b"
-        r"\\s*(?:is\\b|=|:|：|是|为|為)\\s*"
-        r"(?:\"[^\"\\r\\n]{4,}\"|'[^'\\r\\n]{4,}'|[^\\s,;，；\"']{4,})",
+        r"\b(?:password|passwd|passphrase|api[\s_-]*key|access[\s_-]*token|"
+        r"refresh[\s_-]*token|recovery[\s_-]*code|private[\s_-]*key|"
+        r"client[\s_-]*secret|authorization|cookie|secret|credential)\b"
+        r"\s*(?:is\b|=|:|：|是|为|為)\s*"
+        r"(?:\"[^\"\r\n]{4,}\"|'[^'\r\n]{4,}'|[^\s,;，；\"']{4,})",
         re.IGNORECASE,
     ),
-    re.compile(r"\\b[a-z][a-z0-9+.-]*://[^/\\s?#:@]+:[^/\\s?#@]+@", re.IGNORECASE),
+    re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s?#:@]+:[^/\s?#@]+@", re.IGNORECASE),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE),
-    re.compile(r"\\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{16,})\\b"),
+    re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{16,})\b"),
 )
 
 
