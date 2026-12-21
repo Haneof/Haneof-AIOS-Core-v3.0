@@ -346,10 +346,11 @@ class CredentialVault:
             return
         descriptor: int | None = None
         try:
-            directory_mode = self.path.parent.stat().st_mode & 0o777
-            if directory_mode & 0o077:
+            owner_uid = os.geteuid()
+            parent_info = self.path.parent.stat()
+            if parent_info.st_uid != owner_uid or stat.S_IMODE(parent_info.st_mode) != 0o700:
                 raise VaultError(
-                    "credential-vault directory is accessible by group or other users"
+                    "credential-vault directory must be owned by the current user at mode 0700"
                 )
             if not os.path.lexists(self.path):
                 flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
@@ -365,6 +366,8 @@ class CredentialVault:
             descriptor = os.open(self.path, flags)
             opened = os.fstat(descriptor)
             named = self.path.lstat()
+            if opened.st_uid != owner_uid:
+                raise VaultError("credential-vault database must be owned by the current user")
             if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode):
                 raise VaultError("credential-vault path must be a regular non-symlink file")
             if opened.st_nlink != 1 or named.st_nlink != 1:
