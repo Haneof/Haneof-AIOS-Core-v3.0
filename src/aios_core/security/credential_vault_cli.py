@@ -126,7 +126,7 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
             raise ctypes.WinError(ctypes.get_last_error())
 
         char_count = int(chars_read.value)
-        while char_count and buffer[char_count - 1] in ("\\r", "\\n"):
+        while char_count and buffer[char_count - 1] in ("\r", "\n"):
             char_count -= 1
         if char_count == 0:
             raise ValueError("password must not be empty")
