@@ -56,192 +56,47 @@ class SecretProtector(Protocol):
             if output.pbData:
                 self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
 
-    def unprotect(self, ciphertext: bytes) -> bytearray: ...
-
-
-@dataclass(frozen=True, slots=True)
-class CredentialMetadata:
-    credential_id: str
-    platform: str
-    account: str
-    created_at: str
-    updated_at: str
-
-
-class _DataBlob(ctypes.Structure):
-    _fields_ = [
-        ("cbData", wintypes.DWORD),
-        ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
-    ]
-
-
-def _wipe_bytearray(value: bytearray) -> None:
-    for index in range(len(value)):
-        value[index] = 0
-
-
-class WindowsDPAPIProtector:
-    """Current-Windows-user DPAPI protection; no adjacent plaintext key file."""
-
-    _CRYPTPROTECT_UI_FORBIDDEN = 0x1
-
-    def __init__(self) -> None:
-        if os.name != "nt":
-            raise OSError("Windows DPAPI is available only on Windows")
-        self._crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
-        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        self._crypt32.CryptProtectData.argtypes = [
-            ctypes.POINTER(_DataBlob), wintypes.LPCWSTR,
-            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
-            wintypes.DWORD, ctypes.POINTER(_DataBlob),
-        ]
-        self._crypt32.CryptProtectData.restype = wintypes.BOOL
-        self._crypt32.CryptUnprotectData.argtypes = [
-            ctypes.POINTER(_DataBlob), ctypes.POINTER(wintypes.LPWSTR),
-            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.c_void_p,
-            wintypes.DWORD, ctypes.POINTER(_DataBlob),
-        ]
-        self._crypt32.CryptUnprotectData.restype = wintypes.BOOL
-        self._kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-        self._kernel32.LocalFree.restype = ctypes.c_void_p
-
-    @staticmethod
-    def _input_blob(value: bytes | bytearray) -> tuple[_DataBlob, ctypes.Array]:
-        if not value:
-            raise ValueError("secret payload must not be empty")
-        buffer = ctypes.create_string_buffer(len(value))
-        try:
-            if isinstance(value, bytearray):
-                source = (ctypes.c_ubyte * len(value)).from_buffer(value)
-                ctypes.memmove(buffer, source, len(value))
-            else:
-                ctypes.memmove(buffer, value, len(value))
-            blob = _DataBlob(
-                len(value),
-                ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)),
-            )
-            return blob, buffer
-        except BaseException:
-            # The native staging copy may already contain plaintext even when
-            # buffer construction/copying fails. Clear it before releasing it.
-            ctypes.memset(buffer, 0, ctypes.sizeof(buffer))
-            raise
-
-    def _local_free(self, pointer: object) -> None:
-        """Release a LocalAlloc buffer and surface a Win32 LocalFree failure."""
-
-        remaining = self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
-        if remaining:
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
-        if not output.pbData or output.cbData < 1:
-            raise VaultError("Windows DPAPI returned an empty payload")
-        result = bytearray(output.cbData)
-        completed = False
-        try:
-            ctypes.memmove(
-                (ctypes.c_ubyte * len(result)).from_buffer(result),
-                output.pbData,
-                len(result),
-            )
-            pointer = output.pbData
-            size = int(output.cbData)
-            # Detach before release so an outer finally can never double-free.
-            output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-            output.cbData = 0
-            try:
-                if wipe:
-                    ctypes.memset(pointer, 0, size)
-            finally:
-                self._local_free(pointer)
-            completed = True
-            return result
-        finally:
-            try:
-                # A failed copy, wipe, or release must not leave a Python plaintext
-                # copy reachable from the exception traceback.
-                if wipe and not completed:
-                    _wipe_bytearray(result)
-            finally:
-                if output.pbData:
-                    pointer = output.pbData
-                    size = int(output.cbData)
-                    output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-                    output.cbData = 0
-                    try:
-                        if wipe:
-                            ctypes.memset(pointer, 0, size)
-                    finally:
-                        self._local_free(pointer)
-
-    def protect(self, plaintext: bytearray) -> bytes:
-        input_buffer: ctypes.Array | None = None
-        output = _DataBlob()
-        try:
-            # Include native input preparation in the wipe scope. A failed
-            # allocation/copy must still consume the caller's plaintext buffer.
-            input_blob, input_buffer = self._input_blob(plaintext)
-            ok = self._crypt32.CryptProtectData(
-                ctypes.byref(input_blob),
-                "AIOS Local Credential Vault",
-                None, None, None,
-                self._CRYPTPROTECT_UI_FORBIDDEN,
-                ctypes.byref(output),
-            )
-            if not ok:
-                raise ctypes.WinError(ctypes.get_last_error())
-            protected = self._output_bytes(output, wipe=False)
-            try:
-                return bytes(protected)
-            finally:
-                _wipe_bytearray(protected)
-        finally:
-            try:
-                _wipe_bytearray(plaintext)
-            finally:
-                try:
-                    if input_buffer is not None:
-                        ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
-                finally:
-                    if output.pbData:
-                        pointer = output.pbData
-                        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-                        output.cbData = 0
-                        self._local_free(pointer)
-
     def unprotect(self, ciphertext: bytes) -> bytearray:
         input_blob, input_buffer = self._input_blob(ciphertext)
         output = _DataBlob()
         description = wintypes.LPWSTR()
+        plaintext: bytearray | None = None
         try:
-            ok = self._crypt32.CryptUnprotectData(
-                ctypes.byref(input_blob),
-                ctypes.byref(description),
-                None, None, None,
-                self._CRYPTPROTECT_UI_FORBIDDEN,
-                ctypes.byref(output),
-            )
-            if not ok:
-                raise ctypes.WinError(ctypes.get_last_error())
-            return self._output_bytes(output, wipe=True)
-        finally:
             try:
-                ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+                ok = self._crypt32.CryptUnprotectData(
+                    ctypes.byref(input_blob),
+                    ctypes.byref(description),
+                    None, None, None,
+                    self._CRYPTPROTECT_UI_FORBIDDEN,
+                    ctypes.byref(output),
+                )
+                if not ok:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                plaintext = self._output_bytes(output, wipe=True)
+                return plaintext
             finally:
                 try:
-                    if output.pbData:
-                        pointer = output.pbData
-                        size = int(output.cbData)
-                        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-                        output.cbData = 0
-                        try:
-                            ctypes.memset(pointer, 0, size)
-                        finally:
-                            self._local_free(pointer)
+                    ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
                 finally:
-                    if description:
-                        self._local_free(description)
+                    try:
+                        if output.pbData:
+                            pointer = output.pbData
+                            size = int(output.cbData)
+                            output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                            output.cbData = 0
+                            try:
+                                ctypes.memset(pointer, 0, size)
+                            finally:
+                                self._local_free(pointer)
+                    finally:
+                        if description:
+                            self._local_free(description)
+        except BaseException:
+            # If any cleanup step fails after decryption succeeded, do not let
+            # the pending return value escape with plaintext still in memory.
+            if plaintext is not None:
+                _wipe_bytearray(plaintext)
+            raise
 
 
 class CredentialVault:
