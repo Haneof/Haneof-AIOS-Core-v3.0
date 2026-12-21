@@ -346,45 +346,6 @@ def test_gemini_interactions_tool_loop_uses_previous_interaction() -> None:
 
 
 
-@pytest.mark.parametrize(
-    ("provider", "model", "response", "response_id"),
-    (
-        (
-            "openai",
-            "no-usage-openai",
-            {
-                "id": "resp_no_usage",
-                "output": [
-                    {
-                        "type": "message",
-                        "content": [{"type": "output_text", "text": "done"}],
-                    }
-                ],
-            },
-            "resp_no_usage",
-        ),
-        (
-            "anthropic",
-            "no-usage-claude",
-            {
-                "id": "msg_no_usage",
-                "stop_reason": "end_turn",
-                "content": [{"type": "text", "text": "done"}],
-            },
-            "msg_no_usage",
-        ),
-        (
-            "gemini",
-            "no-usage-gemini",
-            {
-                "id": "interaction_no_usage",
-                "steps": [],
-                "output_text": "done",
-            },
-            "interaction_no_usage",
-        ),
-    ),
-)
 
 @pytest.mark.parametrize(
     ("provider", "model", "responses"),
@@ -465,6 +426,45 @@ def test_provider_budget_resume_resets_session_and_carries_segment_history(
         assert "previous_interaction_id" not in empty_segment_payload
 
 
+@pytest.mark.parametrize(
+    ("provider", "model", "response", "response_id"),
+    (
+        (
+            "openai",
+            "no-usage-openai",
+            {
+                "id": "resp_no_usage",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": "done"}],
+                    }
+                ],
+            },
+            "resp_no_usage",
+        ),
+        (
+            "anthropic",
+            "no-usage-claude",
+            {
+                "id": "msg_no_usage",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "done"}],
+            },
+            "msg_no_usage",
+        ),
+        (
+            "gemini",
+            "no-usage-gemini",
+            {
+                "id": "interaction_no_usage",
+                "steps": [],
+                "output_text": "done",
+            },
+            "interaction_no_usage",
+        ),
+    ),
+)
 def test_provider_response_keeps_auditable_identity_when_usage_is_unknown(
     provider,
     model,
