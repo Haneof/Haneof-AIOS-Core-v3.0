@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .provider_runtime import safe_provider_usage
+from .provider_runtime import safe_provider_usage, safe_endpoint_for_provenance
 from .harness import (
     HabitationRun,
     HabitationScenario,
@@ -380,14 +381,81 @@ def scenario_public_fingerprint(scenario: HabitationScenario) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
+_SYNTHETIC_REDACTION_MARKER = "[SYNTHETIC_REDACTED]"
+_PROVENANCE_SECRET_PATTERNS = (
+    re.compile(
+        r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth(?:orization)?|"
+        r"password|passwd|secret(?:[_-]?key)?|credential|private[_-]?key|"
+        r"signature|jwt)\s*[:=]\s*['""]?[^\s,;&'""]+"
+    ),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(
+        r"(?i)\b(?:sk-[A-Za-z0-9_-]{12,}|sk_[A-Za-z0-9_-]{12,}|"
+        r"gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{12,})"
+    ),
+    re.compile(
+        r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
+    ),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.IGNORECASE),
+)
+_PROVENANCE_PATH_PATTERN = re.compile(
+    r"(?i)(?:file://|(?:[A-Z]:\\|\\\\[^\\\s]+\\)[^\s\"""]*|"
+    r"/(?:home|users|root|tmp|var|etc|mnt|workspace|workspaces|runner|github|build|private)/[^\s\"""]*)"
+)
+_PROVENANCE_CLASS_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_PROVENANCE_ENV_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+_PROVENANCE_TIMESTAMP_PATTERN = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
+
+
+def _safe_provenance_text(value: object) -> str:
+    """Reject an entire provider-controlled string if it resembles a secret or path."""
+
+    if not isinstance(value, str) or len(value) > 512:
+        return _SYNTHETIC_REDACTION_MARKER
+    if any(pattern.search(value) for pattern in _PROVENANCE_SECRET_PATTERNS):
+        return _SYNTHETIC_REDACTION_MARKER
+    if _PROVENANCE_PATH_PATTERN.search(value):
+        return _SYNTHETIC_REDACTION_MARKER
+    return value
+
+
+def _safe_provenance_timestamp(value: object) -> str | None:
+    if not isinstance(value, str) or not _PROVENANCE_TIMESTAMP_PATTERN.fullmatch(value):
+        return None
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value
+
+
+def _safe_provenance_int(value: object, *, minimum: int = 0) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= minimum:
+        return value
+    return None
+
+
+def _safe_provenance_number(value: object) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not (float("-inf") < float(value) < float("inf")):
+        return None
+    return value
+
+
 def _safe_provider_provenance(
     snapshot: Mapping[str, Any],
 ) -> Mapping[str, Any] | None:
+    """Whitelist provider provenance and redact untrusted strings fail-closed."""
+
     provenance = snapshot.get("provider_provenance")
     if provenance is None:
         return None
     if not isinstance(provenance, Mapping):
         raise ValueError("provider_provenance must be a mapping when present")
+
     serialized = json.loads(
         json.dumps(
             dict(provenance),
@@ -396,35 +464,132 @@ def _safe_provider_provenance(
             default=str,
         )
     )
-    forbidden = {"api_key", "authorization", "x-api-key", "x-goog-api-key"}
-    stack = [serialized]
-    while stack:
-        value = stack.pop()
-        if isinstance(value, dict):
-            for key, child in list(value.items()):
-                normalized_key = str(key).lower()
-                if normalized_key in forbidden:
-                    raise ValueError(
-                        "provider provenance must never contain API credentials"
-                    )
-                if normalized_key in {"error_message", "exception_message", "error_detail"}:
-                    status_code = value.get("status_code")
-                    value[key] = (
-                        "provider HTTP error"
-                        if isinstance(status_code, int)
-                        and not isinstance(status_code, bool)
-                        and 100 <= status_code <= 599
-                        else "provider operation failed; diagnostic details omitted"
-                    )
-                    continue
-                if normalized_key == "usage":
-                    value[key] = safe_provider_usage(child)
-                    continue
-                stack.append(child)
-        elif isinstance(value, list):
-            stack.extend(value)
-    return serialized
+    if not isinstance(serialized, dict):
+        raise ValueError("provider_provenance must serialize to an object")
 
+    safe: dict[str, Any] = {}
+    schema = serialized.get("artifact_schema")
+    if schema == "aios.p16.provider-provenance.v1":
+        safe["artifact_schema"] = schema
+
+    provider = serialized.get("provider")
+    if isinstance(provider, str) and provider.casefold() in {
+        "openai", "anthropic", "gemini", "nvidia"
+    }:
+        safe["provider"] = provider.casefold()
+
+    for key in ("model", "model_id"):
+        if key in serialized:
+            safe[key] = _safe_provenance_text(serialized[key])
+
+    if "endpoint" in serialized:
+        endpoint = serialized["endpoint"]
+        if isinstance(endpoint, str):
+            safe["endpoint"] = _safe_provenance_text(
+                safe_endpoint_for_provenance(endpoint)
+            )
+        else:
+            safe["endpoint"] = _SYNTHETIC_REDACTION_MARKER
+
+    if "api_key_env" in serialized:
+        env_name = serialized["api_key_env"]
+        safe["api_key_env"] = (
+            env_name
+            if isinstance(env_name, str) and _PROVENANCE_ENV_PATTERN.fullmatch(env_name)
+            else _SYNTHETIC_REDACTION_MARKER
+        )
+
+    if "api_version" in serialized:
+        api_version = serialized["api_version"]
+        if api_version is None:
+            safe["api_version"] = None
+        else:
+            safe["api_version"] = _safe_provenance_text(api_version)
+
+    if "max_output_tokens" in serialized:
+        value = _safe_provenance_int(serialized["max_output_tokens"], minimum=1)
+        if value is not None:
+            safe["max_output_tokens"] = value
+
+    if "timeout_seconds" in serialized:
+        value = _safe_provenance_number(serialized["timeout_seconds"])
+        if value is not None and value > 0:
+            safe["timeout_seconds"] = value
+
+    if "temperature" in serialized:
+        value = _safe_provenance_number(serialized["temperature"])
+        if value is not None:
+            safe["temperature"] = value
+
+    if "store" in serialized and isinstance(serialized["store"], bool):
+        safe["store"] = serialized["store"]
+
+    if "reasoning_effort" in serialized:
+        effort = serialized["reasoning_effort"]
+        if effort is None or effort in {"low", "medium", "high"}:
+            safe["reasoning_effort"] = effort
+        else:
+            safe["reasoning_effort"] = _SYNTHETIC_REDACTION_MARKER
+
+    fingerprint = serialized.get("config_fingerprint")
+    if isinstance(fingerprint, str) and re.fullmatch(
+        r"sha256:[0-9a-f]{64}", fingerprint
+    ):
+        safe["config_fingerprint"] = fingerprint
+
+    raw_requests = serialized.get("requests")
+    if isinstance(raw_requests, list):
+        requests: list[dict[str, Any]] = []
+        for raw in raw_requests:
+            if not isinstance(raw, Mapping):
+                continue
+            request: dict[str, Any] = {}
+            sequence = _safe_provenance_int(raw.get("sequence"), minimum=1)
+            if sequence is not None:
+                request["sequence"] = sequence
+
+            if "purpose" in raw:
+                request["purpose"] = _safe_provenance_text(raw["purpose"])
+
+            for key in ("requested_at", "completed_at"):
+                timestamp = _safe_provenance_timestamp(raw.get(key))
+                if timestamp is not None:
+                    request[key] = timestamp
+
+            if "response_id" in raw and raw["response_id"] is not None:
+                request["response_id"] = _safe_provenance_text(raw["response_id"])
+
+            if "usage" in raw:
+                request["usage"] = safe_provider_usage(raw["usage"])
+
+            if "error_type" in raw and raw["error_type"] is not None:
+                error_type = raw["error_type"]
+                request["error_type"] = (
+                    error_type
+                    if isinstance(error_type, str)
+                    and _PROVENANCE_CLASS_PATTERN.fullmatch(error_type)
+                    else _SYNTHETIC_REDACTION_MARKER
+                )
+
+            status_code = _safe_provenance_int(
+                raw.get("status_code"), minimum=100
+            )
+            if status_code is not None and status_code <= 599:
+                request["status_code"] = status_code
+
+            if raw.get("error_message") is not None or raw.get("exception_message") is not None or raw.get("error_detail") is not None:
+                request["error_message"] = (
+                    "provider HTTP error"
+                    if status_code is not None and status_code <= 599
+                    else "provider operation failed; diagnostic details omitted"
+                )
+
+            requests.append(request)
+        safe["requests"] = requests
+
+    # Unknown top-level and per-request fields are intentionally omitted. Provider
+    # metadata is untrusted; only the documented provenance schema is retained.
+    return safe
 
 def run_artifact(
     *,
