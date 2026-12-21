@@ -154,52 +154,42 @@ class WindowsDPAPIProtector:
     def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
         if not output.pbData or output.cbData < 1:
             raise VaultError("Windows DPAPI returned an empty payload")
+        # Capture a detached numeric address before any operation that can fail.
+        address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+        size = int(output.cbData)
+        if not address:
+            raise VaultError("Windows DPAPI returned a null buffer with a non-zero size")
+        pointer = ctypes.cast(
+            ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+        )
         result: bytearray | None = None
-        completed = False
+        copied = False
+        released = False
         try:
-            # Allocation and copy are both inside the cleanup scope. If either
-            # fails, the DPAPI-owned output is still wiped/freed in the finally.
-            result = bytearray(output.cbData)
+            result = bytearray(size)
             ctypes.memmove(
                 (ctypes.c_ubyte * len(result)).from_buffer(result),
-                output.pbData,
-                len(result),
+                address,
+                size,
             )
-            # Copy the numeric address; ctypes field pointers alias structure storage.
-            address = ctypes.cast(output.pbData, ctypes.c_void_p).value
-            pointer = ctypes.cast(
-                ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
-            )
-            size = int(output.cbData)
-            # Detach before LocalFree: never attempt a second free after an error.
+            copied = True
+        finally:
+            # Detach the structure before freeing so no later cleanup can double-free.
             output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
             output.cbData = 0
             try:
                 if wipe:
                     _wipe_native_buffer(pointer, size)
             finally:
-                self._local_free(pointer)
-            completed = True
-            return result
-        finally:
-            try:
-                if wipe and not completed and result is not None:
-                    _wipe_bytearray(result)
-            finally:
-                if output.pbData:
-                    # Copy the numeric address; ctypes field pointers alias structure storage.
-                    address = ctypes.cast(output.pbData, ctypes.c_void_p).value
-                    pointer = ctypes.cast(
-                        ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
-                    )
-                    size = int(output.cbData)
-                    output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-                    output.cbData = 0
-                    try:
-                        if wipe:
-                            _wipe_native_buffer(pointer, size)
-                    finally:
-                        self._local_free(pointer)
+                try:
+                    self._local_free(pointer)
+                    released = True
+                finally:
+                    # If copying or release failed, do not leave a Python plaintext copy.
+                    if wipe and (not copied or not released) and result is not None:
+                        _wipe_bytearray(result)
+        assert result is not None
+        return result
 
     def protect(self, plaintext: bytearray) -> bytes:
         input_buffer: ctypes.Array | None = None
