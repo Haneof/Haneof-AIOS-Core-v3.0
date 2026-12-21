@@ -226,6 +226,18 @@ def test_enrollment_rejects_credential_material_in_plaintext_metadata(
     assert vault.list_metadata() == ()
 
 
+def test_enrollment_allows_non_secret_plaintext_metadata(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-credential-0042"),
+    )
+    assert metadata.platform == "Example Service"
+    assert metadata.account == "synthetic-user"
+    assert len(vault.list_metadata()) == 1
+
+
 def test_enrollment_rejects_immutable_or_string_secrets(tmp_path):
     vault = _vault(tmp_path)
     with pytest.raises(TypeError, match="mutable bytearray"):
