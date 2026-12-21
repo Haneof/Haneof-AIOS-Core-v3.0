@@ -2623,6 +2623,7 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Confirmed exact-head blockers from the old lineage:** mocked DPAPI failure raised `AttributeError: ctypes has no attribute get_last_error`; shared POSIX parent rejection hit the owner/mode combined branch before reporting group/other permissions; the whole-repository zero-private-key scan found complete synthetic PEM private-key header literals in `tests/security/test_credential_vault.py`; C15 resident-surface rejected the untrailed Core change.
 - **Protected-path scope authorized by this task:**
   - `src/aios_core/security/credential_vault.py`
+  - `src/aios_core/security/__init__.py` (Vault public exports)
   - `src/aios_core/security/credential_vault_cli.py`
   - `src/aios_core/security/sensitive_input.py`
   - `src/aios_core/ingest/conversation.py`
@@ -2637,3 +2638,14 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Commit authorization:** each implementation commit touching a protected path must carry `Authorized-Task: PM-P16-CREDENTIAL-ISOLATION-AND-VAULT-001`. Governance registration precedes implementation. No unrelated task IDs may authorize this scope.
 - **Explicit exclusions:** no real secret values, secret CI injection, live provider/model calls, paid benchmarks/services, `reviews/internal_habitation/` edits, merge, or `pinned_sha` advancement.
 - **Verification state:** registration only. Implementation and exact-head CI remain pending; no test pass is claimed.
+
+
+## 2026-12-21 — PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001 — rate-limit isolation test determinism
+
+- **Status:** registered on candidate branch `pm/p16-credential-vault-authority`; not merged into `main`.
+- **Scope:** `tests/runtime/test_resilient_rate_limit_isolation.py` only.
+- **Observed failure:** the #442 P16 convergence full-suite run failed `test_different_endpoints_are_isolated` because a 50 ms wall-clock threshold measured 14.5 ms of wait under the hosted runner; this measures scheduler noise rather than quota-bucket semantics.
+- **Correction:** seed one bucket's persisted `last` timestamp into the future, then assert the other independent bucket remains immediately available; conversely, seed a shared bucket and assert the second handle waits for its persisted reservation.
+- **Authorization:** the test-only commit carries `Authorized-Task: PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001`; no production rate-limiter code is changed.
+- **Explicit exclusions:** no live provider, API key, paid service, merge or pin advancement.
+- **Verification:** not yet run on this candidate; exact-head CI pending.
