@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import sqlite3
+import stat
 from typing import Callable, Protocol
 from uuid import uuid4
 
@@ -250,21 +251,12 @@ class CredentialVault:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.path = Path(path).expanduser().resolve()
-        if world_db_path is not None:
-            world_path = Path(world_db_path).expanduser().resolve()
-            same_world_database = self.path == world_path
-            if not same_world_database and self.path.exists() and world_path.exists():
-                try:
-                    # Different path strings can still identify the same SQLite
-                    # file through a hard link. Reject that alias before chmod,
-                    # directory creation, or opening either database.
-                    same_world_database = os.path.samefile(self.path, world_path)
-                except OSError as exc:
-                    raise VaultError(
-                        "could not verify credential-vault separation from the AIOS World database"
-                    ) from exc
-            if same_world_database:
-                raise ValueError("credential vault must not share the AIOS World database")
+        self._world_db_path = (
+            Path(world_db_path).expanduser().resolve()
+            if world_db_path is not None
+            else None
+        )
+        self._assert_vault_file_identity()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
         self._protector = protector if protector is not None else WindowsDPAPIProtector()
@@ -293,9 +285,32 @@ class CredentialVault:
                 """
             )
 
+    def _assert_vault_file_identity(self) -> None:
+        """Reject non-regular or multiply-linked files before changing permissions."""
+
+        try:
+            if self.path.exists():
+                info = self.path.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise VaultError("credential-vault path must be a regular file")
+                if info.st_nlink != 1:
+                    raise VaultError("credential-vault database must not have hard-link aliases")
+            if (
+                self._world_db_path is not None
+                and self.path.exists()
+                and self._world_db_path.exists()
+                and os.path.samefile(self.path, self._world_db_path)
+            ):
+                raise VaultError("credential vault must not share the AIOS World database")
+        except OSError as exc:
+            raise VaultError(
+                "could not verify credential-vault file identity and link count"
+            ) from exc
+
     def _harden_local_permissions(self) -> None:
         """Restrict vault files on POSIX; Windows relies on the per-user profile ACL."""
 
+        self._assert_vault_file_identity()
         if os.name == "nt":
             return
         try:
@@ -311,6 +326,9 @@ class CredentialVault:
                     0o600,
                 )
                 os.close(descriptor)
+            # Re-check after exclusive creation and before chmod. This also
+            # rejects a path replaced with a hard link between constructor checks.
+            self._assert_vault_file_identity()
             os.chmod(self.path, 0o600)
         except OSError as exc:
             raise VaultError("could not restrict local credential-vault permissions") from exc
@@ -319,6 +337,9 @@ class CredentialVault:
     def _connect(self):
         connection = sqlite3.connect(self.path, timeout=10.0)
         try:
+            # SQLite has now opened the inode; verify the pathname still names
+            # a single-link regular file distinct from World before any query.
+            self._assert_vault_file_identity()
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA synchronous=FULL")
             connection.execute("PRAGMA secure_delete=ON")
