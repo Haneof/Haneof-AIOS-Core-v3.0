@@ -700,6 +700,72 @@ def test_dpapi_protect_wipes_plaintext_when_input_staging_fails(monkeypatch):
     assert plaintext == bytearray(len(plaintext))
 
 
+def test_dpapi_unprotect_failure_wipes_native_output_and_input(monkeypatch):
+    import ctypes
+
+    from aios_core.security import credential_vault
+
+    protector = object.__new__(credential_vault.WindowsDPAPIProtector)
+    ciphertext = b"synthetic-protected-payload"
+    native_plaintext = ctypes.create_string_buffer(
+        b"synthetic-dpapi-failed-plaintext"
+    )
+    native_size = len(b"synthetic-dpapi-failed-plaintext")
+    freed = []
+    captured = {}
+
+    original_input_blob = protector._input_blob
+
+    def capture_input(value):
+        blob, buffer = original_input_blob(value)
+        captured["buffer"] = buffer
+        captured["size"] = ctypes.sizeof(buffer)
+        return blob, buffer
+
+    class Crypt32:
+        @staticmethod
+        def CryptUnprotectData(
+            _input, _description, _entropy, _reserved, _prompt, _flags, output_pointer
+        ):
+            output = ctypes.cast(
+                output_pointer,
+                ctypes.POINTER(credential_vault._DataBlob),
+            ).contents
+            output.cbData = native_size
+            output.pbData = ctypes.cast(
+                native_plaintext,
+                ctypes.POINTER(ctypes.c_ubyte),
+            )
+            # Simulate DPAPI returning failure after partially populating output.
+            return 0
+
+    class Kernel32:
+        @staticmethod
+        def LocalFree(pointer):
+            freed.append(pointer.value)
+            return 0
+
+    protector._crypt32 = Crypt32()
+    protector._kernel32 = Kernel32()
+    monkeypatch.setattr(
+        credential_vault.ctypes,
+        "WinError",
+        lambda *_args: OSError("synthetic DPAPI unprotect failure"),
+        raising=False,
+    )
+    monkeypatch.setattr(protector, "_input_blob", capture_input)
+
+    with pytest.raises(OSError, match="synthetic DPAPI unprotect failure"):
+        protector.unprotect(ciphertext)
+
+    assert ctypes.string_at(native_plaintext, native_size) == bytes(native_size)
+    assert len(freed) == 1
+    assert freed[0] == ctypes.addressof(native_plaintext)
+    assert ctypes.string_at(
+        captured["buffer"], captured["size"]
+    ) == bytes(captured["size"])
+
+
 def test_enrollment_wipes_input_when_protector_raises(tmp_path):
     class FailingProtector:
         def protect(self, plaintext):
