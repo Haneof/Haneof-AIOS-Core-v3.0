@@ -3,6 +3,10 @@
 This module is intentionally Windows-console-only for password entry. It disables
 console echo and returns a mutable UTF-16LE byte buffer directly to the vault. It
 never routes password material through AIOS chat, prompts, World storage, or logs.
+
+The CLI is an operator-facing local boundary, not a model tool or a general-purpose
+password API. Command arguments contain credential identifiers only; secret bytes
+are read from the no-echo console path and handed directly to the vault.
 """
 
 from __future__ import annotations

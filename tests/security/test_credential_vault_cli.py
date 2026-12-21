@@ -1,3 +1,9 @@
+"""Tests for the Windows local credential-vault console boundary.
+
+All credential values in these tests are synthetic. Tests exercise the trusted
+local capture/display flow and must never use real accounts, keys, or passwords.
+"""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
