@@ -41,7 +41,7 @@ _CREDENTIAL_PATTERNS = (
     # URI userinfo embeds credentials before the host (scheme://user:secret@host).
     # This does not match ordinary host:port URLs because they have no userinfo @.
     re.compile(
-        r"\\b[a-z][a-z0-9+.-]*://[^/\\s?#:@]+:[^/\\s?#@]+@",
+        r"\b[a-z][a-z0-9+.-]*://[^/\s?#:@]+:[^/\s?#@]+@",
         re.IGNORECASE,
     ),
     re.compile(
