@@ -323,3 +323,36 @@ def test_resident_loader_accepts_clean_stream() -> None:
 
     assert len(events) == 1
     assert events[0].event_id == "e1"
+
+
+
+def test_run_artifact_redacts_untrusted_provider_error_messages() -> None:
+    marker = "SYNTHETIC_PROVIDER_ERROR_ARTIFACT_MARKER"
+
+    class ErrorProvenanceTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "error_type": "ProviderTransportError",
+                            "error_message": marker,
+                            "status_code": 503,
+                        }
+                    ],
+                },
+            }
+
+    scenario = _scenario()
+    run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-error-test",
+        target=ErrorProvenanceTarget("offline-error-test"),
+    )
+    encoded = run_artifact_json(scenario=scenario, run=run)
+
+    assert marker not in encoded
+    assert encoded.count("provider HTTP error") >= 2

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import io
 import json
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -14,6 +16,9 @@ from .io import run_artifact_json
 from .provider_runtime import (
     ProviderConfig,
     ProviderProtocolError,
+    ProviderTransportError,
+    safe_provider_failure_message,
+    urllib_json_transport,
     ProviderRoundSummaryHandler,
     ProviderResidentHandler,
     ProviderClient,
@@ -593,3 +598,77 @@ def test_gemini_legacy_usage_metadata_remains_readable() -> None:
     assert directive.usage.input_tokens == 8
     assert directive.usage.output_tokens == 2
     assert directive.usage.total_tokens == 10
+
+
+
+def test_http_error_body_never_enters_exception_or_provider_provenance(monkeypatch):
+    from . import provider_runtime
+
+    marker = "SYNTHETIC_PROVIDER_BODY_MUST_NOT_PERSIST"
+    error = HTTPError(
+        "https://provider.invalid/test",
+        401,
+        "unauthorized",
+        hdrs=None,
+        fp=io.BytesIO(marker.encode("utf-8")),
+    )
+
+    def fail_request(_request, timeout):
+        raise error
+
+    monkeypatch.setattr(provider_runtime.urllib_request, "urlopen", fail_request)
+    with pytest.raises(ProviderTransportError) as caught:
+        urllib_json_transport(
+            "https://provider.invalid/test",
+            {"Authorization": "Bearer synthetic-only"},
+            {"input": "synthetic"},
+            1.0,
+        )
+
+    assert caught.value.status_code == 401
+    assert str(caught.value) == "provider HTTP error"
+    assert marker not in str(caught.value)
+
+
+def test_url_transport_reason_is_not_retained(monkeypatch):
+    from . import provider_runtime
+
+    marker = "SYNTHETIC_URL_REASON_MUST_NOT_PERSIST"
+
+    def fail_request(_request, timeout):
+        raise URLError(marker)
+
+    monkeypatch.setattr(provider_runtime.urllib_request, "urlopen", fail_request)
+    with pytest.raises(ProviderTransportError) as caught:
+        urllib_json_transport(
+            "https://provider.invalid/test", {}, {"input": "synthetic"}, 1.0
+        )
+
+    assert str(caught.value) == "provider transport error"
+    assert marker not in str(caught.value)
+
+
+def test_provider_client_redacts_arbitrary_transport_exception_from_provenance():
+    marker = "SYNTHETIC_TRANSPORT_SECRET_MARKER"
+    client = ProviderClient(
+        ProviderConfig(provider="openai", model="offline-test"),
+        transport=FakeTransport([RuntimeError(marker)]),
+        api_key="synthetic-only-key",
+    )
+
+    with pytest.raises(ProviderTransportError) as caught:
+        client.request({"input": "synthetic"}, purpose="resident")
+
+    provenance = json.dumps(client.provenance_snapshot())
+    assert marker not in str(caught.value)
+    assert marker not in provenance
+    assert "provider operation failed; diagnostic details omitted" in provenance
+    assert client.provenance_snapshot()["requests"][0]["error_type"] == "RuntimeError"
+
+
+def test_safe_provider_failure_message_never_echoes_exception_text():
+    marker = "SYNTHETIC_EXCEPTION_BODY_MARKER"
+    assert safe_provider_failure_message(RuntimeError(marker)) == (
+        "provider operation failed; diagnostic details omitted"
+    )
+    assert marker not in safe_provider_failure_message(RuntimeError(marker))

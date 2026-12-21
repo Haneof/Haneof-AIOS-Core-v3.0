@@ -15,12 +15,17 @@ from typing import Any
 
 from .evaluation import evaluate_with_oracle
 from .io import (
+    _safe_provider_provenance,
     load_fixture_bundle,
     load_run_artifact,
     scenario_public_fingerprint,
 )
 from .provider_evaluator import ProviderOracleEvaluator
-from .provider_runtime import ProviderClient, ProviderConfig
+from .provider_runtime import (
+    ProviderClient,
+    ProviderConfig,
+    safe_provider_failure_message,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -139,10 +144,8 @@ def run(args: argparse.Namespace) -> Path:
             {
                 **launch,
                 "error_type": type(exc).__name__,
-                "error_message": str(exc)[:4000],
-                "provider_request_provenance": (
-                    evaluator.provider_provenance_snapshot()
-                ),
+                "error_message": safe_provider_failure_message(exc),
+                "provider_request_provenance": _safe_provider_provenance({"provider_provenance": evaluator.provider_provenance_snapshot()})["provider_provenance"],
             },
         )
         raise
@@ -154,7 +157,7 @@ def main() -> int:
         path = run(args)
     except Exception as exc:
         print(
-            f"P16 provider evaluation failed: {type(exc).__name__}: {exc}",
+            f"P16 provider evaluation failed: {type(exc).__name__}: {safe_provider_failure_message(exc)}",
             file=sys.stderr,
         )
         return 1

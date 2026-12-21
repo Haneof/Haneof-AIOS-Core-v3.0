@@ -400,11 +400,22 @@ def _safe_provider_provenance(
     while stack:
         value = stack.pop()
         if isinstance(value, dict):
-            for key, child in value.items():
-                if str(key).lower() in forbidden:
+            for key, child in list(value.items()):
+                normalized_key = str(key).lower()
+                if normalized_key in forbidden:
                     raise ValueError(
                         "provider provenance must never contain API credentials"
                     )
+                if normalized_key in {"error_message", "exception_message", "error_detail"}:
+                    status_code = value.get("status_code")
+                    value[key] = (
+                        "provider HTTP error"
+                        if isinstance(status_code, int)
+                        and not isinstance(status_code, bool)
+                        and 100 <= status_code <= 599
+                        else "provider operation failed; diagnostic details omitted"
+                    )
+                    continue
                 stack.append(child)
         elif isinstance(value, list):
             stack.extend(value)
@@ -422,6 +433,15 @@ def run_artifact(
         raise ValueError("run and scenario do not match")
     if run.subject_id != scenario.subject_id:
         raise ValueError("run subject and scenario subject do not match")
+
+    final_snapshot = dict(run.final_snapshot)
+    if "provider_provenance" in final_snapshot:
+        sanitized_snapshot_provenance = _safe_provider_provenance(
+            {"provider_provenance": final_snapshot["provider_provenance"]}
+        )
+        final_snapshot["provider_provenance"] = sanitized_snapshot_provenance[
+            "provider_provenance"
+        ]
 
     return {
         "artifact_schema": "aios.p16.habitation-run.v1",
@@ -445,7 +465,7 @@ def run_artifact(
             }
             for step in run.steps
         ],
-        "final_snapshot": dict(run.final_snapshot),
+        "final_snapshot": final_snapshot,
     }
 
 

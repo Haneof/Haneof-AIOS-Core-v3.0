@@ -40,7 +40,29 @@ class ProviderProtocolError(RuntimeError):
 
 
 class ProviderTransportError(RuntimeError):
-    """HTTP/transport failure with no secret-bearing request headers."""
+    """Sanitized HTTP/transport failure; never includes response bodies/reasons."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = (
+            status_code
+            if isinstance(status_code, int)
+            and not isinstance(status_code, bool)
+            and 100 <= status_code <= 599
+            else None
+        )
+
+
+def safe_provider_failure_message(error: BaseException) -> str:
+    """Fixed diagnostic text safe for logs, stderr and persisted artifacts."""
+
+    if isinstance(error, ProviderTransportError):
+        return (
+            "provider HTTP error"
+            if error.status_code is not None
+            else "provider transport error"
+        )
+    return "provider operation failed; diagnostic details omitted"
 
 
 JsonTransport = Callable[
@@ -338,6 +360,7 @@ class ProviderRequestRecord:
     usage: Mapping[str, Any] = field(default_factory=dict)
     error_type: str | None = None
     error_message: str | None = None
+    status_code: int | None = None
 
 
 def _non_negative_int(value: object) -> int | None:
@@ -456,21 +479,23 @@ def urllib_json_transport(
         with urllib_request.urlopen(req, timeout=timeout) as response:
             raw = response.read().decode("utf-8")
     except urllib_error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        status_code = exc.code if isinstance(exc.code, int) else None
+        try:
+            exc.close()
+        except Exception:
+            pass
         raise ProviderTransportError(
-            f"provider HTTP {exc.code}: {detail[:2000]}"
-        ) from exc
-    except urllib_error.URLError as exc:
-        raise ProviderTransportError(
-            f"provider transport error: {exc.reason}"
-        ) from exc
+            "provider HTTP error", status_code=status_code
+        ) from None
+    except urllib_error.URLError:
+        raise ProviderTransportError("provider transport error") from None
 
     try:
         parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except json.JSONDecodeError:
         raise ProviderTransportError(
             "provider returned non-JSON response"
-        ) from exc
+        ) from None
     if not isinstance(parsed, Mapping):
         raise ProviderTransportError("provider response must be a JSON object")
     return parsed
@@ -523,6 +548,12 @@ class ProviderClient:
                 float(self.config.timeout_seconds),
             )
         except Exception as exc:
+            status_code = (
+                exc.status_code if isinstance(exc, ProviderTransportError) else None
+            )
+            safe_error = ProviderTransportError(
+                safe_provider_failure_message(exc), status_code=status_code
+            )
             self._records.append(
                 ProviderRequestRecord(
                     sequence=sequence,
@@ -531,10 +562,12 @@ class ProviderClient:
                     completed_at=_utc_now(),
                     response_id=None,
                     error_type=type(exc).__name__,
-                    error_message=str(exc)[:2000],
+                    error_message=str(safe_error),
+                    status_code=status_code,
                 )
             )
-            raise
+            # Do not propagate arbitrary transport exception text to caller layers.
+            raise safe_error from None
 
         response_id = response.get("id")
         if response_id is not None and not isinstance(response_id, str):
@@ -631,6 +664,7 @@ class ProviderClient:
                     "usage": dict(item.usage),
                     "error_type": item.error_type,
                     "error_message": item.error_message,
+                    "status_code": item.status_code,
                 }
                 for item in self._records
             ],
