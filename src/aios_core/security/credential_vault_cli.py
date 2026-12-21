@@ -291,10 +291,17 @@ def _confirm_console_show() -> bool:
             None,
         ):
             raise ctypes.WinError(ctypes.get_last_error())
-        if chars_read.value > len(buffer) - 1:
+        char_count = int(chars_read.value)
+        if char_count > len(buffer) - 1:
             return False
-        value = buffer.value
-        return value.rstrip("\r\n") == "SHOW"
+        while char_count and buffer[char_count - 1] in ("\\r", "\\n"):
+            char_count -= 1
+        # Compare directly in the mutable native buffer. Do not decode the
+        # confirmation input into an immutable Python string.
+        expected = ("S", "H", "O", "W")
+        return char_count == len(expected) and all(
+            buffer[index] == expected[index] for index in range(len(expected))
+        )
     finally:
         ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
 
