@@ -114,8 +114,7 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
         # Buffer allocation is inside the protected scope: even allocation failure
         # must restore console echo to its exact original mode.
         buffer = ctypes.create_unicode_buffer(2048)
-        sys.stdout.write(prompt)
-        sys.stdout.flush()
+        _write_console(prompt)
         if not kernel32.ReadConsoleW(
             stdin_handle,
             ctypes.cast(buffer, wintypes.LPWSTR),
@@ -162,8 +161,7 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
                 raise
             finally:
                 try:
-                    sys.stdout.write("\n")
-                    sys.stdout.flush()
+                    _write_console("\n")
                 except BaseException:
                     # A late output failure must not strand a pending return value.
                     _wipe(secret)
