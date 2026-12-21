@@ -43,17 +43,23 @@ def _vault(tmp_path):
     )
 
 
-def test_interactive_enrollment_uses_hidden_mutable_buffer_and_wipes_it(tmp_path):
+def test_interactive_enrollment_uses_hidden_mutable_buffer_and_wipes_it(tmp_path, monkeypatch):
     vault = _vault(tmp_path)
     secret = bytearray("synthetic-password-0042".encode("utf-16-le"))
     answers = iter(["Example Service", "synthetic-user"])
     output = []
 
+    from aios_core.security import credential_vault_cli
+
+    monkeypatch.setattr(
+        credential_vault_cli,
+        "read_hidden_secret",
+        lambda _prompt: secret,
+    )
     metadata = enroll_interactive(
         vault,
         input_fn=lambda _prompt: next(answers),
         output_fn=output.append,
-        secret_reader=lambda _prompt: secret,
     )
 
     assert secret == bytearray(len(secret))
