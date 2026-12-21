@@ -5,8 +5,6 @@ from .ai_self import (
     PromiseEntry,
     PromiseReceipt,
     PromiseStatus,
-    RapportAssessment,
-    SymbioticPosture,
 )
 
 __all__ = [
@@ -14,6 +12,4 @@ __all__ = [
     "PromiseEntry",
     "PromiseReceipt",
     "PromiseStatus",
-    "RapportAssessment",
-    "SymbioticPosture",
 ]
