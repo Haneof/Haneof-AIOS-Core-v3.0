@@ -192,28 +192,64 @@ def list_interactive(
     return items
 
 
+def _write_secret_console(secret: memoryview) -> None:
+    """Write UTF-16LE secret bytes directly from the mutable vault buffer.
+
+    Do not decode to a Python str or create an immutable bytes copy. The memoryview
+    must be writable and is valid only for this synchronous console operation.
+    """
+
+    if os.name != "nt":
+        raise OSError("credential display requires an interactive Windows console")
+    if secret.readonly or len(secret) == 0 or len(secret) % 2:
+        raise ValueError("secret must be a non-empty writable UTF-16LE buffer")
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.WriteConsoleW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.WriteConsoleW.restype = wintypes.BOOL
+
+    stdout_handle = kernel32.GetStdHandle(0xFFFFFFF5)
+    mode = wintypes.DWORD()
+    if not stdout_handle or not kernel32.GetConsoleMode(stdout_handle, ctypes.byref(mode)):
+        raise OSError("credential display requires an attached Windows console")
+
+    native_buffer = (ctypes.c_ubyte * len(secret)).from_buffer(secret)
+    text_pointer = ctypes.cast(native_buffer, wintypes.LPCWSTR)
+    written = wintypes.DWORD()
+    if not kernel32.WriteConsoleW(
+        stdout_handle, text_pointer, len(secret) // 2, ctypes.byref(written), None
+    ) or written.value != len(secret) // 2:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def reveal_interactive(
     vault: CredentialVault,
     credential_id: str,
     *,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = _write_console,
+    secret_output_fn: Callable[[memoryview], None] = _write_secret_console,
 ) -> None:
-    """Require a fresh explicit SHOW confirmation and display once to the console."""
+    """Require fresh authorization and write the secret without immutable copies."""
 
     def authorize(item: CredentialMetadata) -> bool:
         output_fn(f"Credential: {item.platform} / {item.account}")
         return input_fn("Type SHOW to reveal this credential once: ") == "SHOW"
 
-    def display(secret: memoryview) -> None:
-        # Decoding and output stay on the attached console. _write_console refuses
-        # redirected stdout, so plaintext cannot be piped into files or CI logs.
-        output_fn(bytes(secret).decode("utf-16-le"))
-
     vault.display_to_user(
         credential_id,
         authorize_display=authorize,
-        display_secret=display,
+        display_secret=secret_output_fn,
     )
 
 
