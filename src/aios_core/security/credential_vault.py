@@ -394,10 +394,18 @@ class CredentialVault:
         try:
             opened = os.fstat(descriptor)
             named = self.path.lstat()
+            parent = self.path.parent.stat()
             world = self._world_db_path.stat()
+            owner_uid = os.geteuid()
         except OSError as exc:
-            raise VaultError("could not verify pinned credential-vault file identity") from exc
+            raise VaultError("could not verify pinned credential-vault file identity and permissions") from exc
 
+        if opened.st_uid != owner_uid or named.st_uid != owner_uid:
+            raise VaultError("credential-vault database must be owned by the current user")
+        if stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600:
+            raise VaultError("credential-vault database permissions must remain 0600")
+        if parent.st_uid != owner_uid or stat.S_IMODE(parent.st_mode) != 0o700:
+            raise VaultError("credential-vault directory must remain owned and private at mode 0700")
         if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode):
             raise VaultError("credential-vault path must remain a regular non-symlink file")
         if opened.st_nlink != 1 or named.st_nlink != 1:
@@ -478,8 +486,8 @@ class CredentialVault:
                         self._verify_vault_descriptor(descriptor)
                     finally:
                         os.close(descriptor)
-                else:
-                    self._harden_local_permissions()
+                # A failed POSIX descriptor open must remain fail-closed; do not
+                # repair or chmod a path after identity verification has failed.
 
     def _now(self) -> str:
         value = self._clock()
