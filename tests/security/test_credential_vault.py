@@ -796,3 +796,19 @@ def test_vault_rejects_foreign_owned_parent_before_creating_database(tmp_path):
 
     assert parent.stat().st_uid == 65534
     assert not path.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX inode identity semantics")
+def test_vault_rejects_world_database_replacement_after_initialization(tmp_path):
+    world_path = _world_database_path(tmp_path)
+    vault = _vault(tmp_path, world_db_path=world_path)
+    original_identity = (world_path.stat().st_dev, world_path.stat().st_ino)
+    displaced = world_path.with_suffix(".original")
+    world_path.replace(displaced)
+    world_path.write_bytes(b"synthetic replacement World database")
+
+    with pytest.raises(VaultError, match="World database identity changed"):
+        vault.list_metadata()
+
+    assert (displaced.stat().st_dev, displaced.stat().st_ino) == original_identity
+    assert world_path.read_bytes() == b"synthetic replacement World database"
