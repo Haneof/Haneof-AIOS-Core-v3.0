@@ -85,9 +85,12 @@ def test_display_requires_fresh_authorization_and_never_returns_secret(tmp_path)
         authorization_calls.append(item.credential_id)
         return True
 
+    retained_views = []
+
     def display(buffer):
-        assert buffer.readonly
+        assert not buffer.readonly
         displayed.append(bytes(buffer))
+        retained_views.append(buffer)
 
     result = vault.display_to_user(
         metadata.credential_id,
@@ -97,6 +100,7 @@ def test_display_requires_fresh_authorization_and_never_returns_secret(tmp_path)
 
     assert result is None
     assert displayed == [b"synthetic-secret-0042"]
+    assert bytes(retained_views[0]) == bytes(len(retained_views[0]))
     assert authorization_calls == [metadata.credential_id]
     # The same mutable buffer exposed through the read-only view is wiped on return.
     assert vault._protector.last_unprotected == bytearray(len(b"synthetic-secret-0042"))
@@ -265,6 +269,23 @@ def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
     )
     assert displayed == [secret_value]
     assert secret_value not in vault.path.read_bytes()
+
+def test_dpapi_protect_wipes_plaintext_when_input_staging_fails(monkeypatch):
+    from aios_core.security.credential_vault import WindowsDPAPIProtector
+
+    protector = object.__new__(WindowsDPAPIProtector)
+
+    def fail_input(_value):
+        raise MemoryError("synthetic staging allocation failure")
+
+    monkeypatch.setattr(protector, "_input_blob", fail_input)
+    plaintext = bytearray(b"synthetic-dpapi-staging-failure")
+
+    with pytest.raises(MemoryError, match="synthetic staging allocation failure"):
+        protector.protect(plaintext)
+
+    assert plaintext == bytearray(len(plaintext))
+
 
 def test_enrollment_wipes_input_when_protector_raises(tmp_path):
     class FailingProtector:
