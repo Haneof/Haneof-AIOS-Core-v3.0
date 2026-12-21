@@ -232,3 +232,31 @@ def test_secret_console_writer_requires_writable_utf16_buffer():
 
     with pytest.raises(ValueError, match="writable UTF-16LE"):
         _write_secret_console(memoryview(b"synthetic"))
+
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="non-Windows behavior")
+def test_console_confirmation_fails_closed_off_windows():
+    from aios_core.security.credential_vault_cli import _confirm_console_show
+
+    with pytest.raises(OSError, match="interactive Windows console"):
+        _confirm_console_show()
+
+
+def test_reveal_does_not_accept_injected_confirmation_or_secret_sink():
+    import inspect
+
+    from aios_core.security.credential_vault_cli import reveal_interactive
+
+    parameters = inspect.signature(reveal_interactive).parameters
+    assert "input_fn" not in parameters
+    assert "secret_output_fn" not in parameters
+
+
+def test_enrollment_does_not_accept_injected_secret_reader():
+    import inspect
+
+    from aios_core.security.credential_vault_cli import enroll_interactive
+
+    parameters = inspect.signature(enroll_interactive).parameters
+    assert "secret_reader" not in parameters
