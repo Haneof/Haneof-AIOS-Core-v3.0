@@ -90,6 +90,13 @@ This is display authorization, not model-read authorization. The model must rema
 - Verify the vault UI displays the secret directly and no model context receives it.
 - Verify backup/export excludes credentials unless separately authorized.
 
+
+### Backup and export exclusion acceptance boundary
+
+There is currently no production backup/export service in this repository to attach a Vault exclusion hook to. Do not treat the SQLite World backup/recovery probes or review fixtures as a production backup subsystem. Until a production backup/export service exists, the Vault must remain outside all caller-selected World backup roots and must not be copied or exported by ad hoc directory traversal.
+
+Any future backup/export implementation MUST use an explicit allowlist of approved World data sources, rather than recursively copying a user's profile or application-data directories. It MUST reject the credential-vault database and its parent directory, and MUST exclude SQLite sidecars (-wal, -shm, and -journal) even if a caller explicitly supplies one of those paths. The exclusion must be enforced at the final file-selection/copy boundary, not only in UI filters. Tests must use synthetic vaults and verify that neither database nor sidecars enter an archive, snapshot, restore bundle, or export. Vault export, when ever added, requires a distinct explicit authorization flow and a separately reviewed encrypted format.
+
 ## 5. Implementation boundary
 
 This design must reuse the existing World, evidence, index, and P9 revision infrastructure for ordinary life facts. The credential vault is the sole exception: it is a separate local security boundary and must not become another AIOS World, index, or CognitiveRuntime.
