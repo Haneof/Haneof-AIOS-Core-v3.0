@@ -86,6 +86,17 @@ def _wipe_bytearray(value: bytearray) -> None:
         value[index] = 0
 
 
+def _wipe_native_buffer(pointer: object, size: int) -> None:
+    """Zero a native buffer without ever passing a null address to memset."""
+
+    if size <= 0:
+        return
+    address = ctypes.cast(pointer, ctypes.c_void_p).value
+    if not address:
+        raise VaultError("Windows DPAPI returned a null buffer with a non-zero size")
+    ctypes.memset(address, 0, size)
+
+
 class WindowsDPAPIProtector:
     """Current-Windows-user DPAPI protection; no adjacent plaintext key file."""
 
@@ -161,7 +172,7 @@ class WindowsDPAPIProtector:
             output.cbData = 0
             try:
                 if wipe:
-                    ctypes.memset(pointer, 0, size)
+                    _wipe_native_buffer(pointer, size)
             finally:
                 self._local_free(pointer)
             completed = True
@@ -178,7 +189,7 @@ class WindowsDPAPIProtector:
                     output.cbData = 0
                     try:
                         if wipe:
-                            ctypes.memset(pointer, 0, size)
+                            _wipe_native_buffer(pointer, size)
                     finally:
                         self._local_free(pointer)
 
@@ -218,7 +229,7 @@ class WindowsDPAPIProtector:
                         output.cbData = 0
                         try:
                             if size > 0:
-                                ctypes.memset(pointer, 0, size)
+                                _wipe_native_buffer(pointer, size)
                         finally:
                             self._local_free(pointer)
 
@@ -250,7 +261,7 @@ class WindowsDPAPIProtector:
                             output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                             output.cbData = 0
                             try:
-                                ctypes.memset(pointer, 0, size)
+                                _wipe_native_buffer(pointer, size)
                             finally:
                                 self._local_free(pointer)
                     finally:
@@ -461,9 +472,6 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
     try:
         if not advapi32.ConvertStringSidToSidW(current_sid, ctypes.byref(current_sid_ptr)):
             raise ctypes.WinError(ctypes.get_last_error())
-        if not advapi32.EqualSid(owner, current_sid_ptr):
-            raise VaultError("credential-vault path must be owned by the current Windows user")
-
         if apply:
             inherited = ";OICI" if directory else ""
             sddl = f"D:P(A{inherited};FA;;;SY)(A{inherited};FA;;;{current_sid})"
@@ -501,6 +509,8 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
             _windows_private_acl(handle, directory=directory, apply=False)
             return
 
+        if not advapi32.EqualSid(owner, current_sid_ptr):
+            raise VaultError("credential-vault path must be owned by the current Windows user")
         if not descriptor.value:
             raise VaultError("credential-vault security descriptor is unavailable")
         present = wintypes.BOOL()
