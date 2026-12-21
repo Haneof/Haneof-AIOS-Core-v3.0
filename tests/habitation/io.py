@@ -386,7 +386,7 @@ _PROVENANCE_SECRET_PATTERNS = (
     re.compile(
         r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth(?:orization)?|"
         r"password|passwd|secret(?:[_-]?key)?|credential|private[_-]?key|"
-        r"signature|jwt)\s*[:=]\s*['""]?[^\s,;&'""]+"
+        r"signature|jwt)\s*[:=]\s*[^\s,;&]+"
     ),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(
@@ -399,8 +399,8 @@ _PROVENANCE_SECRET_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.IGNORECASE),
 )
 _PROVENANCE_PATH_PATTERN = re.compile(
-    r"(?i)(?:file://|(?:[A-Z]:\\|\\\\[^\\\s]+\\)[^\s\"""]*|"
-    r"/(?:home|users|root|tmp|var|etc|mnt|workspace|workspaces|runner|github|build|private)/[^\s\"""]*)"
+    r"(?i)(?:file://|(?:[A-Z]:\\|\\\\[^\\\s]+\\)[^\s]*|"
+    r"/(?:home|users|root|tmp|var|etc|mnt|workspace|workspaces|runner|github|build|private)/[^\s]*)"
 )
 _PROVENANCE_CLASS_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _PROVENANCE_ENV_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
