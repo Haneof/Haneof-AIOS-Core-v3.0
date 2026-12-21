@@ -2683,3 +2683,16 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Deletion guarantee boundary:** tests prove SQLite logical page cleanup for the sampled inline and overflow BLOB ranges and absence of active SQLite sidecars. They do not prove physical erasure from SSD wear-leveling, filesystem snapshots, old backups, or historical Git objects. Any backups/snapshots containing prior encrypted Vault bytes remain within the separate backup-retention threat model.
 - **P16 semantic acceptance:** deterministic CI/harness checks do not replace the required independent, real Resident and evaluator evidence specified in `governance/P16_INTERNAL_MODEL_HABITATION_REVIEW_PROTOCOL.md`. P16 remains OPEN until that independent acceptance is completed.
 - **Explicit safety boundary:** no real credential, key, provider call, paid service, history rewrite, or merge was used for this audit.
+
+
+---
+
+## 2026-12-22 — PM-P16-PROVIDER-ERROR-ARTIFACT-REDACTION-001 — provider failure message / artifact redaction
+
+- **Status:** implementation authorization registered in #449 candidate baseline; code remains in #449 Draft; governance record is this document-only PR. No merge/pin advancement.
+- **Confirmed leakage path:** provider HTTP error bodies and URL transport reasons were copied into `ProviderTransportError`; `ProviderClient.request()` persisted arbitrary `str(exc)` in provenance; resident/evaluator failure runners persisted and printed raw exception text.
+- **Scope:** `tests/habitation/provider_runtime.py`, `tests/habitation/io.py`, `tests/habitation/run_provider_benchmark.py`, `tests/habitation/run_provider_evaluator.py`, `tests/habitation/test_provider_runtime.py`, `tests/habitation/test_io_contract.py`, and NVIDIA model-catalog error-chain hardening in `tests/habitation/nvidia_provider_runtime.py` / `tests/habitation/test_nvidia_provider_runtime.py`.
+- **Required behavior:** do not read/persist provider error response bodies or URL reasons; normalize arbitrary transport exceptions before exposing them to caller layers; provenance stores only fixed generic error text, exception type and validated numeric HTTP status; nested provider-provenance error messages in run artifacts are sanitized; runner failure JSON and stderr never echo `str(exc)`; suppress raw exception chaining from the NVIDIA model-catalog helper.
+- **Implementation commits:** #449 commit `2217abca6e4be8e349d53360a621516d9d01d21b` implements generic transport/provenance/runner/artifact sanitization under this task trailer. Commit `8e5b24eb15e9bed71011478d03922756f0f378c2` adds offline tests proving resident and evaluator failure artifacts omit injected markers. NVIDIA catalog error-chain hardening is a follow-up under the same task.
+- **Safety:** all tests use synthetic markers and monkeypatched transports; no live provider call, real key, paid service, allowlist exception, or sealed evidence change.
+- **Verification status:** exact-head CI is pending after all task commits; no pass is claimed until checks complete.
