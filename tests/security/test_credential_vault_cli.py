@@ -385,6 +385,7 @@ def test_cli_requires_world_database_path(monkeypatch):
 def test_cli_accepts_explicit_world_database_path(monkeypatch, tmp_path):
     from aios_core.security import credential_vault_cli
 
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-app-data"))
     created = []
     class FakeVault:
         def __init__(self, path, *, world_db_path):
