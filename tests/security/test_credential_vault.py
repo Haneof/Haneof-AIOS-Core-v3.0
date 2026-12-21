@@ -34,9 +34,35 @@ def _vault(tmp_path):
     return CredentialVault(
         tmp_path / "private" / "credentials.sqlite",
         protector=ReversibleTestProtector(),
-        world_db_path=tmp_path / "world.sqlite",
+        world_db_path=_world_database_path(tmp_path),
         clock=lambda: NOW,
     )
+
+
+def _world_database_path(tmp_path):
+    """Create a synthetic World database identity for isolated Vault tests."""
+
+    path = tmp_path / "world.sqlite"
+    if not path.exists():
+        path.write_bytes(b"synthetic-world-database")
+    return path
+
+
+def test_vault_requires_existing_regular_world_database(tmp_path):
+    vault_path = tmp_path / "private" / "credentials.sqlite"
+    with pytest.raises(ValueError, match="existing regular AIOS World database"):
+        CredentialVault(
+            vault_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=tmp_path / "missing-world.sqlite",
+        )
+    with pytest.raises(ValueError, match="existing regular AIOS World database"):
+        CredentialVault(
+            vault_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=tmp_path,
+        )
+    assert not (tmp_path / "private").exists()
 
 
 def test_vault_requires_explicit_world_database_identity(tmp_path):
