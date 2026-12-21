@@ -256,7 +256,7 @@ def _write_secret_console(secret: memoryview) -> None:
 
 
 def _confirm_console_show() -> bool:
-    """Read a fresh SHOW confirmation from an attached Windows console only."""
+    """Read a fresh no-echo SHOW confirmation from an attached Windows console."""
 
     if os.name != "nt":
         raise OSError("credential confirmation requires an interactive Windows console")
@@ -265,6 +265,8 @@ def _confirm_console_show() -> bool:
     kernel32.GetStdHandle.restype = wintypes.HANDLE
     kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetConsoleMode.restype = wintypes.BOOL
     kernel32.ReadConsoleW.argtypes = [
         wintypes.HANDLE,
         wintypes.LPWSTR,
@@ -280,9 +282,14 @@ def _confirm_console_show() -> bool:
         raise OSError("credential confirmation requires an attached Windows console")
 
     _write_console("Type SHOW to reveal this credential once: ")
-    buffer = ctypes.create_unicode_buffer(32)
-    chars_read = wintypes.DWORD()
+    no_echo_mode = mode.value & ~0x0004  # ENABLE_ECHO_INPUT
+    if not kernel32.SetConsoleMode(stdin_handle, no_echo_mode):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    buffer: ctypes.Array | None = None
     try:
+        buffer = ctypes.create_unicode_buffer(32)
+        chars_read = wintypes.DWORD()
         if not kernel32.ReadConsoleW(
             stdin_handle,
             ctypes.cast(buffer, wintypes.LPWSTR),
@@ -294,7 +301,7 @@ def _confirm_console_show() -> bool:
         char_count = int(chars_read.value)
         if char_count > len(buffer) - 1:
             return False
-        while char_count and buffer[char_count - 1] in ("\r", "\n"):
+        while char_count and buffer[char_count - 1] in ("\\r", "\\n"):
             char_count -= 1
         # Compare directly in the mutable native buffer. Do not decode the
         # confirmation input into an immutable Python string.
@@ -303,7 +310,13 @@ def _confirm_console_show() -> bool:
             buffer[index] == expected[index] for index in range(len(expected))
         )
     finally:
-        ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+        try:
+            if buffer is not None:
+                ctypes.memset(ctypes.addressof(buffer), 0, ctypes.sizeof(buffer))
+        finally:
+            if not kernel32.SetConsoleMode(stdin_handle, mode.value):
+                raise ctypes.WinError(ctypes.get_last_error())
+            _write_console("\\n")
 
 
 def reveal_interactive(
