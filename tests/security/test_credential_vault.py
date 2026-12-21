@@ -102,7 +102,7 @@ def test_display_requires_fresh_authorization_and_never_returns_secret(tmp_path)
     assert displayed == [b"synthetic-secret-0042"]
     assert bytes(retained_views[0]) == bytes(len(retained_views[0]))
     assert authorization_calls == [metadata.credential_id]
-    # The same mutable buffer exposed through the read-only view is wiped on return.
+    # The mutable buffer passed to the synchronous sink is wiped on return.
     assert vault._protector.last_unprotected == bytearray(len(b"synthetic-secret-0042"))
     assert [item[1] for item in vault.audit_metadata()] == [
         "enrolled",
@@ -269,6 +269,76 @@ def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
     )
     assert displayed == [secret_value]
     assert secret_value not in vault.path.read_bytes()
+
+def test_dpapi_output_copy_failure_wipes_native_plaintext(monkeypatch):
+    import ctypes
+
+    from aios_core.security import credential_vault
+
+    protector = object.__new__(credential_vault.WindowsDPAPIProtector)
+    native = ctypes.create_string_buffer(b"synthetic-dpapi-output")
+    output = credential_vault._DataBlob(
+        len(b"synthetic-dpapi-output"),
+        ctypes.cast(native, ctypes.POINTER(ctypes.c_ubyte)),
+    )
+    freed = []
+
+    class Kernel32:
+        @staticmethod
+        def LocalFree(pointer):
+            freed.append(pointer.value)
+
+    protector._kernel32 = Kernel32()
+
+    def fail_copy(*_args):
+        raise MemoryError("synthetic DPAPI output copy failure")
+
+    monkeypatch.setattr(credential_vault.ctypes, "memmove", fail_copy)
+    with pytest.raises(MemoryError, match="synthetic DPAPI output copy failure"):
+        protector._output_bytes(output, wipe=True)
+
+    assert ctypes.string_at(native, len(b"synthetic-dpapi-output")) == bytes(
+        len(b"synthetic-dpapi-output")
+    )
+    assert len(freed) == 1
+    assert not output.pbData
+    assert output.cbData == 0
+
+
+def test_dpapi_output_release_failure_wipes_python_plaintext_copy(monkeypatch):
+    import ctypes
+
+    from aios_core.security import credential_vault
+
+    protector = object.__new__(credential_vault.WindowsDPAPIProtector)
+    native = ctypes.create_string_buffer(b"synthetic-dpapi-output")
+    output = credential_vault._DataBlob(
+        len(b"synthetic-dpapi-output"),
+        ctypes.cast(native, ctypes.POINTER(ctypes.c_ubyte)),
+    )
+    wiped = []
+    original_wipe = credential_vault._wipe_bytearray
+
+    def capture_wipe(value):
+        original_wipe(value)
+        wiped.append(bytes(value))
+
+    def fail_release(_pointer):
+        raise OSError("synthetic LocalFree failure")
+
+    monkeypatch.setattr(credential_vault, "_wipe_bytearray", capture_wipe)
+    monkeypatch.setattr(protector, "_local_free", fail_release)
+
+    with pytest.raises(OSError, match="synthetic LocalFree failure"):
+        protector._output_bytes(output, wipe=True)
+
+    assert wiped == [bytes(len(b"synthetic-dpapi-output"))]
+    assert ctypes.string_at(native, len(b"synthetic-dpapi-output")) == bytes(
+        len(b"synthetic-dpapi-output")
+    )
+    assert not output.pbData
+    assert output.cbData == 0
+
 
 def test_dpapi_protect_wipes_plaintext_when_input_staging_fails(monkeypatch):
     from aios_core.security.credential_vault import WindowsDPAPIProtector
