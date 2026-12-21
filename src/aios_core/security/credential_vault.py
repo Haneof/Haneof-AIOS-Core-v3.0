@@ -256,7 +256,23 @@ class CredentialVault:
         self.path = requested_path.parent.resolve() / requested_path.name
         if not str(world_db_path).strip():
             raise ValueError("world_db_path must identify the AIOS World database")
-        self._world_db_path = Path(world_db_path).expanduser().resolve()
+        requested_world_path = Path(world_db_path).expanduser()
+        # Compare names before strict resolution so passing the same not-yet-created
+        # path for Vault and World is rejected without creating either file.
+        self._world_db_path = requested_world_path.resolve()
+        if self.path == self._world_db_path:
+            raise ValueError("credential vault must not share the AIOS World database")
+        try:
+            world_info = requested_world_path.stat()
+        except OSError as exc:
+            raise ValueError(
+                "world_db_path must identify an existing regular AIOS World database file"
+            ) from exc
+        if not stat.S_ISREG(world_info.st_mode):
+            raise ValueError(
+                "world_db_path must identify an existing regular AIOS World database file"
+            )
+        self._world_db_path = requested_world_path.resolve(strict=True)
         self._assert_vault_file_identity()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
