@@ -258,7 +258,9 @@ def list_nvidia_models(api_key: str | None = None, timeout: float = 20.0) -> lis
         with urlopen(req, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except Exception as exc:
-        raise ProviderTransportError(f"NVIDIA model catalog request failed: {type(exc).__name__}") from exc
+        raise ProviderTransportError(
+            f"NVIDIA model catalog request failed: {type(exc).__name__}"
+        ) from None
     data = payload.get("data") if isinstance(payload, Mapping) else None
     if not isinstance(data, list):
         raise ProviderProtocolError("NVIDIA model catalog missing data array")

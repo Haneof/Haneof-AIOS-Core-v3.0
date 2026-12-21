@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from urllib.error import URLError
 
 from aios_core.runtime.capabilities import CapabilityResult
 from aios_core.runtime.cognitive_runtime import RuntimeSnapshot
@@ -104,3 +105,25 @@ def test_nvidia_model_catalog_can_be_tested_without_network():
     # Catalog access is intentionally a standalone live operation; no secret is
     # embedded in config or artifacts. This assertion documents the API default.
     assert NVIDIAProviderConfig(provider="nvidia", model="vendor/model").api_key_env == "NVIDIA_API_KEY"
+
+
+
+def test_nvidia_model_catalog_suppresses_raw_transport_exception_chain(monkeypatch):
+    import urllib.request
+
+    marker = "SYNTHETIC_NVIDIA_CATALOG_REASON_MUST_NOT_PERSIST"
+
+    def fail_request(_request, timeout):
+        raise URLError(marker)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail_request)
+
+    try:
+        list_nvidia_models(api_key="synthetic-only-key", timeout=1.0)
+    except Exception as exc:
+        assert "URLError" in str(exc)
+        assert marker not in str(exc)
+        assert exc.__cause__ is None
+        assert exc.__suppress_context__ is True
+    else:
+        raise AssertionError("synthetic URL error must propagate")
