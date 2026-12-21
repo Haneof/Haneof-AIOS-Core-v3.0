@@ -342,3 +342,17 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
     assert credential_vault_cli._confirm_console_show() is expected
     assert native_buffers
     assert all(buffer[index] == "\x00" for index in range(len(buffer)))
+
+
+
+def test_console_code_unit_reads_numeric_units_without_string_conversion():
+    import ctypes
+
+    from aios_core.security.credential_vault_cli import _console_code_unit
+
+    buffer = ctypes.create_unicode_buffer("SHOW\\r\\n")
+    assert [_console_code_unit(buffer, index) for index in range(4)] == [
+        0x0053, 0x0048, 0x004F, 0x0057
+    ]
+    assert _console_code_unit(buffer, 4) == 0x000D
+    assert _console_code_unit(buffer, 5) == 0x000A
