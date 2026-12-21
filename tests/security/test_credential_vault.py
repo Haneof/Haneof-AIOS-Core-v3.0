@@ -215,6 +215,9 @@ def test_enrollment_wipes_input_and_persists_only_protected_secret(tmp_path):
         ("Example Service", "eyJsyntheticHeader.eyJsyntheticPayload.syntheticSignature"),
         ("Example Service", "ghp_synthetic012345678901234567890123456789"),
         ("Example Service", "xoxb-synthetic-token-value-0042"),
+        ("密码是synthetic-password-0042", "synthetic-user"),
+        ("Example Service", "口令：synthetic-passphrase-0042"),
+        ("Example Service", "私钥: synthetic-private-key-material-0042"),
     ],
 )
 def test_enrollment_rejects_credential_material_in_plaintext_metadata(
