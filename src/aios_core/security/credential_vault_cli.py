@@ -294,7 +294,7 @@ def _confirm_console_show() -> bool:
         char_count = int(chars_read.value)
         if char_count > len(buffer) - 1:
             return False
-        while char_count and buffer[char_count - 1] in ("\\r", "\\n"):
+        while char_count and buffer[char_count - 1] in ("\r", "\n"):
             char_count -= 1
         # Compare directly in the mutable native buffer. Do not decode the
         # confirmation input into an immutable Python string.
