@@ -148,6 +148,32 @@ def test_each_display_invocation_requires_a_new_authorization(tmp_path):
     assert calls == [metadata.credential_id, metadata.credential_id]
 
 
+def test_vault_rejects_hard_link_alias_to_world_database(tmp_path):
+    world_path = tmp_path / "world.sqlite"
+    world_path.write_bytes(b"synthetic-world-database")
+    vault_directory = tmp_path / "private"
+    vault_directory.mkdir(mode=0o700)
+    vault_directory.chmod(0o700)
+    vault_path = vault_directory / "vault.sqlite"
+    try:
+        os.link(world_path, vault_path)
+    except OSError as exc:
+        pytest.skip(f"hard links are unavailable on this filesystem: {exc}")
+
+    original_world = world_path.read_bytes()
+    original_mode = vault_path.stat().st_mode & 0o777
+    with pytest.raises(ValueError, match="must not share"):
+        CredentialVault(
+            vault_path,
+            protector=ReversibleTestProtector(),
+            world_db_path=world_path,
+        )
+
+    assert world_path.read_bytes() == original_world
+    assert vault_path.read_bytes() == original_world
+    assert vault_path.stat().st_mode & 0o777 == original_mode
+
+
 def test_vault_refuses_to_use_the_world_database_path(tmp_path):
     world_path = tmp_path / "world.sqlite"
     with pytest.raises(ValueError, match="must not share"):
@@ -269,6 +295,51 @@ def test_windows_vault_round_trip_keeps_plaintext_out_of_sqlite(tmp_path):
     )
     assert displayed == [secret_value]
     assert secret_value not in vault.path.read_bytes()
+
+def test_dpapi_protect_returns_intact_ciphertext_and_wipes_input(monkeypatch):
+    import ctypes
+
+    from aios_core.security import credential_vault
+
+    protector = object.__new__(credential_vault.WindowsDPAPIProtector)
+    ciphertext = b"synthetic-dpapi-ciphertext"
+    native = ctypes.create_string_buffer(ciphertext)
+    freed = []
+
+    class Crypt32:
+        @staticmethod
+        def CryptProtectData(_input, _description, *_args):
+            output_pointer = _args[-1]
+            output = ctypes.cast(
+                output_pointer,
+                ctypes.POINTER(credential_vault._DataBlob),
+            ).contents
+            output.cbData = len(ciphertext)
+            output.pbData = ctypes.cast(
+                native,
+                ctypes.POINTER(ctypes.c_ubyte),
+            )
+            return 1
+
+    class Kernel32:
+        @staticmethod
+        def LocalFree(pointer):
+            freed.append(pointer.value)
+            return 0
+
+    protector._crypt32 = Crypt32()
+    protector._kernel32 = Kernel32()
+    plaintext = bytearray(b"synthetic-dpapi-plaintext")
+
+    protected = protector.protect(plaintext)
+
+    assert protected == ciphertext
+    assert plaintext == bytearray(len(plaintext))
+    assert len(freed) == 1
+    # The simulated DPAPI-owned ciphertext buffer must not be zeroed before it
+    # has been copied to the returned immutable ciphertext value.
+    assert native.raw[: len(ciphertext)] == ciphertext
+
 
 def test_dpapi_output_allocation_failure_wipes_native_plaintext(monkeypatch):
     import ctypes
