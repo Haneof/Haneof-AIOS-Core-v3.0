@@ -51,16 +51,14 @@ AIOS v3.0 宪法采用机制拆分方式。
 12_Entity_System
 - 实体系统
 
-13_Evidence_System
-- 证据系统
+13_Evidence_Revision_System
+- 证据、Claim 修正与依赖传播机制
+- 规范文件：`AIOS_v3.0_Evidence_Revision_Constitution.md`
 
-14_Revision_System
-- 修正系统
-
-15_Goal_Task_System
+14_Goal_Task_System
 - 目标与任务系统
 
-16_Action_System
+15_Action_System
 - AI行动系统
 
 ## 当前整理原则
