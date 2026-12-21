@@ -88,15 +88,6 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
         secret=bytearray("synthetic-password-0042".encode("utf-16-le")),
     )
     denied_output = []
-
-    with pytest.raises(VaultAuthorizationError):
-        reveal_interactive(
-            vault,
-            metadata.credential_id,
-            output_fn=denied_output.append,
-        )
-    assert "synthetic-password-0042" not in repr(denied_output)
-
     shown_output = []
     shown_secret = []
     retained_view = []
@@ -119,6 +110,16 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
         "_write_secret_console",
         capture_console_buffer,
     )
+
+    with pytest.raises(VaultAuthorizationError):
+        reveal_interactive(
+            vault,
+            metadata.credential_id,
+            output_fn=denied_output.append,
+        )
+    assert "synthetic-password-0042" not in repr(denied_output)
+    assert shown_secret == []
+
     reveal_interactive(
         vault,
         metadata.credential_id,
