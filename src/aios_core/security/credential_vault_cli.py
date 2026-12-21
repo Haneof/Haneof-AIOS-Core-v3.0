@@ -155,8 +155,13 @@ def read_hidden_secret(prompt: str = "Password: ") -> bytearray:
                 _wipe(secret)
                 raise
             finally:
-                sys.stdout.write("\\n")
-                sys.stdout.flush()
+                try:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                except BaseException:
+                    # A late output failure must not strand a pending return value.
+                    _wipe(secret)
+                    raise
 
 
 
