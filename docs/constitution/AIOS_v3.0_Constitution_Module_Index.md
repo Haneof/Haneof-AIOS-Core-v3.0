@@ -1,5 +1,9 @@
 # AIOS v3.0 Constitution Module Index
 
+> 本文件是带编号的模块对照目录，不是第二个官方导航入口。
+> 官方模块导航入口为 `AIOS_v3.0_Constitution_Structure_Index.md`；
+> 本文件的模块集合和顺序必须与该入口保持一致，不得独立定义模块职责。
+
 ## 模块化原则
 
 AIOS v3.0 宪法采用机制拆分方式。

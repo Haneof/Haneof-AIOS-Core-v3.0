@@ -2,7 +2,7 @@
 
 ## 目的
 
-确认模块化宪法体系中，各机制职责清晰，不存在重复定义和边界冲突。模块目录以 `AIOS_v3.0_Constitution_Module_Index.md` 为入口；证据与认知修正作为一个模块，对应 `AIOS_v3.0_Evidence_Revision_Constitution.md`。
+确认模块化宪法体系中，各机制职责清晰，不存在重复定义和边界冲突。官方模块导航入口为 `AIOS_v3.0_Constitution_Structure_Index.md`；`AIOS_v3.0_Constitution_Module_Index.md` 仅作编号对照目录，不构成第二入口。证据与 Claim 修正、依赖传播作为一个模块，对应 `AIOS_v3.0_Evidence_Revision_Constitution.md`。
 
 ## 检查原则
 
