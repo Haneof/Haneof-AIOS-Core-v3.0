@@ -12,6 +12,11 @@ from aios_core.security.credential_vault import (
     VaultError,
 )
 
+from aios_core.security.sensitive_input import SensitiveInputBlocked
+
+# TEST_IMPORT_ANCHOR
+()
+
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 
@@ -202,6 +207,27 @@ def test_enrollment_wipes_input_and_persists_only_protected_secret(tmp_path):
     assert stored == bytes(reversed(b"synthetic-secret-0042"))
     assert not hasattr(vault, "get_secret")
     assert not hasattr(vault, "read_secret")
+
+
+@pytest.mark.parametrize(
+    ("platform", "account"),
+    [
+        ("password: synthetic-password-0042", "synthetic-user"),
+        ("Example Service", "Authorization: Bearer synthetic-token-value-0042"),
+        ("Example Service", "https://synthetic-user:synthetic-password@example.invalid/private"),
+    ],
+)
+def test_enrollment_rejects_credential_material_in_plaintext_metadata(
+    tmp_path, platform, account
+):
+    vault = _vault(tmp_path)
+    secret = bytearray(b"synthetic-secret-that-must-be-wiped")
+
+    with pytest.raises(SensitiveInputBlocked):
+        vault.enroll(platform=platform, account=account, secret=secret)
+
+    assert secret == bytearray(len(secret))
+    assert vault.list_metadata() == ()
 
 
 def test_enrollment_rejects_immutable_or_string_secrets(tmp_path):
