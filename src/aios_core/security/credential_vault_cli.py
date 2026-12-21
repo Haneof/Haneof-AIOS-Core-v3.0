@@ -370,7 +370,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if not isinstance(args.world_db, str) or not args.world_db.strip():
+        parser.error(
+            "AIOS World database path is required; set AIOS_WORLD_DB or pass --world-db"
+        )
     db_path = Path(args.db).expanduser() if args.db else default_vault_path()
     vault = CredentialVault(
         db_path,
