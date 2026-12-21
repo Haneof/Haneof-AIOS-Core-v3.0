@@ -86,6 +86,17 @@ def _wipe_bytearray(value: bytearray) -> None:
         value[index] = 0
 
 
+def _wipe_native_buffer(pointer: object, size: int) -> None:
+    """Zero a native buffer without ever passing a null address to memset."""
+
+    if size <= 0:
+        return
+    address = ctypes.cast(pointer, ctypes.c_void_p).value
+    if not address:
+        raise VaultError("Windows DPAPI returned a null buffer with a non-zero size")
+    ctypes.memset(address, 0, size)
+
+
 class WindowsDPAPIProtector:
     """Current-Windows-user DPAPI protection; no adjacent plaintext key file."""
 
@@ -116,7 +127,7 @@ class WindowsDPAPIProtector:
 
         remaining = self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
         if remaining:
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise ctypes.WinError(getattr(ctypes, "get_last_error", lambda: 0)())
 
     @staticmethod
     def _input_blob(value: bytes | bytearray) -> tuple[_DataBlob, ctypes.Array]:
@@ -143,44 +154,44 @@ class WindowsDPAPIProtector:
     def _output_bytes(self, output: _DataBlob, *, wipe: bool) -> bytearray:
         if not output.pbData or output.cbData < 1:
             raise VaultError("Windows DPAPI returned an empty payload")
+        # Capture a detached numeric address before any operation that can fail.
+        address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+        size = int(output.cbData)
+        if not address:
+            raise VaultError("Windows DPAPI returned a null buffer with a non-zero size")
+        pointer = ctypes.cast(
+            ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+        )
         result: bytearray | None = None
-        completed = False
+        copied = False
+        native_wiped = not wipe
+        released = False
         try:
-            # Allocation and copy are both inside the cleanup scope. If either
-            # fails, the DPAPI-owned output is still wiped/freed in the finally.
-            result = bytearray(output.cbData)
+            result = bytearray(size)
             ctypes.memmove(
                 (ctypes.c_ubyte * len(result)).from_buffer(result),
-                output.pbData,
-                len(result),
+                address,
+                size,
             )
-            pointer = output.pbData
-            size = int(output.cbData)
-            # Detach before LocalFree: never attempt a second free after an error.
+            copied = True
+        finally:
+            # Detach the structure before freeing so no later cleanup can double-free.
             output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
             output.cbData = 0
             try:
                 if wipe:
-                    ctypes.memset(pointer, 0, size)
+                    _wipe_native_buffer(pointer, size)
+                    native_wiped = True
             finally:
-                self._local_free(pointer)
-            completed = True
-            return result
-        finally:
-            try:
-                if wipe and not completed and result is not None:
-                    _wipe_bytearray(result)
-            finally:
-                if output.pbData:
-                    pointer = output.pbData
-                    size = int(output.cbData)
-                    output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-                    output.cbData = 0
-                    try:
-                        if wipe:
-                            ctypes.memset(pointer, 0, size)
-                    finally:
-                        self._local_free(pointer)
+                try:
+                    self._local_free(pointer)
+                    released = True
+                finally:
+                    # Never retain a Python plaintext copy if any native cleanup failed.
+                    if wipe and (not copied or not native_wiped or not released) and result is not None:
+                        _wipe_bytearray(result)
+        assert result is not None
+        return result
 
     def protect(self, plaintext: bytearray) -> bytes:
         input_buffer: ctypes.Array | None = None
@@ -212,13 +223,17 @@ class WindowsDPAPIProtector:
                         ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
                 finally:
                     if output.pbData:
-                        pointer = output.pbData
+                        # Copy the numeric address; ctypes field pointers alias structure storage.
+                        address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+                        pointer = ctypes.cast(
+                            ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+                        )
                         size = int(output.cbData)
                         output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                         output.cbData = 0
                         try:
                             if size > 0:
-                                ctypes.memset(pointer, 0, size)
+                                _wipe_native_buffer(pointer, size)
                         finally:
                             self._local_free(pointer)
 
@@ -245,12 +260,16 @@ class WindowsDPAPIProtector:
                 finally:
                     try:
                         if output.pbData:
-                            pointer = output.pbData
+                            # Copy the numeric address; ctypes field pointers alias structure storage.
+                            address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+                            pointer = ctypes.cast(
+                                ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+                            )
                             size = int(output.cbData)
                             output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                             output.cbData = 0
                             try:
-                                ctypes.memset(pointer, 0, size)
+                                _wipe_native_buffer(pointer, size)
                             finally:
                                 self._local_free(pointer)
                     finally:
@@ -425,7 +444,8 @@ def _windows_open_handle(
     path: Path, *, directory: bool, create: bool = False, allow_delete: bool = False
 ):
     kernel32, _ = _windows_security_apis()
-    desired_access = 0x00020000 | 0x00040000 | 0x00000080
+    # WRITE_OWNER is required when assigning the DPAPI user's owner SID.
+    desired_access = 0x00080000 | 0x00020000 | 0x00040000 | 0x00000080
     if allow_delete:
         desired_access &= ~0x00040000
     share_mode = 0x00000001 | 0x00000002
@@ -460,12 +480,14 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
     try:
         if not advapi32.ConvertStringSidToSidW(current_sid, ctypes.byref(current_sid_ptr)):
             raise ctypes.WinError(ctypes.get_last_error())
-        if not advapi32.EqualSid(owner, current_sid_ptr):
-            raise VaultError("credential-vault path must be owned by the current Windows user")
-
         if apply:
-            inherited = ";OICI" if directory else ""
-            sddl = f"D:P(A{inherited};FA;;;SY)(A{inherited};FA;;;{current_sid})"
+            # SDDL ACE fields are type;flags;rights;object-guid;inherit-guid;SID.
+            # Files need an empty flags field; directories add OI|CI inheritance.
+            inherited = "OICI" if directory else ""
+            sddl = (
+                f"D:P(A;{inherited};FA;;;SY)"
+                f"(A;{inherited};FA;;;{current_sid})"
+            )
             new_descriptor = ctypes.c_void_p()
             if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl, 1, ctypes.byref(new_descriptor), None
@@ -480,8 +502,18 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
                     ctypes.byref(defaulted)
                 ) or not present.value or not dacl.value:
                     raise VaultError("could not construct the private credential-vault ACL")
+                # Set the owner explicitly as well as the protected DACL.
+                # On elevated Windows runners the inherited/default owner can
+                # otherwise be BUILTIN\\Administrators rather than the user
+                # whose DPAPI profile protects the credential material.
                 result = advapi32.SetSecurityInfo(
-                    handle, 1, 0x00000004 | 0x80000000, None, None, dacl, None
+                    handle,
+                    1,
+                    0x00000001 | 0x00000004 | 0x80000000,
+                    current_sid_ptr,
+                    None,
+                    dacl,
+                    None,
                 )
                 if result != 0:
                     raise OSError(result, "could not apply the private credential-vault ACL")
@@ -490,6 +522,8 @@ def _windows_private_acl(handle, *, directory: bool, apply: bool) -> None:
             _windows_private_acl(handle, directory=directory, apply=False)
             return
 
+        if not advapi32.EqualSid(owner, current_sid_ptr):
+            raise VaultError("credential-vault path must be owned by the current Windows user")
         if not descriptor.value:
             raise VaultError("credential-vault security descriptor is unavailable")
         present = wintypes.BOOL()
@@ -809,12 +843,6 @@ class CredentialVault:
             int(world.st_dev), int(world.st_ino)
         ) != expected_world_identity:
             raise VaultError("AIOS World database identity changed since Vault initialization")
-        if opened.st_uid != owner_uid or named.st_uid != owner_uid:
-            raise VaultError("credential-vault database must be owned by the current user")
-        if stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600:
-            raise VaultError("credential-vault database permissions must remain 0600")
-        if parent.st_uid != owner_uid or stat.S_IMODE(parent.st_mode) != 0o700:
-            raise VaultError("credential-vault directory must remain owned and private at mode 0700")
         if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode):
             raise VaultError("credential-vault path must remain a regular non-symlink file")
         if opened.st_nlink != 1 or named.st_nlink != 1:
@@ -824,6 +852,12 @@ class CredentialVault:
         expected_identity = getattr(self, "_vault_file_identity", None)
         if expected_identity is not None and (opened.st_dev, opened.st_ino) != expected_identity:
             raise VaultError("credential-vault database inode changed since initialization")
+        if opened.st_uid != owner_uid or named.st_uid != owner_uid:
+            raise VaultError("credential-vault database must be owned by the current user")
+        if stat.S_IMODE(opened.st_mode) != 0o600 or stat.S_IMODE(named.st_mode) != 0o600:
+            raise VaultError("credential-vault database permissions must remain 0600")
+        if parent.st_uid != owner_uid or stat.S_IMODE(parent.st_mode) != 0o700:
+            raise VaultError("credential-vault directory must remain owned and private at mode 0700")
         if (opened.st_dev, opened.st_ino) == (world.st_dev, world.st_ino):
             raise VaultError("credential vault must not share the AIOS World database")
 
@@ -840,7 +874,21 @@ class CredentialVault:
             self._verify_vault_descriptor(descriptor)
             return descriptor
         except BaseException:
-            os.close(descriptor)
+            # If only the mode was relaxed, restore the already-pinned original
+            # inode before closing; never chmod a replacement pathname target.
+            try:
+                opened = os.fstat(descriptor)
+                expected = getattr(self, "_vault_file_identity", None)
+                if (
+                    expected is not None
+                    and (opened.st_dev, opened.st_ino) == expected
+                    and stat.S_ISREG(opened.st_mode)
+                    and opened.st_nlink == 1
+                    and opened.st_uid == os.geteuid()
+                ):
+                    os.fchmod(descriptor, 0o600)
+            finally:
+                os.close(descriptor)
             raise
 
     @staticmethod
