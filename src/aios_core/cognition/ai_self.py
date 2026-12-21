@@ -1,14 +1,8 @@
-"""AISelfMindTracker: AI Self Mind Dimensions, Double-Entry Promises Ledger, and Symbiotic Rapport.
+"""AI self commitments ledger backed by the shared AIOS World.
 
-Fulfills Problem 3 & Arbitration Item 4:
-- Establishes AI's own first-class subjectivity (subject_id="ai_agent_self").
-- Implements Double-Entry Promise Ledger (复式记账承诺账本):
-  * Debit (借方负债): AI records commitments/promises made to user (ClaimType.PROMISE)
-  * Credit Red-line Offset (贷方红字冲销): When fulfilled or cancelled, appends a credit offset revision
-  * Eliminates hollow promises / unfulfilled commitments
-- Symbiotic Rapport Assessment: Evaluates interaction longevity, promise fulfilment rate,
-  and adjusts the 3-tier symbiotic posture (COMRADE, OLD_FRIEND, EXPERT_ADVISOR) without
-  preachy or sycophantic behavior.
+This module records explicit AI commitments and their append-only status
+revisions. Relationship understanding is not scored or tiered here: it belongs to
+the evidence-grounded AI relationship cognition module.
 """
 
 from __future__ import annotations
@@ -41,12 +35,6 @@ class PromiseStatus(StrEnum):
     EXPIRED = "expired"        # Overdue liability
 
 
-class SymbioticPosture(StrEnum):
-    COMRADE = "comrade"                # 平等战友：干练、坦诚、共担风险
-    OLD_FRIEND = "old_friend"          # 倾听老友：温和、包容、陪伴支持
-    EXPERT_ADVISOR = "expert_advisor"  # 专家顾问：严谨、理性、数据佐证
-
-
 @dataclass(frozen=True, slots=True)
 class PromiseReceipt:
     promise_id: str
@@ -68,20 +56,8 @@ class PromiseEntry:
     red_line_offset_receipt: str | None
 
 
-@dataclass(frozen=True, slots=True)
-class RapportAssessment:
-    subject_id: str
-    rapport_score: float
-    rapport_tier: str
-    active_promises_count: int
-    fulfilled_promises_count: int
-    fulfilment_rate: float
-    current_posture: SymbioticPosture
-    summary: str
-
-
 class AISelfMindTracker:
-    """Manages AI self subjectivity, promises ledger (double-entry accounting), and rapport."""
+    """Manages explicit AI commitments using append-only Claim revisions."""
 
     def __init__(
         self,
@@ -95,89 +71,72 @@ class AISelfMindTracker:
         self.user_subject_id = user_subject_id
 
     def _ensure_ai_dimensions(self) -> None:
-        """Ensure standard AI self cognitive dimensions exist in the store."""
-        # Check if dim:ai_promises_ledger exists
+        """Ensure the promises ledger exists and is indexed.
+
+        Do not create or backfill the former separate relationship-depth dimension.
+        Existing legacy objects are left untouched for audit/history; current
+        relationship claims use the shared evidence/revision machinery.
+        """
+        key = "dim:ai_promises_ledger"
         try:
-            self.store.get_payload("dim:ai_promises_ledger")
+            payload = self.store.get_payload(key)
         except Exception:
-            # Create standard self dimensions
             now = datetime.now(timezone.utc)
-            d1 = DimensionDefinition(
-                object_id="dim:ai_promises_ledger",
+            definition = DimensionDefinition(
+                object_id=key,
                 subject_id=self.ai_subject_id,
                 occurred=TemporalExtent.point(now),
                 learned_at=now,
                 recorded_at=now,
                 created_by="system",
                 name="AI承诺负债与兑现账本",
-                description="复式记账法记录AI向用户做出的承诺与红字冲销记录",
+                description="以可审计 Claim revision 记录 AI 对用户作出的明确承诺及其状态",
                 data_shape="text",
-                # FIX-DIMENSION-SEED-NOT-VISIBLE: `_world_map_context` keys
-                # definitions by `metadata["dimension_key"]` and skips those without
-                # one, so a seed dimension written with empty metadata never appears
-                # in the WORLD MAP the resident model reads. The AI then cannot see
-                # an axis it is expected to feed.
-                metadata={"dimension_key": "dim:ai_promises_ledger"},
-            )
-            d2 = DimensionDefinition(
-                object_id="dim:ai_rapport_depth",
-                subject_id=self.ai_subject_id,
-                occurred=TemporalExtent.point(now),
-                learned_at=now,
-                recorded_at=now,
-                created_by="system",
-                name="共生羁绊深度与默契历程",
-                description="AI与用户的互信、履约率与共生默契度量",
-                data_shape="scalar",
-                metadata={"dimension_key": "dim:ai_rapport_depth"},
-            )
-            try:
-                op = OperationRequest(
-                    operation_name="ai_self.bootstrap_dimensions",
-                    expected_world_revision=self.store.current_world_revision(),
-                    reason="Bootstrap AI self mind dimensions",
-                    idempotency_key="bootstrap_ai_self_dims",
-                    source_class=SourceClass.AI_COGNITION,
-                )
-                self.store.commit([d1, d2], op)
-            except Exception:
-                pass
-
-        # FIX-DIMENSION-SEED-NOT-VISIBLE backfill: worlds bootstrapped before the
-        # metadata fix already hold these definitions with `metadata == {}`, and the
-        # creation branch above is skipped for them. Without a backfill those worlds
-        # permanently keep a WORLD MAP that omits both axes. Repair in place, keeping
-        # one revision of audit history, and never overwrite a key that is already set.
-        for key in ("dim:ai_promises_ledger", "dim:ai_rapport_depth"):
-            try:
-                payload = self.store.get_payload(key)
-            except Exception:
-                continue
-            metadata = payload.get("metadata")
-            if isinstance(metadata, dict) and metadata.get("dimension_key"):
-                continue
-            definition = DimensionDefinition.model_validate(
-                {
-                    **payload,
-                    "metadata": {**(metadata or {}), "dimension_key": key},
-                    "revision": int(payload["revision"]) + 1,
-                }
+                metadata={"dimension_key": key},
             )
             try:
                 self.store.commit(
                     [definition],
                     OperationRequest(
-                        operation_name="ai_self.backfill_dimension_key",
-                        arguments={"dimension_key": key},
+                        operation_name="ai_self.bootstrap_dimensions",
                         expected_world_revision=self.store.current_world_revision(),
-                        reason="expose seed dimension in the resident WORLD MAP",
-                        idempotency_key=f"backfill-dimension-key:{key}",
-                        source_class=SourceClass.MAINTENANCE,
-                        maintenance_class=MaintenanceClass.INDEX_META,
+                        reason="Bootstrap AI commitments ledger dimension",
+                        idempotency_key="bootstrap_ai_self_dims",
+                        source_class=SourceClass.AI_COGNITION,
                     ),
                 )
             except Exception:
                 pass
+            try:
+                payload = self.store.get_payload(key)
+            except Exception:
+                return
+
+        metadata = payload.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("dimension_key"):
+            return
+        definition = DimensionDefinition.model_validate(
+            {
+                **payload,
+                "metadata": {**(metadata or {}), "dimension_key": key},
+                "revision": int(payload["revision"]) + 1,
+            }
+        )
+        try:
+            self.store.commit(
+                [definition],
+                OperationRequest(
+                    operation_name="ai_self.backfill_dimension_key",
+                    arguments={"dimension_key": key},
+                    expected_world_revision=self.store.current_world_revision(),
+                    reason="expose commitments ledger in the resident WORLD MAP",
+                    idempotency_key=f"backfill-dimension-key:{key}",
+                    source_class=SourceClass.MAINTENANCE,
+                    maintenance_class=MaintenanceClass.INDEX_META,
+                ),
+            )
+        except Exception:
+            pass
 
     def record_promise(
         self,
@@ -405,56 +364,18 @@ class AISelfMindTracker:
         """Return currently outstanding unfulfilled promises (active liabilities)."""
         return [p for p in self.get_all_promises() if p.status == PromiseStatus.PROMISED]
 
-    def evaluate_rapport(self) -> RapportAssessment:
-        """Evaluate symbiotic rapport and determine optimal posture."""
-        promises = self.get_all_promises()
-        active_count = sum(1 for p in promises if p.status == PromiseStatus.PROMISED)
-        fulfilled_count = sum(1 for p in promises if p.status == PromiseStatus.FULFILLED)
-        cancelled_count = sum(1 for p in promises if p.status == PromiseStatus.CANCELLED)
-
-        closed_total = fulfilled_count + cancelled_count
-        fulfilment_rate = (fulfilled_count / max(1, closed_total)) if closed_total > 0 else 1.0
-
-        # Base rapport score starts at 0.5 (neutral friendly)
-        rapport_score = 0.5 + (fulfilled_count * 0.1) - (active_count * 0.05)
-        rapport_score = max(0.1, min(1.0, rapport_score))
-
-        if rapport_score >= 0.75:
-            tier = "深厚共生 (Comrade)"
-            posture = SymbioticPosture.COMRADE
-            summary = "互信与履约率极高，采用干练平等战友姿态交流"
-        elif rapport_score >= 0.45:
-            tier = "亲和陪伴 (Old Friend)"
-            posture = SymbioticPosture.OLD_FRIEND
-            summary = "互动稳定温和，采用包容老友姿态陪伴"
-        else:
-            tier = "严谨克制 (Expert Advisor)"
-            posture = SymbioticPosture.EXPERT_ADVISOR
-            summary = "履约负债偏多或初始磨合，采用严谨理性顾问姿态"
-
-        return RapportAssessment(
-            subject_id=self.ai_subject_id,
-            rapport_score=rapport_score,
-            rapport_tier=tier,
-            active_promises_count=active_count,
-            fulfilled_promises_count=fulfilled_count,
-            fulfilment_rate=fulfilment_rate,
-            current_posture=posture,
-            summary=summary,
-        )
-
     def get_mind_summary(self) -> dict[str, Any]:
-        """Export compact AI self status for ModelContextBundle injection."""
-        rapport = self.evaluate_rapport()
+        """Export explicit commitment context without relationship scoring."""
         active_promises = self.get_active_promises()
         return {
             "ai_self_subject": self.ai_subject_id,
-            "posture": rapport.current_posture.value,
-            "rapport_score": rapport.rapport_score,
-            "rapport_tier": rapport.rapport_tier,
             "outstanding_promises": [
-                {"promise_id": p.promise_id, "desc": p.description, "due": str(p.due_time)}
-                for p in active_promises[:3]
+                {
+                    "promise_id": promise.promise_id,
+                    "desc": promise.description,
+                    "due": promise.due_time.isoformat() if promise.due_time is not None else None,
+                }
+                for promise in active_promises[:3]
             ],
             "ethical_invariants": [
                 "绝对保护用户生命安全 (P0硬穿透)",
