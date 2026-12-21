@@ -7,6 +7,7 @@ local capture/display flow and must never use real accounts, keys, or passwords.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 
@@ -35,11 +36,23 @@ class ReversibleTestProtector:
         return bytearray(reversed(ciphertext))
 
 
+def _world_database_path(tmp_path):
+    path = tmp_path / "world.sqlite"
+    if not path.exists():
+        with sqlite3.connect(path) as connection:
+            connection.execute("CREATE TABLE synthetic_world_identity (marker TEXT NOT NULL)")
+            connection.execute(
+                "INSERT INTO synthetic_world_identity(marker) VALUES (?)",
+                ("synthetic-cli-world",),
+            )
+    return path
+
+
 def _vault(tmp_path):
     return CredentialVault(
         tmp_path / "private" / "credentials.sqlite",
         protector=ReversibleTestProtector(),
-        world_db_path=tmp_path / "world.sqlite",
+        world_db_path=_world_database_path(tmp_path),
         clock=lambda: NOW,
     )
 
@@ -344,7 +357,7 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
     assert credential_vault_cli._confirm_console_show() is expected
     assert console_writes == ["\n"]
     assert native_buffers
-    assert all(buffer[index] == "\x00" for index in range(len(buffer)))
+    assert all(item[index] == "\x00" for item in native_buffers for index in range(len(item)))
 
 
 
