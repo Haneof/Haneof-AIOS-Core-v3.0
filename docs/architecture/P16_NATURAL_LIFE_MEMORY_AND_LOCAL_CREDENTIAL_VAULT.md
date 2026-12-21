@@ -90,8 +90,28 @@ This is display authorization, not model-read authorization. The model must rema
 - Verify the vault UI displays the secret directly and no model context receives it.
 - Verify backup/export excludes credentials unless separately authorized.
 
+
+### Backup and export exclusion acceptance boundary
+
+There is currently no production backup/export service in this repository to attach a Vault exclusion hook to. Do not treat the SQLite World backup/recovery probes or review fixtures as a production backup subsystem. Until a production backup/export service exists, the Vault must remain outside all caller-selected World backup roots and must not be copied or exported by ad hoc directory traversal.
+
+Any future backup/export implementation MUST use an explicit allowlist of approved World data sources, rather than recursively copying a user's profile or application-data directories. It MUST reject the credential-vault database and its parent directory, and MUST exclude SQLite sidecars (-wal, -shm, and -journal) even if a caller explicitly supplies one of those paths. The exclusion must be enforced at the final file-selection/copy boundary, not only in UI filters. Tests must use synthetic vaults and verify that neither database nor sidecars enter an archive, snapshot, restore bundle, or export. Vault export, when ever added, requires a distinct explicit authorization flow and a separately reviewed encrypted format.
+
 ## 5. Implementation boundary
 
 This design must reuse the existing World, evidence, index, and P9 revision infrastructure for ordinary life facts. The credential vault is the sole exception: it is a separate local security boundary and must not become another AIOS World, index, or CognitiveRuntime.
 
 Do not weaken constitutional evidence/revision rules. Do not use real credentials in tests. Use synthetic secrets and assert absence from every persistence and telemetry surface. P16 remains open until the evaluator independently verifies these properties with isolated resident/evaluator worlds and retained evidence.
+
+## 6. Current local implementation status
+
+The initial Windows local-vault implementation provides a backend plus a trusted console flow:
+
+- Enroll: `python -m aios_core.security.credential_vault_cli enroll`
+- List non-secret metadata: `python -m aios_core.security.credential_vault_cli list`
+- Reveal one credential after typing the exact confirmation `SHOW`: `python -m aios_core.security.credential_vault_cli reveal CREDENTIAL_ID`
+
+The default database path is under the current user's `%LOCALAPPDATA%\\AIOS\\CredentialVault\\credentials.sqlite`. Password entry uses the Windows console API with echo disabled and stores the input as a mutable UTF-16LE buffer passed directly to the DPAPI-backed vault. The console reveal path requests a fresh confirmation for each display and does not return plaintext to AIOS model code.
+
+This implementation does **not** yet provide speech/dictation enrollment, a graphical desktop UI, automatic backup exclusion, or model-side non-secret enrollment markers. The ordinary-chat guard is separate defense in depth and only recognizes high-confidence credential representations; it is not a complete detector for arbitrary unlabeled passwords. These limitations remain open acceptance items and must not be reported as complete.
+
