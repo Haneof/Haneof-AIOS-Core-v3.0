@@ -100,18 +100,21 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
 
     shown_output = []
     shown_secret = []
+    retained_view = []
     reveal_interactive(
         vault,
         metadata.credential_id,
         input_fn=lambda _prompt: "SHOW",
         output_fn=shown_output.append,
-        secret_output_fn=lambda value: shown_secret.append(
-            (value.readonly, bytes(value))
+        secret_output_fn=lambda value: (
+            shown_secret.append((value.readonly, bytes(value))),
+            retained_view.append(value),
         ),
     )
     assert shown_secret == [
-        (True, "synthetic-password-0042".encode("utf-16-le"))
+        (False, "synthetic-password-0042".encode("utf-16-le"))
     ]
+    assert bytes(retained_view[0]) == bytes(len(retained_view[0]))
 
 
 @pytest.mark.skipif(__import__("os").name == "nt", reason="non-Windows behavior")
