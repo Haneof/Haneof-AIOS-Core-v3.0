@@ -460,3 +460,52 @@ def test_provider_provenance_artifact_uses_allowlist_and_redacts_secret_strings(
     )
     assert "status_code" not in provenance["requests"][1]
 
+    # Provider-specific opaque key formats and less-common absolute paths are
+    # rejected even when they appear in otherwise allowlisted response IDs.
+    for secret in (
+        "nvapi-" + "SYNTHETIC" + "NVIDIA" + "TOKEN0001",
+        "gsk_" + "SYNTHETIC" + "GEMINI" + "TOKEN0001",
+        "AIza" + "A" * 35,
+        "AKIA" + "A" * 16,
+    ):
+        class ProviderTokenTarget(EchoTarget):
+            def audit_snapshot(self):
+                return {
+                    **super().audit_snapshot(),
+                    "provider_provenance": {
+                        "artifact_schema": "aios.p16.provider-provenance.v1",
+                        "requests": [{"sequence": 1, "response_id": secret}],
+                    },
+                }
+
+        token_run = HabitationRunner().run(
+            scenario=scenario,
+            model_id="provider/offline-token-redaction",
+            target=ProviderTokenTarget("offline-token-redaction"),
+        )
+        assert secret not in run_artifact_json(scenario=scenario, run=token_run)
+
+    class AppPathTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "response_id": "/opt/runner/private/provider-cache.json",
+                        }
+                    ],
+                },
+            }
+
+    path_run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-path-redaction",
+        target=AppPathTarget("offline-path-redaction"),
+    )
+    assert "/opt/runner/private/provider-cache.json" not in run_artifact_json(
+        scenario=scenario, run=path_run
+    )
+
