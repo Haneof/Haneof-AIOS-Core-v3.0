@@ -62,6 +62,7 @@ def test_high_confidence_credential_material_is_detected(text):
         "How should I rotate an API key safely?",
         "请教我如何设置密码管理器。",
         "https://example.invalid:8443/health",
+        "https://example.invalid:8443/health",
     ],
 )
 
@@ -323,6 +324,28 @@ def test_storage_boundary_rejects_secret_in_operation_metadata(tmp_path):
     assert store.list_payloads() == []
 
 
+
+
+def test_reality_source_locator_rejects_uri_userinfo_credentials(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    before = store.current_world_revision()
+    record = RealityRecord(
+        object_id="obs_uri_userinfo",
+        subject_id="synthetic-user",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="security_test",
+        source_kind="synthetic",
+        modality="text",
+        value="ordinary synthetic observation",
+        source_locator="https://synthetic-user:synthetic-password@example.invalid/private",
+        metadata={"dimension": "dim:test"},
+    )
+    with pytest.raises(SensitiveInputBlocked):
+        store.commit([record], None)
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
 
 
 @pytest.mark.parametrize(
