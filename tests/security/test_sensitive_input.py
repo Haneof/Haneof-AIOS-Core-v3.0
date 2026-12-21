@@ -43,6 +43,7 @@ PEM_BLOCK_MARKER = "-" * 5 + "BEGIN " + "PRIVATE KEY" + "-" * 5
         PEM_BLOCK_MARKER,
         "ghp_synthetic012345678901234567890123456789",
         "eyJsyntheticHeader.eyJsyntheticPayload.syntheticSignature",
+        "https://synthetic-user:synthetic-password-0042@example.invalid/private",
     ],
 )
 
@@ -60,6 +61,7 @@ def test_high_confidence_credential_material_is_detected(text):
         "My secret ingredient is cinnamon.",
         "How should I rotate an API key safely?",
         "请教我如何设置密码管理器。",
+        "https://example.invalid:8443/health",
     ],
 )
 
