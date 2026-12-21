@@ -146,7 +146,6 @@ def test_hidden_secret_reader_fails_closed_off_windows():
 @pytest.mark.skipif(__import__("os").name != "nt", reason="requires Windows WCHAR layout")
 def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatch):
     import ctypes
-    import io
     import os
     from ctypes import wintypes
 
@@ -202,10 +201,16 @@ def test_hidden_secret_reader_disables_echo_and_returns_mutable_utf16(monkeypatc
         lambda *_args, **_kwargs: FakeKernel32,
         raising=False,
     )
-    monkeypatch.setattr(credential_vault_cli.sys, "stdout", io.StringIO())
+    console_writes = []
+    monkeypatch.setattr(
+        credential_vault_cli,
+        "_write_console",
+        console_writes.append,
+    )
 
     secret = credential_vault_cli.read_hidden_secret("Password: ")
 
+    assert console_writes == ["Password: ", "\\n"]
     assert secret == bytearray("synthetic-password-0042".encode("utf-16-le"))
     assert mode_calls == [0x0003, 0x0007]
     for index in range(len(secret)):
