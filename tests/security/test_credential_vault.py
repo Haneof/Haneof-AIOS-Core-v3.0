@@ -211,6 +211,10 @@ def test_enrollment_wipes_input_and_persists_only_protected_secret(tmp_path):
         ("password: synthetic-password-0042", "synthetic-user"),
         ("Example Service", "Authorization: Bearer synthetic-token-value-0042"),
         ("Example Service", "https://synthetic-user:synthetic-password@example.invalid/private"),
+        ("Bearer synthetic-bearer-token-value-0042", "synthetic-user"),
+        ("Example Service", "eyJsyntheticHeader.eyJsyntheticPayload.syntheticSignature"),
+        ("Example Service", "ghp_synthetic012345678901234567890123456789"),
+        ("Example Service", "xoxb-synthetic-token-value-0042"),
     ],
 )
 def test_enrollment_rejects_credential_material_in_plaintext_metadata(
