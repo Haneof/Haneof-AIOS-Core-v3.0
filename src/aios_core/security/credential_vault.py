@@ -858,6 +858,8 @@ class CredentialVault:
     def _connect(self):
         descriptor: int | None = None
         connection: sqlite3.Connection | None = None
+        windows_handles: tuple[object, object] | None = None
+        kernel32 = None
         try:
             if os.name == "posix":
                 descriptor = self._open_pinned_vault_descriptor()
@@ -888,8 +890,8 @@ class CredentialVault:
                         kernel32.CloseHandle(windows_handle)
                     kernel32.CloseHandle(directory_handle)
                     raise
-                # Keep both no-delete-share handles open until SQLite closes.
-                self._windows_connection_handles = (windows_handle, directory_handle)
+                # Keep both no-delete-share handles local to this connection until SQLite closes.
+                windows_handles = (windows_handle, directory_handle)
 
             connection.execute("PRAGMA journal_mode=DELETE")
             connection.execute("PRAGMA synchronous=FULL")
@@ -907,14 +909,13 @@ class CredentialVault:
                         self._verify_vault_descriptor(descriptor)
                     finally:
                         os.close(descriptor)
-                windows_handles = getattr(self, "_windows_connection_handles", None)
                 if windows_handles is not None:
-                    self._windows_connection_handles = None
                     try:
                         self._verify_windows_vault_identity(*windows_handles)
                     finally:
-                        for handle in windows_handles:
+                        if kernel32 is None:
                             kernel32, _ = _windows_security_apis()
+                        for handle in windows_handles:
                             kernel32.CloseHandle(handle)
 
     def _now(self) -> str:
