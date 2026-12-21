@@ -331,3 +331,25 @@ def test_vault_rejects_shared_parent_without_changing_its_permissions(tmp_path):
 
     assert shared.stat().st_mode & 0o777 == 0o755
     assert not vault_path.exists()
+
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission semantics")
+def test_vault_leaves_no_sqlite_sidecars_after_committed_operations(tmp_path):
+    vault = _vault(tmp_path)
+    metadata = vault.enroll(
+        platform="Example Service",
+        account="synthetic-user",
+        secret=bytearray(b"synthetic-sidecar-check"),
+    )
+    vault.list_metadata()
+    vault.display_to_user(
+        metadata.credential_id,
+        authorize_display=lambda _item: True,
+        display_secret=lambda _value: None,
+    )
+
+    assert not os.path.exists(f"{vault.path}-wal")
+    assert not os.path.exists(f"{vault.path}-shm")
+    assert not os.path.exists(f"{vault.path}-journal")
+    assert vault.path.stat().st_mode & 0o777 == 0o600
