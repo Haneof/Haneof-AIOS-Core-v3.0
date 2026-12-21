@@ -252,7 +252,18 @@ class CredentialVault:
         self.path = Path(path).expanduser().resolve()
         if world_db_path is not None:
             world_path = Path(world_db_path).expanduser().resolve()
-            if self.path == world_path:
+            same_world_database = self.path == world_path
+            if not same_world_database and self.path.exists() and world_path.exists():
+                try:
+                    # Different path strings can still identify the same SQLite
+                    # file through a hard link. Reject that alias before chmod,
+                    # directory creation, or opening either database.
+                    same_world_database = os.path.samefile(self.path, world_path)
+                except OSError as exc:
+                    raise VaultError(
+                        "could not verify credential-vault separation from the AIOS World database"
+                    ) from exc
+            if same_world_database:
                 raise ValueError("credential vault must not share the AIOS World database")
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._harden_local_permissions()
