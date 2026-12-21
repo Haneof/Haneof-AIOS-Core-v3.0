@@ -83,6 +83,21 @@ _SENSITIVE_ENDPOINT_QUERY_KEYS = frozenset({
 })
 
 
+def _is_sensitive_endpoint_query_key(key: str) -> bool:
+    normalized = key.casefold().replace("-", "_").replace(".", "_")
+    if normalized in _SENSITIVE_ENDPOINT_QUERY_KEYS:
+        return True
+    # Provider/vendor-specific aliases are numerous; be conservative about
+    # any query parameter whose name signals credential or authentication data.
+    return any(
+        marker in normalized
+        for marker in (
+            "key", "token", "auth", "password", "passwd", "secret",
+            "credential", "signature", "sig", "jwt",
+        )
+    )
+
+
 def safe_endpoint_for_provenance(endpoint: str) -> str:
     """Return a URL representation that cannot expose endpoint credentials."""
 
@@ -104,8 +119,7 @@ def safe_endpoint_for_provenance(endpoint: str) -> str:
             (
                 key,
                 "[REDACTED]"
-                if key.casefold().replace("-", "_").replace(".", "_")
-                in _SENSITIVE_ENDPOINT_QUERY_KEYS
+                if _is_sensitive_endpoint_query_key(key)
                 else value,
             )
             for key, value in urllib_parse.parse_qsl(

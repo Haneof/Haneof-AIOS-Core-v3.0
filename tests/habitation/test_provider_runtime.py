@@ -836,3 +836,48 @@ def test_provider_public_config_and_fingerprint_redact_endpoint_credentials(endp
     assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
     assert "tenant=synthetic-tenant" in config.public_config()["endpoint"]
     assert "[REDACTED]" in config.public_config()["endpoint"]
+
+
+
+def test_provider_config_fingerprint_ignores_endpoint_credentials_and_fragments():
+    first = ProviderConfig(
+        provider="openai",
+        model="offline-fingerprint",
+        endpoint=(
+            "https://first-user:first-password@provider.invalid/v1"
+            "?api_key=FIRST_SYNTHETIC_KEY&tenant=stable-tenant#FIRST_FRAGMENT"
+        ),
+    )
+    second = ProviderConfig(
+        provider="openai",
+        model="offline-fingerprint",
+        endpoint=(
+            "https://second-user:second-password@provider.invalid/v1"
+            "?api_key=SECOND_SYNTHETIC_KEY&tenant=stable-tenant#SECOND_FRAGMENT"
+        ),
+    )
+
+    assert first.public_config()["endpoint"] == second.public_config()["endpoint"]
+    assert first.config_fingerprint == second.config_fingerprint
+
+
+def test_provider_endpoint_redacts_unknown_vendor_auth_parameter_aliases():
+    config = ProviderConfig(
+        provider="openai",
+        model="offline-vendor-alias",
+        endpoint=(
+            "https://provider.invalid/v1?"
+            "subscription-key=SYNTHETIC_SUBSCRIPTION_KEY&"
+            "x-auth-token=SYNTHETIC_X_AUTH_TOKEN&"
+            "jwt=SYNTHETIC_JWT&region=synthetic-region"
+        ),
+    )
+    public = json.dumps(config.public_config(), sort_keys=True)
+
+    for marker in (
+        "SYNTHETIC_SUBSCRIPTION_KEY",
+        "SYNTHETIC_X_AUTH_TOKEN",
+        "SYNTHETIC_JWT",
+    ):
+        assert marker not in public
+    assert "region=synthetic-region" in public

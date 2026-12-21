@@ -153,3 +153,26 @@ def test_nvidia_public_config_and_provenance_redact_endpoint_credentials():
     assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
     assert "tenant=synthetic-tenant" in config.public_config()["endpoint"]
     assert "[REDACTED]" in config.public_config()["endpoint"]
+
+
+
+def test_nvidia_endpoint_fingerprint_ignores_endpoint_credentials():
+    first = NVIDIAProviderConfig(
+        provider="nvidia",
+        model="offline-fingerprint",
+        endpoint=(
+            "https://first-user:first-password@provider.invalid/v1"
+            "?x-api-key=FIRST_SYNTHETIC_KEY&tenant=stable-tenant#FIRST_FRAGMENT"
+        ),
+    )
+    second = NVIDIAProviderConfig(
+        provider="nvidia",
+        model="offline-fingerprint",
+        endpoint=(
+            "https://second-user:second-password@provider.invalid/v1"
+            "?x-api-key=SECOND_SYNTHETIC_KEY&tenant=stable-tenant#SECOND_FRAGMENT"
+        ),
+    )
+
+    assert first.public_config()["endpoint"] == second.public_config()["endpoint"]
+    assert first.config_fingerprint == second.config_fingerprint
