@@ -488,7 +488,9 @@ def test_deletion_during_authorization_prompt_cancels_display(tmp_path):
 
 def test_deleted_credential_ciphertext_is_removed_from_database_pages(tmp_path):
     vault = _vault(tmp_path)
-    secret_value = b"synthetic-delete-residue-marker-20261221-0042"
+    # Large synthetic value forces SQLite to use overflow pages as well as the
+    # table leaf page; checking only a short inline BLOB would miss residue there.
+    secret_value = b"synthetic-delete-residue-marker-" + bytes(range(256)) * 64
     metadata = vault.enroll(
         platform="Example Service",
         account="synthetic-delete-residue-check",
@@ -500,16 +502,24 @@ def test_deleted_credential_ciphertext_is_removed_from_database_pages(tmp_path):
             "SELECT protected_secret FROM credentials WHERE credential_id = ?",
             (metadata.credential_id,),
         ).fetchone()[0]
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
 
-    # Prove the synthetic encrypted payload was actually stored before deletion.
-    assert ciphertext in vault.path.read_bytes()
+    # Probe BLOB ranges beyond the first page so the assertion covers overflow data.
+    probes = tuple(
+        ciphertext[offset:offset + 128]
+        for offset in (page_size, page_size * 2, page_size * 3)
+        if offset + 128 <= len(ciphertext)
+    )
+    assert len(probes) == 3
+    database_before_delete = vault.path.read_bytes()
+    assert all(probe in database_before_delete for probe in probes)
 
     vault.delete(metadata.credential_id)
 
-    # secure_delete=ON and DELETE journaling must remove the old record bytes from
-    # the committed database, not merely make the row unreachable by SQL queries.
-    database_image = vault.path.read_bytes()
-    assert ciphertext not in database_image
+    # secure_delete=ON and DELETE journaling must remove old inline and overflow
+    # record bytes from the committed DB, not merely make the row unreachable.
+    database_after_delete = vault.path.read_bytes()
+    assert all(probe not in database_after_delete for probe in probes)
     assert not os.path.exists(f"{vault.path}-wal")
     assert not os.path.exists(f"{vault.path}-shm")
     assert not os.path.exists(f"{vault.path}-journal")
