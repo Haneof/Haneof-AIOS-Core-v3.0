@@ -768,3 +768,31 @@ def test_vault_rejects_parent_permissions_relaxed_after_initialization(tmp_path)
 
     # Never silently chmod a directory that may have become shared.
     assert parent.stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires POSIX root to simulate a foreign-owned Vault")
+def test_vault_rejects_foreign_owned_database_before_chmod(tmp_path):
+    vault = _vault(tmp_path)
+    vault.close()
+    os.chown(vault.path, 65534, -1)
+    vault.path.chmod(0o644)
+
+    with pytest.raises(VaultError, match="database must be owned by the current user"):
+        vault.list_metadata()
+
+    assert vault.path.stat().st_uid == 65534
+    assert vault.path.stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires POSIX root to simulate a foreign-owned Vault")
+def test_vault_rejects_foreign_owned_parent_before_creating_database(tmp_path):
+    parent = tmp_path / "foreign-vault"
+    parent.mkdir(mode=0o700)
+    os.chown(parent, 65534, -1)
+    path = parent / "vault.sqlite3"
+
+    with pytest.raises(VaultError, match="directory must be owned by the current user"):
+        CredentialVault(path=path, world_db_path=_world_db(tmp_path))
+
+    assert parent.stat().st_uid == 65534
+    assert not path.exists()
