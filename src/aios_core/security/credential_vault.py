@@ -131,17 +131,30 @@ class WindowsDPAPIProtector:
         if not output.pbData or output.cbData < 1:
             raise VaultError("Windows DPAPI returned an empty payload")
         result = bytearray(output.cbData)
-        ctypes.memmove(
-            (ctypes.c_ubyte * len(result)).from_buffer(result),
-            output.pbData,
-            len(result),
-        )
-        if wipe:
-            ctypes.memset(output.pbData, 0, output.cbData)
-        self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
-        output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
-        output.cbData = 0
-        return result
+        succeeded = False
+        try:
+            ctypes.memmove(
+                (ctypes.c_ubyte * len(result)).from_buffer(result),
+                output.pbData,
+                len(result),
+            )
+            succeeded = True
+            return result
+        finally:
+            # Decrypted DPAPI output is plaintext. Wipe the OS allocation even
+            # when allocating/copying the Python result fails; also clear a
+            # partially populated Python result if any later step raises.
+            if wipe and not succeeded:
+                _wipe_bytearray(result)
+            try:
+                if wipe:
+                    ctypes.memset(output.pbData, 0, output.cbData)
+            finally:
+                self._kernel32.LocalFree(
+                    ctypes.cast(output.pbData, ctypes.c_void_p)
+                )
+                output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
+                output.cbData = 0
 
     def protect(self, plaintext: bytearray) -> bytes:
         input_blob, input_buffer = self._input_blob(plaintext)
