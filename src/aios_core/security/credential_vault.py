@@ -165,7 +165,11 @@ class WindowsDPAPIProtector:
                 output.pbData,
                 len(result),
             )
-            pointer = output.pbData
+            # Copy the numeric address; ctypes field pointers alias structure storage.
+            address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+            pointer = ctypes.cast(
+                ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+            )
             size = int(output.cbData)
             # Detach before LocalFree: never attempt a second free after an error.
             output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
@@ -183,7 +187,11 @@ class WindowsDPAPIProtector:
                     _wipe_bytearray(result)
             finally:
                 if output.pbData:
-                    pointer = output.pbData
+                    # Copy the numeric address; ctypes field pointers alias structure storage.
+                    address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+                    pointer = ctypes.cast(
+                        ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+                    )
                     size = int(output.cbData)
                     output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                     output.cbData = 0
@@ -223,7 +231,11 @@ class WindowsDPAPIProtector:
                         ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
                 finally:
                     if output.pbData:
-                        pointer = output.pbData
+                        # Copy the numeric address; ctypes field pointers alias structure storage.
+                        address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+                        pointer = ctypes.cast(
+                            ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+                        )
                         size = int(output.cbData)
                         output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                         output.cbData = 0
@@ -256,7 +268,11 @@ class WindowsDPAPIProtector:
                 finally:
                     try:
                         if output.pbData:
-                            pointer = output.pbData
+                            # Copy the numeric address; ctypes field pointers alias structure storage.
+                            address = ctypes.cast(output.pbData, ctypes.c_void_p).value
+                            pointer = ctypes.cast(
+                                ctypes.c_void_p(address), ctypes.POINTER(ctypes.c_ubyte)
+                            )
                             size = int(output.cbData)
                             output.pbData = ctypes.POINTER(ctypes.c_ubyte)()
                             output.cbData = 0
