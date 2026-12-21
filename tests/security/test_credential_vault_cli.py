@@ -93,7 +93,6 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
         reveal_interactive(
             vault,
             metadata.credential_id,
-            input_fn=lambda _prompt: "NO",
             output_fn=denied_output.append,
         )
     assert "synthetic-password-0042" not in repr(denied_output)
@@ -103,6 +102,13 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
     retained_view = []
 
     from aios_core.security import credential_vault_cli
+
+    confirmations = iter([False, True])
+    monkeypatch.setattr(
+        credential_vault_cli,
+        "_confirm_console_show",
+        lambda: next(confirmations),
+    )
 
     def capture_console_buffer(value):
         shown_secret.append((value.readonly, bytes(value)))
@@ -116,7 +122,6 @@ def test_reveal_requires_explicit_fresh_confirmation_and_displays_locally(tmp_pa
     reveal_interactive(
         vault,
         metadata.credential_id,
-        input_fn=lambda _prompt: "SHOW",
         output_fn=shown_output.append,
     )
     assert shown_secret == [
