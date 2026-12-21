@@ -167,9 +167,12 @@ class WindowsDPAPIProtector:
                     self._kernel32.LocalFree(ctypes.cast(pointer, ctypes.c_void_p))
 
     def protect(self, plaintext: bytearray) -> bytes:
-        input_blob, input_buffer = self._input_blob(plaintext)
+        input_buffer: ctypes.Array | None = None
         output = _DataBlob()
         try:
+            # Include native input preparation in the wipe scope. A failed
+            # allocation/copy must still consume the caller's plaintext buffer.
+            input_blob, input_buffer = self._input_blob(plaintext)
             ok = self._crypt32.CryptProtectData(
                 ctypes.byref(input_blob),
                 "AIOS Local Credential Vault",
@@ -186,7 +189,8 @@ class WindowsDPAPIProtector:
                 _wipe_bytearray(protected)
         finally:
             _wipe_bytearray(plaintext)
-            ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
+            if input_buffer is not None:
+                ctypes.memset(input_buffer, 0, ctypes.sizeof(input_buffer))
             if output.pbData:
                 self._kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
 
