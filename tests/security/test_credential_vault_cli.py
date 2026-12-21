@@ -270,9 +270,9 @@ def test_enrollment_does_not_accept_injected_secret_reader():
 @pytest.mark.parametrize(
     ("typed_value", "expected"),
     [
-        ("SHOW\\r\\n", True),
-        ("NO\\r\\n", False),
-        ("synthetic-password-0042\\r\\n", False),
+        ("SHOW\r\n", True),
+        ("NO\r\n", False),
+        ("synthetic-password-0042\r\n", False),
     ],
 )
 def test_console_confirmation_compares_mutable_buffer_without_string_decode(
@@ -332,4 +332,4 @@ def test_console_confirmation_compares_mutable_buffer_without_string_decode(
 
     assert credential_vault_cli._confirm_console_show() is expected
     assert native_buffers
-    assert all(buffer[index] == "\\x00" for index in range(len(buffer)))
+    assert all(buffer[index] == "\x00" for index in range(len(buffer)))
