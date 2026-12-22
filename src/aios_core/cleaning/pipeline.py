@@ -9,7 +9,7 @@ Claim while retaining the canonical source Observation.
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Literal, Mapping, Sequence
 
 from aios_core.contracts.enums import ErrorCode, GarbageReviewState, ObjectType, SourceClass
@@ -509,7 +509,11 @@ class GarbageReviewService:
             reason=expected_reason,
             changed_at=current.reviewed_at,
         )
-        confirmed_at = as_utc(current.reviewed_at, "reviewed_at")
+        reviewed_at = as_utc(current.reviewed_at, "reviewed_at")
+        # The final CONFIRMED receipt is committed after the Claim retraction.
+        # Give this audit revision a strictly later knowledge time so its pinned
+        # retraction Claim@N+1 is visible under WorldStore's learned_at cutoff.
+        confirmed_at = reviewed_at + timedelta(microseconds=1)
         confirmed = GarbageReviewCandidate.model_validate({
             **current.model_dump(mode="python"),
             "revision": current.revision + 1,
