@@ -10,7 +10,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
-from aios_core.query.search import WorldSearchIndex
+from aios_core.query.search import WorldSearchIndex, derive_dimension
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 from aios_core.summaries.dimension_summary import (
@@ -165,6 +165,25 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         _summary_window(before_cleaning),
         content="历史日总结包含了后来被确认的广告噪声。",
         generated_at=DAY + timedelta(hours=23),
+    )
+    historical_day_payload = store.get_payload(historical_day.object_id)
+    assert historical_day_payload["metadata"]["dimension"] == INTERACTION_DIMENSION
+    assert historical_day_payload["summary_status"] == "current"
+    stored_day_summaries = list(
+        store.iter_latest_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+    )
+    assert any(
+        item["object_id"] == historical_day.object_id
+        for item in stored_day_summaries
+    )
+    assert derive_dimension(historical_day_payload, ObjectType.SUMMARY.value) == INTERACTION_DIMENSION
+    assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
+        historical_day.object_id,
+        ObjectType.SUMMARY.value,
+        historical_day_payload,
     )
     historical_week_input = before_cleaning.prepare(
         dimension=INTERACTION_DIMENSION,

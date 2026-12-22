@@ -65,10 +65,15 @@ def test_wearable_observations_keep_dimensions_and_reach_scheduler_summaries(tmp
         dimensions=tuple(sorted(expected)),
         max_jobs=16,
     )
-    assert {item.dimension for item in scheduled.commits} == expected
+    committed_summaries = [
+        store.get_payload(commit.object_id, revision=commit.revision)
+        for commit in scheduled.commits
+    ]
+    assert {
+        summary["metadata"]["dimension"] for summary in committed_summaries
+    } == expected
 
-    for commit in scheduled.commits:
-        summary = store.get_payload(commit.object_id, revision=commit.revision)
+    for summary in committed_summaries:
         assert summary["summary_status"] == "current"
         assert summary["metadata"]["dimension"] in expected
         assert summary["source_refs"]
