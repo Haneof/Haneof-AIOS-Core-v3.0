@@ -113,3 +113,35 @@ def test_handler_cache_can_be_reset(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_attribute_is_reported_by_the_loader() -> None:
     with pytest.raises(HeadlessConfigurationError, match="not found"):
         load_model_handler("aios_core.runtime.live_handler:does_not_exist")
+
+def test_cli_handler_exposes_provider_durable_fact_extractor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HeadlessCore must discover the T2' extractor through the module wrapper."""
+    calls: list[tuple[str, str]] = []
+
+    def extractor(user_input: str, assistant_text: str) -> list[dict[str, object]]:
+        calls.append((user_input, assistant_text))
+        return [{"domain": "user_understanding", "statement": "用户长期维护 AIOS。"}]
+
+    def provider_handler(_snapshot):
+        return None
+
+    provider_handler.extract_durable_facts = extractor  # type: ignore[attr-defined]
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+
+    exposed = getattr(live_handler.handler, "extract_durable_facts", None)
+    assert callable(exposed)
+    assert exposed("我长期维护 AIOS。", "我会持续协助维护。") == [
+        {"domain": "user_understanding", "statement": "用户长期维护 AIOS。"}
+    ]
+    assert calls == [("我长期维护 AIOS。", "我会持续协助维护。")]
+
+
+def test_cli_handler_extraction_fails_loudly_when_provider_has_no_extractor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def provider_handler(_snapshot):
+        return None
+
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+    with pytest.raises(RuntimeError, match="does not expose extract_durable_facts"):
+        live_handler.handler.extract_durable_facts("普通聊天", "答复")
