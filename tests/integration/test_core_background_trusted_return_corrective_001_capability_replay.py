@@ -982,6 +982,11 @@ def test_side_effecting_capability_inventory_is_fully_enumerated(tmp_path):
         "propose_tool",
         "record_ai_promise",
         "reconcile_ai_promise",
+        # These two-pass semantic review capabilities have their own direct,
+        # subject-isolation, recovery, and resident-runtime matrix in
+        # tests/integration/test_v3_garbage_review.py.
+        "submit_garbage_review_candidate",
+        "review_garbage_review_candidate",
     }
     reachable = sorted(
         item["name"]
