@@ -38,6 +38,125 @@ def _canonical_sha256(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def validate_first_pass_decisions(
+    records: Sequence[Mapping[str, Any]],
+    decisions: Any,
+) -> dict[str, Any]:
+    """Validate complete first-pass coverage and construct the exact DROP allowlist.
+
+    The first-pass prompts have two supported, explicit schemas: the original
+    three-field decision and the tagging schema with one additional relevance
+    field. Each source record must be classified exactly once.
+    """
+    if isinstance(records, (str, bytes)) or not isinstance(records, Sequence):
+        raise ValueError("first-pass records must be a sequence")
+
+    record_by_id: dict[str, Mapping[str, Any]] = {}
+    for record in records:
+        if not isinstance(record, Mapping):
+            raise ValueError("first-pass source record must be an object")
+        record_id = record.get("id")
+        source = record.get("dim")
+        value = record.get("text")
+        if (
+            not isinstance(record_id, str)
+            or not record_id.strip()
+            or record_id != record_id.strip()
+        ):
+            raise ValueError("source record id must be a normalized nonblank string")
+        if record_id in record_by_id:
+            raise ValueError(f"duplicate source record id: {record_id}")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"source record dimension must be nonblank: {record_id}")
+        if not isinstance(value, str):
+            raise ValueError(f"source record text must be a string: {record_id}")
+        record_by_id[record_id] = record
+
+    if not isinstance(decisions, list):
+        raise ValueError("first-pass decisions must be a JSON array")
+    if len(decisions) != len(record_by_id):
+        raise ValueError(
+            "first-pass decision count must exactly match source records"
+        )
+
+    normalized: dict[str, dict[str, str]] = {}
+    for decision in decisions:
+        if not isinstance(decision, Mapping):
+            raise ValueError("first-pass decision must be an object")
+        keys = set(decision)
+        if keys not in (
+            {"id", "decision", "reason"},
+            {"id", "decision", "relevance", "reason"},
+        ):
+            raise ValueError("first-pass decision has an unsupported schema")
+
+        record_id = decision.get("id")
+        action = decision.get("decision")
+        reason = decision.get("reason")
+        if (
+            not isinstance(record_id, str)
+            or not record_id.strip()
+            or record_id != record_id.strip()
+        ):
+            raise ValueError(
+                "first-pass decision id must be a normalized nonblank string"
+            )
+        if record_id not in record_by_id:
+            raise ValueError(f"unknown first-pass record id: {record_id}")
+        if record_id in normalized:
+            raise ValueError(f"duplicate first-pass record id: {record_id}")
+        if not isinstance(action, str) or action not in {"keep", "drop"}:
+            raise ValueError(f"invalid first-pass action for {record_id}")
+        if (
+            not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > _MAX_DECISION_REASON_CHARS
+        ):
+            raise ValueError(
+                f"first-pass reason must contain 1..{_MAX_DECISION_REASON_CHARS} characters: {record_id}"
+            )
+
+        row = {
+            "id": record_id,
+            "decision": action,
+            "reason": reason.strip(),
+        }
+        if "relevance" in decision:
+            relevance = decision.get("relevance")
+            if (
+                not isinstance(relevance, str)
+                or relevance not in {"user", "other", "media", "unknown"}
+            ):
+                raise ValueError(f"invalid first-pass relevance for {record_id}")
+            row["relevance"] = relevance
+        normalized[record_id] = row
+
+    missing = set(record_by_id) - set(normalized)
+    extra = set(normalized) - set(record_by_id)
+    if missing or extra:
+        raise ValueError(
+            f"first-pass decision set mismatch; missing={sorted(missing)!r}, extra={sorted(extra)!r}"
+        )
+
+    ordered_decisions = [normalized[key] for key in record_by_id]
+    drop_candidates = [
+        {
+            "id": decision["id"],
+            "source": str(record_by_id[decision["id"]]["dim"]),
+            "content": str(record_by_id[decision["id"]]["text"])[:60],
+            "first_reason": decision["reason"],
+        }
+        for decision in ordered_decisions
+        if decision["decision"] == "drop"
+    ]
+    return {
+        "validated": True,
+        "decisions": ordered_decisions,
+        "candidate_ids": [candidate["id"] for candidate in drop_candidates],
+        "drop_candidates": drop_candidates,
+    }
+
+
 def validate_second_pass_decisions(
     candidates: Sequence[Mapping[str, Any]],
     decisions: Any,
