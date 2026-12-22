@@ -19,7 +19,7 @@ def test_wearable_observations_keep_dimensions_and_reach_scheduler_summaries(tmp
     )
     _, vitals = pipeline.ingest_ppg_stream(
         [
-            (now + timedelta(seconds=i), 70.0 + (i % 4) * 0.5)
+            (now + timedelta(milliseconds=i), 70.0 + (i % 4) * 0.5)
             for i in range(3_600)
         ]
     )
