@@ -370,7 +370,6 @@ class DimensionSummaryService:
                 for payload in self.store.iter_latest_payloads(
                     object_type=ObjectType.SUMMARY,
                     subject_id=source_subject,
-                    metadata_equals={"dimension": dimension},
                 ):
                     summary_id = str(payload.get("object_id") or "")
                     summary_revision = int(payload.get("revision") or 0)
