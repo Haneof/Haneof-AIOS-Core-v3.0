@@ -133,6 +133,34 @@ def tokens_for(text: str) -> set[str]:
     return tokens
 
 
+def index_texts_for(payload: dict, object_type: str) -> list[str]:
+    """Return only contract-whitelisted searchable text for one World object.
+
+    Shared by keyword and semantic projections. This is mechanical indexing,
+    not a durable write or semantic interpretation; unknown fields are ignored.
+    """
+    texts: list[str] = []
+    for name in _TEXT_FIELDS.get(object_type, ()):
+        value = payload.get(name)
+        if object_type == "observation" and name == "value":
+            texts.extend(_iter_projection_scalar_texts(value))
+        elif (
+            isinstance(value, list)
+            and (
+                (object_type == "tool_proposal" and name in {"use_cases", "current_limitations"})
+                or (object_type == "narrative_segment" and name == "theme_tags")
+            )
+        ):
+            texts.extend(
+                item.strip()
+                for item in value
+                if isinstance(item, str) and item.strip()
+            )
+        elif isinstance(value, str) and value.strip():
+            texts.append(value.strip())
+    return texts
+
+
 def normalize_alias(text: str) -> str:
     return " ".join(text.strip().lower().split())
 
@@ -430,25 +458,7 @@ class WorldSearchIndex:
         if not isinstance(payload, dict):
             return
 
-        texts: list[str] = []
-        for name in _TEXT_FIELDS.get(object_type, ()):
-            value = payload.get(name)
-            if object_type == "observation" and name == "value":
-                texts.extend(_iter_projection_scalar_texts(value))
-            elif (
-                isinstance(value, list)
-                and (
-                    (object_type == "tool_proposal" and name in {"use_cases", "current_limitations"})
-                    or (object_type == "narrative_segment" and name == "theme_tags")
-                )
-            ):
-                texts.extend(
-                    item.strip()
-                    for item in value
-                    if isinstance(item, str) and item.strip()
-                )
-            elif isinstance(value, str) and value.strip():
-                texts.append(value.strip())
+        texts = index_texts_for(payload, object_type)
         tokens: set[str] = set()
         for text in texts:
             tokens |= tokens_for(text)
