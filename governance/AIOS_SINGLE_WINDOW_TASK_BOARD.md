@@ -1,3 +1,14 @@
+## 2026-12-22 — P16 Recovery Staging Path Collision Hardening
+
+- **Task:** `PM-P16-RECOVERY-STAGING-PATH-COLLISION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on clean branch `pm/p16-recovery-staging-path-collision-001`, rooted at `main@ef37feddc82494fea0c735068b1318c294024761`.
+- **Finding:** at #449 exact head, World backup uses deterministic `<destination>.tmp` and restore uses `<target>.restore.tmp`; both call `_unlink_sqlite_family`, which unconditionally deletes that path and its `-wal` / `-shm` siblings. An unrelated CredentialVault or other user file at one of these names can be destroyed. Direct destination collision checks do not cover internal staging collisions.
+- **Authorized exact scope:** `src/aios_core/headless/recovery.py`, `tests/integration/test_p16_vault_backup_isolation.py`, this task board, and `governance/baseline.json`. Every commit touching protected source/tests must carry `Authorized-Task: PM-P16-RECOVERY-STAGING-PATH-COLLISION-001`.
+- **Implementation requirement:** allocate exclusive, unique same-directory staging files; cleanup may remove only the exact file/sidecars owned by the current operation. Preserve atomic no-overwrite publication, SQLite online backup, writer lease, fsync/checkpoint and refuse-existing-target semantics. Never pre-delete deterministic staging paths.
+- **Tests:** synthetic Vault at the former backup staging name; synthetic Vault at the former restore staging name; sentinel `-wal` and `-shm` files at old derived names; retain existing direct collision and normal backup/restore isolation cases. Assert hashes, metadata, and protected ciphertext remain unchanged.
+- **Boundaries:** synthetic-only secrets, no real credentials/provider/paid services, no changes to sealed Resident evidence, no Vault export/import APIs, no merge or `pinned_sha` change. Independent acceptance required; P16 remains OPEN.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
