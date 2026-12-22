@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.ai_world import (
+    AI_SELF_SUBJECT_ID,
     AIWorldClaimRequest,
     AIWorldCognitionService,
     AIWorldDomain,
@@ -3002,3 +3003,102 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
     assert resumed.runtime is not None and resumed.runtime.silenced is True
     assert t1_leaf.object_id in str(observed["lineage"])
     assert t1_dependency_leaf.object_id in str(observed["lineage"])
+
+
+def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(tmp_path):
+    store, index = _world(tmp_path)
+    conversation = ConversationIngestor(store)
+    turn = conversation.commit_turn(
+        session_id="c14-ai-self-maintenance-evidence",
+        turn_index=1,
+        user_text="你之前遇到类似问题时太快下结论了，之后先核对事实。",
+        assistant_text="我之前会先给结论；之后会先核对事实和来源。",
+        occurred_at=NOW,
+    )
+    user_ref = ObjectRef(object_id=turn.user_observation_id, revision=1)
+    assistant_ref = ObjectRef(object_id=turn.assistant_observation_id, revision=1)
+
+    initial = AIWorldCognitionService(store=store, index=index).commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.SELF,
+            statement="我在类似问题上会先给出结论，再核对事实。",
+            evidence_refs=(user_ref, assistant_ref),
+            confidence=0.78,
+            scope_key="judgment.pacing",
+            tags=("core_context",),
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    claim_id = initial.claim.claim_id
+    summary_ref = _summary(
+        store,
+        "sum_c14_ai_self_maintenance",
+        (user_ref, assistant_ref),
+        dimension="dim:user_ai_interaction",
+        at=NOW + timedelta(minutes=10),
+    )
+    scheduled = _schedule(store, index, summary_ref)
+    revised_statement = "我在类似问题上容易过快下结论，应先核对事实和来源。"
+    snapshots = []
+
+    def model(snapshot):
+        snapshots.append(snapshot)
+        if snapshot.wake_reason == WakeSource.COGNITIVE_DERIVATION.value:
+            assert snapshot.cockpit["task_context"]["cognitive_derivation"]["summary_ref"] == (
+                summary_ref.model_dump(mode="json")
+            )
+            if not snapshot.capability_history:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="revise_claim",
+                            arguments={
+                                "target_ref": {"object_id": claim_id, "revision": 1},
+                                "reason": "本轮用户纠正和实际回应共同修订模型自身判断习惯。",
+                                "evidence_refs": [
+                                    user_ref.model_dump(mode="json"),
+                                    assistant_ref.model_dump(mode="json"),
+                                ],
+                                "replacement_content": revised_statement,
+                                "confidence": 0.95,
+                            },
+                        ),
+                    )
+                )
+            revised = snapshot.capability_history[-1]
+            assert revised.ok is True
+            assert revised.data["new_revision"] == 2
+            return ModelDirective(silence=True)
+
+        self_items = snapshot.cockpit["ai_identity"][AIWorldDomain.SELF.value]
+        current = next(item for item in self_items if item["object_id"] == claim_id)
+        assert current["revision"] == 2
+        assert current["subject_id"] == AI_SELF_SUBJECT_ID
+        assert current["dimension"] == "dim:ai_self"
+        assert current["statement"] == revised_statement
+        return ModelDirective(response="我会按更新后的自我认知先核验事实与来源。")
+
+    runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
+    wake = runtime.run_wake(
+        wake_ref=ObjectRef(
+            object_id=scheduled.wake.wake_id,
+            revision=scheduled.wake.revision,
+        ),
+        now=NOW + timedelta(minutes=30),
+    )
+    assert wake.runtime is not None and wake.runtime.silenced is True
+    latest = store.get_payload(claim_id)
+    assert latest["revision"] == 2
+    assert latest["subject_id"] == AI_SELF_SUBJECT_ID
+    assert latest["metadata"]["dimension"] == "dim:ai_self"
+    assert latest["content"] == revised_statement
+
+    chat = runtime.run_turn(
+        session_id="c14-ai-self-maintenance-new-session",
+        turn_index=1,
+        user_input="继续处理当前工程任务。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=45),
+    )
+    assert chat.runtime.response == "我会按更新后的自我认知先核验事实与来源。"
+    assert len(snapshots) == 3
