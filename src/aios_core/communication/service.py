@@ -101,6 +101,99 @@ class CommunicationExperienceService:
                 "(Observation or Outcome); assistant output alone is not feedback"
             )
 
+    @staticmethod
+    def _payload_occurred_at(payload: dict[str, Any], label: str) -> datetime:
+        occurred = payload.get("occurred")
+        raw = occurred.get("start") if isinstance(occurred, dict) else None
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(f"{label} must carry an exact occurred timestamp")
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"{label} has an invalid occurred timestamp") from exc
+        return as_utc(parsed, f"{label}.occurred")
+
+    def _validate_followup_attribution(
+        self,
+        *,
+        action_ref: ObjectRef,
+        feedback_refs: Sequence[ObjectRef],
+        recorded_at: datetime,
+    ) -> None:
+        """Require feedback to be a later user turn in the same conversation."""
+        action = self.store.get_payload(
+            action_ref.object_id,
+            revision=action_ref.revision,
+        )
+        if str(action.get("object_type") or "") != ObjectType.OBSERVATION.value:
+            raise ValueError("communication action_ref must identify an assistant Observation")
+        action_metadata = action.get("metadata") if isinstance(action.get("metadata"), dict) else {}
+        if (
+            str(action_metadata.get("role") or "").lower() != "assistant"
+            or str(action.get("created_by") or "").lower() != "conversation_ingest:assistant"
+        ):
+            raise ValueError("communication action_ref must identify a persisted assistant output")
+        session_id = str(action_metadata.get("session_id") or "").strip()
+        try:
+            action_turn = int(action_metadata.get("turn_index"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("assistant output must carry a valid turn_index") from exc
+        if not session_id or action_turn < 1:
+            raise ValueError("assistant output must carry session and turn identity")
+        action_time = self._payload_occurred_at(action, "assistant output")
+
+        for ref in feedback_refs:
+            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            if str(payload.get("object_type") or "") != ObjectType.OBSERVATION.value:
+                raise ValueError("follow-up communication feedback must be a user Observation")
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            if (
+                str(metadata.get("role") or "").lower() != "user"
+                or str(payload.get("created_by") or "").lower() != "conversation_ingest:user"
+            ):
+                raise ValueError("follow-up communication feedback must be a persisted user message")
+            if str(metadata.get("session_id") or "").strip() != session_id:
+                raise ValueError("communication feedback must belong to the assistant output session")
+            try:
+                feedback_turn = int(metadata.get("turn_index"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("user feedback must carry a valid turn_index") from exc
+            if feedback_turn <= action_turn:
+                raise ValueError("communication feedback must occur in a later turn")
+            feedback_time = self._payload_occurred_at(payload, "user feedback")
+            if feedback_time <= action_time:
+                raise ValueError("communication feedback must occur after the assistant output")
+            if feedback_time > recorded_at:
+                raise ValueError("communication experience cannot predate its feedback evidence")
+
+    def _ensure_feedback_not_consumed(
+        self,
+        *,
+        feedback_refs: Sequence[ObjectRef],
+        experience_id: str,
+    ) -> None:
+        candidate = {(ref.object_id, int(ref.revision or 0)) for ref in feedback_refs}
+        for existing in self.store.list_payloads(
+            object_type=ObjectType.COMMUNICATION_EXPERIENCE,
+            subject_id=self.subject_id,
+        ):
+            if str(existing.get("object_id") or "") == experience_id:
+                continue
+            if not existing.get("action_ref"):
+                continue
+            metadata = (
+                existing.get("metadata")
+                if isinstance(existing.get("metadata"), dict)
+                else {}
+            )
+            used = {
+                (str(item.get("object_id") or ""), int(item.get("revision") or 0))
+                for item in (metadata.get("evidence_refs") or [])
+                if isinstance(item, dict)
+            }
+            if candidate & used:
+                raise ValueError("communication feedback evidence has already been consumed")
+
     def record(
         self,
         request: CommunicationExperienceRequest,
@@ -119,6 +212,11 @@ class CommunicationExperienceService:
                 raise ValueError(
                     "communication action_ref crosses the runtime subject scope"
                 )
+            self._validate_followup_attribution(
+                action_ref=request.action_ref,
+                feedback_refs=request.evidence_refs,
+                recorded_at=recorded,
+            )
         for ref in all_refs:
             payload = self.store.get_payload(ref.object_id, revision=ref.revision)
             if str(payload.get("subject_id") or "") != self.subject_id:
@@ -132,6 +230,12 @@ class CommunicationExperienceService:
             tuple((r.object_id, r.revision) for r in request.evidence_refs),
             recorded.isoformat(),
         )
+        if request.action_ref is not None:
+            self._ensure_feedback_not_consumed(
+                feedback_refs=request.evidence_refs,
+                experience_id=experience_id,
+            )
+
         experience = CommunicationExperience(
             object_id=experience_id,
             subject_id=self.subject_id,

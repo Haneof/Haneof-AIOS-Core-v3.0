@@ -137,7 +137,11 @@ class ExperienceTracker:
             acc = sum(1 for r in reactions if r == UserReaction.ACCEPTED)
             res = sum(1 for r in reactions if r == UserReaction.RESISTED)
             ign = sum(1 for r in reactions if r == UserReaction.IGNORED)
-            total = len(reactions)
+            # UNKNOWN is retained as an auditable experience, but is not
+            # evidence for or against a style and must not dilute the posterior.
+            total = acc + res + ign
+            if total == 0:
+                continue
 
             # Laplace/Bayesian smoothing (alpha=1, beta=1)
             posterior = (acc + 1.0) / (total + 2.0)
@@ -254,3 +258,19 @@ class ExperienceTracker:
 
         rules.sort(key=lambda r: r.resistance_rate, reverse=True)
         return rules
+
+
+def test_unknown_reaction_is_excluded_from_bayesian_denominator(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = ExperienceTracker(store=store)
+    ev = _seed_user_feedback_obs(store, "obs_unknown_feedback", "没有明确评价")
+
+    tracker.record_interaction_experience(
+        scenario="daily_chat",
+        style="concise",
+        user_reaction=UserReaction.UNKNOWN,
+        evidence_refs=[ev],
+        recorded_at=NOW,
+    )
+
+    assert tracker.get_style_stats("daily_chat") == []

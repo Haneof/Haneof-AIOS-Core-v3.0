@@ -6,7 +6,7 @@ text fields must be keyword-searchable through the world search index
 and content only landed in an empty haystack).
 
 G-2: a failure of the automatic per-turn experience write in
-``FusedTurnRuntime._record_turn_experience`` must leave a trace (warning
+``FusedTurnRuntime._record_followup_experience`` must leave a trace (warning
 log + failure counter) instead of vanishing in a bare ``except: pass``.
 """
 
@@ -128,7 +128,7 @@ class _FailingExperienceTracker:
     """Stand-in tracker whose write always fails (G-2 regression)."""
 
     def record_interaction_experience(self, **kwargs):
-        raise RuntimeError("simulated experience write failure")
+        raise RuntimeError("simulated follow-up experience write failure")
 
 
 def test_g2_failed_experience_write_is_logged_and_counted(tmp_path, caplog):
@@ -147,12 +147,18 @@ def test_g2_failed_experience_write_is_logged_and_counted(tmp_path, caplog):
     runtime.experience_tracker = _FailingExperienceTracker()
     with caplog.at_level(logging.WARNING, logger="aios_core.runtime.turn_runtime"):
         # Must not raise: the turn itself still completes.
-        runtime._record_turn_experience(
-            user_input="好的",
-            assistant_text="收到",
-            user_obs_ref=ObjectRef(object_id="obs_test", revision=1),
+        runtime._record_followup_experience(
+            user_input="回答太长了，请简洁一点。",
+            prior_assistant_message={
+                "text": "这是一段用于验证后续沟通反馈失败处理的较长助手回答。",
+                "object_ref": {"object_id": "obs_prior", "revision": 1},
+            },
+            feedback_user_obs_ref=ObjectRef(
+                object_id="obs_feedback",
+                revision=1,
+            ),
             occurred_at=NOW,
         )
 
     assert runtime.experience_record_failures == 1
-    assert "failed to record turn experience" in caplog.text
+    assert "failed to record causally attributed turn experience" in caplog.text

@@ -1,3 +1,14 @@
+## 2026-12-22 — PM-COMMUNICATION-FEEDBACK-PROVENANCE-001 REGISTERED / IMPLEMENTATION IN PROGRESS
+
+- **Task:** `PM-COMMUNICATION-FEEDBACK-PROVENANCE-001`; defect source [Issue #423](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/423).
+- **Authorization:** registered in `governance/baseline.json` on branch `pm-communication-feedback-provenance-001`, derived directly from main `ef37feddc82494fea0c735068b1318c294024761`. Main and `pinned_sha` are unchanged.
+- **Scope:** communication feedback attribution only. Prevent current-turn user input from being counted as feedback on the assistant output generated after it; unknown/no-signal observations do not affect Bayesian denominators; any future feedback must pin the exact earlier assistant output and a later same-subject user Observation/Outcome, with strict temporal ordering and idempotent consumption.
+- **Guardrail:** no default ACCEPTED; no inferred IGNORED from silence without auditable read/timeout evidence. Raw conversation Observations remain immutable and retained.
+- **Acceptance:** tests for current-turn non-attribution, subsequent-turn exact-output attribution, subject/time mismatch rejection, duplicate feedback, unknown exclusion from counts/posterior, and no-signal non-learning. Exact-head CI and independent review required; keep Draft/unmerged and do not advance `pinned_sha`.
+- **Current status:** governance registered; implementation and CI pending.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
