@@ -1624,3 +1624,25 @@ def test_cg001_historical_ai_world_reads_preserve_latest_knowable_revision(tmp_p
     )
 
     assert result.runtime.response == "historical cognition stayed on rev1"
+
+
+def test_current_turn_request_is_not_learned_as_feedback_on_its_own_answer(tmp_path):
+    db = tmp_path / "same_turn_feedback_is_not_feedback.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda snapshot: ModelDirective(response="这是本轮新生成的回答。"),
+    )
+
+    runtime.run_turn(
+        session_id="same-turn-feedback",
+        turn_index=1,
+        user_input="谢谢，收到。",
+        current_topic=None,
+        occurred_at=NOW,
+    )
+
+    assert runtime.experience_tracker.get_style_stats("daily_chat") == []

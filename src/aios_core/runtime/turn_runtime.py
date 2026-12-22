@@ -4314,13 +4314,9 @@ class FusedTurnRuntime:
             occurred_at=occurred_at,
         )
 
-        # DEF-002: Close Bayesian communication adaptation loop automatically
-        self._record_turn_experience(
-            user_input=user_input,
-            assistant_text=assistant_text,
-            user_obs_ref=ObjectRef(object_id=user_commit.observation_id, revision=1),
-            occurred_at=occurred_at,
-        )
+        # Feedback is never inferred from the request that preceded this answer.
+        # Until a later-turn, exact-output attribution is available, fail closed:
+        # keep the raw observations, but do not train communication preferences.
 
         # Summarization is maintenance after the user-visible turn. Deterministic
         # code decides when a closed range needs summarization; an injected real
