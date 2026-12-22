@@ -1660,14 +1660,7 @@ def test_followup_style_feedback_is_attributed_to_previous_assistant_output(tmp_
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
-        model_handler=lambda snapshot: ModelDirective(
-            response=(
-                prior_answer
-                if snapshot.cockpit["task_context"]["topic_state"]["topic"] is None
-                and "请给我一个较长说明" in snapshot.cockpit["user_input"]
-                else "收到，我会更简洁。"
-            )
-        ),
+        model_handler=lambda snapshot: ModelDirective(response=prior_answer),
     )
 
     first = runtime.run_turn(
