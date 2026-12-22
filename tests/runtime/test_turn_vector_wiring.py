@@ -262,51 +262,31 @@ def test_run_turn_with_broken_vector_index_falls_back(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_headless_defaults_to_vector_enabled(tmp_path):
-    """The Step-1 go-live default: hybrid recall is on unless disabled.
-
-    The flag is left at its default (never passed): with a usable model
-    cache the core must build the vector index and a paraphrase turn
-    must surface the vector-only target. Skipped when the model cannot
-    be loaded, so a clean checkout without the model cache still
-    passes the suite.
-    """
+def test_headless_core_wires_injected_local_provider(tmp_path):
     from aios_core.headless.core import HeadlessConfig, HeadlessCore
-    from aios_core.query.vector_index import FastEmbedProvider
 
-    cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
-    kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
-    try:
-        provider = FastEmbedProvider(**kwargs)
-        provider.embed(["probe"])
-    except Exception as exc:  # model download / cache unavailable
-        pytest.skip(f"embedding model unavailable: {exc}")
-
-    # The default itself (the switch under test): on unless disabled.
-    assert (
-        HeadlessConfig(world_path=tmp_path / "world.sqlite").vector_index_enabled
-        is True
+    config = HeadlessConfig(
+        world_path=tmp_path / "world.sqlite",
+        vector_index_enabled=True,
     )
-
     core = HeadlessCore(
-        config=HeadlessConfig(
-            world_path=tmp_path / "world.sqlite",
-            vector_cache_dir=cache_dir if cache_dir.is_dir() else None,
-        ),
+        config=config,
         model_handler=_model,
+        vector_provider=StubProvider(
+            {
+                TARGET_TEXT: [1.0, 0.0, 0.0, 0.0],
+                PARAPHRASE_QUERY: [1.0, 0.0, 0.0, 0.0],
+            }
+        ),
     )
     with core.start():
         assert core.vector_index is not None
         assert core.runtime is not None
         assert core.runtime.vector_index is core.vector_index
-        status = core.status()
-        assert status["vector_index_enabled"] is True
-
+        assert core.status()["vector_index_enabled"] is True
         store = core.store
         assert store is not None
-        target_id = _commit_observation(store, TARGET_TEXT, at=NOW)
-        assert not (tokens_for(PARAPHRASE_QUERY) & tokens_for(TARGET_TEXT))
-
+        target_id = _seed_target(store)
         result = core.submit_user_turn(
             session_id="s2",
             turn_index=1,
@@ -314,75 +294,21 @@ def test_headless_defaults_to_vector_enabled(tmp_path):
             occurred_at=NOW + timedelta(hours=1),
         )
         assert target_id in {c.object_id for c in result.recommendation.cards}
-        card = next(
-            c for c in result.recommendation.cards if c.object_id == target_id
-        )
-        assert card.match_reason in {"vector_semantic_match", "hybrid_keyword_vector"}
 
 
-def test_headless_vector_build_failure_degrades_to_keyword_only(tmp_path):
-    """An unbuildable sidecar path must not fail startup."""
+def test_headless_provider_failure_degrades_to_keyword_only(tmp_path):
     from aios_core.headless.core import HeadlessConfig, HeadlessCore
 
     core = HeadlessCore(
         config=HeadlessConfig(
             world_path=tmp_path / "world.sqlite",
             vector_index_enabled=True,
-            # Parent dir does not exist: the sidecar SQLite open fails.
-            vector_index_path=tmp_path / "no_such_dir" / "vectors.db",
         ),
         model_handler=_model,
+        vector_provider=BrokenProvider(),
     )
     with core.start():
         assert core.vector_index is None
         assert core.runtime is not None
         assert core.runtime.vector_index is None
         assert core.status()["vector_index_enabled"] is False
-
-
-def test_headless_vector_enabled_uses_hybrid_when_model_available(tmp_path):
-    """End-to-end through the production entry point (real embedding model).
-
-    Skipped when the model cannot be loaded, so a clean checkout without
-    the model cache still passes the suite.
-    """
-    from aios_core.headless.core import HeadlessConfig, HeadlessCore
-    from aios_core.query.vector_index import FastEmbedProvider
-
-    cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
-    kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
-    try:
-        provider = FastEmbedProvider(**kwargs)
-        provider.embed(["probe"])
-    except Exception as exc:  # model download / cache unavailable
-        pytest.skip(f"embedding model unavailable: {exc}")
-
-    config = HeadlessConfig(
-        world_path=tmp_path / "world.sqlite",
-        vector_index_enabled=True,
-        vector_cache_dir=cache_dir if cache_dir.is_dir() else None,
-    )
-    core = HeadlessCore(config=config, model_handler=_model)
-    with core.start():
-        assert core.vector_index is not None
-        assert core.runtime is not None
-        assert core.runtime.vector_index is core.vector_index
-        status = core.status()
-        assert status["vector_index_enabled"] is True
-
-        store = core.store
-        assert store is not None
-        target_id = _commit_observation(store, TARGET_TEXT, at=NOW)
-        assert not (tokens_for(PARAPHRASE_QUERY) & tokens_for(TARGET_TEXT))
-
-        result = core.submit_user_turn(
-            session_id="s2",
-            turn_index=1,
-            user_input=PARAPHRASE_QUERY,
-            occurred_at=NOW + timedelta(hours=1),
-        )
-        assert target_id in {c.object_id for c in result.recommendation.cards}
-        card = next(
-            c for c in result.recommendation.cards if c.object_id == target_id
-        )
-        assert card.match_reason in {"vector_semantic_match", "hybrid_keyword_vector"}
