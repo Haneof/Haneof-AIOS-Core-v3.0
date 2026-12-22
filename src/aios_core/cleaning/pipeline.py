@@ -107,6 +107,10 @@ def validate_first_pass_decisions(
             raise ValueError(f"duplicate first-pass record id: {record_id}")
         if not isinstance(action, str) or action not in {"keep", "drop"}:
             raise ValueError(f"invalid first-pass action for {record_id}")
+        if record_by_id[record_id].get("kind") == "numeric" and action != "keep":
+            raise ValueError(
+                f"compressed numeric-series sentinel must be kept: {record_id}"
+            )
         if (
             not isinstance(reason, str)
             or not reason.strip()
