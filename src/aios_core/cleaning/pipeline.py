@@ -213,6 +213,49 @@ class GarbageRetractionService:
         if int(latest_record.get("revision") or 0) != int(record_ref.revision):
             raise ValueError("record_ref must pin the current Observation revision")
 
+        candidate = next(
+            row for row in candidates if row["id"] == candidate_id
+        )
+        record_metadata = record_payload.get("metadata") or {}
+        if str(record_metadata.get("external_record_id") or "") != candidate_id:
+            raise ValueError("candidate id does not match the pinned Observation")
+        if str(record_metadata.get("dimension") or "") != candidate["source"]:
+            raise ValueError("candidate source does not match the pinned Observation")
+        observed_value = record_payload.get("value")
+        if not isinstance(observed_value, str) or observed_value[:60] != candidate["content"]:
+            raise ValueError("candidate content does not match the pinned Observation")
+
+        # The Claim must already be grounded by an existing support EvidenceSet
+        # that contains this exact Observation revision; the confirmation must
+        # not manufacture a new, unrelated Claim/Observation association.
+        support_refs = claim_payload.get("support_evidence_set_refs") or []
+        grounded = False
+        for support_ref in support_refs:
+            if not isinstance(support_ref, dict):
+                continue
+            support_id = str(support_ref.get("object_id") or "")
+            support_revision = support_ref.get("revision")
+            if not support_id or support_revision is None:
+                continue
+            support_payload = self.store.get_payload(
+                support_id, revision=int(support_revision)
+            )
+            if (
+                support_payload.get("object_type") == ObjectType.EVIDENCE_SET.value
+                and str(support_payload.get("subject_id") or "") == self.subject_id
+            ):
+                members = support_payload.get("member_refs") or []
+                if any(
+                    isinstance(member, dict)
+                    and member.get("object_id") == record_ref.object_id
+                    and int(member.get("revision") or 0) == int(record_ref.revision)
+                    for member in members
+                ):
+                    grounded = True
+                    break
+        if not grounded:
+            raise ValueError("Claim support lineage does not contain this Observation")
+
         changed = as_utc(changed_at, "changed_at")
         world_revision = int(self.store.current_world_revision())
         confirmation = {
@@ -289,6 +332,9 @@ class GarbageRetractionService:
             raise ValueError("confirmation_ref crosses runtime subject scope")
         if str(payload.get("status") or "active") != "active":
             raise ValueError("confirmation EvidenceSet must be active")
+        latest_confirmation = self.store.get_payload(confirmation_ref.object_id)
+        if int(latest_confirmation.get("revision") or 0) != int(confirmation_ref.revision):
+            raise ValueError("confirmation_ref must pin the current EvidenceSet revision")
         if bool(payload.get("stale")):
             raise ValueError("confirmation EvidenceSet must not be stale")
         if payload.get("selection_method") != _CONFIRMATION_SELECTION_METHOD:
