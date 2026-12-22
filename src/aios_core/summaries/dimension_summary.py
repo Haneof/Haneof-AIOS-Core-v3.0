@@ -177,11 +177,12 @@ class DimensionSummaryService:
         self.subject_id = subject_id
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
         self.max_source_objects = max_source_objects
+        # This durable evidence-chain gate is mandatory at both prepare and
+        # commit; a custom callback may narrow the admitted source set, never widen it.
         self._durable_source_admission = GarbageSourceAdmission(
             store=store,
             subject_ids=self.source_subject_ids,
         )
-        # A caller-supplied policy may narrow the durable default, never widen it.
         self.source_admission = source_admission
 
     def _summary_id(self, dimension: str, granularity: str,
