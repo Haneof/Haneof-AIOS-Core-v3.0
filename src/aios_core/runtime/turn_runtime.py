@@ -309,16 +309,18 @@ class FusedTurnRuntime:
         )
         self._external_source_admission = source_admission
 
-        def admit_memory_source(
+        def admit_memory_source_at(
             object_id: str,
             object_type: str,
             payload: dict[str, Any],
+            *,
+            knowledge_cutoff: datetime | None,
         ) -> bool:
             if not self._durable_source_admission.is_admitted(
                 object_id,
                 object_type,
                 payload,
-                knowledge_cutoff=self._active_turn_time,
+                knowledge_cutoff=knowledge_cutoff,
             ):
                 return False
             return (
@@ -326,6 +328,19 @@ class FusedTurnRuntime:
                 or bool(self._external_source_admission(object_id, object_type, payload))
             )
 
+        def admit_memory_source(
+            object_id: str,
+            object_type: str,
+            payload: dict[str, Any],
+        ) -> bool:
+            return admit_memory_source_at(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=self._active_turn_time,
+            )
+
+        self._admit_memory_source_at = admit_memory_source_at
         self._admit_memory_source = admit_memory_source
         self.ingestor = ConversationIngestor(store, subject_id=self.subject_id)
         self.turn_executions = TurnExecutionStore(store.db_path)
@@ -4206,6 +4221,14 @@ class FusedTurnRuntime:
             store=self._cutoff_store(occurred_at),
             default_limit=self.recommender.default_limit,
             vector_index=self.vector_index,
+            source_admission=(
+                lambda object_id, object_type, payload: self._admit_memory_source_at(
+                    object_id,
+                    object_type,
+                    payload,
+                    knowledge_cutoff=occurred_at,
+                )
+            ),
         ).recommend(
             current_topic=topic_state.topic,
             subject_id=self.subject_id,
