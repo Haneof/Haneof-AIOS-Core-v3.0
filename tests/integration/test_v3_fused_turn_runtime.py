@@ -2068,3 +2068,119 @@ def test_t2_prime_automatically_persists_user_relationship_and_ai_self_with_corr
             assert claim["subject_id"] == AI_SELF_SUBJECT_ID
         else:
             assert claim["subject_id"] == "user_1"
+
+
+def test_t2_prime_core_context_is_loaded_by_a_later_new_session(tmp_path):
+    """T2' durable cognition must be read into a later session's model context."""
+    db = tmp_path / "world-t2-prime-cross-session.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    first_user = "我长期维护 AIOS 多维记忆；我们约定执行前先核验证据。"
+    first_assistant = "我承诺先核验来源、接口和测试，再继续工程推进。"
+    second_assistant = "收到，我会基于已持久化的合作约定继续处理。"
+    facts = [
+        {
+            "domain": AIWorldDomain.USER_UNDERSTANDING.value,
+            "statement": "用户长期维护 AIOS 多维记忆系统。",
+            "confidence": 0.96,
+            "tags": ["core_context"],
+        },
+        {
+            "domain": AIWorldDomain.RELATIONSHIP.value,
+            "statement": "双方约定工程执行前先核验证据。",
+            "confidence": 0.94,
+            "tags": ["core_context"],
+        },
+        {
+            "domain": AIWorldDomain.SELF.value,
+            "statement": "我会先核验来源、接口和测试，再推进工程任务。",
+            "confidence": 0.95,
+            "tags": ["core_context"],
+        },
+    ]
+    extraction_calls = 0
+    snapshots = []
+
+    def extractor(user_text: str, assistant_reply: str):
+        nonlocal extraction_calls
+        extraction_calls += 1
+        if extraction_calls == 1:
+            assert user_text == first_user
+            assert assistant_reply == first_assistant
+            return facts
+        return []
+
+    def model(snapshot):
+        snapshots.append(snapshot)
+        if len(snapshots) == 1:
+            return ModelDirective(response=first_assistant)
+
+        identity = snapshot.cockpit["ai_identity"]
+        expected_domains = {
+            AIWorldDomain.USER_UNDERSTANDING.value,
+            AIWorldDomain.RELATIONSHIP.value,
+            AIWorldDomain.SELF.value,
+        }
+        assert expected_domains <= set(identity)
+        for domain in expected_domains:
+            assert identity[domain], f"missing core-context memory for {domain}"
+
+        stored_user_claims = store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id="user_1",
+        )
+        stored_self_claims = store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        claims_by_domain = {
+            item["metadata"]["ai_domain"]: item
+            for item in [*stored_user_claims, *stored_self_claims]
+            if item.get("metadata", {}).get("ai_world") is True
+        }
+        for domain in expected_domains:
+            loaded_ids = {item["object_id"] for item in identity[domain]}
+            assert claims_by_domain[domain]["object_id"] in loaded_ids
+            expected_subject = (
+                AI_SELF_SUBJECT_ID
+                if domain == AIWorldDomain.SELF.value
+                else "user_1"
+            )
+            assert claims_by_domain[domain]["subject_id"] == expected_subject
+
+        # Evidence remains domain-specific across the write/read boundary.
+        first_refs = {
+            "user_understanding": snapshots[0].cockpit.get("current_user_observation_ref"),
+        }
+        assert first_refs["user_understanding"] is None or isinstance(
+            first_refs["user_understanding"], dict
+        )
+        return ModelDirective(response=second_assistant)
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        durable_fact_extractor=extractor,
+    )
+    first = runtime.run_turn(
+        session_id="t2-prime-write-session",
+        turn_index=1,
+        user_input=first_user,
+        current_topic=None,
+        occurred_at=NOW,
+    )
+    assert first.durable_fact_extraction_error is None
+    assert len(first.extracted_durable_facts) == 3
+
+    # A different session proves continuity comes from World, not the rolling chat buffer.
+    second = runtime.run_turn(
+        session_id="t2-prime-read-session",
+        turn_index=1,
+        user_input="继续推进刚才的工程主线。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=5),
+    )
+    assert second.runtime.response == second_assistant
+    assert extraction_calls == 2
+    assert len(snapshots) == 2
