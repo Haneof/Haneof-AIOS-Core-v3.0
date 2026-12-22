@@ -365,6 +365,7 @@ class FusedTurnRuntime:
             store=store,
             index=index,
             subject_id=subject_id,
+            source_admission=self._admit_memory_source,
         )
         self.evidence_policy = CognitionEvidencePolicy(
             store=store,
