@@ -62,7 +62,10 @@ def _assert_unrelated_vault_files_unchanged(
 ) -> None:
     assert vault_path.exists()
     assert _sha256(vault_path) == expected_hash
-    with sqlite3.connect(vault_path) as connection:
+    # immutable=1 prevents the verification query from opening or
+    # rewriting the deliberately invalid WAL/SHM sentinels beside this file.
+    readonly_uri = vault_path.resolve().as_uri() + "?mode=ro&immutable=1"
+    with sqlite3.connect(readonly_uri, uri=True) as connection:
         row = connection.execute(
             """
             SELECT platform, account_label, created_at, protected_secret
