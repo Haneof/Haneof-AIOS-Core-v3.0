@@ -1735,3 +1735,320 @@ class WorldSearchIndex:
 
 # 别名导出与类型对齐（最高法统命名规范）
 MultidimensionalSearchEngine = WorldSearchIndex
+
+
+    def _verify_vector_candidates(
+        self,
+        conn: sqlite3.Connection,
+        candidates: list[tuple[str, int, float]],
+        *,
+        subject: str | None,
+        dimension: str | None,
+        object_types: Sequence[str] | None,
+        time_range: Tuple[datetime, datetime] | None,
+        include_inactive: bool,
+    ) -> list[dict[str, Any]]:
+        """Verify raw vector candidates against the world (current view only).
+
+        Mirrors the verification inside ``recall_candidates`` for the
+        no-cutoff path: tombstone exclusion, latest-revision check,
+        payload revision match + visibility (skipped for
+        ``reinterpretation`` and when ``include_inactive``), plus the
+        caller-supplied subject / dimension / type / time filters.
+        Returned rows keep the input (cosine-desc) order.
+        """
+
+        if not candidates:
+            return []
+        object_ids = tuple(sorted({oid for oid, _rev, _cos in candidates}))
+        tombstones = {
+            str(r[0])
+            for r in conn.execute("SELECT object_id FROM search_tombstones").fetchall()
+        }
+        latest: dict[str, int] = {}
+        rows: dict[tuple[str, int], sqlite3.Row] = {}
+        chunk_size = 400
+        for offset in range(0, len(object_ids), chunk_size):
+            chunk = object_ids[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            fetched = conn.execute(
+                f"""
+                SELECT o.object_id, o.revision, o.object_type, o.subject_id,
+                       o.dimension, o.occurred_start_us, o.occurred_end_us,
+                       d.excerpt
+                FROM search_occurred o
+                JOIN search_doc d
+                  ON d.object_id=o.object_id AND d.revision=o.revision
+                WHERE o.object_id IN ({placeholders})
+                """,
+                tuple(chunk),
+            ).fetchall()
+            for row in fetched:
+                oid = str(row["object_id"])
+                rev = int(row["revision"])
+                previous = latest.get(oid)
+                if previous is None or rev > previous:
+                    latest[oid] = rev
+                rows[(oid, rev)] = row
+
+        world_ids = tuple(
+            sorted(
+                {
+                    oid
+                    for (oid, _rev) in rows
+                    if str(rows[(oid, _rev)]["object_type"]) != "reinterpretation"
+                }
+            )
+        )
+        if hasattr(self._store, "get_payloads_for_ids"):
+            world_payloads = self._store.get_payloads_for_ids(world_ids)
+        else:
+            world_payloads = {}
+            for object_id in world_ids:
+                try:
+                    world_payloads[object_id] = self._store.get_payload(object_id)
+                except StoreError as exc:
+                    if exc.code is not ErrorCode.NOT_FOUND:
+                        raise
+
+        if time_range is None:
+            time_bounds: tuple[int, int] | None = None
+        else:
+            time_bounds = (
+                int(time_range[0].astimezone(timezone.utc).timestamp() * 1_000_000),
+                int(time_range[1].astimezone(timezone.utc).timestamp() * 1_000_000),
+            )
+        object_type_filter = set(object_types or ())
+
+        verified: list[dict[str, Any]] = []
+        for oid, rev, cosine in candidates:
+            if oid in tombstones:
+                continue
+            row = rows.get((oid, rev))
+            if row is None:
+                continue
+            if latest.get(oid) != rev:
+                continue
+            object_type = str(row["object_type"])
+            if object_type != "reinterpretation" and not include_inactive:
+                current_payload = world_payloads.get(oid)
+                if current_payload is None:
+                    continue
+                if int(current_payload.get("revision", 0)) != rev:
+                    continue
+                if not self._payload_visible(current_payload):
+                    continue
+            if subject is not None and str(row["subject_id"]) != subject:
+                continue
+            if dimension is not None and str(row["dimension"] or "") != dimension:
+                continue
+            if object_type_filter and object_type not in object_type_filter:
+                continue
+            if time_bounds is not None:
+                start_us = row["occurred_start_us"]
+                end_us = row["occurred_end_us"]
+                if start_us is None:
+                    continue
+                effective_end = int(end_us if end_us is not None else start_us)
+                if effective_end < time_bounds[0] or int(start_us) > time_bounds[1]:
+                    continue
+            verified.append(
+                {
+                    "object_id": oid,
+                    "revision": rev,
+                    "object_type": object_type,
+                    "subject_id": str(row["subject_id"]),
+                    "dimension": str(row["dimension"] or "dim_unclassified"),
+                    "excerpt": str(row["excerpt"] or ""),
+                    "cosine": cosine,
+                }
+            )
+        return verified
+
+    def hybrid_recall(
+        self,
+        query_text: str,
+        *,
+        vector_index: Any | None = None,
+        subject: str | None = None,
+        dimension: str | None = None,
+        object_types: Sequence[str] | None = None,
+        time_range: Tuple[datetime, datetime] | None = None,
+        include_inactive: bool = False,
+        as_of: datetime | None = None,
+        limit: int = 20,
+        vector_limit: int | None = None,
+        rrf_k: int = 60,
+    ) -> MindSearchPage:
+        """Keyword + semantic-vector hybrid recall (Step 1).
+
+        Runs ``recall_candidates`` (keyword, already verified) and the
+        vector index (semantic, raw) together, verifies the vector-only
+        candidates against the world with the same checks as the keyword
+        path, then fuses both rankings with reciprocal rank fusion
+        (``score = sum 1 / (rrf_k + rank)`` per channel present).
+
+        Fallbacks — the keyword path never degrades:
+        * ``vector_index`` is None -> identical to ``recall_candidates``.
+        * ``as_of`` is set -> keyword-only (the vector view is
+          current-only; historical cutoffs stay on the keyword path).
+        * the vector index fails (missing model, missing dependency,
+          empty index) -> keyword-only page.
+
+        Fused ``score`` is ``int(rrf * 1_000_000)`` and is NOT
+        comparable to keyword token-overlap counts; ordering inside the
+        page is what carries the ranking. ``retrieval_source`` on each
+        hit records which channel(s) produced it.
+        """
+
+        query = query_text.strip()
+        if not query:
+            raise ValueError("hybrid_recall requires non-blank query_text")
+        if type(rrf_k) is not int or rrf_k < 1:
+            raise ValueError("rrf_k must be a positive integer")
+        if vector_index is None or as_of is not None:
+            return self.recall_candidates(
+                query_text,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                include_inactive=include_inactive,
+                as_of=as_of,
+                limit=limit,
+            )
+
+        current = int(self._store.current_world_revision())
+        if self.watermark() < current:
+            self.catch_up()
+        try:
+            if vector_index.watermark() < current:
+                vector_index.catch_up()
+            vec_candidates = vector_index.search(
+                query,
+                top_k=max(limit * 3, 50) if vector_limit is None else vector_limit,
+                subject=subject,
+            )
+        except Exception:
+            return self.recall_candidates(
+                query_text,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                include_inactive=include_inactive,
+                limit=limit,
+            )
+
+        kw_page = self.recall_candidates(
+            query_text,
+            subject=subject,
+            dimension=dimension,
+            object_types=object_types,
+            time_range=time_range,
+            include_inactive=include_inactive,
+            limit=max(limit * 3, 50),
+        )
+
+        kw_ids = {(hit.object_id, hit.revision) for hit in kw_page.hits}
+        vec_pairs = {(hit.object_id, hit.revision) for hit in vec_candidates}
+        vec_only = [
+            (hit.object_id, hit.revision, hit.cosine)
+            for hit in vec_candidates
+            if (hit.object_id, hit.revision) not in kw_ids
+        ]
+        verified_vec: list[dict[str, Any]] = []
+        if vec_only:
+            with self._connect() as conn:
+                verified_vec = self._verify_vector_candidates(
+                    conn,
+                    vec_only,
+                    subject=subject,
+                    dimension=dimension,
+                    object_types=object_types,
+                    time_range=time_range,
+                    include_inactive=include_inactive,
+                )
+
+        kw_by_id = {hit.object_id: hit for hit in kw_page.hits}
+        kw_score = {hit.object_id: int(hit.score) for hit in kw_page.hits}
+        vec_by_id = {row["object_id"]: row for row in verified_vec}
+        # Ranks: keyword ranks from the verified keyword page; vector ranks
+        # from the raw vector ranking. A vector rank only counts when the
+        # candidate survived verification (vec-only) or is already a
+        # verified keyword hit (both channels, same revision).
+        kw_rank = {hit.object_id: rank for rank, hit in enumerate(kw_page.hits, start=1)}
+        vec_rank = {
+            hit.object_id: rank for rank, hit in enumerate(vec_candidates, start=1)
+        }
+        fused: dict[str, float] = {}
+        for oid, rank in kw_rank.items():
+            fused[oid] = 1.0 / (rrf_k + rank)
+        for oid, rank in vec_rank.items():
+            if oid in vec_by_id or oid in kw_by_id:
+                fused[oid] = fused.get(oid, 0.0) + 1.0 / (rrf_k + rank)
+
+        merged: list[MindSearchHit] = []
+        for oid in sorted(fused, key=lambda o: (-fused[o], -kw_score.get(o, 0), o)):
+            fused_score = int(fused[oid] * 1_000_000)
+            in_both = oid in kw_by_id and (
+                oid in vec_by_id or (oid, kw_by_id[oid].revision) in vec_pairs
+            )
+            if in_both:
+                base = kw_by_id[oid]
+                merged.append(
+                    MindSearchHit(
+                        object_id=oid,
+                        revision=base.revision,
+                        object_type=base.object_type,
+                        subject_id=base.subject_id,
+                        score=fused_score,
+                        dimension=base.dimension,
+                        excerpt=base.excerpt,
+                        estimated_tokens=base.estimated_tokens,
+                        retrieval_source="hybrid",
+                    )
+                )
+            elif oid in kw_by_id:
+                base = kw_by_id[oid]
+                merged.append(
+                    MindSearchHit(
+                        object_id=oid,
+                        revision=base.revision,
+                        object_type=base.object_type,
+                        subject_id=base.subject_id,
+                        score=fused_score,
+                        dimension=base.dimension,
+                        excerpt=base.excerpt,
+                        estimated_tokens=base.estimated_tokens,
+                        retrieval_source="keyword",
+                    )
+                )
+            else:
+                row = vec_by_id[oid]
+                excerpt = str(row["excerpt"] or "")
+                merged.append(
+                    MindSearchHit(
+                        object_id=oid,
+                        revision=int(row["revision"]),
+                        object_type=str(row["object_type"]),
+                        subject_id=str(row["subject_id"]),
+                        score=fused_score,
+                        dimension=str(row["dimension"] or "dim_unclassified"),
+                        excerpt=excerpt,
+                        estimated_tokens=max(10, len(excerpt) // 3),
+                        retrieval_source="vector",
+                    )
+                )
+
+        hits = merged[: max(0, int(limit))]
+        wm = min(self.watermark(), vector_index.watermark())
+        return MindSearchPage(
+            status="ok",
+            lag=current - wm,
+            world_revision=current,
+            index_watermark=wm,
+            hits=hits,
+            total_estimated_tokens=sum(h.estimated_tokens for h in hits),
+            query_intent=query,
+        )
