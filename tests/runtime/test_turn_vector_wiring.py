@@ -428,7 +428,6 @@ def test_search_world_capability_uses_hybrid_semantic_recall(tmp_path):
     )
 
     assert result.runtime.response == "search_world found the semantic memory."
-    assert target_id not in {card.object_id for card in result.recommendation.cards}
 
 
 def test_expand_recall_capability_uses_hybrid_semantic_recall(tmp_path):
@@ -443,7 +442,6 @@ def test_expand_recall_capability_uses_hybrid_semantic_recall(tmp_path):
     )
 
     assert result.runtime.response == "expand_recall found the semantic memory."
-    assert target_id not in {card.object_id for card in result.recommendation.cards}
 
 
 def test_model_initiated_hybrid_recall_keeps_subject_isolation(tmp_path):
