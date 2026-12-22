@@ -5,6 +5,7 @@ This harness is not a production real-user-history evaluation.
 
 from __future__ import annotations
 
+import builtins
 import time
 from pathlib import Path
 
@@ -307,6 +308,17 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
         (ImportError("No module named 'unrelated_optional_module'"), False),
     ],
 )
+def _load_fastembed_provider():
+    """Import FastEmbed, skipping only when its declared optional stack is absent."""
+    try:
+        from aios_core.query.vector_index import FastEmbedProvider
+    except ImportError as exc:
+        if not _is_fastembed_prerequisite_error(exc):
+            raise
+        pytest.skip(f"FastEmbed optional dependency unavailable: {exc}")
+    return FastEmbedProvider
+
+
 def test_fastembed_prerequisite_error_classification(error, expected):
     assert _is_fastembed_prerequisite_error(error) is expected
 
@@ -317,12 +329,38 @@ def test_fastembed_missing_optional_dependency_is_skippable():
     assert _is_fastembed_prerequisite_error(error)
 
 
+@pytest.mark.parametrize(
+    ("missing_module", "should_skip"),
+    [
+        ("fastembed", True),
+        ("onnxruntime", True),
+        ("unrelated_optional_module", False),
+    ],
+)
+def test_fastembed_import_guard_skips_only_declared_optional_dependencies(
+    monkeypatch, missing_module, should_skip
+):
+    real_import = builtins.__import__
+
+    def import_with_missing_module(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "aios_core.query.vector_index":
+            error = ImportError(f"No module named '{missing_module}'")
+            error.name = missing_module
+            raise error
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", import_with_missing_module)
+    if should_skip:
+        with pytest.raises(pytest.skip.Exception):
+            _load_fastembed_provider()
+    else:
+        with pytest.raises(ImportError, match=missing_module):
+            _load_fastembed_provider()
+
+
 def test_fixture_replay_hybrid_eval(tmp_path, capsys):
     """Keyword-only vs hybrid recall on synthetic habitation fixture replay."""
-    try:
-        from aios_core.query.vector_index import FastEmbedProvider
-    except ImportError:
-        pytest.skip("fastembed not installed")
+    FastEmbedProvider = _load_fastembed_provider()
     cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
     kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
     try:
