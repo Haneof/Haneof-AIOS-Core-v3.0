@@ -509,6 +509,8 @@ def score_second_pass(
     try:
         _validate_day_candidates(day_idx, candidates)
         validation = _validated_second_pass_audit(candidates, audit)
+        if set(first_drop_ids) != set(validation["candidate_ids"]):
+            raise ValueError("first-pass DROP ids do not exactly match the second-pass manifest")
     except Exception as exc:  # noqa: BLE001
         return {"error": "二次审核验证失败", "details": f"{type(exc).__name__}: {exc}"}
 
@@ -601,7 +603,7 @@ def run_adversarial(day_idx: int) -> dict:
 
 # ----------------------------- 实操演示：二次门禁 confirm → 真实 retract -----------------------------
 def run_execute(day_idx: int, candidates: list[dict], audit: dict) -> list[dict]:
-    """仅执行重新验证过的 confirm；先整体预检，再开始任何写入。"""
+    """先准备并验证整批固定确认凭据，再进入独立 retract 阶段。"""
     from datetime import datetime, timezone
     from aios_core.cleaning import GarbageRetractionService
     from aios_core.contracts.refs import ObjectRef
@@ -613,8 +615,8 @@ def run_execute(day_idx: int, candidates: list[dict], audit: dict) -> list[dict]
         decision["id"]: decision for decision in validation["decisions"]
     }
 
-    # Preflight the entire execution batch. No database is opened and no write
-    # occurs until all confirmed candidates have valid source adapters/payloads.
+    # Whole-batch preflight: no world mutation until every confirmed candidate
+    # has a supported source adapter, exact candidate binding, and valid payload.
     execution_plan: list[tuple[dict, dict]] = []
     for candidate in candidates:
         decision = decision_by_id[candidate["id"]]
@@ -645,53 +647,79 @@ def run_execute(day_idx: int, candidates: list[dict], audit: dict) -> list[dict]
     svc = RealityIngestService(store=store, index=index, subject_id="user_1")
     wb = CognitionWritebackService(store=store, index=index, subject_id="user_1")
     rs = GarbageRetractionService(store=store, index=index, subject_id="user_1")
-    out = []
+
+    # Phase 1: materialize every source/claim/confirmation. No retractions occur
+    # in this phase, so a failure preparing a later candidate cannot leave an
+    # earlier candidate already retracted.
+    prepared: list[dict] = []
     for candidate, decision in execution_plan:
-        rid = candidate["id"]
-        rec = rec_by_id[rid]
-        spec = ADAPTERS[rec["dim"]]
+        record_id = candidate["id"]
+        record = rec_by_id[record_id]
+        spec = ADAPTERS[record["dim"]]
         now = datetime.now(timezone.utc)
         reality_record = RealityRecord(
-            external_record_id=rid,
-            occurred_at=rec["t"],
-            received_at=rec["t"],
-            value=rec["text"],
-            source_locator=f"adapter://{spec.adapter_id}/{rid}",
+            external_record_id=record_id,
+            occurred_at=record["t"],
+            received_at=record["t"],
+            value=record["text"],
+            source_locator=f"adapter://{spec.adapter_id}/{record_id}",
         )
-        receipt = svc.ingest_record(spec, reality_record)
-        record_ref = ObjectRef(object_id=receipt.observation_id, revision=1)
+        ingest_receipt = svc.ingest_record(spec, reality_record)
+        record_ref = ObjectRef(
+            object_id=ingest_receipt.observation_id,
+            revision=1,
+        )
         claim = wb.commit_claim(
             ClaimWriteRequest(
-                content=f"曾抽取认知：{rec['text'][:20]}",
+                content=f"曾抽取认知：{record['text'][:20]}",
                 evidence_refs=(record_ref,),
                 confidence=1.0,
-                dimension=rec["dim"],
+                dimension=record["dim"],
             ),
-            learned_at=rec["t"],
+            learned_at=record["t"],
         )
         claim_ref = ObjectRef(object_id=claim.claim_id, revision=1)
         confirmation_ref = rs.record_confirmation(
-            candidate_id=rid,
+            candidate_id=record_id,
             candidates=candidates,
             decisions=validation["decisions"],
             record_ref=record_ref,
             claim_ref=claim_ref,
             changed_at=now,
         )
-        receipt = rs.retract(
+        # Re-read the durable artifact and its exact source/claim bindings before
+        # allowing any item in this batch to enter the destructive phase.
+        rs._load_confirmation(
+            confirmation_ref=confirmation_ref,
             claim_ref=claim_ref,
             record_ref=record_ref,
-            confirmation_ref=confirmation_ref,
-            changed_at=now,
         )
-        status = store.get_payload(claim.claim_id)["status"]
+        prepared.append({
+            "id": record_id,
+            "claim_ref": claim_ref,
+            "record_ref": record_ref,
+            "confirmation_ref": confirmation_ref,
+            "changed_at": now,
+            "claim_id": claim.claim_id,
+        })
+
+    # Phase 2: every confirmed candidate now has a durable, revalidated
+    # confirmation. Only here do we begin forward-only Claim retractions.
+    out = []
+    for item in prepared:
+        receipt = rs.retract(
+            claim_ref=item["claim_ref"],
+            record_ref=item["record_ref"],
+            confirmation_ref=item["confirmation_ref"],
+            changed_at=item["changed_at"],
+        )
+        status = store.get_payload(item["claim_id"])["status"]
         assert status == "retracted", status
-        # The original source record must remain addressable after retraction.
-        assert store.get_payload(record_ref.object_id) is not None
+        assert store.get_payload(item["record_ref"].object_id) is not None
         out.append({
-            "id": rid,
-            "claim": claim.claim_id,
-            "confirmation": confirmation_ref.object_id,
+            "id": item["id"],
+            "claim": item["claim_id"],
+            "confirmation": item["confirmation_ref"].object_id,
             "new_revision": receipt.new_revision,
             "status": status,
         })
