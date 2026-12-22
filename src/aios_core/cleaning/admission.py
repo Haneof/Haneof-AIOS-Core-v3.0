@@ -68,6 +68,9 @@ class GarbageSourceAdmission:
             all_dependencies = self.store.iter_latest_payloads(
                 object_type=ObjectType.DEPENDENCY,
                 subject_id=subject_id,
+                payload_equals={
+                    "dependency_type": "claim_retract_uses_evidence_set",
+                },
             )
             for raw_edge in all_dependencies:
                 if raw_edge.get("dependency_type") != "claim_retract_uses_evidence_set":
