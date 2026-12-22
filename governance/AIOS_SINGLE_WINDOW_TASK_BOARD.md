@@ -1,3 +1,18 @@
+## 2026-12-22 — PM-CLEANING-SECOND-PASS-DECISION-BINDING-001 REGISTERED / IMPLEMENTATION PENDING
+
+- **Issue:** [#453](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/453) — bind destructive retraction to an exact, durable second-pass confirmation.
+- **Work branch:** `pm-cleaning-second-pass-decision-binding-001`, created from `main@ef37feddc82494fea0c735068b1318c294024761`; this registration is branch-only and does not change `main` or `pinned_sha`.
+- **Baseline registration:** `governance/baseline.json` adds `PM-CLEANING-SECOND-PASS-DECISION-BINDING-001` to `task_id` and sets `secret_allowlist=[]`. No literal credential or provider-key authorization claim is included.
+- **Finding:** the cleaning experiment currently accepts unvalidated second-pass JSON; duplicate/unknown/missing decision IDs can be silently accepted or collapsed, and execution resolves returned IDs against the whole day-record set rather than the submitted candidate allowlist. `GarbageRetractionService.retract()` accepts a free-form reason without a pinned confirmation artifact.
+- **Authorized implementation scope (not yet started):** validate exact candidate/decision set equality, unique IDs, strict `confirm|cancel` actions and nonblank bounded reasons; fail closed on malformed/model-error results; persist a pinned same-subject confirmation evidence artifact bound to the exact Observation and current Claim refs; require that artifact before retraction.
+- **Files:** `src/aios_core/cleaning/pipeline.py`, `experiments/cleaning_ab/harness.py`, `tests/cleaning/test_garbage_retraction.py`, plus a focused harness validation test. Any additional contract file must be separately justified by the minimal design.
+- **Required regressions:** valid confirm; cancel; unknown KEEP-record ID; duplicate ID; missing/extra candidate decision; invalid action; empty/oversized reason; mismatched candidate Observation or Claim ref; cross-subject confirmation; stale Claim revision; malformed model output/error. Invalid paths must perform zero retractions and preserve the raw Observation.
+- **Protected-path commit trailer:** `Authorized-Task: PM-CLEANING-SECOND-PASS-DECISION-BINDING-001`.
+- **Status:** governance registered on this branch; implementation NOT STARTED. Exact-head CI and independent review are required. `PM-CLEANING-AB-EXPERIMENT-001` remains historical/DONE.
+- **Guardrails:** no raw Observation deletion, no keyword-based semantic judgment, no second store, no paid endpoint, no real secret, no merge, no `pinned_sha` advancement, and no writes to another repository.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
