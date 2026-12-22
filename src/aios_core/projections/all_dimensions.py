@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -118,6 +118,7 @@ class AllDimensionsProjectionService:
         index: WorldSearchIndex,
         subject_id: str = "user_1",
         max_items_per_dimension: int = 12,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
     ) -> None:
         if max_items_per_dimension < 1:
             raise ValueError("max_items_per_dimension must be >= 1")
@@ -125,6 +126,7 @@ class AllDimensionsProjectionService:
         self.index = index
         self.subject_id = subject_id
         self.max_items_per_dimension = max_items_per_dimension
+        self.source_admission = source_admission
 
     def project(
         self,
@@ -178,6 +180,26 @@ class AllDimensionsProjectionService:
 
             latest_by_id: dict[str, Any] = {}
             for hit in page.hits:
+                try:
+                    payload = self.store.get_payload(hit.object_id, revision=hit.revision)
+                except StoreError:
+                    if not hit.is_annotation:
+                        raise
+                    payload = {
+                        "object_type": hit.object_type,
+                        "revision": hit.revision,
+                        "metadata": {},
+                        "recorded_at": None,
+                    }
+                if (
+                    self.source_admission is not None
+                    and not self.source_admission(
+                        hit.object_id,
+                        hit.object_type,
+                        payload,
+                    )
+                ):
+                    continue
                 current = latest_by_id.get(hit.object_id)
                 if current is None or hit.revision > current.revision:
                     latest_by_id[hit.object_id] = hit
