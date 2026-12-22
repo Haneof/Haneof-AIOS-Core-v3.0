@@ -2148,13 +2148,6 @@ def test_t2_prime_core_context_is_loaded_by_a_later_new_session(tmp_path):
             )
             assert claims_by_domain[domain]["subject_id"] == expected_subject
 
-        # Evidence remains domain-specific across the write/read boundary.
-        first_refs = {
-            "user_understanding": snapshots[0].cockpit.get("current_user_observation_ref"),
-        }
-        assert first_refs["user_understanding"] is None or isinstance(
-            first_refs["user_understanding"], dict
-        )
         return ModelDirective(response=second_assistant)
 
     runtime = FusedTurnRuntime(
@@ -2172,6 +2165,35 @@ def test_t2_prime_core_context_is_loaded_by_a_later_new_session(tmp_path):
     )
     assert first.durable_fact_extraction_error is None
     assert len(first.extracted_durable_facts) == 3
+
+    first_user_ref = first.conversation_commit.user_observation_id
+    first_assistant_ref = first.conversation_commit.assistant_observation_id
+    user_claims = store.list_payloads(
+        object_type=ObjectType.CLAIM,
+        subject_id="user_1",
+    )
+    self_claims = store.list_payloads(
+        object_type=ObjectType.CLAIM,
+        subject_id=AI_SELF_SUBJECT_ID,
+    )
+    claims_by_domain = {
+        item["metadata"]["ai_domain"]: item
+        for item in [*user_claims, *self_claims]
+        if item.get("metadata", {}).get("ai_world") is True
+    }
+    expected_evidence = {
+        AIWorldDomain.USER_UNDERSTANDING.value: {first_user_ref},
+        AIWorldDomain.RELATIONSHIP.value: {first_user_ref, first_assistant_ref},
+        AIWorldDomain.SELF.value: {first_assistant_ref},
+    }
+    for domain, expected_refs in expected_evidence.items():
+        claim = claims_by_domain[domain]
+        evidence_ref = claim["support_evidence_set_refs"][0]
+        evidence = store.get_payload(
+            evidence_ref["object_id"],
+            revision=evidence_ref["revision"],
+        )
+        assert {ref["object_id"] for ref in evidence["member_refs"]} == expected_refs
 
     # A different session proves continuity comes from World, not the rolling chat buffer.
     second = runtime.run_turn(
