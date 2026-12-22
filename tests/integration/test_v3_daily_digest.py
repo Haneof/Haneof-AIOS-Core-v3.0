@@ -2,7 +2,12 @@
 
 from datetime import datetime, timedelta, timezone
 
-from aios_core.contracts.enums import ObjectType
+from aios_core.cleaning import GarbageRetractionService
+from aios_core.contracts.enums import ObjectType, SourceClass
+from aios_core.contracts.models import Observation
+from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -11,6 +16,12 @@ from aios_core.summaries import (
     MultiScaleSummaryScheduler,
     SummaryScale,
 )
+from aios_core.summaries.daily_digest import DailyDigestService
+from aios_core.summaries.dimension_summary import (
+    DimensionSummaryService,
+    DimensionSummarySource,
+)
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 UTC = timezone.utc
 DAY = datetime(2026, 9, 20, 0, 0, tzinfo=UTC)
@@ -234,3 +245,151 @@ def test_dimension_source_cap_override(tmp_path):
     payload = store.get_payload(day_commits[0].object_id)
     assert payload["coverage"]["truncated"] is False
     assert payload["coverage"]["max_source_objects"] == 20
+
+
+def test_daily_digest_excludes_summary_with_confirmed_garbage_source_lineage(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    noise_id = "obs_daily_digest_confirmed_noise"
+    noise_at = DAY + timedelta(hours=11)
+    noise = Observation(
+        object_id=noise_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(noise_at),
+        learned_at=noise_at,
+        recorded_at=noise_at,
+        created_by="daily-digest-garbage-lineage-test",
+        source_kind="conversation",
+        modality="text",
+        value="后来被确认为垃圾的短期促销通知。",
+        metadata={"dimension": INTERACTION_DIMENSION, "role": "user"},
+    )
+    store.commit(
+        [noise],
+        OperationRequest(
+            operation_name="test.seed.daily_digest_noise",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed source which is later retracted as garbage",
+            idempotency_key="daily-digest-garbage-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    # Build a legitimate DAY summary while the source is still admitted.
+    single = DimensionSummaryService(store=store, index=index)
+    prepared = single.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert noise_id in {source.object_id for source in prepared.sources}
+    day_commit = single.commit(
+        prepared,
+        content="日总结曾包含一条短期促销通知。",
+        generated_at=DAY + timedelta(days=1),
+    )
+    day_payload = store.get_payload(day_commit.object_id)
+    assert any(ref["object_id"] == noise_id for ref in day_payload["source_refs"])
+
+    # Durably confirm the exact source revision as garbage.
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="用户收到了一条短期促销通知。",
+            evidence_refs=(ObjectRef(object_id=noise_id, revision=1),),
+            confidence=1.0,
+            dimension=INTERACTION_DIMENSION,
+        ),
+        learned_at=noise_at + timedelta(minutes=1),
+    )
+    GarbageRetractionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).retract(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_ref=ObjectRef(object_id=noise_id, revision=1),
+        reason="独立复核确认这是无持久价值的临时促销通知。",
+        changed_at=noise_at + timedelta(minutes=2),
+    )
+    index.catch_up()
+
+    # Cross-dimension digest must recursively apply the same durable source
+    # admission to its DAY summary input, rather than re-introducing the noise.
+    digest_service = DailyDigestService(store=store, index=index)
+    digest_input = digest_service.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert digest_input.sources == ()
+
+    forged_source = DimensionSummarySource(
+        object_id=day_commit.object_id,
+        revision=day_commit.revision,
+        object_type=ObjectType.SUMMARY.value,
+        occurred_at=DAY,
+        text=day_payload["content"],
+        metadata=day_payload["metadata"],
+    )
+    forged = digest_input.model_copy(update={"sources": (forged_source,)})
+    with pytest.raises(ValueError, match="digest source rejected by source admission policy"):
+        digest_service.commit(
+            forged,
+            content="不得经跨维摘要重新引入已排除的噪声。",
+            generated_at=DAY + timedelta(days=1, minutes=1),
+        )
+
+    # Canonical source evidence remains intact; only its admission status changes.
+    assert store.get_payload(noise_id, revision=1)["value"] == "后来被确认为垃圾的短期促销通知。"
+
+
+def test_daily_digest_honors_external_source_admission_in_prepare_and_commit(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=_summarize,
+    )
+    scheduler.run_due(now=CLOSED, scales=(SummaryScale.DAY,), max_jobs=32)
+
+    rejected = DailyDigestService(
+        store=store,
+        index=index,
+        source_admission=lambda _oid, _kind, _payload: False,
+    )
+    prepared = rejected.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert prepared.sources == ()
+
+    # A caller cannot bypass the external policy by forging a prepared source.
+    day_summary = next(
+        payload for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+        if (payload.get("metadata") or {}).get("dimension") == INTERACTION_DIMENSION
+        and payload.get("granularity") == "day"
+    )
+    forged_source = DimensionSummarySource(
+        object_id=day_summary["object_id"],
+        revision=int(day_summary["revision"]),
+        object_type=ObjectType.SUMMARY.value,
+        occurred_at=DAY,
+        text=str(day_summary.get("content") or ""),
+        metadata=dict(day_summary.get("metadata") or {}),
+    )
+    forged = prepared.model_copy(update={"sources": (forged_source,)})
+    with pytest.raises(ValueError, match="digest source rejected by source admission policy"):
+        rejected.commit(
+            forged,
+            content="不得绕过外部来源准入策略。",
+            generated_at=CLOSED + timedelta(minutes=1),
+        )
+
