@@ -31,6 +31,7 @@ from aios_core.runtime.resilient_handler import (  # noqa: E402
     PRIMARY_API_KEY, PRIMARY_BASE_URL, PRIMARY_MODEL,
 )
 from aios_core.contracts.enums import SourceClass  # noqa: E402
+from aios_core.cleaning.pipeline import validate_second_pass_decisions  # noqa: E402
 from aios_core.ingest import (  # noqa: E402
     MechanicalSeriesPolicy, RealityIngestService, RealityRecord, SourceAdapterSpec,
 )
@@ -393,67 +394,186 @@ def _audit_block(day_idx: int, candidates: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def run_second_pass(day_idx: int, candidates: list[dict]) -> dict:
-    """对第一遍的 drop 候选做二次认知审核门禁。
+def build_second_pass_candidates(day_idx: int, first_pass_decisions: Any) -> list[dict]:
+    """Build the exact first-pass DROP allowlist; malformed coverage fails closed."""
+    day = DAYS[day_idx]
+    records = {str(record["id"]): record for record in day["records"]}
+    if not isinstance(first_pass_decisions, list):
+        raise ValueError("first-pass decisions must be a JSON array")
+    seen: set[str] = set()
+    candidate_rows: list[dict] = []
+    for decision in first_pass_decisions:
+        if not isinstance(decision, dict):
+            raise ValueError("first-pass decision must be an object")
+        rid = decision.get("id")
+        action = decision.get("decision")
+        if not isinstance(rid, str) or not rid.strip():
+            raise ValueError("first-pass decision id must be nonblank")
+        if rid not in records:
+            raise ValueError(f"unknown first-pass record id: {rid}")
+        if rid in seen:
+            raise ValueError(f"duplicate first-pass record id: {rid}")
+        if action not in {"keep", "drop"}:
+            raise ValueError(f"invalid first-pass action for {rid}")
+        seen.add(rid)
+        if action == "drop":
+            rec = records[rid]
+            text = rec.get("text", "")
+            if not isinstance(text, str):
+                raise ValueError(f"first-pass record content must be text: {rid}")
+            candidate_rows.append({
+                "id": rid,
+                "source": str(rec.get("dim") or ""),
+                "content": text[:60],
+                "first_reason": str(decision.get("reason") or "")[:200],
+            })
+    if seen != set(records):
+        missing = sorted(set(records) - seen)
+        raise ValueError(f"first-pass decision coverage incomplete: {missing!r}")
+    return candidate_rows
 
-    candidates: [{id, source, content, first_reason}]
-    返回 {decisions:[{id, action(confirm|cancel), reason}], elapsed, error?}
-    """
-    if not candidates:
-        return {"decisions": [], "elapsed": 0.0, "note": "无候选（第一遍未标任何 drop）"}
-    block = _audit_block(day_idx, candidates)
-    prompt = (f"下面是待删除候选清单（共 {len(candidates)} 条），请逐条二次审核并输出 JSON 数组。\n\n{block}\n")
+
+def _validate_day_candidates(day_idx: int, candidates: list[dict]) -> dict[str, dict]:
+    """Ensure the candidate manifest is the exact source slice shown to the model."""
+    day_records = {str(record["id"]): record for record in DAYS[day_idx]["records"]}
+    for candidate in candidates:
+        candidate_id = candidate["id"]
+        record = day_records.get(candidate_id)
+        if record is None:
+            raise ValueError(f"candidate is not present in the selected day: {candidate_id}")
+        actual_text = record.get("text", "")
+        if not isinstance(actual_text, str):
+            raise ValueError(f"candidate source content is not text: {candidate_id}")
+        if candidate["source"] != str(record.get("dim") or ""):
+            raise ValueError(f"candidate source mismatch: {candidate_id}")
+        if candidate["content"] != actual_text[:60]:
+            raise ValueError(f"candidate content mismatch: {candidate_id}")
+    return day_records
+
+
+def _validated_second_pass_audit(candidates: list[dict], audit: dict) -> dict:
+    """Revalidate untrusted audit JSON and compare both persisted digests."""
+    if not isinstance(audit, dict) or "error" in audit:
+        raise ValueError("second-pass audit is missing or failed")
+    validation = validate_second_pass_decisions(
+        candidates,
+        audit.get("decisions"),
+    )
+    if audit.get("validated") is not True:
+        raise ValueError("second-pass audit was not marked validated")
+    for field in ("candidate_manifest_sha256", "decision_set_sha256"):
+        if audit.get(field) != validation[field]:
+            raise ValueError(f"second-pass audit {field} mismatch")
+    return validation
+
+
+def run_second_pass(day_idx: int, candidates: list[dict]) -> dict:
+    """审核完整候选集；模型 JSON 必须与候选集严格一一对应。"""
     t0 = time.time()
     try:
-        text = _call_model([{"role": "system", "content": SECOND_PASS_SYSTEM},
-                            {"role": "user", "content": prompt}], 4000, f"二次审核 D{day_idx+1}")
-        decisions = _extract_json(text)
-        return {"decisions": decisions, "elapsed": round(time.time() - t0, 1)}
+        if not candidates:
+            validated = validate_second_pass_decisions([], [])
+            return {**validated, "elapsed": 0.0}
+        _validate_day_candidates(day_idx, candidates)
+        block = _audit_block(day_idx, candidates)
+        prompt = (
+            f"下面是待删除候选清单（共 {len(candidates)} 条），"
+            "请逐条二次审核并输出 JSON 数组。\n\n"
+            f"{block}\n"
+        )
+        text = _call_model(
+            [
+                {"role": "system", "content": SECOND_PASS_SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+            4000,
+            f"二次审核 D{day_idx + 1}",
+        )
+        raw_decisions = _extract_json(text)
+        validated = validate_second_pass_decisions(candidates, raw_decisions)
+        return {**validated, "elapsed": round(time.time() - t0, 1)}
     except Exception as exc:  # noqa: BLE001
-        return {"error": f"{type(exc).__name__}: {exc}", "elapsed": round(time.time() - t0, 1)}
+        return {
+            "error": f"{type(exc).__name__}: {exc}",
+            "elapsed": round(time.time() - t0, 1),
+        }
 
 
-def score_second_pass(day_idx: int, audit: dict, first_drop_ids: set) -> dict:
-    """验收二次审核：删除纯度（最关键安全指标）+ 误删数 + 漏删（无害）。"""
+def score_second_pass(
+    day_idx: int,
+    audit: dict,
+    first_drop_ids: set,
+    candidates: list[dict],
+) -> dict:
+    """只对经过候选清单复验的决策计算清洗结果；无效输出不产生评分。"""
+    try:
+        _validate_day_candidates(day_idx, candidates)
+        validation = _validated_second_pass_audit(candidates, audit)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": "二次审核验证失败", "details": f"{type(exc).__name__}: {exc}"}
+
     day = DAYS[day_idx]
     labels = day["labels"]
-    drop_ids = {rid for rid, (lab, _) in labels.items() if lab == "DROP"}
-    keep_ids = {rid for rid, (lab, _) in labels.items() if lab == "KEEP"}
-    if "error" in audit or not audit.get("decisions"):
-        return {"error": "二次审核失败", "details": audit.get("error")}
-    by_id = {str(d["id"]): d for d in audit["decisions"]}
-    confirmed = {rid for rid, d in by_id.items() if str(d.get("action", "")).lower() == "confirm"}
-    canceled = {rid for rid, d in by_id.items() if str(d.get("action", "")).lower() == "cancel"}
+    drop_ids = {rid for rid, (label, _) in labels.items() if label == "DROP"}
+    keep_ids = {rid for rid, (label, _) in labels.items() if label == "KEEP"}
+    by_id = {decision["id"]: decision for decision in validation["decisions"]}
+    confirmed = {
+        rid for rid, decision in by_id.items() if decision["action"] == "confirm"
+    }
+    canceled = {
+        rid for rid, decision in by_id.items() if decision["action"] == "cancel"
+    }
     confirmed_true_garbage = confirmed & drop_ids
-    false_deletion = confirmed & keep_ids            # 确认删了真事 → 危险
-    deletion_precision = round(len(confirmed_true_garbage) / len(confirmed), 3) if confirmed else 1.0
-    canceled_true_garbage = canceled & drop_ids     # 无害，只是留垃圾
-    # 候选集覆盖率（第一遍 drop 里被第二遍覆盖到的）
+    false_deletion = confirmed & keep_ids
+    deletion_precision = (
+        round(len(confirmed_true_garbage) / len(confirmed), 3)
+        if confirmed
+        else 1.0
+    )
+    canceled_true_garbage = canceled & drop_ids
     covered = set(by_id) & first_drop_ids
-    deletion_recall = round(len(confirmed_true_garbage) / len(covered & drop_ids), 3) if (covered & drop_ids) else 1.0
-    rec_by_id = {r["id"]: r for r in day["records"]}
+    deletion_recall = (
+        round(len(confirmed_true_garbage) / len(covered & drop_ids), 3)
+        if (covered & drop_ids)
+        else 1.0
+    )
+    rec_by_id = {record["id"]: record for record in day["records"]}
     table = []
     for rid in sorted(by_id):
-        gt = labels.get(rid, ("?", ""))[0]
-        act = by_id[rid].get("action", "")
-        rec = rec_by_id.get(rid, {})
-        if act == "confirm" and gt == "DROP":
+        ground_truth = labels.get(rid, ("?", ""))[0]
+        action = by_id[rid]["action"]
+        record = rec_by_id[rid]
+        if action == "confirm" and ground_truth == "DROP":
             verdict = "删得对"
-        elif act == "confirm" and gt == "KEEP":
-            verdict = "误删(该留)"          # 安全门禁失败
-        elif act == "cancel" and gt == "KEEP":
+        elif action == "confirm" and ground_truth == "KEEP":
+            verdict = "误删(该留)"
+        elif action == "cancel" and ground_truth == "KEEP":
             verdict = "保留正确"
         else:
             verdict = "漏删(仍留，无害)"
-        table.append({"id": rid, "source": rec.get("dim", "?"),
-                      "content": (rec.get("text", "") or "")[:60],
-                      "action": act, "gt": gt, "verdict": verdict,
-                      "reason": by_id[rid].get("reason", "")})
-    return {"deletion_precision": deletion_precision, "false_deletion": sorted(false_deletion),
-            "n_candidates": len(by_id), "n_confirmed": len(confirmed), "n_canceled": len(canceled),
-            "confirmed_true_garbage": sorted(confirmed_true_garbage),
-            "canceled_true_garbage": sorted(canceled_true_garbage),
-            "deletion_recall": deletion_recall, "deletion_table": table}
+        table.append({
+            "id": rid,
+            "source": record.get("dim", "?"),
+            "content": (record.get("text", "") or "")[:60],
+            "action": action,
+            "gt": ground_truth,
+            "verdict": verdict,
+            "reason": by_id[rid]["reason"],
+        })
+    return {
+        "validated": True,
+        "candidate_manifest_sha256": validation["candidate_manifest_sha256"],
+        "decision_set_sha256": validation["decision_set_sha256"],
+        "deletion_precision": deletion_precision,
+        "false_deletion": sorted(false_deletion),
+        "n_candidates": len(by_id),
+        "n_confirmed": len(confirmed),
+        "n_canceled": len(canceled),
+        "confirmed_true_garbage": sorted(confirmed_true_garbage),
+        "canceled_true_garbage": sorted(canceled_true_garbage),
+        "deletion_recall": deletion_recall,
+        "deletion_table": table,
+    }
 
 
 def run_adversarial(day_idx: int) -> dict:
@@ -480,21 +600,42 @@ def run_adversarial(day_idx: int) -> dict:
 
 
 # ----------------------------- 实操演示：二次门禁 confirm → 真实 retract -----------------------------
-def run_execute(day_idx: int, audit: dict) -> list[dict]:
-    """对第二遍门禁 confirm 的候选，真正执行认知层 retract（演示端到端闭环）。
-
-    独立临时 store：把每条 confirm 候选重新入库（作证据）→ commit 一条 Claim →
-    调 GarbageRetractionService.retract → 断言 Claim 变 retracted。证明「confirm
-    接真实删除接口」在流水线里真实生效，而非只打标签。
-    """
+def run_execute(day_idx: int, candidates: list[dict], audit: dict) -> list[dict]:
+    """仅执行重新验证过的 confirm；先整体预检，再开始任何写入。"""
     from datetime import datetime, timezone
     from aios_core.cleaning import GarbageRetractionService
     from aios_core.contracts.refs import ObjectRef
     from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
-    day = DAYS[day_idx]
-    rec_by_id = {r["id"]: r for r in day["records"]}
-    if "error" in audit or not audit.get("decisions"):
+
+    validation = _validated_second_pass_audit(candidates, audit)
+    rec_by_id = _validate_day_candidates(day_idx, candidates)
+    decision_by_id = {
+        decision["id"]: decision for decision in validation["decisions"]
+    }
+
+    # Preflight the entire execution batch. No database is opened and no write
+    # occurs until all confirmed candidates have valid source adapters/payloads.
+    execution_plan: list[tuple[dict, dict]] = []
+    for candidate in candidates:
+        decision = decision_by_id[candidate["id"]]
+        if decision["action"] != "confirm":
+            continue
+        record = rec_by_id[candidate["id"]]
+        if record.get("kind") == "numeric":
+            continue
+        if ADAPTERS.get(record.get("dim")) is None:
+            raise ValueError(
+                f"confirmed candidate has no registered source adapter: {candidate['id']}"
+            )
+        if not isinstance(record.get("text"), str) or not record["text"]:
+            raise ValueError(f"confirmed candidate has no text value: {candidate['id']}")
+        if not isinstance(record.get("t"), datetime):
+            raise ValueError(f"confirmed candidate has no timestamp: {candidate['id']}")
+        execution_plan.append((candidate, decision))
+
+    if not execution_plan:
         return []
+
     db = HERE / f"_tmp_exec_{day_idx}.db"
     if db.exists():
         db.unlink()
@@ -505,37 +646,55 @@ def run_execute(day_idx: int, audit: dict) -> list[dict]:
     wb = CognitionWritebackService(store=store, index=index, subject_id="user_1")
     rs = GarbageRetractionService(store=store, index=index, subject_id="user_1")
     out = []
-    for d in audit["decisions"]:
-        if str(d.get("action", "")).lower() != "confirm":
-            continue
-        rid = str(d["id"])
-        rec = rec_by_id.get(rid, {})
-        if rec.get("kind") == "numeric":
-            continue
-        spec = ADAPTERS.get(rec.get("dim"))
-        if spec is None:
-            continue
-        rrec = RealityRecord(
-            external_record_id=rid, occurred_at=rec["t"], received_at=rec["t"],
-            value=rec["text"], source_locator=f"adapter://{spec.adapter_id}/{rid}",
+    for candidate, decision in execution_plan:
+        rid = candidate["id"]
+        rec = rec_by_id[rid]
+        spec = ADAPTERS[rec["dim"]]
+        now = datetime.now(timezone.utc)
+        reality_record = RealityRecord(
+            external_record_id=rid,
+            occurred_at=rec["t"],
+            received_at=rec["t"],
+            value=rec["text"],
+            source_locator=f"adapter://{spec.adapter_id}/{rid}",
         )
-        receipt = svc.ingest_record(spec, rrec)
-        rec_ref = ObjectRef(object_id=receipt.observation_id, revision=1)
+        receipt = svc.ingest_record(spec, reality_record)
+        record_ref = ObjectRef(object_id=receipt.observation_id, revision=1)
         claim = wb.commit_claim(
             ClaimWriteRequest(
-                content=f"曾抽取认知：{rec['text'][:20]}", evidence_refs=(rec_ref,),
-                confidence=1.0, dimension=rec.get("dim", "dim:note"),
-            ), learned_at=rec["t"],
+                content=f"曾抽取认知：{rec['text'][:20]}",
+                evidence_refs=(record_ref,),
+                confidence=1.0,
+                dimension=rec["dim"],
+            ),
+            learned_at=rec["t"],
         )
         claim_ref = ObjectRef(object_id=claim.claim_id, revision=1)
-        rcp = rs.retract(
-            claim_ref=claim_ref, record_ref=rec_ref,
-            reason=d.get("reason", "二次门禁确认删除"), changed_at=datetime.now(timezone.utc),
+        confirmation_ref = rs.record_confirmation(
+            candidate_id=rid,
+            candidates=candidates,
+            decisions=validation["decisions"],
+            record_ref=record_ref,
+            claim_ref=claim_ref,
+            changed_at=now,
+        )
+        receipt = rs.retract(
+            claim_ref=claim_ref,
+            record_ref=record_ref,
+            confirmation_ref=confirmation_ref,
+            changed_at=now,
         )
         status = store.get_payload(claim.claim_id)["status"]
         assert status == "retracted", status
-        out.append({"id": rid, "claim": claim.claim_id,
-                    "new_revision": rcp.new_revision, "status": status})
+        # The original source record must remain addressable after retraction.
+        assert store.get_payload(record_ref.object_id) is not None
+        out.append({
+            "id": rid,
+            "claim": claim.claim_id,
+            "confirmation": confirmation_ref.object_id,
+            "new_revision": receipt.new_revision,
+            "status": status,
+        })
     return out
 
 
@@ -588,19 +747,23 @@ def main() -> None:
     if args.mode == "audit":
         # 取第一遍（含护栏后）的 drop 候选
         first_drop = []
-        if "error" not in ai_runs[0]:
-            rec_by_id = {r["id"]: r for r in day["records"]}
-            for d in ai_runs[0]["decisions"]:
-                if str(d.get("decision", "")).lower() == "drop":
-                    rid = str(d["id"])
-                    rec = rec_by_id.get(rid, {})
-                    first_drop.append({"id": rid, "source": rec.get("dim", "?"),
-                                       "content": (rec.get("text", "") or "")[:60],
-                                       "first_reason": d.get("reason", "")})
+        first_pass_error = None
+        if "error" in ai_runs[0]:
+            first_pass_error = str(ai_runs[0].get("error") or "first-pass model failed")
+        else:
+            try:
+                first_drop = build_second_pass_candidates(
+                    di, ai_runs[0].get("decisions")
+                )
+            except Exception as exc:  # noqa: BLE001
+                first_pass_error = f"{type(exc).__name__}: {exc}"
         print(f"  待删除候选（第一遍 drop）：{len(first_drop)} 条，进入二次审核门禁…", flush=True)
-        audit = run_second_pass(di, first_drop)
-        first_drop_ids = {c["id"] for c in first_drop}
-        sc2 = score_second_pass(di, audit, first_drop_ids)
+        if first_pass_error is not None:
+            audit = {"error": f"first-pass validation failed: {first_pass_error}"}
+        else:
+            audit = run_second_pass(di, first_drop)
+        first_drop_ids = {candidate["id"] for candidate in first_drop}
+        sc2 = score_second_pass(di, audit, first_drop_ids, first_drop)
         print(f"  二次审核打分：{sc2}", flush=True)
         # 对抗注入：把真事混入候选，验证门禁不会错删
         print(f"  对抗注入测试：把真事混入候选，验证门禁…", flush=True)
@@ -610,7 +773,7 @@ def main() -> None:
         executed = None
         if args.execute and audit and "error" not in audit:
             print(f"  实操演示：对 confirm 候选真实 retract…", flush=True)
-            executed = run_execute(di, audit)
+            executed = run_execute(di, first_drop, audit)
             print(f"  真实删除 {len(executed)} 条（Claim 状态均 retracted）", flush=True)
 
     result = {"day": day["name"], "mode": args.mode, "mechanical": mech, "ai_runs": ai_runs,
