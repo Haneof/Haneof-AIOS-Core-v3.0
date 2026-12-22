@@ -86,6 +86,7 @@ def _assert_unrelated_vault_files_unchanged(
 
 def test_backup_never_deletes_existing_files_at_legacy_stage_or_sidecar_paths(tmp_path):
     config = HeadlessConfig(world_path=tmp_path / "user-data" / "world.sqlite")
+    config.world_path.parent.mkdir(parents=True, exist_ok=True)
     SQLiteWorldStore(config.world_path)
 
     destination = tmp_path / "snapshots" / "world.sqlite"
@@ -106,6 +107,7 @@ def test_backup_never_deletes_existing_files_at_legacy_stage_or_sidecar_paths(tm
 
 def test_restore_never_deletes_existing_files_at_legacy_stage_or_sidecar_paths(tmp_path):
     source_config = HeadlessConfig(world_path=tmp_path / "source" / "world.sqlite")
+    source_config.world_path.parent.mkdir(parents=True, exist_ok=True)
     SQLiteWorldStore(source_config.world_path)
     backup = tmp_path / "snapshots" / "world.sqlite"
     backup.parent.mkdir(parents=True)
