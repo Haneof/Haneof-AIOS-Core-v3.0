@@ -1,6 +1,6 @@
 """First runnable fused AIOS v3.0 turn loop.
 
-Authorization provenance: PM-SEARCH-LIST-FIELDS-INDEX-001."""
+Authorization provenance: PM-SEARCH-LIST-FIELDS-INDEX-001.
 
 This module connects proactive recommendation, context assembly, model-driven
 capabilities and unified-world conversation writeback. It is intentionally small:
