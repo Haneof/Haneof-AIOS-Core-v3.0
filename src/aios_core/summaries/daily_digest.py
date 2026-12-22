@@ -17,7 +17,9 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable, Sequence
+
+from aios_core.cleaning.admission import GarbageSourceAdmission
 
 from aios_core.contracts.enums import ErrorCode, MaintenanceClass, ObjectType, SourceClass, SummaryStatus
 from aios_core.contracts.models import Dependency, Summary
@@ -55,6 +57,8 @@ class DailyDigestService:
         store: SQLiteWorldStore,
         index: Any,
         subject_id: str = "user_1",
+        source_subject_ids: Sequence[str] | None = None,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
         max_source_objects: int = 64,
     ) -> None:
         if max_source_objects < 1:
@@ -62,7 +66,39 @@ class DailyDigestService:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        self.source_subject_ids = tuple(dict.fromkeys(
+            (subject_id, *(source_subject_ids or ()))
+        ))
         self.max_source_objects = max_source_objects
+        # A digest is not an alternate route around the mandatory garbage
+        # provenance gate used by single-dimension summaries. Its inputs are
+        # summaries, so admission must recursively verify their exact source
+        # references and dependency lineage across User and AI Self subjects.
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.source_subject_ids,
+        )
+        self.source_admission = source_admission
+
+    def _source_is_admitted(
+        self,
+        object_id: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        if not self._durable_source_admission.is_admitted(
+            object_id,
+            ObjectType.SUMMARY.value,
+            payload,
+        ):
+            return False
+        return (
+            self.source_admission is None
+            or bool(self.source_admission(
+                object_id,
+                ObjectType.SUMMARY.value,
+                payload,
+            ))
+        )
 
     # ------------------------------------------------------------------ ids
 
@@ -111,6 +147,8 @@ class DailyDigestService:
             if payload.get("status", "active") != "active":
                 continue
             if payload.get("summary_status") != "current":
+                continue
+            if not self._source_is_admitted(str(payload["object_id"]), payload):
                 continue
             extent = payload.get("summary_time")
             if not isinstance(extent, dict):
@@ -188,6 +226,8 @@ class DailyDigestService:
                     or current.get("status", "active") != "active"
                     or current.get("summary_status") != "current"):
                 raise ValueError("digest source is not a current single-dimension day summary")
+            if not self._source_is_admitted(source.object_id, current):
+                raise ValueError("digest source rejected by source admission policy")
             extent = current.get("summary_time") or {}
             if (extent.get("start") != prepared.window_start.isoformat()
                     or extent.get("end") != prepared.window_end.isoformat()):
