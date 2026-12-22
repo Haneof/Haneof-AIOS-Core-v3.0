@@ -62,6 +62,19 @@ def plan_invalidation(
         if latest["revision"] != ref.revision or latest["subject_id"] not in allowed:
             skipped.append(key)
             continue
+        kind = ObjectType(latest["object_type"])
+        if (
+            kind is ObjectType.GARBAGE_REVIEW_CANDIDATE
+            and latest.get("review_state") == "confirming"
+            and latest.get("target_claim_ref") == changed_ref.model_dump(mode="json")
+        ):
+            # This candidate is the durable two-pass decision record that is
+            # causing this exact Claim retraction. Invalidating it in the same
+            # propagation would stale its own recovery token and strand review.
+            # Source-record changes and all other candidate/Claim dependencies
+            # still follow normal invalidation.
+            skipped.append(key)
+            continue
         data = dict(latest)
         old_revision = int(data["revision"])
         data.update(revision=old_revision + 1, learned_at=changed_at,
@@ -74,7 +87,6 @@ def plan_invalidation(
         metadata.update(stale_due_to_refs=markers, stale_reason=reason,
                         stale_at=changed_at.isoformat())
         data["metadata"] = metadata
-        kind = ObjectType(data["object_type"])
         if kind is ObjectType.EVIDENCE_SET:
             data["stale"] = True
         elif kind is ObjectType.SUMMARY:
