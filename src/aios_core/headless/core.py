@@ -331,6 +331,7 @@ class HeadlessCore:
         model_handler: ModelHandler,
         round_summary_handler: Callable[[Any], str] | None = None,
         dimension_summary_handler: Callable[[Any], str] | None = None,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
         vector_provider: EmbeddingProvider | None = None,
     ) -> None:
         if not callable(model_handler):
@@ -339,6 +340,7 @@ class HeadlessCore:
         self.model_handler = model_handler
         self.round_summary_handler = round_summary_handler
         self.dimension_summary_handler = dimension_summary_handler
+        self.source_admission = source_admission
         self.vector_provider = vector_provider
         self.vector_index: WorldVectorIndex | None = None
         self._lease = _WriterLease(config.lock_path)
@@ -378,6 +380,7 @@ class HeadlessCore:
                 model_handler=self.model_handler,
                 round_summary_handler=self.round_summary_handler,
                 dimension_summary_handler=self.dimension_summary_handler,
+                source_admission=self.source_admission,
                 durable_fact_extractor=(
                     durable_extractor if callable(durable_extractor) else None
                 ),
