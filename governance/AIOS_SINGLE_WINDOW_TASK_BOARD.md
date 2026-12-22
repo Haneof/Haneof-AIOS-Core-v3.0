@@ -2621,3 +2621,11 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **下一步：** 门禁可靠后，可令第一遍标注更激进提 recall（误标由门禁+护栏兜底）；可选换异构模型跑第二遍验证稳定性。
 - 证据：`experiments/cleaning_ab/RESULT_v5.md`、`/workspace/AIOS_数据清洗AB实测_v5_二次审核门禁_2026-10-30.md`。
 - Next unique READY after this state-writeback PR is merged: **C15-RCC-RES-B-PREFLIGHT-001**. No Resident experiment is released.
+
+## 2026-12-22 — C14/C15 task-board-only negative probe (candidate trigger config)
+
+- **Purpose:** test the corrected path filters from PR #455 through an actual GitHub `pull_request` event.
+- **PR base:** `pm-fixture-workflow-trigger-scope-001-refresh` at `a87b2934a2e0d148486481192e0d3dbf29835bdb`, which contains the candidate C14/C15 trigger lists with only fixture-owned paths, the checkpoint, and each workflow's own file.
+- **Probe change:** this paragraph is the only intended changed path in the probe PR (`governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`). The expected negative outcome is no C14 or C15 workflow run; governance-drift may run.
+- **Control:** PR #456 is a separate task-board-only control against old main. At the initial check, GitHub had queued both C14 and C15 there, confirming that main still uses the old generic task-board trigger. Do not mix that control result with this candidate-config probe.
+- **Safety:** no Core, tests, workflow files, sealed C14/C15 Resident evidence, Vault data, credentials, or `pinned_sha` are changed. This remains a trigger-selection test, not a positive fixture-path execution test.
