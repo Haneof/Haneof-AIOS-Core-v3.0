@@ -26,6 +26,7 @@ from aios_core.ingest.reality import (
     SourceAdapterSpec,
 )
 from aios_core.query.search import WorldSearchIndex
+from aios_core.query.vector_index import EmbeddingProvider, WorldVectorIndex
 from aios_core.runtime.cognitive_runtime import ModelHandler
 from aios_core.runtime.turn_runtime import (
     FusedTurnResult,
@@ -168,6 +169,8 @@ class HeadlessConfig:
     index_path: Path | None = None
     lock_path: Path | None = None
     subject_id: str = "user_1"
+    vector_index_enabled: bool = False
+    vector_index_path: Path | None = None
 
     def __post_init__(self) -> None:
         world = Path(self.world_path).expanduser().resolve()
@@ -198,10 +201,20 @@ class HeadlessConfig:
             raise HeadlessConfigurationError("index_path must not equal world_path")
         if lock in {world, index}:
             raise HeadlessConfigurationError("lock_path must not overlap SQLite files")
+        vector_path = (
+            Path(self.vector_index_path).expanduser().resolve()
+            if self.vector_index_path is not None
+            else Path(str(world) + ".vector.sqlite")
+        )
+        if vector_path in {world, index, lock}:
+            raise HeadlessConfigurationError("vector_index_path must not overlap World, search, or lease files")
         object.__setattr__(self, "world_path", world)
         object.__setattr__(self, "index_path", index)
         object.__setattr__(self, "lock_path", lock)
         object.__setattr__(self, "subject_id", subject)
+        object.__setattr__(self, "vector_index_path", vector_path)
+        if type(self.vector_index_enabled) is not bool:
+            raise HeadlessConfigurationError("vector_index_enabled must be boolean")
 
 
 class _WriterLease:
@@ -318,6 +331,7 @@ class HeadlessCore:
         model_handler: ModelHandler,
         round_summary_handler: Callable[[Any], str] | None = None,
         dimension_summary_handler: Callable[[Any], str] | None = None,
+        vector_provider: EmbeddingProvider | None = None,
     ) -> None:
         if not callable(model_handler):
             raise HeadlessConfigurationError("model_handler must be callable")
@@ -325,6 +339,8 @@ class HeadlessCore:
         self.model_handler = model_handler
         self.round_summary_handler = round_summary_handler
         self.dimension_summary_handler = dimension_summary_handler
+        self.vector_provider = vector_provider
+        self.vector_index: WorldVectorIndex | None = None
         self._lease = _WriterLease(config.lock_path)
         self.store: SQLiteWorldStore | None = None
         self.index: WorldSearchIndex | None = None
@@ -340,10 +356,24 @@ class HeadlessCore:
             store = SQLiteWorldStore(self.config.world_path)
             index = WorldSearchIndex(self.config.index_path, store=store)
             index.catch_up()
+            vector_index = None
+            if self.config.vector_index_enabled and self.vector_provider is not None:
+                try:
+                    self.config.vector_index_path.parent.mkdir(parents=True, exist_ok=True)
+                    vector_index = WorldVectorIndex(
+                        self.config.vector_index_path,
+                        store=store,
+                        provider=self.vector_provider,
+                    )
+                    vector_index.catch_up()
+                except Exception:
+                    # Semantic projection is optional: keyword recall remains available.
+                    vector_index = None
             durable_extractor = getattr(self.model_handler, "extract_durable_facts", None)
             runtime = FusedTurnRuntime(
                 store=store,
                 index=index,
+                vector_index=vector_index,
                 subject_id=self.config.subject_id,
                 model_handler=self.model_handler,
                 round_summary_handler=self.round_summary_handler,
@@ -354,11 +384,13 @@ class HeadlessCore:
             )
             self.store = store
             self.index = index
+            self.vector_index = vector_index
             self.runtime = runtime
             return self
         except Exception:
             self.store = None
             self.index = None
+            self.vector_index = None
             self.runtime = None
             self._lease.release()
             raise
@@ -366,12 +398,15 @@ class HeadlessCore:
     def stop(self) -> None:
         try:
             if self.index is not None:
-                # World writes are transactional already. Catch the rebuildable
-                # projection up before relinquishing the single-writer lease.
+                # World writes are transactional already. Catch rebuildable
+                # projections up before relinquishing the single-writer lease.
                 self.index.catch_up()
+            if self.vector_index is not None:
+                self.vector_index.catch_up()
         finally:
             self.runtime = None
             self.index = None
+            self.vector_index = None
             self.store = None
             self._lease.release()
 
@@ -398,6 +433,8 @@ class HeadlessCore:
             "world_revision": int(store.current_world_revision()),
             "index_watermark": int(index.watermark()),
             "index_lag": int(index.lag()),
+            "vector_index_enabled": self.vector_index is not None,
+            "vector_index_lag": int(self.vector_index.lag()) if self.vector_index is not None else None,
             "writer_lease_holder": self._lease.holder,
         }
 
