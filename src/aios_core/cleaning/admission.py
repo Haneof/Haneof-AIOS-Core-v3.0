@@ -1,9 +1,9 @@
 """Durable source admission based on confirmed cognition-layer retractions.
 
-Canonical Reality observations are never deleted by cleaning. A confirmed garbage
-retraction instead creates a forward Claim revision, a pinned EvidenceSet and
-Dependency edges back to the exact source revisions. This policy recognizes only
-that complete durable chain; caller-controlled metadata flags are not trusted.
+Canonical Reality observations are retained. A confirmed garbage retraction creates
+an immutable Claim revision, a pinned EvidenceSet and Dependency edges back to the
+exact source revisions. This policy uses that durable dependency graph rather than
+caller-controlled metadata flags.
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
 class GarbageSourceAdmission:
-    """Exclude exact source revisions cited by durably retracted Claims.
+    """Exclude exact source revisions cited by any durably retracted Claim.
 
-    The exclusion snapshot is rebuilt whenever the authoritative World revision
-    advances. Newer revisions of a previously retracted source are not excluded
-    unless a subsequent confirmed retraction explicitly cites that exact revision.
+    Retraction is a historical event. Its dependency edge remains authoritative
+    even if a later process adds another Claim revision. The snapshot refreshes
+    whenever the authoritative World revision advances.
     """
 
     def __init__(
@@ -61,39 +61,49 @@ class GarbageSourceAdmission:
     def _rebuild(self, world_revision: int) -> None:
         excluded: set[tuple[str, int]] = set()
         for subject_id in self.subject_ids:
-            for raw_claim in self.store.iter_latest_payloads(
-                object_type=ObjectType.CLAIM,
+            # The immutable retraction Dependency is the event anchor. Do not
+            # discover retractions by scanning only current Claims: a later Claim
+            # revision must not erase the history of a confirmed garbage decision.
+            all_dependencies = self.store.iter_latest_payloads(
+                object_type=ObjectType.DEPENDENCY,
                 subject_id=subject_id,
-            ):
-                if raw_claim.get("status") != "retracted":
+            )
+            for raw_edge in all_dependencies:
+                if raw_edge.get("dependency_type") != "claim_retract_uses_evidence_set":
                     continue
-                claim = Claim.model_validate(raw_claim)
-                metadata = claim.metadata
-                if (
-                    metadata.get("revision_mode") != "retract"
-                    or metadata.get("supersedes_revision") != claim.revision - 1
-                    or claim.revision < 2
-                ):
-                    continue
+                edge = Dependency.model_validate(raw_edge)
+                claim_ref = edge.dependent_ref
+                evidence_ref = edge.dependency_ref
+                if claim_ref.revision is None or evidence_ref.revision is None:
+                    raise ValueError("retraction dependency must pin claim and evidence revisions")
 
-                evidence_payload = metadata.get("revision_evidence_set_ref")
-                if not isinstance(evidence_payload, dict):
-                    continue
                 try:
-                    evidence_ref = ObjectRef.model_validate(evidence_payload)
-                    if evidence_ref.revision is None:
-                        continue
+                    raw_claim = self.store.get_payload(
+                        claim_ref.object_id,
+                        revision=claim_ref.revision,
+                    )
+                    claim = Claim.model_validate(raw_claim)
                     raw_evidence = self.store.get_payload(
                         evidence_ref.object_id,
                         revision=evidence_ref.revision,
                     )
                     evidence = EvidenceSet.model_validate(raw_evidence)
-                except (ValueError, KeyError):
-                    continue
+                except Exception as exc:
+                    raise ValueError(
+                        "durable garbage retraction dependency chain is incomplete"
+                    ) from exc
 
+                metadata = claim.metadata
                 target_ref = evidence.metadata.get("target_ref")
                 if (
-                    evidence.subject_id != subject_id
+                    claim.subject_id != subject_id
+                    or claim.revision != claim_ref.revision
+                    or claim.status != "retracted"
+                    or metadata.get("revision_mode") != "retract"
+                    or metadata.get("supersedes_revision") != claim.revision - 1
+                    or metadata.get("revision_evidence_set_ref")
+                    != evidence_ref.model_dump(mode="json")
+                    or evidence.subject_id != subject_id
                     or evidence.metadata.get("revision_mode") != "retract"
                     or target_ref != {
                         "object_id": claim.object_id,
@@ -101,21 +111,17 @@ class GarbageSourceAdmission:
                     }
                     or not evidence.counter_refs
                 ):
-                    continue
+                    raise ValueError(
+                        "durable garbage retraction dependency chain failed validation"
+                    )
 
                 claim_edges = self._dependencies(
                     subject_id=subject_id,
                     dependency_type="claim_retract_uses_evidence_set",
-                    dependent_ref=ObjectRef(
-                        object_id=claim.object_id,
-                        revision=claim.revision,
-                    ),
+                    dependent_ref=claim_ref,
                 )
-                if not any(
-                    edge.dependency_ref == evidence_ref
-                    for edge in claim_edges
-                ):
-                    continue
+                if not any(candidate.object_id == edge.object_id for candidate in claim_edges):
+                    raise ValueError("retraction Claim dependency is not durable/current")
 
                 evidence_edges = self._dependencies(
                     subject_id=subject_id,
@@ -123,8 +129,8 @@ class GarbageSourceAdmission:
                     dependent_ref=evidence_ref,
                 )
                 durable_refs = {
-                    (edge.dependency_ref.object_id, edge.dependency_ref.revision)
-                    for edge in evidence_edges
+                    (candidate.dependency_ref.object_id, candidate.dependency_ref.revision)
+                    for candidate in evidence_edges
                 }
                 declared_refs = {
                     (ref.object_id, ref.revision)
@@ -132,7 +138,9 @@ class GarbageSourceAdmission:
                     if ref.revision is not None
                 }
                 if durable_refs != declared_refs:
-                    continue
+                    raise ValueError(
+                        "durable garbage source evidence dependencies are incomplete"
+                    )
                 excluded.update(declared_refs)
 
         self._excluded = frozenset(excluded)
