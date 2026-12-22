@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,36 @@ def _readonly_uri(path: Path) -> str:
     return path.resolve().as_uri() + "?mode=ro"
 
 
+def _create_staging_file(parent: Path, *, prefix: str) -> Path:
+    """Exclusively reserve a unique staging file in the destination directory.
+
+    The returned path is owned by the current recovery operation. Callers may
+    clean it and its SQLite sidecars without touching unrelated pre-existing
+    files that happen to match a former deterministic staging name.
+    """
+
+    try:
+        descriptor, name = tempfile.mkstemp(
+            prefix=prefix,
+            suffix=".tmp",
+            dir=parent,
+        )
+    except OSError as exc:
+        raise RecoveryError(f"cannot allocate recovery staging file in {parent}") from exc
+    try:
+        os.close(descriptor)
+    except OSError:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+    return Path(name)
+
+
 def _unlink_sqlite_family(path: Path) -> None:
+    """Remove only a staging file exclusively created by this invocation."""
+
     for candidate in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
         try:
             candidate.unlink()
@@ -226,8 +256,6 @@ def backup_world(config: HeadlessConfig, destination: str | Path) -> dict[str, A
     if target.exists():
         raise RecoveryError(f"backup destination already exists: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    staged = Path(str(target) + ".tmp")
-
     lease = _WriterLease(config.lock_path)
     lease.acquire()
     try:
@@ -237,7 +265,10 @@ def backup_world(config: HeadlessConfig, destination: str | Path) -> dict[str, A
         source_revision = int(store.current_world_revision())
         source_schema = int(store.schema_version())
 
-        _unlink_sqlite_family(staged)
+        staged = _create_staging_file(
+            target.parent,
+            prefix=f".{target.name}.backup-",
+        )
         try:
             source = sqlite3.connect(
                 _readonly_uri(config.world_path),
@@ -290,12 +321,13 @@ def restore_world(config: HeadlessConfig, source_backup: str | Path) -> dict[str
                 "restore destination must be a new path; existing World state is never overwritten"
             )
     target.parent.mkdir(parents=True, exist_ok=True)
-    staged = Path(str(target) + ".restore.tmp")
-
     lease = _WriterLease(config.lock_path)
     lease.acquire()
     try:
-        _unlink_sqlite_family(staged)
+        staged = _create_staging_file(
+            target.parent,
+            prefix=f".{target.name}.restore-",
+        )
         try:
             source_conn = sqlite3.connect(_readonly_uri(source), uri=True)
             destination_conn = sqlite3.connect(str(staged))
