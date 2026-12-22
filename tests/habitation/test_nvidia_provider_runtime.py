@@ -164,6 +164,7 @@ def test_nvidia_public_config_redacts_opaque_endpoint_components():
     endpoints = (
         "https://" + markers[0] + ".provider.invalid/v1",
         "https://provider.invalid/v1?" + markers[1] + "=safe",
+        "https://provider.invalid/v1?api_key_" + markers[1] + "=safe",
     )
     for endpoint, marker in zip(endpoints, markers):
         config = NVIDIAProviderConfig(
