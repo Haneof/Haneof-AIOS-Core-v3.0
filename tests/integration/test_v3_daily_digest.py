@@ -391,10 +391,13 @@ def test_daily_digest_honors_external_source_admission_in_prepare_and_commit(tmp
     )
     scheduler.run_due(now=CLOSED, scales=(SummaryScale.DAY,), max_jobs=32)
 
+    # The callback admits Summary containers but rejects every raw
+    # Observation. Daily Digest must apply it recursively through the summary
+    # source_refs, not only to the directly aggregated summary object.
     rejected = DailyDigestService(
         store=store,
         index=index,
-        source_admission=lambda _oid, _kind, _payload: False,
+        source_admission=lambda _oid, kind, _payload: kind == ObjectType.SUMMARY.value,
     )
     prepared = rejected.prepare(
         window_start=DAY,
@@ -427,3 +430,80 @@ def test_daily_digest_honors_external_source_admission_in_prepare_and_commit(tmp
             generated_at=CLOSED + timedelta(minutes=1),
         )
 
+
+
+def test_daily_digest_rejects_source_window_changed_after_prepare(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=_summarize,
+    )
+    scheduler.run_due(
+        now=CLOSED,
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=32,
+    )
+
+    digest_service = DailyDigestService(store=store, index=index)
+    prepared = digest_service.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    prepared_refs = {(item.object_id, item.revision) for item in prepared.sources}
+    assert prepared_refs
+
+    # A late-arriving fact creates another valid same-window DAY summary after
+    # the digest input was prepared.
+    late_at = DAY + timedelta(hours=15)
+    late = Observation(
+        object_id="obs_daily_digest_late_dimension",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(late_at),
+        learned_at=late_at,
+        recorded_at=late_at,
+        created_by="daily-digest-late-arrival-test",
+        source_kind="conversation",
+        modality="text",
+        value="迟到的新维度事实。",
+        metadata={"dimension": "dim:late_arrival", "role": "user"},
+    )
+    store.commit(
+        [late],
+        OperationRequest(
+            operation_name="test.seed.daily_digest_late_arrival",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a late same-window fact before digest publication",
+            idempotency_key="daily-digest-late-arrival",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    dimension_service = DimensionSummaryService(store=store, index=index)
+    late_input = dimension_service.prepare(
+        dimension="dim:late_arrival",
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    dimension_service.commit(
+        late_input,
+        content="迟到维度的日总结。",
+        generated_at=DAY + timedelta(days=1, minutes=3),
+    )
+
+    with pytest.raises(ValueError, match="daily digest source window changed or is incomplete"):
+        digest_service.commit(
+            prepared,
+            content="不能漏掉新到达维度的跨维日总结。",
+            generated_at=DAY + timedelta(days=1, minutes=5),
+        )
+
+    assert not any(
+        (payload.get("metadata") or {}).get("dimension") == DIGEST_DIMENSION
+        for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+    )
