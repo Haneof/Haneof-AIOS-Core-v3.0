@@ -39,6 +39,7 @@ from aios_core.contracts import (
 )
 from aios_core.query.search import WorldSearchIndex, tokens_for
 from aios_core.query.vector_index import WorldVectorIndex
+from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage import SQLiteWorldStore
@@ -335,3 +336,197 @@ def test_headless_provider_failure_degrades_to_keyword_only(tmp_path):
         assert core.runtime is not None
         assert core.runtime.vector_index is None
         assert core.status()["vector_index_enabled"] is False
+
+
+# ---------------------------------------------------------------------------
+# Model-initiated search capabilities use the same hybrid index as proactive
+# recommendations. The provider is a deterministic test double; no network,
+# model download, or paid inference is involved.
+# ---------------------------------------------------------------------------
+
+
+def _run_search_capability(
+    runtime: FusedTurnRuntime,
+    *,
+    capability: str,
+    session_id: str,
+    occurred_at: datetime,
+):
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name=capability,
+                        arguments={
+                            "query": PARAPHRASE_QUERY,
+                            "limit": 5,
+                        },
+                    ),
+                )
+            )
+        call = snapshot.capability_history[-1]
+        assert call.ok is True
+        matches = [
+            item
+            for item in call.data
+            if item["object_id"] == target_id
+        ]
+        assert matches, f"{capability} did not return the semantic-only target"
+        assert matches[0]["retrieval_source"] in {"vector", "hybrid"}
+        return ModelDirective(response=f"{capability} found the semantic memory.")
+
+    target_id = next(
+        item["object_id"]
+        for item in runtime.store.list_payloads(object_type=ObjectType.OBSERVATION)
+        if item.get("value") == TARGET_TEXT
+    )
+    runtime.cognitive_runtime.model_handler = model
+    return runtime.run_turn(
+        session_id=session_id,
+        turn_index=1,
+        user_input="请用语义检索找回之前那条家庭日期记忆。",
+        current_topic=None,
+        occurred_at=occurred_at,
+    )
+
+
+def _semantic_runtime(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    target_id = _seed_target(store)
+    vector = WorldVectorIndex(
+        tmp_path / "vectors.sqlite",
+        store=store,
+        provider=StubProvider(
+            {
+                TARGET_TEXT: [1.0, 0.0, 0.0, 0.0],
+                PARAPHRASE_QUERY: [1.0, 0.0, 0.0, 0.0],
+            }
+        ),
+    )
+    assert vector.rebuild() == 1
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        vector_index=vector,
+        model_handler=_model,
+    )
+    return store, index, vector, runtime, target_id
+
+
+def test_search_world_capability_uses_hybrid_semantic_recall(tmp_path):
+    _store, _index, _vector, runtime, target_id = _semantic_runtime(tmp_path)
+    assert not (tokens_for(PARAPHRASE_QUERY) & tokens_for(TARGET_TEXT))
+
+    result = _run_search_capability(
+        runtime,
+        capability="search_world",
+        session_id="model-search-hybrid",
+        occurred_at=NOW + timedelta(hours=1),
+    )
+
+    assert result.runtime.response == "search_world found the semantic memory."
+    assert target_id not in {card.object_id for card in result.recommendation.cards}
+
+
+def test_expand_recall_capability_uses_hybrid_semantic_recall(tmp_path):
+    _store, _index, _vector, runtime, target_id = _semantic_runtime(tmp_path)
+    assert not (tokens_for(PARAPHRASE_QUERY) & tokens_for(TARGET_TEXT))
+
+    result = _run_search_capability(
+        runtime,
+        capability="expand_recall",
+        session_id="model-expand-hybrid",
+        occurred_at=NOW + timedelta(hours=1),
+    )
+
+    assert result.runtime.response == "expand_recall found the semantic memory."
+    assert target_id not in {card.object_id for card in result.recommendation.cards}
+
+
+def test_model_initiated_hybrid_recall_keeps_subject_isolation(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    foreign_id = _commit_observation(
+        store,
+        TARGET_TEXT,
+        subject_id="user_2",
+        at=NOW,
+    )
+    vector = WorldVectorIndex(
+        tmp_path / "vectors.sqlite",
+        store=store,
+        provider=StubProvider(
+            {
+                TARGET_TEXT: [1.0, 0.0, 0.0, 0.0],
+                PARAPHRASE_QUERY: [1.0, 0.0, 0.0, 0.0],
+            }
+        ),
+    )
+    assert vector.rebuild() == 1
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        vector_index=vector,
+        model_handler=_model,
+        subject_id="user_1",
+    )
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": PARAPHRASE_QUERY, "limit": 5},
+                    ),
+                )
+            )
+        call = snapshot.capability_history[-1]
+        assert call.ok is True
+        assert foreign_id not in {item["object_id"] for item in call.data}
+        return ModelDirective(response="subject isolation held")
+
+    runtime.cognitive_runtime.model_handler = model
+    result = runtime.run_turn(
+        session_id="model-search-subject-isolation",
+        turn_index=1,
+        user_input="按语义查找家庭日期。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(hours=1),
+    )
+    assert result.runtime.response == "subject isolation held"
+
+
+def test_model_initiated_hybrid_recall_honors_historical_cutoff(tmp_path):
+    store, index, vector, runtime, target_id = _semantic_runtime(tmp_path)
+    assert store.has_revisions_learned_after(NOW - timedelta(days=1)) is True
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="expand_recall",
+                        arguments={"query": PARAPHRASE_QUERY, "limit": 5},
+                    ),
+                )
+            )
+        call = snapshot.capability_history[-1]
+        assert call.ok is True
+        assert target_id not in {item["object_id"] for item in call.data}
+        return ModelDirective(response="historical cutoff held")
+
+    runtime.cognitive_runtime.model_handler = model
+    result = runtime.run_turn(
+        session_id="model-expand-historical-cutoff",
+        turn_index=1,
+        user_input="回放旧时间点的记忆。",
+        current_topic=None,
+        occurred_at=NOW - timedelta(days=1),
+    )
+    assert result.runtime.response == "historical cutoff held"
+
