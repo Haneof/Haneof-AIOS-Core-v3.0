@@ -202,6 +202,41 @@ def test_run_turn_with_vector_index_surfaces_paraphrase(tmp_path):
     assert card.match_reason in {"vector_semantic_match", "hybrid_keyword_vector"}
 
 
+def test_run_turn_vector_recall_isolated_by_subject(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    foreign_id = _commit_observation(
+        store,
+        TARGET_TEXT,
+        subject_id="user_2",
+        at=NOW,
+    )
+    vec = WorldVectorIndex(
+        tmp_path / "vectors.db",
+        store=store,
+        provider=StubProvider(
+            {
+                TARGET_TEXT: [1.0, 0.0, 0.0, 0.0],
+                PARAPHRASE_QUERY: [1.0, 0.0, 0.0, 0.0],
+            }
+        ),
+    )
+    assert vec.rebuild() == 1
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        vector_index=vec,
+        model_handler=_model,
+        subject_id="user_1",
+    )
+    result = _query_turn(runtime, session_id="subject-isolation", at=NOW + timedelta(hours=1))
+
+    assert result.runtime.termination_reason == "responded"
+    assert foreign_id not in {card.object_id for card in result.recommendation.cards}
+
+
 def test_run_turn_with_vector_index_historical_cutoff_stays_keyword(tmp_path):
     """A replayed turn (cutoff in the past) must not see vector recall.
 
