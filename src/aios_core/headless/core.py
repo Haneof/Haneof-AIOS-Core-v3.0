@@ -339,7 +339,11 @@ class HeadlessCore:
         self.config = config
         self.model_handler = model_handler
         self.round_summary_handler = round_summary_handler
-        self.dimension_summary_handler = dimension_summary_handler
+        if dimension_summary_handler is not None:
+            self.dimension_summary_handler = dimension_summary_handler
+        else:
+            discovered = getattr(model_handler, "summarize_dimension", None)
+            self.dimension_summary_handler = discovered if callable(discovered) else None
         self.source_admission = source_admission
         self.vector_provider = vector_provider
         self.vector_index: WorldVectorIndex | None = None

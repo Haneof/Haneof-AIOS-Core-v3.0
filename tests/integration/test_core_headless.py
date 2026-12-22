@@ -740,3 +740,59 @@ def test_headless_discovers_t2_prime_extractor_through_default_live_handler(
         assert core.runtime is not None
         assert callable(core.runtime.durable_fact_extractor)
         assert core.runtime.durable_fact_extractor("普通输入", "普通回复") == extracted
+
+
+def test_headless_discovers_default_dimension_summary_handler_from_model_handler(tmp_path):
+    calls = []
+
+    def summarizer(prepared):
+        calls.append(prepared)
+        return "自动发现的维度总结"
+
+    def handler(_snapshot):
+        return ModelDirective(response="ok")
+
+    handler.summarize_dimension = summarizer  # type: ignore[attr-defined]
+    core = HeadlessCore(config=config(tmp_path), model_handler=handler).start()
+    try:
+        assert core.runtime is not None
+        scheduler = core.runtime.dimension_summary_scheduler
+        assert scheduler is not None
+        marker = object()
+        assert scheduler.summary_handler(marker) == "自动发现的维度总结"
+        assert calls == [marker]
+    finally:
+        core.stop()
+
+
+def test_headless_explicit_dimension_summary_handler_overrides_discovered_handler(tmp_path):
+    discovered_calls = []
+    explicit_calls = []
+
+    def discovered(_prepared):
+        discovered_calls.append(True)
+        return "discovered"
+
+    def handler(_snapshot):
+        return ModelDirective(response="ok")
+
+    handler.summarize_dimension = discovered  # type: ignore[attr-defined]
+
+    def explicit(_prepared):
+        explicit_calls.append(True)
+        return "explicit"
+
+    core = HeadlessCore(
+        config=config(tmp_path),
+        model_handler=handler,
+        dimension_summary_handler=explicit,
+    ).start()
+    try:
+        assert core.runtime is not None
+        scheduler = core.runtime.dimension_summary_scheduler
+        assert scheduler is not None
+        assert scheduler.summary_handler(object()) == "explicit"
+        assert explicit_calls == [True]
+        assert discovered_calls == []
+    finally:
+        core.stop()

@@ -174,6 +174,17 @@ def handler(snapshot: RuntimeSnapshot) -> ModelDirective:
     return _cached_handler()(snapshot)
 
 
+def _summarize_dimension(prepared: object) -> str:
+    """Forward dimension summarization through the cached live provider."""
+
+    summarizer = getattr(_cached_handler(), "summarize_dimension", None)
+    if not callable(summarizer):
+        raise RuntimeError(
+            "configured live model handler does not expose summarize_dimension"
+        )
+    return summarizer(prepared)
+
+
 def _extract_durable_facts(
     user_input: str,
     assistant_text: str,
@@ -191,6 +202,7 @@ def _extract_durable_facts(
 # HeadlessCore discovers optional T2' functionality on the configured callable.
 # Preserve the provider capability across this module-level cached wrapper.
 handler.extract_durable_facts = _extract_durable_facts  # type: ignore[attr-defined]
+handler.summarize_dimension = _summarize_dimension  # type: ignore[attr-defined]
 
 
 def reset_handler_cache() -> None:

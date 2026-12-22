@@ -145,3 +145,77 @@ def test_cli_handler_extraction_fails_loudly_when_provider_has_no_extractor(
     monkeypatch.setattr(live_handler, "_cached", provider_handler)
     with pytest.raises(RuntimeError, match="does not expose extract_durable_facts"):
         live_handler.handler.extract_durable_facts("普通聊天", "答复")
+
+
+def test_cli_handler_exposes_provider_dimension_summarizer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HeadlessCore must reach the live provider's default summary capability."""
+    prepared = object()
+    calls: list[object] = []
+
+    def summarizer(value: object) -> str:
+        calls.append(value)
+        return "维度总结完成。"
+
+    def provider_handler(_snapshot):
+        return None
+
+    provider_handler.summarize_dimension = summarizer  # type: ignore[attr-defined]
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+
+    exposed = getattr(live_handler.handler, "summarize_dimension", None)
+    assert callable(exposed)
+    assert exposed(prepared) == "维度总结完成。"
+    assert calls == [prepared]
+
+
+def test_cli_handler_summarizer_fails_loudly_when_provider_has_no_summarizer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def provider_handler(_snapshot):
+        return None
+
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+    with pytest.raises(RuntimeError, match="does not expose summarize_dimension"):
+        live_handler.handler.summarize_dimension(object())
+
+
+def test_provider_dimension_summary_is_fakeable_and_preserves_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import datetime, timezone
+
+    from aios_core.runtime.grok_provider import GrokProviderConfig, GrokStreamingProvider
+    from aios_core.summaries.dimension_summary import DimensionSummaryInput
+
+    prepared = DimensionSummaryInput(
+        subject_id="user_1",
+        dimension="dim:work",
+        granularity="day",
+        window_start=datetime(2026, 12, 20, tzinfo=timezone.utc),
+        window_end=datetime(2026, 12, 20, 23, 59, 59, tzinfo=timezone.utc),
+        source_world_revision=7,
+        sources=({
+            "object_id": "obs_work_1",
+            "revision": 2,
+            "object_type": "observation",
+            "text": "用户完成了项目验收。",
+        },),
+    )
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="", default_model="fake-model"))
+    calls: list[object] = []
+
+    def fake_stream(messages, *, model=None, temperature=None):
+        calls.append((messages, model, temperature))
+        return "用户完成了项目验收。", object(), object()
+
+    monkeypatch.setattr(provider, "stream_chat", fake_stream)
+    assert provider.summarize_dimension(prepared) == "用户完成了项目验收。"
+    messages, model, temperature = calls[0]
+    assert model == "fake-model"
+    assert temperature == 0.2
+    assert "dim:work" in messages[1]["content"]
+    assert "obs_work_1" in messages[1]["content"]
+    assert "revision" in messages[1]["content"]
+    assert "exactly one AIOS dimension" in messages[0]["content"]
+
+    truncated = prepared.model_copy(update={"truncated": True})
+    with pytest.raises(ValueError, match="truncated"):
+        provider.summarize_dimension(truncated)
