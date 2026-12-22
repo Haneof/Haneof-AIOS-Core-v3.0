@@ -884,6 +884,29 @@ def test_provider_endpoint_redacts_unknown_vendor_auth_parameter_aliases():
 
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "marker"),
+    [
+        ("https://" + "sk-" + "A" * 20 + ".provider.invalid/v1", "sk-" + "A" * 20),
+        ("https://provider.invalid/v1?x=" + "nvapi-" + "B" * 20, "nvapi-" + "B" * 20),
+        ("https://provider.invalid/v1?" + "AKIA" + "A" * 16 + "=safe", "AKIA" + "A" * 16),
+        ("https://provider.invalid/v1?path=/opt/runner/private/provider.key", "/opt/runner/private/provider.key"),
+    ],
+)
+def test_provider_public_config_redacts_opaque_endpoint_components(endpoint, marker):
+    config = ProviderConfig(
+        provider="openai",
+        model="offline-opaque-endpoint-redaction",
+        endpoint=endpoint,
+    )
+    public = json.dumps(config.public_config(), sort_keys=True)
+    fingerprint = config.config_fingerprint
+
+    assert marker not in public
+    assert marker not in fingerprint
+    assert config.public_config()["endpoint"] == "redacted-endpoint"
+
+
 def test_provider_usage_provenance_keeps_only_known_integer_counters():
     marker = "SYNTHETIC_USAGE_METADATA_MUST_NOT_PERSIST"
     client = ProviderClient(
