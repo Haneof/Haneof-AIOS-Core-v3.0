@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from typing import Any, Callable, Mapping, Sequence
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
@@ -98,8 +99,45 @@ def _is_sensitive_endpoint_query_key(key: str) -> bool:
     )
 
 
+_ENDPOINT_SECRET_PATTERNS = (
+    re.compile(
+        r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth(?:orization)?|"
+        r"password|passwd|secret(?:[_-]?key)?|credential|private[_-]?key|"
+        r"signature|jwt)\s*[:=]\s*[^\s,;&]+"
+    ),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(
+        r"(?i)\b(?:sk-[A-Za-z0-9_-]{12,}|sk_[A-Za-z0-9_-]{12,}|"
+        r"gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|"
+        r"nvapi-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|"
+        r"AIza[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16})"
+    ),
+    re.compile(
+        r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
+    ),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.IGNORECASE),
+)
+_ENDPOINT_LOCAL_PATH_PATTERN = re.compile(
+    r"(?i)(?:file://|(?:[A-Z]:\\|\\\\[^\\\s]+\\)[^\s]*|"
+    r"/(?:home|users|root|tmp|var|etc|mnt|opt|srv|app|code|repo|proc|dev|"
+    r"workspace|workspaces|work|runner|github|build|private)/[^\s]*)"
+)
+
+
+def _contains_endpoint_secret_or_path(value: str) -> bool:
+    return (
+        any(pattern.search(value) for pattern in _ENDPOINT_SECRET_PATTERNS)
+        or bool(_ENDPOINT_LOCAL_PATH_PATTERN.search(value))
+    )
+
+
 def safe_endpoint_for_provenance(endpoint: str) -> str:
-    """Return a URL representation that cannot expose endpoint credentials."""
+    """Return endpoint metadata safe for public config, fingerprints and artifacts.
+
+    Known credential parameter values are replaced with a fixed marker. Opaque
+    credential material in any other URL component fails closed to a generic
+    endpoint marker. The original configured URL remains untouched for requests.
+    """
 
     if not isinstance(endpoint, str):
         return "redacted-endpoint"
@@ -107,6 +145,14 @@ def safe_endpoint_for_provenance(endpoint: str) -> str:
         parts = urllib_parse.urlsplit(endpoint)
         if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
             return "redacted-endpoint"
+
+        # Reject token-shaped hostnames and path components. Userinfo and fragments
+        # are deliberately omitted from the public representation.
+        if _contains_endpoint_secret_or_path(parts.hostname):
+            return "redacted-endpoint"
+        if _contains_endpoint_secret_or_path(parts.path):
+            return "redacted-endpoint"
+
         hostname = parts.hostname
         if ":" in hostname and not hostname.startswith("["):
             hostname = f"[{hostname}]"
@@ -115,17 +161,18 @@ def safe_endpoint_for_provenance(endpoint: str) -> str:
         except ValueError:
             return "redacted-endpoint"
         netloc = hostname if port is None else f"{hostname}:{port}"
-        query = [
-            (
-                key,
-                "REDACTED"
-                if _is_sensitive_endpoint_query_key(key)
-                else value,
-            )
-            for key, value in urllib_parse.parse_qsl(
-                parts.query, keep_blank_values=True
-            )
-        ]
+
+        query = []
+        for key, value in urllib_parse.parse_qsl(
+            parts.query, keep_blank_values=True
+        ):
+            if _is_sensitive_endpoint_query_key(key):
+                query.append((key, "REDACTED"))
+                continue
+            if _contains_endpoint_secret_or_path(key) or _contains_endpoint_secret_or_path(value):
+                return "redacted-endpoint"
+            query.append((key, value))
+
         return urllib_parse.urlunsplit(
             (
                 parts.scheme.lower(),
