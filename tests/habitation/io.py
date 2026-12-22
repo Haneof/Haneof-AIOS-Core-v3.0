@@ -514,7 +514,11 @@ def _safe_provider_provenance(
         env_name = serialized["api_key_env"]
         safe["api_key_env"] = (
             env_name
-            if isinstance(env_name, str) and _PROVENANCE_ENV_PATTERN.fullmatch(env_name)
+            if (
+                isinstance(env_name, str)
+                and _PROVENANCE_ENV_PATTERN.fullmatch(env_name)
+                and _safe_provenance_text(env_name) != _SYNTHETIC_REDACTION_MARKER
+            )
             else _SYNTHETIC_REDACTION_MARKER
         )
 
@@ -585,8 +589,11 @@ def _safe_provider_provenance(
                 error_type = raw["error_type"]
                 request["error_type"] = (
                     error_type
-                    if isinstance(error_type, str)
-                    and _PROVENANCE_CLASS_PATTERN.fullmatch(error_type)
+                    if (
+                        isinstance(error_type, str)
+                        and _PROVENANCE_CLASS_PATTERN.fullmatch(error_type)
+                        and _safe_provenance_text(error_type) != _SYNTHETIC_REDACTION_MARKER
+                    )
                     else _SYNTHETIC_REDACTION_MARKER
                 )
 
