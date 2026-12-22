@@ -292,7 +292,10 @@ def _build_core(args: argparse.Namespace) -> HeadlessCore:
         else load_model_handler(args.dimension_summary_handler)
     )
 
-    _warn_on_missing_summary_handlers(round_summary, dimension_summary)
+    _warn_on_missing_summary_handlers(
+        round_summary,
+        dimension_summary or getattr(model_handler, "summarize_dimension", None),
+    )
 
     return HeadlessCore(
         config=HeadlessConfig(

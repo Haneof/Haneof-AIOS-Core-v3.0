@@ -219,3 +219,21 @@ def test_provider_dimension_summary_is_fakeable_and_preserves_scope(monkeypatch:
     truncated = prepared.model_copy(update={"truncated": True})
     with pytest.raises(ValueError, match="truncated"):
         provider.summarize_dimension(truncated)
+
+
+def test_cli_warning_recognizes_dimension_summarizer_discovered_from_model_handler(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from aios_core.headless.cli import _warn_on_missing_summary_handlers
+
+    def provider_handler(_snapshot):
+        return None
+
+    provider_handler.summarize_dimension = lambda _prepared: "summary"  # type: ignore[attr-defined]
+    _warn_on_missing_summary_handlers(
+        None,
+        getattr(provider_handler, "summarize_dimension", None),
+    )
+    warning = capsys.readouterr().err
+    assert "--round-summary-handler" in warning
+    assert "--dimension-summary-handler" not in warning
