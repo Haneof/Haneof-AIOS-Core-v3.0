@@ -317,6 +317,7 @@ def _load_fastembed_provider():
         (OSError("unexpected disk failure"), False),
         (PermissionError("permission denied while reading model cache"), False),
         (ImportError("No module named 'unrelated_optional_module'"), False),
+        (ImportError("No module named 'tokenizers'"), True),
     ],
 )
 def test_fastembed_prerequisite_error_classification(error, expected):
@@ -334,6 +335,7 @@ def test_fastembed_missing_optional_dependency_is_skippable():
     [
         ("fastembed", True),
         ("onnxruntime", True),
+        ("tokenizers", True),
         ("unrelated_optional_module", False),
     ],
 )
