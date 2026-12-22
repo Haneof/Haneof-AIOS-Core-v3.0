@@ -66,6 +66,9 @@ def plan_invalidation(
         if (
             kind is ObjectType.GARBAGE_REVIEW_CANDIDATE
             and latest.get("review_state") == "confirming"
+            # Compare the full pinned ObjectRef, including revision: a
+            # confirmation for Claim@N must not protect a candidate targeting
+            # another revision of the same Claim object.
             and latest.get("target_claim_ref") == changed_ref.model_dump(mode="json")
         ):
             # This candidate is the durable two-pass decision record that is
