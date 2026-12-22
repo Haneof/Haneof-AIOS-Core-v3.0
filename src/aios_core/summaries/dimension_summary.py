@@ -21,6 +21,7 @@ from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import WorldSearchIndex, derive_dimension
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -176,6 +177,11 @@ class DimensionSummaryService:
         self.subject_id = subject_id
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
         self.max_source_objects = max_source_objects
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.source_subject_ids,
+        )
+        # A caller-supplied policy may narrow the durable default, never widen it.
         self.source_admission = source_admission
 
     def _summary_id(self, dimension: str, granularity: str,
@@ -208,6 +214,19 @@ class DimensionSummaryService:
         if prepared.subject_id != self.subject_id:
             raise ValueError("summary input must be bound to this subject; prepare again")
 
+    def _source_is_admitted(
+        self,
+        object_id: str,
+        object_type: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        if not self._durable_source_admission(object_id, object_type, payload):
+            return False
+        return (
+            self.source_admission is None
+            or bool(self.source_admission(object_id, object_type, payload))
+        )
+
     def _validate_sources(self, prepared: DimensionSummaryInput) -> None:
         self._check_owner(prepared)
         if prepared.truncated:
@@ -234,8 +253,9 @@ class DimensionSummaryService:
                 raise ValueError("summary source is not current/admissible")
             if derive_dimension(raw, source.object_type) != prepared.dimension:
                 raise ValueError("summary source belongs to a different dimension")
-            if (self.source_admission is not None
-                    and not self.source_admission(source.object_id, source.object_type, raw)):
+            if not self._source_is_admitted(
+                source.object_id, source.object_type, raw
+            ):
                 raise ValueError("summary source rejected by source admission policy")
             if source.object_type == "summary":
                 rank = _SUMMARY_SCALE_RANK.get(raw.get("granularity"))
@@ -328,8 +348,9 @@ class DimensionSummaryService:
                     or source_rank >= target_rank
                 ):
                     continue
-            if (self.source_admission is not None
-                    and not self.source_admission(hit.object_id, hit.object_type, payload)):
+            if not self._source_is_admitted(
+                hit.object_id, hit.object_type, payload
+            ):
                 admission_filtered = True
                 continue
             eligible.append((hit, payload))
