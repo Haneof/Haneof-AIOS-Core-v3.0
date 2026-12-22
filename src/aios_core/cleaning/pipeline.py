@@ -42,10 +42,11 @@ def validate_second_pass_decisions(
     candidates: Sequence[Mapping[str, Any]],
     decisions: Any,
 ) -> dict[str, Any]:
-    """Fail closed unless the second pass returns exactly one decision per candidate.
+    """Fail closed unless every submitted candidate has exactly one safe decision.
 
-    Candidate identity includes its stable id, source dimension, and presented
-    content. The returned hashes are later persisted with each confirmation.
+    The canonical manifest includes every prompt-visible candidate field,
+    including the first-pass rationale, so later edits cannot be replayed as
+    the originally reviewed candidate set.
     """
     if isinstance(candidates, (str, bytes)) or not isinstance(candidates, Sequence):
         raise ValueError("second-pass candidates must be a sequence")
@@ -55,22 +56,39 @@ def validate_second_pass_decisions(
     for candidate in candidates:
         if not isinstance(candidate, Mapping):
             raise ValueError("second-pass candidate must be an object")
+        if set(candidate) != {"id", "source", "content", "first_reason"}:
+            raise ValueError(
+                "second-pass candidate must contain exactly id, source, content, and first_reason"
+            )
         candidate_id = candidate.get("id")
         source = candidate.get("source")
         presented_content = candidate.get("content")
-        if not isinstance(candidate_id, str) or not candidate_id.strip():
-            raise ValueError("second-pass candidate id must be a nonblank string")
+        first_reason = candidate.get("first_reason")
+        if (
+            not isinstance(candidate_id, str)
+            or not candidate_id.strip()
+            or candidate_id != candidate_id.strip()
+        ):
+            raise ValueError("second-pass candidate id must be a normalized nonblank string")
         if candidate_id in seen_candidates:
             raise ValueError(f"duplicate second-pass candidate id: {candidate_id}")
-        if not isinstance(source, str) or not source.strip():
-            raise ValueError(f"candidate source must be nonblank: {candidate_id}")
+        if not isinstance(source, str) or not source.strip() or source != source.strip():
+            raise ValueError(f"candidate source must be a normalized nonblank string: {candidate_id}")
         if not isinstance(presented_content, str):
             raise ValueError(f"candidate content must be a string: {candidate_id}")
+        if (
+            not isinstance(first_reason, str)
+            or len(first_reason) > _MAX_DECISION_REASON_CHARS
+        ):
+            raise ValueError(
+                f"candidate first_reason must be a string of at most {_MAX_DECISION_REASON_CHARS} characters: {candidate_id}"
+            )
         seen_candidates.add(candidate_id)
         candidate_rows.append({
             "id": candidate_id,
             "source": source,
             "content": presented_content,
+            "first_reason": first_reason,
         })
 
     if not isinstance(decisions, list):
@@ -93,13 +111,17 @@ def validate_second_pass_decisions(
         decision_id = decision.get("id")
         action = decision.get("action")
         reason = decision.get("reason")
-        if not isinstance(decision_id, str) or not decision_id.strip():
-            raise ValueError("second-pass decision id must be a nonblank string")
+        if (
+            not isinstance(decision_id, str)
+            or not decision_id.strip()
+            or decision_id != decision_id.strip()
+        ):
+            raise ValueError("second-pass decision id must be a normalized nonblank string")
         if decision_id not in candidate_id_set:
             raise ValueError(f"unknown second-pass decision id: {decision_id}")
         if decision_id in by_id:
             raise ValueError(f"duplicate second-pass decision id: {decision_id}")
-        if action not in {"confirm", "cancel"}:
+        if not isinstance(action, str) or action not in {"confirm", "cancel"}:
             raise ValueError(f"invalid second-pass action for {decision_id}")
         if not isinstance(reason, str):
             raise ValueError(f"second-pass reason must be a string: {decision_id}")
