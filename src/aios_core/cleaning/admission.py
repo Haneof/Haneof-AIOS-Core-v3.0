@@ -207,9 +207,20 @@ class GarbageSourceAdmission:
             return True
 
         summary_ref = ObjectRef(object_id=object_id, revision=revision)
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        # Single-dimension summaries and the cross-dimension daily digest have
+        # distinct edge types for audit queries. Both are Summary provenance,
+        # and both must be recursively checked against their exact pinned refs.
+        dependency_type = (
+            "digest_uses_day_summary"
+            if metadata.get("summary_kind") == "cross_dimension_daily_digest"
+            or metadata.get("dimension") == "dim:daily_digest"
+            else "summary_uses_source"
+        )
         edges = self._dependencies(
             subject_id=subject_id,
-            dependency_type="summary_uses_source",
+            dependency_type=dependency_type,
             dependent_ref=summary_ref,
             knowledge_cutoff=knowledge_cutoff,
         )
