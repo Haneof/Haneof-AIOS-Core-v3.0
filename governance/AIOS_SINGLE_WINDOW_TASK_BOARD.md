@@ -2612,3 +2612,10 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **下一步：** 门禁可靠后，可令第一遍标注更激进提 recall（误标由门禁+护栏兜底）；可选换异构模型跑第二遍验证稳定性。
 - 证据：`experiments/cleaning_ab/RESULT_v5.md`、`/workspace/AIOS_数据清洗AB实测_v5_二次审核门禁_2026-10-30.md`。
 - Next unique READY after this state-writeback PR is merged: **C15-RCC-RES-B-PREFLIGHT-001**. No Resident experiment is released.
+
+## 2026-12-22 — C14/C15 task-board-only negative trigger probe
+
+- **Purpose:** verify issue #431's negative path-filter contract against GitHub's actual `pull_request` event: a PR that changes only this task-board file must not start `c14-semantic-repair-fixture` or `c15-rcc-fixture`.
+- **Probe branch:** `pm/fixture-trigger-negative-probe-20261222`, rooted at `main@ef37feddc82494fea0c735068b1318c294024761`.
+- **Scope:** this note is the sole intended changed path. No workflow, Core, tests, frozen Resident evidence, Vault data, secrets, or `pinned_sha` are changed. The result will be recorded only after GitHub Actions returns; absence of a run will be checked against the observed workflow runs, not assumed.
+- **Limit:** this negative probe does not exercise positive fixture-owned path matching. Historical fixture evidence is sealed and will not be modified; the workflow YAML retains the corresponding fixture-owned path patterns, and the #455 own-workflow-file path is exercised by its exact-head C14/C15 runs.
