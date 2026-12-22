@@ -1733,9 +1733,6 @@ class WorldSearchIndex:
         return self.search_mind(annotation_id=annotation_id, limit=limit)
 
 
-# 别名导出与类型对齐（最高法统命名规范）
-MultidimensionalSearchEngine = WorldSearchIndex
-
 
     def _verify_vector_candidates(
         self,
@@ -2052,3 +2049,6 @@ MultidimensionalSearchEngine = WorldSearchIndex
             total_estimated_tokens=sum(h.estimated_tokens for h in hits),
             query_intent=query,
         )
+
+# 别名导出与类型对齐（最高法统命名规范）
+MultidimensionalSearchEngine = WorldSearchIndex
