@@ -54,7 +54,7 @@ def _commit_observation(
     value: str,
     occurred_at: datetime,
     metadata: dict | None = None,
-) -> None:
+) -> Observation:
     observation = Observation(
         object_id=object_id,
         subject_id="user_1",
