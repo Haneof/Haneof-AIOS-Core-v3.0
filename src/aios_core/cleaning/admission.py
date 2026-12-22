@@ -39,6 +39,7 @@ class GarbageSourceAdmission:
         self.subject_ids = subjects
         self._world_revision = -1
         self._excluded: frozenset[tuple[str, int]] = frozenset()
+        self._summary_exclusion_cache: dict[tuple[str, int], bool] = {}
 
     def _dependencies(
         self,
@@ -144,7 +145,90 @@ class GarbageSourceAdmission:
                 excluded.update(declared_refs)
 
         self._excluded = frozenset(excluded)
+        self._summary_exclusion_cache.clear()
         self._world_revision = world_revision
+
+    def _summary_is_excluded(
+        self,
+        *,
+        object_id: str,
+        revision: int,
+        payload: dict[str, Any],
+        visiting: set[tuple[str, int]],
+    ) -> bool:
+        key = (object_id, revision)
+        if key in self._excluded:
+            return True
+        cached = self._summary_exclusion_cache.get(key)
+        if cached is not None:
+            return cached
+        if key in visiting:
+            # A cyclic summary dependency cannot be admitted as trustworthy memory.
+            self._summary_exclusion_cache[key] = True
+            return True
+        if str(payload.get("object_type") or "") != ObjectType.SUMMARY.value:
+            return False
+
+        subject_id = str(payload.get("subject_id") or "")
+        refs_payload = payload.get("source_refs")
+        if subject_id not in self.subject_ids or not isinstance(refs_payload, list):
+            self._summary_exclusion_cache[key] = True
+            return True
+
+        declared_refs: set[tuple[str, int]] = set()
+        try:
+            for raw_ref in refs_payload:
+                ref = ObjectRef.model_validate(raw_ref)
+                if ref.revision is None:
+                    raise ValueError("summary source references must pin revisions")
+                declared_refs.add((ref.object_id, ref.revision))
+        except (TypeError, ValueError):
+            self._summary_exclusion_cache[key] = True
+            return True
+
+        summary_ref = ObjectRef(object_id=object_id, revision=revision)
+        edges = self._dependencies(
+            subject_id=subject_id,
+            dependency_type="summary_uses_source",
+            dependent_ref=summary_ref,
+        )
+        durable_refs = {
+            (edge.dependency_ref.object_id, edge.dependency_ref.revision)
+            for edge in edges
+            if edge.dependency_ref.revision is not None
+        }
+        if durable_refs != declared_refs:
+            self._summary_exclusion_cache[key] = True
+            return True
+
+        visiting.add(key)
+        excluded = False
+        try:
+            for source_id, source_revision in declared_refs:
+                try:
+                    source = self.store.get_payload(
+                        source_id,
+                        revision=source_revision,
+                    )
+                except Exception:
+                    excluded = True
+                    break
+                if str(source.get("subject_id") or "") not in self.subject_ids:
+                    excluded = True
+                    break
+                if self._summary_is_excluded(
+                    object_id=source_id,
+                    revision=source_revision,
+                    payload=source,
+                    visiting=visiting,
+                ):
+                    excluded = True
+                    break
+        finally:
+            visiting.discard(key)
+
+        self._summary_exclusion_cache[key] = excluded
+        return excluded
 
     def __call__(
         self,
@@ -156,4 +240,13 @@ class GarbageSourceAdmission:
         if revision != self._world_revision:
             self._rebuild(revision)
         source_revision = int(payload.get("revision") or 0)
-        return (object_id, source_revision) not in self._excluded
+        if (object_id, source_revision) in self._excluded:
+            return False
+        if str(object_type) == ObjectType.SUMMARY.value:
+            return not self._summary_is_excluded(
+                object_id=object_id,
+                revision=source_revision,
+                payload=payload,
+                visiting=set(),
+            )
+        return True
