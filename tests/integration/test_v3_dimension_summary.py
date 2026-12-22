@@ -1,12 +1,20 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+from aios_core.contracts.enums import ObjectType, SourceClass
+from aios_core.contracts.models import Observation
+from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 from aios_core.summaries.dimension_summary import DimensionSummaryService
 
 
 DAY = datetime(2026, 9, 20, 0, 0, tzinfo=timezone.utc)
+WINDOW_END = DAY + timedelta(days=1) - timedelta(microseconds=1)
 
 
 def _seed(tmp_path):
@@ -32,16 +40,52 @@ def _seed(tmp_path):
     return store, index, ingest
 
 
+def _commit_observation(
+    store: SQLiteWorldStore,
+    *,
+    object_id: str,
+    value: str,
+    occurred_at: datetime,
+    metadata: dict | None = None,
+) -> None:
+    observation = Observation(
+        object_id=object_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(occurred_at),
+        learned_at=occurred_at,
+        recorded_at=occurred_at,
+        created_by="dimension-summary-integration-test",
+        source_kind="test_external",
+        modality="text",
+        value=value,
+        metadata={"dimension": INTERACTION_DIMENSION, **(metadata or {})},
+    )
+    store.commit(
+        [observation],
+        OperationRequest(
+            operation_name="test.dimension_summary.seed_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed dimension summary integration scenario",
+            idempotency_key=f"dimension-summary-test:{object_id}",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+
+def _summary_window(service: DimensionSummaryService):
+    return service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+
+
 def test_single_dimension_summary_is_durable_and_searchable(tmp_path):
     store, index, _ = _seed(tmp_path)
     service = DimensionSummaryService(store=store, index=index)
 
-    prepared = service.prepare(
-        dimension=INTERACTION_DIMENSION,
-        granularity="day",
-        window_start=DAY,
-        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
-    )
+    prepared = _summary_window(service)
     assert len(prepared.sources) == 4
     assert all(source.metadata["dimension"] == INTERACTION_DIMENSION for source in prepared.sources)
 
@@ -65,12 +109,7 @@ def test_new_world_data_creates_forward_summary_revision(tmp_path):
     store, index, ingest = _seed(tmp_path)
     service = DimensionSummaryService(store=store, index=index)
 
-    first_input = service.prepare(
-        dimension=INTERACTION_DIMENSION,
-        granularity="day",
-        window_start=DAY,
-        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
-    )
+    first_input = _summary_window(service)
     first = service.commit(
         first_input,
         content="上午完成了索引与推荐的边界讨论。",
@@ -86,12 +125,7 @@ def test_new_world_data_creates_forward_summary_revision(tmp_path):
     )
     index.catch_up()
 
-    second_input = service.prepare(
-        dimension=INTERACTION_DIMENSION,
-        granularity="day",
-        window_start=DAY,
-        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
-    )
+    second_input = _summary_window(service)
     second = service.commit(
         second_input,
         content="当天先讨论索引与推荐，晚上继续推进模型上下文中控和最小闭环。",
@@ -103,3 +137,182 @@ def test_new_world_data_creates_forward_summary_revision(tmp_path):
     assert second.revision == 2
     assert store.get_payload(first.object_id, revision=1)["content"].startswith("上午")
     assert store.get_payload(second.object_id, revision=2)["content"].startswith("当天")
+
+
+def test_source_admission_excludes_noise_and_commit_rechecks_forged_sources(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    noise_id = "obs_dimension_summary_noise"
+    _commit_observation(
+        store,
+        object_id=noise_id,
+        value="广告噪声：无长期价值",
+        occurred_at=DAY + timedelta(hours=11),
+        metadata={"noise": True},
+    )
+    index.catch_up()
+
+    allow_clean_sources = lambda object_id, object_type, payload: not bool(
+        (payload.get("metadata") or {}).get("noise")
+    )
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        source_admission=allow_clean_sources,
+    )
+    unfiltered = DimensionSummaryService(store=store, index=index).prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    noise_source = next(item for item in unfiltered.sources if item.object_id == noise_id)
+
+    prepared = _summary_window(service)
+    assert prepared.admission_filtered is True
+    assert noise_id not in {item.object_id for item in prepared.sources}
+
+    forged = prepared.model_copy(
+        update={"sources": (*prepared.sources, noise_source)}
+    )
+    with pytest.raises(ValueError, match="summary source rejected by source admission policy"):
+        service.commit(
+            forged,
+            content="这份总结不得纳入噪声来源。",
+            generated_at=DAY + timedelta(days=1),
+        )
+
+    assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+
+
+def test_source_window_change_rejects_old_prepared_summary_without_publishing(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    prepared = _summary_window(service)
+
+    _commit_observation(
+        store,
+        object_id="obs_dimension_summary_late_arrival",
+        value="总结生成期间抵达的同窗口新事实。",
+        occurred_at=DAY + timedelta(hours=19),
+    )
+    index.catch_up()
+
+    with pytest.raises(
+        ValueError,
+        match="summary source window changed or is incomplete",
+    ):
+        service.commit(
+            prepared,
+            content="不能基于过期来源窗口发布的总结。",
+            generated_at=DAY + timedelta(days=1),
+        )
+
+    assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+
+
+def test_superseded_observation_stales_old_summary_then_scheduler_rebuilds_current(tmp_path):
+    store, index, _ = _seed(tmp_path)
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"{prepared.granularity}:{prepared.dimension}:"
+            f"{len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+    first_run = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert len(first_run.commits) == 1
+    first = first_run.commits[0]
+    original = store.get_payload(first.object_id, revision=first.revision)
+    original_source_refs = tuple(
+        (item["object_id"], item["revision"])
+        for item in original["source_refs"]
+    )
+    assert len(original_source_refs) == 4
+    superseded_id, superseded_revision = original_source_refs[0]
+    assert superseded_revision == 1
+
+    source_payload = store.get_payload(superseded_id, revision=1)
+    superseded_at = DAY + timedelta(days=2, minutes=1)
+    superseded = Observation.model_validate(
+        {
+            **source_payload,
+            "revision": 2,
+            "status": "superseded",
+            "learned_at": superseded_at,
+            "recorded_at": superseded_at,
+        }
+    )
+    store.commit(
+        [superseded],
+        OperationRequest(
+            operation_name="test.dimension_summary.supersede_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="source fact was superseded by a newer observation",
+            idempotency_key="dimension-summary-test:supersede-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    second_run = scheduler.run_due(
+        now=DAY + timedelta(days=2, minutes=5),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    rebuilt = next(item for item in second_run.commits if item.object_id == first.object_id)
+
+    stale_payload = store.get_payload(first.object_id, revision=2)
+    assert stale_payload["summary_status"] == "stale"
+    assert stale_payload["source_refs"] == original["source_refs"]
+
+    stale_edges = [
+        item
+        for item in store.list_payloads(
+            object_type=ObjectType.DEPENDENCY,
+            subject_id="user_1",
+        )
+        if item.get("dependency_type") == "stale_summary_preserves_source"
+        and item["dependent_ref"] == {"object_id": first.object_id, "revision": 2}
+    ]
+    preserved_refs = {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in stale_edges
+    }
+    assert preserved_refs == set(original_source_refs)
+
+    assert rebuilt.revision == 3
+    current_payload = store.get_payload(first.object_id)
+    assert current_payload["revision"] == 3
+    assert current_payload["summary_status"] == "current"
+    assert current_payload["status"] == "active"
+
+    expected_current_refs = set(original_source_refs) - {(superseded_id, 1)}
+    actual_current_refs = {
+        (item["object_id"], item["revision"])
+        for item in current_payload["source_refs"]
+    }
+    assert actual_current_refs == expected_current_refs
+
+    current_edges = [
+        item
+        for item in store.list_payloads(
+            object_type=ObjectType.DEPENDENCY,
+            subject_id="user_1",
+        )
+        if item.get("dependency_type") == "summary_uses_source"
+        and item["dependent_ref"] == {"object_id": first.object_id, "revision": 3}
+    ]
+    current_dependency_refs = {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in current_edges
+    }
+    assert current_dependency_refs == expected_current_refs
