@@ -23,7 +23,7 @@ def _scenario(tmp_path):
     turn = ingestor.commit_turn(
         session_id="garbage-review-source",
         turn_index=1,
-        user_text="我收到了一条广告通知，先记录下来以便复盘。",
+        user_text="屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。",
         assistant_text="我会保留原始来源，只在证据充分时修订认知。",
         occurred_at=NOW,
     )
@@ -35,7 +35,7 @@ def _scenario(tmp_path):
         subject_id="user_1",
     ).commit_claim(
         ClaimWriteRequest(
-            content="用户收到了一条广告通知。",
+            content="用户收到了一条已过期的随机促销提示。",
             evidence_refs=(ObjectRef(object_id=turn.user_observation_id, revision=1),),
             confidence=0.94,
             dimension=INTERACTION_DIMENSION,
@@ -98,7 +98,7 @@ def test_rejected_candidate_is_audited_without_retracting_claim_or_source(tmp_pa
     }
     assert store.get_payload(claim_ref.object_id)["revision"] == 1
     assert store.get_payload(claim_ref.object_id)["status"] == "active"
-    assert store.get_payload(record_ref.object_id, revision=1)["value"] == "我收到了一条广告通知，先记录下来以便复盘。"
+    assert store.get_payload(record_ref.object_id, revision=1)["value"] == "屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。"
     assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
         record_ref.object_id,
         ObjectType.OBSERVATION.value,
@@ -166,7 +166,7 @@ def test_confirmed_candidate_retracts_only_claim_and_excludes_exact_source_revis
     }
 
     raw = store.get_payload(record_ref.object_id, revision=1)
-    assert raw["value"] == "我收到了一条广告通知，先记录下来以便复盘。"
+    assert raw["value"] == "屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。"
     admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
     assert not admission.is_admitted(
         record_ref.object_id,
