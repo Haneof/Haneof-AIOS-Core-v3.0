@@ -82,6 +82,7 @@ def _candidate(store: SQLiteWorldStore, record_ref: ObjectRef) -> dict[str, str]
         "id": str(metadata["external_record_id"]),
         "source": str(metadata["dimension"]),
         "content": str(payload["value"])[:60],
+        "first_reason": "独立首遍复核测试理由",
     }
 
 
