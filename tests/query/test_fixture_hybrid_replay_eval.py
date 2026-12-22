@@ -291,6 +291,17 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
     return False
 
 
+def _load_fastembed_provider():
+    """Import FastEmbed, skipping only when its declared optional stack is absent."""
+    try:
+        from aios_core.query.vector_index import FastEmbedProvider
+    except ImportError as exc:
+        if not _is_fastembed_prerequisite_error(exc):
+            raise
+        pytest.skip(f"FastEmbed optional dependency unavailable: {exc}")
+    return FastEmbedProvider
+
+
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
@@ -308,17 +319,6 @@ def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
         (ImportError("No module named 'unrelated_optional_module'"), False),
     ],
 )
-def _load_fastembed_provider():
-    """Import FastEmbed, skipping only when its declared optional stack is absent."""
-    try:
-        from aios_core.query.vector_index import FastEmbedProvider
-    except ImportError as exc:
-        if not _is_fastembed_prerequisite_error(exc):
-            raise
-        pytest.skip(f"FastEmbed optional dependency unavailable: {exc}")
-    return FastEmbedProvider
-
-
 def test_fastembed_prerequisite_error_classification(error, expected):
     assert _is_fastembed_prerequisite_error(error) is expected
 
