@@ -155,6 +155,7 @@ def validate_second_pass_decisions(
         "decisions": normalized_decisions,
         "candidate_manifest_sha256": candidate_manifest_sha256,
         "decision_set_sha256": decision_set_sha256,
+        "candidate_manifest": sorted(candidate_rows, key=lambda row: row["id"]),
         "validated": True,
     }
 
@@ -286,6 +287,8 @@ class GarbageRetractionService:
             "candidate_id": candidate_id,
             "candidate_manifest_sha256": candidate_manifest_sha256,
             "decision_set_sha256": decision_set_sha256,
+            "candidate_manifest": validation["candidate_manifest"],
+            "decisions": validation["decisions"],
             "record_ref": record_ref_data,
             "claim_ref": claim_ref_data,
             "reason": reason,
@@ -384,6 +387,26 @@ class GarbageRetractionService:
         for field_name in ("candidate_manifest_sha256", "decision_set_sha256"):
             if not _SHA256_RE.fullmatch(str(marker.get(field_name) or "")):
                 raise ValueError(f"confirmation {field_name} is invalid")
+        validation = validate_second_pass_decisions(
+            marker.get("candidate_manifest"),
+            marker.get("decisions"),
+        )
+        if (
+            validation["candidate_manifest_sha256"] != marker.get("candidate_manifest_sha256")
+            or validation["decision_set_sha256"] != marker.get("decision_set_sha256")
+        ):
+            raise ValueError("persisted confirmation decision hashes do not match its manifest")
+        candidate_id = marker.get("candidate_id")
+        if candidate_id not in validation["candidate_ids"]:
+            raise ValueError("persisted confirmation candidate is absent from its manifest")
+        selected_decision = next(
+            decision for decision in validation["decisions"]
+            if decision["id"] == candidate_id
+        )
+        if selected_decision["action"] != "confirm":
+            raise ValueError("persisted candidate decision is not confirm")
+        if selected_decision["reason"] != marker.get("reason"):
+            raise ValueError("persisted confirmation reason does not match its decision")
         expected_claim = self._pinned_ref(claim_ref, "claim_ref")
         expected_record = self._pinned_ref(record_ref, "record_ref")
         if marker.get("claim_ref") != expected_claim:
@@ -412,6 +435,17 @@ class GarbageRetractionService:
             raise ValueError("record_ref crosses runtime subject scope")
         if str(claim_payload.get("subject_id") or "") != self.subject_id:
             raise ValueError("claim_ref crosses runtime subject scope")
+        selected_candidate = next(
+            row for row in validation["candidate_manifest"] if row["id"] == candidate_id
+        )
+        record_metadata = record_payload.get("metadata") or {}
+        if str(record_metadata.get("external_record_id") or "") != candidate_id:
+            raise ValueError("confirmation candidate id no longer matches its Observation")
+        if str(record_metadata.get("dimension") or "") != selected_candidate["source"]:
+            raise ValueError("confirmation candidate source no longer matches its Observation")
+        observed_value = record_payload.get("value")
+        if not isinstance(observed_value, str) or observed_value[:60] != selected_candidate["content"]:
+            raise ValueError("confirmation candidate content no longer matches its Observation")
         if int(latest_record.get("revision") or 0) != int(record_ref.revision):
             raise ValueError("record_ref is no longer the current Observation revision")
         if int(latest_claim.get("revision") or 0) != int(claim_ref.revision):
