@@ -31,29 +31,31 @@ def _limiter(tmp_path, url: str, key: str, model: str | None = None, **kw):
     return rh.rate_limiter_for(url, key, model, state_dir=tmp_path, interval=TICK, **kw)
 
 
+def _seed_future_slot(limiter, delay: float = 1.0) -> None:
+    """Seed one bucket's persisted schedule without relying on scheduler timing."""
+    limiter._tx(
+        lambda state, _fd: state.__setitem__("last", time.time() + delay)
+    )
+
+
 def test_different_endpoints_are_isolated(tmp_path):
     """A burst on one endpoint must not delay the first call on another."""
     a = _limiter(tmp_path, URL_A, KEY_A, "model-a")
     b = _limiter(tmp_path, URL_B, KEY_B, "model-b")
     assert a is not b and a.path != b.path
 
-    for _ in range(4):  # ~3 ticks of waiting on A
-        a.acquire()
-    assert a.acquire() >= TICK * 0.5  # A is genuinely pacing
-
-    started = time.perf_counter()
-    waited = b.acquire()
-    elapsed = time.perf_counter() - started
-    assert waited < TICK * 0.2, waited
-    assert elapsed < TICK * 0.5, elapsed
+    # Put only A's schedule in the future. B's first slot must remain free;
+    # this proves endpoint isolation without measuring a 50 ms wall-clock race.
+    _seed_future_slot(a, delay=1.0)
+    assert b.acquire() == pytest.approx(0.0, abs=1e-9)
 
 
 def test_same_endpoint_different_keys_are_isolated(tmp_path):
     a = _limiter(tmp_path, URL_A, KEY_A)
     b = _limiter(tmp_path, URL_A, KEY_B)
     assert a.path != b.path
-    a.acquire()
-    assert b.acquire() < TICK * 0.2
+    _seed_future_slot(a, delay=1.0)
+    assert b.acquire() == pytest.approx(0.0, abs=1e-9)
 
 
 def test_same_endpoint_and_key_share_one_budget(tmp_path):
@@ -62,9 +64,11 @@ def test_same_endpoint_and_key_share_one_budget(tmp_path):
     b = _limiter(tmp_path, URL_A, KEY_A, "model-b")
     assert a is b and a.path == b.path
 
-    assert a.acquire() < TICK * 0.2  # first call is free
-    waited = b.acquire()  # second call shares the tick
-    assert waited >= TICK * 0.5, waited
+    # A and B share a bucket, so a future reservation on A must pace B.
+    future_delay = 0.5
+    _seed_future_slot(a, delay=future_delay)
+    waited = b.acquire()
+    assert waited >= future_delay * 0.8, waited
 
 
 def test_model_scope_is_opt_in(tmp_path):

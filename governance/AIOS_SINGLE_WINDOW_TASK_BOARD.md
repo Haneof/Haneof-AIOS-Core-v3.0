@@ -1,3 +1,11 @@
+## 2026-12-22 — P16 World Backup / CredentialVault Exclusion Regression
+
+- **Task:** `PM-P16-WORLD-BACKUP-VAULT-EXCLUSION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/p16-credential-vault-authority`, based on the branch's existing P16 security candidate (no main or pin change).
+- **Gap:** `CredentialVault` has no backup/export/import/restore API, while Headless `backup_world` and `restore_world` operate on one SQLite World file. The architectural contract says ordinary World backups exclude credential-vault data by default. Dedicated integration coverage for colocated World/Vault paths and target-collision refusal was missing.
+- **Scope:** add synthetic-only integration tests proving (1) a World online backup excludes Vault tables, metadata and protected ciphertext; (2) a backup destination that already names the Vault DB is rejected without modifying it; (3) restore into an existing Vault DB is rejected without modifying it; and (4) a normal restore to a new World path preserves World revision while leaving the Vault untouched and separate.
+- **Security:** no real credentials, no model/provider calls, no paid services, no new Vault export/import APIs. Test protector is explicitly synthetic and reversible, not production cryptography. The tests prove file-boundary isolation only; they do not claim platform parity, authorized export, or independent P16 acceptance.
+- **Acceptance:** exact-head targeted test and full Python 3.12 CI; independent review remains required. `pinned_sha` unchanged and `secret_allowlist=[]` unchanged.
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.

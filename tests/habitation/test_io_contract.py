@@ -323,3 +323,259 @@ def test_resident_loader_accepts_clean_stream() -> None:
 
     assert len(events) == 1
     assert events[0].event_id == "e1"
+
+
+
+def test_run_artifact_redacts_untrusted_provider_error_messages() -> None:
+    marker = "SYNTHETIC_PROVIDER_ERROR_ARTIFACT_MARKER"
+
+    class ErrorProvenanceTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "error_type": "ProviderTransportError",
+                            "error_message": marker,
+                            "status_code": 503,
+                            "usage": {
+                                "input_tokens": 9,
+                                "output_tokens": 2,
+                                "total_tokens": 11,
+                                "provider_note": "SYNTHETIC_USAGE_ARTIFACT_MARKER",
+                                "api_key": "SYNTHETIC_USAGE_ARTIFACT_KEY",
+                            },
+                        }
+                    ],
+                },
+            }
+
+    scenario = _scenario()
+    run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-error-test",
+        target=ErrorProvenanceTarget("offline-error-test"),
+    )
+    encoded = run_artifact_json(scenario=scenario, run=run)
+
+    assert marker not in encoded
+    assert "SYNTHETIC_USAGE_ARTIFACT_MARKER" not in encoded
+    assert "SYNTHETIC_USAGE_ARTIFACT_KEY" not in encoded
+    assert '"input_tokens": 9' in encoded
+    assert encoded.count("provider HTTP error") >= 2
+
+def test_provider_provenance_artifact_uses_allowlist_and_redacts_secret_strings() -> None:
+    class UntrustedProvenanceTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "provider": "openai",
+                    "model": "synthetic-model",
+                    "model_id": "openai/synthetic-model",
+                    "endpoint": (
+                        "https://synthetic-user:synthetic-password@provider.invalid/v1"
+                        "?api_key=SYNTHETIC_ENDPOINT_SECRET&tenant=fixture#SYNTHETIC_FRAGMENT"
+                    ),
+                    "api_key_env": "AIOS_PRIMARY_API_KEY",
+                    "config_fingerprint": "sha256:" + "a" * 64,
+                    "unknown_top_level": "SYNTHETIC_UNKNOWN_TOP_LEVEL_MARKER",
+                    "debug_path": "/home/runner/work/private/provider-config.json",
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "purpose": "resident",
+                            "requested_at": "2026-12-22T00:00:00+00:00",
+                            "completed_at": "2026-12-22T00:00:01+00:00",
+                            "response_id": "response-synthetic-safe-id",
+                            "usage": {
+                                "input_tokens": 7,
+                                "output_tokens": 3,
+                                "opaque_usage": "SYNTHETIC_USAGE_EXTENSION_MARKER",
+                            },
+                            "error_type": "ProviderTransportError",
+                            "error_message": "Authorization: Bearer SYNTHETIC_BEARER_SECRET_VALUE",
+                            "status_code": 503,
+                            "unknown_request_field": "SYNTHETIC_UNKNOWN_REQUEST_MARKER",
+                        },
+                        {
+                            "sequence": 2,
+                            "purpose": "api_key=SYNTHETIC_PURPOSE_SECRET",
+                            "requested_at": "2026-12-22T00:00:02Z",
+                            "completed_at": "2026-12-22T00:00:03Z",
+                            "response_id": "/home/runner/work/private/credential-cache.json",
+                            "usage": {"total_tokens": 10},
+                            "error_type": "ProviderTransportError",
+                            "status_code": 700,
+                            "error_message": "secret=ignored-even-with-invalid-status",
+                        },
+                    ],
+                },
+            }
+
+    scenario = _scenario()
+    run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-allowlist-redaction",
+        target=UntrustedProvenanceTarget("offline-allowlist-redaction"),
+    )
+    encoded = run_artifact_json(scenario=scenario, run=run)
+    artifact = json.loads(encoded)
+    provenance = artifact["provider_provenance"]
+    nested = artifact["final_snapshot"]["provider_provenance"]
+
+    for marker in (
+        "SYNTHETIC_ENDPOINT_SECRET",
+        "SYNTHETIC_FRAGMENT",
+        "SYNTHETIC_UNKNOWN_TOP_LEVEL_MARKER",
+        "SYNTHETIC_USAGE_EXTENSION_MARKER",
+        "SYNTHETIC_BEARER_SECRET_VALUE",
+        "SYNTHETIC_UNKNOWN_REQUEST_MARKER",
+        "SYNTHETIC_PURPOSE_SECRET",
+        "credential-cache.json",
+    ):
+        assert marker not in encoded
+
+    assert provenance == nested
+    assert "unknown_top_level" not in provenance
+    assert "debug_path" not in provenance
+    assert provenance["endpoint"] == (
+        "https://provider.invalid/v1?api_key=REDACTED&tenant=fixture"
+    )
+    assert provenance["requests"][0]["response_id"] == "response-synthetic-safe-id"
+    assert provenance["requests"][0]["error_message"] == "provider HTTP error"
+    assert provenance["requests"][0]["usage"] == {
+        "input_tokens": 7,
+        "output_tokens": 3,
+    }
+    assert provenance["requests"][0].get("unknown_request_field") is None
+    assert provenance["requests"][1]["purpose"] == "[SYNTHETIC_REDACTED]"
+    assert provenance["requests"][1]["response_id"] == "[SYNTHETIC_REDACTED]"
+    assert provenance["requests"][1]["error_message"] == (
+        "provider operation failed; diagnostic details omitted"
+    )
+    assert "status_code" not in provenance["requests"][1]
+
+    # Credentials can be smuggled through a subdomain or a generic query key
+    # even when the endpoint has no userinfo or recognized credential key.
+    for endpoint in (
+        "https://" + "sk-" + "A" * 20 + ".provider.invalid/v1",
+        "https://provider.invalid/v1?x=" + "nvapi-" + "B" * 20,
+        "https://provider.invalid/v1?path=/opt/runner/private/provider.key",
+        "https://provider.invalid/v1?" + "AKIA" + "A" * 16 + "=safe",
+    ):
+        class EndpointComponentTarget(EchoTarget):
+            def audit_snapshot(self):
+                return {
+                    **super().audit_snapshot(),
+                    "provider_provenance": {
+                        "artifact_schema": "aios.p16.provider-provenance.v1",
+                        "endpoint": endpoint,
+                        "requests": [],
+                    },
+                }
+
+        endpoint_run = HabitationRunner().run(
+            scenario=scenario,
+            model_id="provider/offline-endpoint-component-redaction",
+            target=EndpointComponentTarget("offline-endpoint-component-redaction"),
+        )
+        endpoint_artifact = run_artifact_json(
+            scenario=scenario, run=endpoint_run
+        )
+        for component_marker in (
+            "sk-" + "A" * 20,
+            "nvapi-" + "B" * 20,
+            "/opt/runner/private/provider.key",
+            "AKIA" + "A" * 16,
+        ):
+            assert component_marker not in endpoint_artifact
+        endpoint_value = json.loads(endpoint_artifact)["provider_provenance"]["endpoint"]
+        assert endpoint_value == "[SYNTHETIC_REDACTED]"
+
+    # Provider-specific opaque key formats and less-common absolute paths are
+    # rejected even when they appear in otherwise allowlisted response IDs.
+    for secret in (
+        "nvapi-" + "SYNTHETIC" + "NVIDIA" + "TOKEN0001",
+        "gsk_" + "SYNTHETIC" + "GEMINI" + "TOKEN0001",
+        "AIza" + "A" * 35,
+        "AKIA" + "A" * 16,
+    ):
+        class ProviderTokenTarget(EchoTarget):
+            def audit_snapshot(self):
+                return {
+                    **super().audit_snapshot(),
+                    "provider_provenance": {
+                        "artifact_schema": "aios.p16.provider-provenance.v1",
+                        "requests": [{"sequence": 1, "response_id": secret}],
+                    },
+                }
+
+        token_run = HabitationRunner().run(
+            scenario=scenario,
+            model_id="provider/offline-token-redaction",
+            target=ProviderTokenTarget("offline-token-redaction"),
+        )
+        assert secret not in run_artifact_json(scenario=scenario, run=token_run)
+
+    class AppPathTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "response_id": "/opt/runner/private/provider-cache.json",
+                        }
+                    ],
+                },
+            }
+
+    path_run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-path-redaction",
+        target=AppPathTarget("offline-path-redaction"),
+    )
+    assert "/opt/runner/private/provider-cache.json" not in run_artifact_json(
+        scenario=scenario, run=path_run
+    )
+
+    token = "AKIA" + "A" * 16
+
+    class TypedMetadataTokenTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "provider": "openai",
+                    "model": "offline-typed-metadata",
+                    "api_key_env": token,
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "error_type": token,
+                            "status_code": 503,
+                            "error_message": "provider failure",
+                        }
+                    ],
+                },
+            }
+
+    typed_run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-typed-metadata",
+        target=TypedMetadataTokenTarget("offline-typed-metadata"),
+    )
+    typed_artifact = run_artifact_json(scenario=scenario, run=typed_run)
+    assert token not in typed_artifact
+    typed_provenance = json.loads(typed_artifact)["provider_provenance"]
+    assert typed_provenance["api_key_env"] == "[SYNTHETIC_REDACTED]"
+    assert typed_provenance["requests"][0]["error_type"] == "[SYNTHETIC_REDACTED]"
+

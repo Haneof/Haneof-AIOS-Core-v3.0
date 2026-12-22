@@ -25,11 +25,16 @@ from typing import Any
 from .current_core import CurrentCoreHabitationTarget
 from .harness import HabitationRunner
 from .io import (
+    _safe_provider_provenance,
     load_resident_fixture,
     run_artifact,
     scenario_public_fingerprint,
 )
-from .provider_runtime import ProviderConfig, make_provider_handlers
+from .provider_runtime import (
+    ProviderConfig,
+    make_provider_handlers,
+    safe_provider_failure_message,
+)
 from .nvidia_provider_runtime import NVIDIA_ENDPOINT, NVIDIAProviderConfig, make_nvidia_provider_handlers
 
 
@@ -147,8 +152,8 @@ def run(args: argparse.Namespace) -> Path:
             "artifact_schema": "aios.p16.provider-run-failure.v1",
             **launch,
             "error_type": type(exc).__name__,
-            "error_message": str(exc)[:4000],
-            "provider_provenance": resident_handler.provenance_snapshot(),
+            "error_message": safe_provider_failure_message(exc),
+            "provider_provenance": _safe_provider_provenance({"provider_provenance": resident_handler.provenance_snapshot()}),
         }
         _write_json(output_dir / "failure.json", failure)
         raise
@@ -160,7 +165,7 @@ def main() -> int:
         artifact_path = run(args)
     except Exception as exc:
         print(
-            f"P16 provider run failed: {type(exc).__name__}: {exc}",
+            f"P16 provider run failed: {type(exc).__name__}: {safe_provider_failure_message(exc)}",
             file=sys.stderr,
         )
         return 1

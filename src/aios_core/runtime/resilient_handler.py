@@ -67,10 +67,13 @@ from aios_core.runtime.grok_provider import (
 PRIMARY_BASE_URL = os.environ.get(
     "AIOS_PRIMARY_BASE_URL", "https://integrate.api.nvidia.com/v1"
 )
-PRIMARY_API_KEY = os.environ.get(
-    "AIOS_PRIMARY_API_KEY",
-    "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",
-)
+def _provider_api_key(name: str) -> str:
+    """Read one provider credential from the environment; never embed defaults."""
+    value = os.environ.get(name, "")
+    return value.strip() if isinstance(value, str) else ""
+
+
+PRIMARY_API_KEY = _provider_api_key("AIOS_PRIMARY_API_KEY")
 PRIMARY_MODEL = os.environ.get(
     "AIOS_PRIMARY_MODEL", "minimaxai/minimax-m3.1-flash"
 )
@@ -78,7 +81,7 @@ PRIMARY_MODEL = os.environ.get(
 # Second endpoint — only used when the primary endpoint itself is down or the key
 # is rejected. Rate limits are per key, so this is NOT a way to escape 429.
 SECONDARY_BASE_URL = os.environ.get("AIOS_SECONDARY_BASE_URL", PRIMARY_BASE_URL)
-SECONDARY_API_KEY = os.environ.get("AIOS_SECONDARY_API_KEY", PRIMARY_API_KEY)
+SECONDARY_API_KEY = _provider_api_key("AIOS_SECONDARY_API_KEY")
 SECONDARY_MODEL = os.environ.get("AIOS_SECONDARY_MODEL", "z-ai/glm-5.3-flash")
 
 RPM_LIMIT = int(os.environ.get("AIOS_RPM_LIMIT", "40"))
