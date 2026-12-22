@@ -168,6 +168,8 @@ class MultiScaleSummaryScheduler:
             store=store,
             index=index,
             subject_id=subject_id,
+            source_subject_ids=self.source_subject_ids,
+            source_admission=source_admission,
         )
         self.cognitive_derivation_scheduler = (
             cognitive_derivation_scheduler
