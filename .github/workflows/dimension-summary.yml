@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "src/aios_core/contracts/models.py"
+      - "src/aios_core/cognition/ai_self.py"
       - "src/aios_core/cleaning/**"
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
@@ -17,6 +18,8 @@ on:
       - "tests/integration/test_v3_dimension_summary.py"
       - "tests/integration/test_v3_sensor_dimension_summary.py"
       - "tests/integration/test_v3_garbage_review.py"
+      - "tests/integration/test_v3_daily_digest.py"
+      - "tests/cognition/test_ai_self.py"
       - "tests/runtime/test_durable_fact_extraction.py"
       - ".github/workflows/dimension-summary.yml"
   pull_request:
@@ -53,8 +56,10 @@ jobs:
           pytest -q \
             tests/integration/test_v3_dimension_summary.py \
             tests/integration/test_v3_sensor_dimension_summary.py \
+            tests/integration/test_v3_daily_digest.py \
             tests/ingest/test_sensor_pipeline.py \
             tests/integration/test_core_headless.py \
+            tests/cognition/test_ai_self.py \
             tests/runtime/test_durable_fact_extraction.py
 
       - name: Execute user and AI-Self semantic garbage-review regressions
