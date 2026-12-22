@@ -15,6 +15,7 @@ on:
       - "tests/integration/test_v3_fused_turn_runtime.py"
       - "tests/integration/test_core_headless.py"
       - "tests/runtime/test_live_handler.py"
+      - "tests/runtime/test_turn_vector_wiring.py"
       - ".github/workflows/fused-turn-runtime.yml"
   pull_request:
     paths:
@@ -25,6 +26,7 @@ on:
       - "tests/integration/test_v3_fused_turn_runtime.py"
       - "tests/integration/test_core_headless.py"
       - "tests/runtime/test_live_handler.py"
+      - "tests/runtime/test_turn_vector_wiring.py"
 
 jobs:
   test:
@@ -44,4 +46,5 @@ jobs:
             tests/integration/test_v3_fused_turn_runtime.py \
             tests/integration/test_core_headless.py \
             tests/runtime/test_live_handler.py \
-            tests/runtime/test_cognitive_runtime.py
+            tests/runtime/test_cognitive_runtime.py \
+            tests/runtime/test_turn_vector_wiring.py
