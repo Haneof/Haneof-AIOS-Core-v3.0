@@ -450,6 +450,9 @@ def test_ai_self_garbage_review_confirmation_retracts_self_claim_not_user_observ
         reviewer_id="fake-ai-self-reviewer",
     )
     assert confirmed.review_state is GarbageReviewState.CONFIRMED
+    retraction = store.get_payload(claim_ref.object_id, revision=claim_ref.revision + 1)
+    assert confirmed.learned_at > retraction["learned_at"]
+    assert confirmed.recorded_at > retraction["learned_at"]
     claim = store.get_payload(claim_ref.object_id)
     assert claim["subject_id"] == AI_SELF_SUBJECT_ID
     assert claim["status"] == "retracted"
