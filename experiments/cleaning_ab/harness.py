@@ -601,7 +601,9 @@ def run_execute(day_idx: int, candidates: list[dict], audit: dict) -> list[dict]
             continue
         record = rec_by_id[candidate["id"]]
         if record.get("kind") == "numeric":
-            continue
+            raise ValueError(
+                f"numeric stream cannot enter per-record Claim retraction: {candidate['id']}"
+            )
         if ADAPTERS.get(record.get("dim")) is None:
             raise ValueError(
                 f"confirmed candidate has no registered source adapter: {candidate['id']}"
@@ -724,9 +726,35 @@ def main() -> None:
     guardrail_overrides = []
     if args.mode in ("tag", "audit"):
         for run in ai_runs:
-            if "error" not in run:
-                run["decisions"], ov = apply_guardrails(di, run["decisions"])
-                guardrail_overrides.extend(ov)
+            if "error" in run:
+                continue
+            if args.mode == "audit":
+                # The destructive path validates the complete model output before
+                # deterministic guardrails inspect any untrusted IDs or fields.
+                try:
+                    validate_first_pass_decisions(
+                        day["records"], run.get("decisions")
+                    )
+                    run["decisions"], overrides = apply_guardrails(
+                        di, run["decisions"]
+                    )
+                    # Guardrail edits are themselves part of the reviewed manifest.
+                    validate_first_pass_decisions(
+                        day["records"], run["decisions"]
+                    )
+                    guardrail_overrides.extend(overrides)
+                except Exception as exc:  # noqa: BLE001
+                    run["error"] = f"first-pass validation failed: {type(exc).__name__}: {exc}"
+                    run.pop("decisions", None)
+            else:
+                try:
+                    run["decisions"], overrides = apply_guardrails(
+                        di, run.get("decisions", [])
+                    )
+                    guardrail_overrides.extend(overrides)
+                except Exception as exc:  # noqa: BLE001
+                    run["error"] = f"tag guardrail failed: {type(exc).__name__}: {exc}"
+                    run.pop("decisions", None)
     sc = score_tag(di, ai_runs) if args.mode in ("tag", "audit") else score(di, ai_runs)
     print(f"  第一遍打分：{sc}", flush=True)
     if guardrail_overrides:
