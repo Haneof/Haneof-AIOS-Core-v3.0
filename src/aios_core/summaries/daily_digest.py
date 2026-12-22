@@ -84,21 +84,60 @@ class DailyDigestService:
         self,
         object_id: str,
         payload: dict[str, Any],
+        *,
+        visiting: set[tuple[str, int]] | None = None,
     ) -> bool:
+        object_type = str(payload.get("object_type") or "")
+        revision = int(payload.get("revision") or 0)
+        key = (object_id, revision)
+        path = set() if visiting is None else visiting
+        if key in path:
+            return False
         if not self._durable_source_admission.is_admitted(
             object_id,
-            ObjectType.SUMMARY.value,
+            object_type,
             payload,
         ):
             return False
-        return (
-            self.source_admission is None
-            or bool(self.source_admission(
-                object_id,
-                ObjectType.SUMMARY.value,
-                payload,
-            ))
-        )
+        if (
+            self.source_admission is not None
+            and not self.source_admission(object_id, object_type, payload)
+        ):
+            return False
+        if object_type != ObjectType.SUMMARY.value:
+            return True
+
+        # The external admission callback applies to the complete provenance
+        # tree, not merely the directly aggregated DAY summary. A previously
+        # published lower-level summary must not become a tunnel around a
+        # subsequently narrowed external source policy.
+        raw_refs = payload.get("source_refs")
+        if not isinstance(raw_refs, list):
+            return False
+        path.add(key)
+        try:
+            for raw_ref in raw_refs:
+                try:
+                    ref = SourceRef.model_validate(raw_ref)
+                    if ref.revision is None:
+                        return False
+                    source = self.store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                    )
+                except Exception:
+                    return False
+                if str(source.get("subject_id") or "") not in self.source_subject_ids:
+                    return False
+                if not self._source_is_admitted(
+                    ref.object_id,
+                    source,
+                    visiting=path,
+                ):
+                    return False
+        finally:
+            path.discard(key)
+        return True
 
     # ------------------------------------------------------------------ ids
 
@@ -247,6 +286,23 @@ class DailyDigestService:
             if key in seen:
                 raise ValueError("duplicate digest source")
             seen.add(key)
+
+        # Completeness is a publication invariant, not just an item-by-item
+        # validity check. Re-select after generation so a late-arriving
+        # same-window DAY summary (or a newly excluded source) cannot leave a
+        # stale but CURRENT cross-dimension digest.
+        current = self.prepare(
+            window_start=prepared.window_start,
+            window_end=prepared.window_end,
+        )
+        current_refs = tuple(sorted(
+            (item.object_id, item.revision) for item in current.sources
+        ))
+        prepared_refs = tuple(sorted(
+            (item.object_id, item.revision) for item in prepared.sources
+        ))
+        if current_refs != prepared_refs:
+            raise ValueError("daily digest source window changed or is incomplete")
 
     # ---------------------------------------------------------------- commit
 
