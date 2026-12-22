@@ -539,7 +539,9 @@ def test_runtime_routes_garbage_review_capabilities_to_ai_self_subject(tmp_path)
         max_tool_rounds=4,
     )
     result = runtime.run_turn(
-        session_id="garbage-review-ai-self-runtime",
+        # _ai_self_scenario already ingested the seed dialogue at turn 1.
+        # Use a distinct runtime session so idempotency correctly admits this test turn.
+        session_id="garbage-review-ai-self-runtime-review",
         turn_index=1,
         user_input="检查这条 AI Self 候选。",
         current_topic=None,
