@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from aios_core.contracts.enums import ObjectType, SourceClass
-from aios_core.contracts.models import Dependency, EvidenceCoverage, EvidenceSet
+from aios_core.contracts.models import Dependency, EvidenceSet
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
@@ -437,11 +437,6 @@ class GarbageRetractionService:
             ),
             member_refs=[record_ref],
             selection_method=_CONFIRMATION_SELECTION_METHOD,
-            coverage=EvidenceCoverage(
-                expected_count=1,
-                observed_count=1,
-                coverage_ratio=1.0,
-            ),
             metadata={"cleaning_confirmation": confirmation},
         )
         dependency = Dependency(
