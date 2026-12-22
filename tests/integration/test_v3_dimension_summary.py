@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.cleaning import GarbageRetractionService
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.refs import ObjectRef
@@ -156,6 +157,38 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     )
     index.catch_up()
 
+    # Before cleaning confirms the source is garbage, durable summaries may
+    # legitimately consume it. After retraction, every existing summary that
+    # transitively depends on this exact source revision must leave recall.
+    before_cleaning = DimensionSummaryService(store=store, index=index)
+    historical_day = before_cleaning.commit(
+        _summary_window(before_cleaning),
+        content="历史日总结包含了后来被确认的广告噪声。",
+        generated_at=DAY + timedelta(hours=23),
+    )
+    historical_week_input = before_cleaning.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=DAY - timedelta(days=6),
+        window_end=WINDOW_END,
+        include_summary_sources=True,
+    )
+    historical_week = before_cleaning.commit(
+        historical_week_input,
+        content="历史周总结引用了日总结。",
+        generated_at=DAY + timedelta(days=1),
+    )
+    day_summary_payload = store.get_payload(historical_day.object_id)
+    week_summary_payload = store.get_payload(historical_week.object_id)
+    assert any(
+        ref["object_id"] == noise.object_id
+        for ref in day_summary_payload["source_refs"]
+    )
+    assert any(
+        ref["object_id"] == historical_day.object_id
+        for ref in week_summary_payload["source_refs"]
+    )
+
     writeback = CognitionWritebackService(
         store=store,
         index=index,
@@ -181,6 +214,22 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         changed_at=DAY + timedelta(hours=12),
     )
     index.catch_up()
+
+    durable_admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    )
+    assert not durable_admission(
+        historical_day.object_id,
+        ObjectType.SUMMARY.value,
+        day_summary_payload,
+    )
+    # The weekly Summary is excluded through its lower-level Summary dependency.
+    assert not durable_admission(
+        historical_week.object_id,
+        ObjectType.SUMMARY.value,
+        week_summary_payload,
+    )
 
     # No caller-supplied callback or user-forgeable metadata flag: the service's
     # default policy must follow the durable retraction/evidence dependency chain.
@@ -208,7 +257,11 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
             generated_at=DAY + timedelta(days=1),
         )
 
-    assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+    summaries = store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1")
+    assert {item["object_id"] for item in summaries} == {
+        historical_day.object_id,
+        historical_week.object_id,
+    }
     # Cleaning is cognitive-layer only: the canonical Observation remains intact.
     assert store.get_payload(noise.object_id, revision=1)["value"] == "广告噪声：无长期价值"
 
