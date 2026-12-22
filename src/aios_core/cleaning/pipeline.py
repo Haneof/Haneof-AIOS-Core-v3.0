@@ -1,29 +1,144 @@
 """二次 AI 审核门禁的删除执行层。
 
-流程（见 `experiments/cleaning_ab`）：第一遍 AI 标注 keep/drop → 确定性护栏强制保留
-白名单 → 第二遍 AI 删除门禁对 drop 候选二次认知（confirm/cancel + 理由）。
-本模块负责最后一步：当门禁 `confirm` 一条原始记录为垃圾，把它在认知层对应的
-Claim **真实 retract**（带证据，前向不可变、可审计），而不是在 ingest 层静默删原文。
-
-设计要点：
-- 原始 RealityRecord 始终保留（canonical source，宪法冻结 ingest 层删除）；被 retract
-  的是认知层从中抽取的 Claim，下游 summary/context 不再把它当已确立真理。
-- 纯噪声若认知层从未抽 Claim，则无 Claim 可 retract——它本身不进认知，无需删除。
-- 删除是唯一不可逆动作，因此必须且仅由第二遍门禁（最保守的一遍）的 `confirm` 触发。
+只有与本次送审候选集合严格绑定、并被持久化为 pinned EvidenceSet 的 confirm
+决定，才能触发认知层 Claim retract。原始 Observation 永远保留。
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from aios_core.contracts.enums import ObjectType, SourceClass
+from aios_core.contracts.models import EvidenceCoverage, EvidenceSet
+from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
 from aios_core.query.search import WorldSearchIndex
 from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
+_CONFIRMATION_SCHEMA_VERSION = 1
+_CONFIRMATION_SELECTION_METHOD = "validated_second_pass_confirmation_v1"
+_MAX_DECISION_REASON_CHARS = 200
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _canonical_sha256(value: Any) -> str:
+    payload = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def validate_second_pass_decisions(
+    candidates: Sequence[Mapping[str, Any]],
+    decisions: Any,
+) -> dict[str, Any]:
+    """Fail closed unless the second pass returns exactly one decision per candidate.
+
+    Candidate identity includes its stable id, source dimension, and presented
+    content. The returned hashes are later persisted with each confirmation.
+    """
+    if isinstance(candidates, (str, bytes)) or not isinstance(candidates, Sequence):
+        raise ValueError("second-pass candidates must be a sequence")
+
+    candidate_rows: list[dict[str, str]] = []
+    seen_candidates: set[str] = set()
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            raise ValueError("second-pass candidate must be an object")
+        candidate_id = candidate.get("id")
+        source = candidate.get("source")
+        presented_content = candidate.get("content")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("second-pass candidate id must be a nonblank string")
+        if candidate_id in seen_candidates:
+            raise ValueError(f"duplicate second-pass candidate id: {candidate_id}")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"candidate source must be nonblank: {candidate_id}")
+        if not isinstance(presented_content, str):
+            raise ValueError(f"candidate content must be a string: {candidate_id}")
+        seen_candidates.add(candidate_id)
+        candidate_rows.append({
+            "id": candidate_id,
+            "source": source,
+            "content": presented_content,
+        })
+
+    if not isinstance(decisions, list):
+        raise ValueError("second-pass decisions must be a JSON array")
+    if len(decisions) != len(candidate_rows):
+        raise ValueError(
+            "second-pass decision count must exactly match submitted candidates"
+        )
+
+    candidate_ids = [row["id"] for row in candidate_rows]
+    candidate_id_set = set(candidate_ids)
+    by_id: dict[str, dict[str, str]] = {}
+    for decision in decisions:
+        if not isinstance(decision, Mapping):
+            raise ValueError("second-pass decision must be an object")
+        if set(decision) != {"id", "action", "reason"}:
+            raise ValueError(
+                "second-pass decision must contain exactly id, action, and reason"
+            )
+        decision_id = decision.get("id")
+        action = decision.get("action")
+        reason = decision.get("reason")
+        if not isinstance(decision_id, str) or not decision_id.strip():
+            raise ValueError("second-pass decision id must be a nonblank string")
+        if decision_id not in candidate_id_set:
+            raise ValueError(f"unknown second-pass decision id: {decision_id}")
+        if decision_id in by_id:
+            raise ValueError(f"duplicate second-pass decision id: {decision_id}")
+        if action not in {"confirm", "cancel"}:
+            raise ValueError(f"invalid second-pass action for {decision_id}")
+        if not isinstance(reason, str):
+            raise ValueError(f"second-pass reason must be a string: {decision_id}")
+        normalized_reason = reason.strip()
+        if not normalized_reason or len(normalized_reason) > _MAX_DECISION_REASON_CHARS:
+            raise ValueError(
+                f"second-pass reason must contain 1..{_MAX_DECISION_REASON_CHARS} characters: {decision_id}"
+            )
+        by_id[decision_id] = {
+            "id": decision_id,
+            "action": action,
+            "reason": normalized_reason,
+        }
+
+    missing = candidate_id_set - set(by_id)
+    extra = set(by_id) - candidate_id_set
+    if missing or extra:
+        raise ValueError(
+            f"second-pass decision set mismatch; missing={sorted(missing)!r}, extra={sorted(extra)!r}"
+        )
+
+    normalized_decisions = [by_id[candidate_id] for candidate_id in candidate_ids]
+    candidate_manifest_sha256 = _canonical_sha256(
+        sorted(candidate_rows, key=lambda row: row["id"])
+    )
+    decision_set_sha256 = _canonical_sha256(
+        sorted(normalized_decisions, key=lambda row: row["id"])
+    )
+    return {
+        "candidate_ids": candidate_ids,
+        "decisions": normalized_decisions,
+        "candidate_manifest_sha256": candidate_manifest_sha256,
+        "decision_set_sha256": decision_set_sha256,
+        "validated": True,
+    }
+
+
 class GarbageRetractionService:
-    """对二次门禁 confirm 的垃圾，执行认知层 retract（带证据）。"""
+    """只有已持久化的二次门禁 confirm 证据可以授权 Claim retract。"""
 
     def __init__(
         self,
@@ -32,29 +147,222 @@ class GarbageRetractionService:
         index: WorldSearchIndex | None = None,
         subject_id: str = "user_1",
     ) -> None:
+        if not isinstance(subject_id, str) or not subject_id.strip():
+            raise ValueError("subject_id must not be blank")
+        self.store = store
+        self.subject_id = subject_id.strip()
         self._revision = CognitionRevisionService(
-            store=store, index=index, subject_id=subject_id
+            store=store, index=index, subject_id=self.subject_id
         )
+
+    @staticmethod
+    def _pinned_ref(ref: ObjectRef, label: str) -> dict[str, Any]:
+        if ref.revision is None or ref.revision < 1:
+            raise ValueError(f"{label} must pin an exact revision")
+        return {"object_id": ref.object_id, "revision": int(ref.revision)}
+
+    def record_confirmation(
+        self,
+        *,
+        candidate_id: str,
+        record_ref: ObjectRef,
+        claim_ref: ObjectRef,
+        reason: str,
+        candidate_manifest_sha256: str,
+        decision_set_sha256: str,
+        changed_at: datetime,
+    ) -> ObjectRef:
+        """Persist one validated confirm as a pinned, auditable EvidenceSet."""
+        candidate_id = candidate_id.strip() if isinstance(candidate_id, str) else ""
+        reason = reason.strip() if isinstance(reason, str) else ""
+        if not candidate_id:
+            raise ValueError("candidate_id must be nonblank")
+        if not reason or len(reason) > _MAX_DECISION_REASON_CHARS:
+            raise ValueError("confirmation reason must contain 1..200 characters")
+        if not _SHA256_RE.fullmatch(candidate_manifest_sha256 or ""):
+            raise ValueError("candidate manifest must be a lowercase SHA-256 digest")
+        if not _SHA256_RE.fullmatch(decision_set_sha256 or ""):
+            raise ValueError("decision set must be a lowercase SHA-256 digest")
+
+        record_ref_data = self._pinned_ref(record_ref, "record_ref")
+        claim_ref_data = self._pinned_ref(claim_ref, "claim_ref")
+        record_payload = self.store.get_payload(
+            record_ref.object_id,
+            revision=record_ref.revision,
+        )
+        claim_payload = self.store.get_payload(
+            claim_ref.object_id,
+            revision=claim_ref.revision,
+        )
+        latest_claim = self.store.get_payload(claim_ref.object_id)
+
+        if record_payload.get("object_type") != ObjectType.OBSERVATION.value:
+            raise ValueError("record_ref must reference an Observation")
+        if claim_payload.get("object_type") != ObjectType.CLAIM.value:
+            raise ValueError("claim_ref must reference a Claim")
+        if str(record_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("record_ref crosses runtime subject scope")
+        if str(claim_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("claim_ref crosses runtime subject scope")
+        if int(latest_claim.get("revision") or 0) != int(claim_ref.revision):
+            raise ValueError("claim_ref must pin the current Claim revision")
+        latest_record = self.store.get_payload(record_ref.object_id)
+        if int(latest_record.get("revision") or 0) != int(record_ref.revision):
+            raise ValueError("record_ref must pin the current Observation revision")
+
+        changed = as_utc(changed_at, "changed_at")
+        world_revision = int(self.store.current_world_revision())
+        confirmation = {
+            "schema_version": _CONFIRMATION_SCHEMA_VERSION,
+            "decision": "confirm",
+            "candidate_id": candidate_id,
+            "candidate_manifest_sha256": candidate_manifest_sha256,
+            "decision_set_sha256": decision_set_sha256,
+            "record_ref": record_ref_data,
+            "claim_ref": claim_ref_data,
+            "reason": reason,
+        }
+        identity = {
+            "subject_id": self.subject_id,
+            "confirmation": confirmation,
+            "changed_at": changed.isoformat(),
+        }
+        suffix = _canonical_sha256(identity)[:24]
+        evidence_id = f"evs_cleaning_confirm_{suffix}"
+        evidence = EvidenceSet(
+            object_id=evidence_id,
+            subject_id=self.subject_id,
+            occurred=TemporalExtent.point(changed),
+            learned_at=changed,
+            recorded_at=changed,
+            created_by="cleaning.second_pass_confirmation",
+            purpose=f"second-pass confirmation for candidate {candidate_id}",
+            knowledge_window=KnowledgeWindow(
+                knowledge_cutoff=changed,
+                world_revision=world_revision,
+            ),
+            member_refs=[record_ref],
+            context_refs=[claim_ref],
+            selection_method=_CONFIRMATION_SELECTION_METHOD,
+            coverage=EvidenceCoverage(
+                expected_count=1,
+                observed_count=1,
+                coverage_ratio=1.0,
+            ),
+            metadata={"cleaning_confirmation": confirmation},
+        )
+        operation = OperationRequest(
+            operation_id=f"op_cleaning_confirm_{suffix}",
+            operation_name="cleaning.record_second_pass_confirmation",
+            arguments={
+                "candidate_id": candidate_id,
+                "candidate_manifest_sha256": candidate_manifest_sha256,
+                "decision_set_sha256": decision_set_sha256,
+                "record_ref": record_ref_data,
+                "claim_ref": claim_ref_data,
+            },
+            expected_world_revision=world_revision,
+            reason="persist validated second-pass cleaning confirmation",
+            idempotency_key=f"cleaning-second-pass-confirmation:{suffix}",
+            source_class=SourceClass.AI_COGNITION,
+        )
+        self.store.commit([evidence], operation)
+        return ObjectRef(object_id=evidence_id, revision=1)
+
+    def _load_confirmation(
+        self,
+        *,
+        confirmation_ref: ObjectRef,
+        claim_ref: ObjectRef,
+        record_ref: ObjectRef,
+    ) -> tuple[dict[str, Any], str]:
+        self._pinned_ref(confirmation_ref, "confirmation_ref")
+        payload = self.store.get_payload(
+            confirmation_ref.object_id,
+            revision=confirmation_ref.revision,
+        )
+        if payload.get("object_type") != ObjectType.EVIDENCE_SET.value:
+            raise ValueError("confirmation_ref must reference an EvidenceSet")
+        if str(payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("confirmation_ref crosses runtime subject scope")
+        if str(payload.get("status") or "active") != "active":
+            raise ValueError("confirmation EvidenceSet must be active")
+        if bool(payload.get("stale")):
+            raise ValueError("confirmation EvidenceSet must not be stale")
+        if payload.get("selection_method") != _CONFIRMATION_SELECTION_METHOD:
+            raise ValueError("EvidenceSet is not a second-pass confirmation")
+        evidence = EvidenceSet.model_validate(payload)
+        marker = evidence.metadata.get("cleaning_confirmation")
+        if not isinstance(marker, dict):
+            raise ValueError("confirmation EvidenceSet metadata is missing")
+        if marker.get("schema_version") != _CONFIRMATION_SCHEMA_VERSION:
+            raise ValueError("unsupported second-pass confirmation version")
+        if marker.get("decision") != "confirm":
+            raise ValueError("only a confirmed second-pass decision may retract")
+        if not isinstance(marker.get("candidate_id"), str) or not marker["candidate_id"].strip():
+            raise ValueError("confirmation candidate id is missing")
+        for field_name in ("candidate_manifest_sha256", "decision_set_sha256"):
+            if not _SHA256_RE.fullmatch(str(marker.get(field_name) or "")):
+                raise ValueError(f"confirmation {field_name} is invalid")
+        expected_claim = self._pinned_ref(claim_ref, "claim_ref")
+        expected_record = self._pinned_ref(record_ref, "record_ref")
+        if marker.get("claim_ref") != expected_claim:
+            raise ValueError("confirmation does not bind this exact Claim revision")
+        if marker.get("record_ref") != expected_record:
+            raise ValueError("confirmation does not bind this exact Observation revision")
+        members = [ref.model_dump(mode="json") for ref in evidence.member_refs]
+        contexts = [ref.model_dump(mode="json") for ref in evidence.context_refs]
+        if expected_record not in members:
+            raise ValueError("confirmation EvidenceSet is missing its Observation member")
+        if expected_claim not in contexts:
+            raise ValueError("confirmation EvidenceSet is missing its Claim context")
+
+        record_payload = self.store.get_payload(
+            record_ref.object_id,
+            revision=record_ref.revision,
+        )
+        latest_record = self.store.get_payload(record_ref.object_id)
+        claim_payload = self.store.get_payload(
+            claim_ref.object_id,
+            revision=claim_ref.revision,
+        )
+        latest_claim = self.store.get_payload(claim_ref.object_id)
+        if record_payload.get("object_type") != ObjectType.OBSERVATION.value:
+            raise ValueError("record_ref must reference an Observation")
+        if claim_payload.get("object_type") != ObjectType.CLAIM.value:
+            raise ValueError("claim_ref must reference a Claim")
+        if str(record_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("record_ref crosses runtime subject scope")
+        if str(claim_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("claim_ref crosses runtime subject scope")
+        if int(latest_record.get("revision") or 0) != int(record_ref.revision):
+            raise ValueError("record_ref is no longer the current Observation revision")
+        if int(latest_claim.get("revision") or 0) != int(claim_ref.revision):
+            raise ValueError("claim_ref is no longer the current Claim revision")
+        reason = str(marker.get("reason") or "").strip()
+        if not reason or len(reason) > _MAX_DECISION_REASON_CHARS:
+            raise ValueError("confirmation reason is invalid")
+        return marker, reason
 
     def retract(
         self,
         *,
         claim_ref: ObjectRef,
         record_ref: ObjectRef,
-        reason: str,
+        confirmation_ref: ObjectRef,
         changed_at: datetime,
     ) -> Any:
-        """把一条经二次门禁 confirm 的垃圾对应的 Claim retract（不可逆）。
-
-        claim_ref：要 retract 的 Claim 精确引用（必须 pin 当前 revision）。
-        record_ref：原始记录的精确引用，作为 retract 的证据（counter evidence）。
-        reason：第二遍门禁给出的删除理由（来自真实模型调用，可追溯）。
-        """
+        """Retract only when the pinned confirmation binds these exact refs."""
+        _marker, reason = self._load_confirmation(
+            confirmation_ref=confirmation_ref,
+            claim_ref=claim_ref,
+            record_ref=record_ref,
+        )
         request = ClaimRevisionRequest(
             target_ref=claim_ref,
             mode="retract",
             reason=reason,
-            evidence_refs=(record_ref,),
+            evidence_refs=(record_ref, confirmation_ref),
         )
         return self._revision.apply(request, changed_at=changed_at)
 
