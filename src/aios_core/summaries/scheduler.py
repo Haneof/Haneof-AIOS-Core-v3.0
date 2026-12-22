@@ -406,6 +406,15 @@ class MultiScaleSummaryScheduler:
                     jobs.append(job)
 
                     if not prepared.sources:
+                        # A window that was previously summarized may become empty
+                        # after a source is superseded/retracted or admission changes.
+                        # Preserve the old dependency lineage in a forward STALE
+                        # revision instead of leaving an obsolete CURRENT summary.
+                        self.service.mark_stale_if_present(
+                            prepared,
+                            changed_at=current,
+                            reason="summary source window has no current admissible sources",
+                        )
                         skipped_empty.append(job)
                         continue
                     if prepared.truncated:
@@ -439,6 +448,16 @@ class MultiScaleSummaryScheduler:
                             FailedSummaryJob(job=job, error="handler returned blank text")
                         )
                         continue
+                    # The source identity changed while a CURRENT summary
+                    # exists. Forward-mark that revision STALE first (retaining its
+                    # exact source dependencies), then publish the replacement as
+                    # the next revision. This keeps the stale transition observable
+                    # even when the new source set is already non-empty.
+                    self.service.mark_stale_if_present(
+                        prepared,
+                        changed_at=current,
+                        reason="summary source window changed; rebuilding from current sources",
+                    )
                     try:
                         committed = self.service.commit(
                             prepared,
