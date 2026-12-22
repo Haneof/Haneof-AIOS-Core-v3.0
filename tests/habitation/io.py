@@ -456,7 +456,7 @@ def _safe_provenance_endpoint(value: object) -> str:
         return _SYNTHETIC_REDACTION_MARKER
     endpoint = safe_endpoint_for_provenance(value)
     if endpoint == "redacted-endpoint":
-        return endpoint
+        return _SYNTHETIC_REDACTION_MARKER
     try:
         parts = urllib_parse.urlsplit(endpoint)
     except ValueError:
