@@ -453,6 +453,8 @@ class GarbageReviewService:
             intent = GarbageReviewCandidate.model_validate({
                 **current.model_dump(mode="python"),
                 "revision": current.revision + 1,
+                "learned_at": reviewed,
+                "recorded_at": reviewed,
                 "review_state": next_state,
                 "review_reason": reason.strip(),
                 "reviewer_id": reviewer_id.strip(),
@@ -507,9 +509,12 @@ class GarbageReviewService:
             reason=expected_reason,
             changed_at=current.reviewed_at,
         )
+        confirmed_at = as_utc(current.reviewed_at, "reviewed_at")
         confirmed = GarbageReviewCandidate.model_validate({
             **current.model_dump(mode="python"),
             "revision": current.revision + 1,
+            "learned_at": confirmed_at,
+            "recorded_at": confirmed_at,
             "review_state": GarbageReviewState.CONFIRMED,
             "retraction_claim_ref": ObjectRef(
                 object_id=receipt.claim_id,
