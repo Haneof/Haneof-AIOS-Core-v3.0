@@ -664,6 +664,22 @@ class SQLiteWorldStore:
             ).fetchone()
             return _parse_world_revision_row(row)
 
+    def has_revisions_learned_after(self, cutoff: datetime) -> bool:
+        """Return whether any durable revision was learned after a UTC cutoff.
+
+        The vector projection represents the current World view only. Callers may
+        safely use it for an as-of query only when every durable revision was
+        already knowable at that cutoff; otherwise they must use the historical
+        keyword path.
+        """
+        cutoff_iso = _normalize_query_cutoff(cutoff)
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM object_revisions WHERE learned_at > ? LIMIT 1",
+                (cutoff_iso,),
+            ).fetchone()
+            return row is not None
+
     def _get_idempotent_result(
         self,
         conn: sqlite3.Connection,

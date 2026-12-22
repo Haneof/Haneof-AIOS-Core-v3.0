@@ -282,6 +282,7 @@ class MindSearchHit:
     is_annotation: bool = False
     related_entity_ids: list[str] = field(default_factory=list)
     estimated_tokens: int = 0
+    retrieval_source: str = "keyword"
 
 
 @dataclass
@@ -1903,7 +1904,22 @@ class WorldSearchIndex:
             raise ValueError("hybrid_recall requires non-blank query_text")
         if type(rrf_k) is not int or rrf_k < 1:
             raise ValueError("rrf_k must be a positive integer")
-        if vector_index is None or as_of is not None:
+        if vector_index is None:
+            return self.recall_candidates(
+                query_text,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                include_inactive=include_inactive,
+                as_of=as_of,
+                limit=limit,
+            )
+        # The vector index is a current-view projection. It is safe for a historical
+        # cutoff only when no durable revision was learned after that cutoff; in that
+        # case the current World and as-of World views are identical. Otherwise use
+        # the historical keyword path so later facts cannot leak into replay.
+        if as_of is not None and self._store.has_revisions_learned_after(as_of):
             return self.recall_candidates(
                 query_text,
                 subject=subject,
@@ -1944,6 +1960,7 @@ class WorldSearchIndex:
             object_types=object_types,
             time_range=time_range,
             include_inactive=include_inactive,
+            as_of=as_of,
             limit=max(limit * 3, 50),
         )
 

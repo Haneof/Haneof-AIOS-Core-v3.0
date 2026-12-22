@@ -259,6 +259,10 @@ class ProactiveMemoryRecommender:
                     # independent proactive user/world memory candidate.
                     continue
 
+            match_reason = {
+                "vector": "vector_semantic_match",
+                "hybrid": "hybrid_keyword_vector",
+            }.get(hit.retrieval_source, "current_topic_index_overlap")
             cards.append(
                 MemoryCard(
                     object_id=hit.object_id,
@@ -267,6 +271,7 @@ class ProactiveMemoryRecommender:
                     dimension=hit.dimension,
                     excerpt=hit.excerpt,
                     retrieval_score=hit.score,
+                    match_reason=match_reason,
                 )
             )
             used.add(ref)
