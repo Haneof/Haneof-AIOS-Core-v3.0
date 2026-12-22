@@ -187,7 +187,6 @@ def test_confirmed_candidate_retracts_only_claim_and_excludes_exact_source_revis
 
 def test_candidate_requires_claim_support_evidence_and_reviewer_output_is_validated(tmp_path):
     store, _index, service, claim_ref, record_ref = _scenario(tmp_path)
-    claim_payload = store.get_payload(claim_ref.object_id)
     # The assistant Observation exists in the World but is not evidence for this Claim.
     assistant_observation = next(
         payload
@@ -200,7 +199,9 @@ def test_candidate_requires_claim_support_evidence_and_reviewer_output_is_valida
     with pytest.raises(ValueError, match="not pinned support evidence"):
         service.submit_candidate(
             claim_ref=claim_ref,
-            record_refs=(ObjectRef(object_id=assistant_observation["object_id"], revision=1),),
+            record_refs=(
+                ObjectRef(object_id=assistant_observation["object_id"], revision=1),
+            ),
             candidate_reason="unrelated source must be rejected",
             submitted_at=NOW + timedelta(minutes=2),
         )
@@ -209,7 +210,11 @@ def test_candidate_requires_claim_support_evidence_and_reviewer_output_is_valida
     with pytest.raises(ValueError, match="exactly decision and reason"):
         service.review_candidate_with_model(
             candidate_ref=candidate_ref,
-            reviewer=lambda _payload: {"decision": "confirm", "reason": "test", "extra": True},
+            reviewer=lambda _payload: {
+                "decision": "confirm",
+                "reason": "test",
+                "extra": True,
+            },
             reviewed_at=NOW + timedelta(minutes=3),
         )
     assert service.get_candidate(candidate_ref).review_state is GarbageReviewState.PENDING
@@ -238,11 +243,16 @@ def test_confirming_candidate_recovers_after_claim_retraction_before_final_recei
         CrashAfterDurableRetraction,
     )
     decision_reason = "Second pass confirms this isolated notice is non-durable noise."
+    reviewer_calls = []
+
+    def reviewer(_payload):
+        reviewer_calls.append(True)
+        return {"decision": "confirm", "reason": decision_reason}
+
     with pytest.raises(RuntimeError, match="simulated interruption"):
-        service.review_candidate(
+        service.review_candidate_with_model(
             candidate_ref=candidate_ref,
-            decision="confirm",
-            reason=decision_reason,
+            reviewer=reviewer,
             reviewed_at=NOW + timedelta(minutes=3),
         )
 
@@ -257,14 +267,98 @@ def test_confirming_candidate_recovers_after_claim_retraction_before_final_recei
         "GarbageRetractionService",
         original_service,
     )
-    recovered = service.review_candidate(
+    recovered = service.review_candidate_with_model(
         candidate_ref=candidate_ref,
-        decision="confirm",
-        reason=decision_reason,
+        reviewer=reviewer,
         reviewed_at=NOW + timedelta(minutes=4),
     )
     assert recovered.review_state is GarbageReviewState.CONFIRMED
+    assert len(reviewer_calls) == 1
     assert recovered.revision == 3
     # Exact retry replays the first durable retraction instead of making Claim revision 3.
     assert store.get_payload(claim_ref.object_id)["revision"] == 2
     assert store.get_payload(record_ref.object_id, revision=1)["status"] == "active"
+
+
+def test_runtime_exposes_candidate_submission_and_independent_review_capabilities(tmp_path):
+    store, index, _service, claim_ref, record_ref = _scenario(tmp_path)
+    reviewer_calls = []
+
+    def model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="submit_garbage_review_candidate",
+                        arguments={
+                            "claim_ref": claim_ref.model_dump(mode="json"),
+                            "record_refs": [record_ref.model_dump(mode="json")],
+                            "candidate_reason": "第一遍模型判断这可能只是一次性通知。",
+                        },
+                    ),
+                )
+            )
+        if len(history) == 1:
+            submitted = history[-1]
+            assert submitted.ok is True
+            assert submitted.data["review_state"] == "pending"
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="review_garbage_review_candidate",
+                        arguments={"candidate_ref": submitted.data["candidate_ref"]},
+                    ),
+                )
+            )
+        if len(history) == 2:
+            reviewed = history[-1]
+            assert reviewed.ok is True
+            assert reviewed.data["review_state"] == "rejected"
+            return ModelDirective(response="候选已被独立审核拒绝，原始记忆保持不变。")
+        raise AssertionError("unexpected capability round")
+
+    def fake_reviewer(payload):
+        reviewer_calls.append(payload)
+        return {
+            "decision": "reject",
+            "reason": "原始通知仍可能对后续复盘有用，拒绝撤回。",
+        }
+
+    model.review_garbage_candidate = fake_reviewer  # type: ignore[attr-defined]
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        max_tool_rounds=3,
+    )
+    review_spec = runtime.registry.get_spec("review_garbage_review_candidate")
+    assert runtime._authorize_side_effect(
+        review_spec, None, type("Snapshot", (), {"wake_reason": "user_interaction"})()
+    )
+    assert not runtime._authorize_side_effect(
+        review_spec, None, type("Snapshot", (), {"wake_reason": "periodic_review"})()
+    )
+    assert not runtime._authorize_side_effect(
+        review_spec, None, type("Snapshot", (), {"wake_reason": "cognitive_derivation"})()
+    )
+    result = runtime.run_turn(
+        session_id="garbage-review-runtime",
+        turn_index=1,
+        user_input="请核验当前候选，不要丢掉原始事实。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=5),
+    )
+
+    assert [item.name for item in result.runtime.capability_history] == [
+        "submit_garbage_review_candidate",
+        "review_garbage_review_candidate",
+    ]
+    assert len(reviewer_calls) == 1
+    assert store.get_payload(claim_ref.object_id)["status"] == "active"
+    assert store.get_payload(record_ref.object_id, revision=1)["value"] == (
+        "屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。"
+    )
+    assert "list_pending_garbage_review_candidates" in {
+        item["name"] for item in runtime.registry.catalog()
+    }

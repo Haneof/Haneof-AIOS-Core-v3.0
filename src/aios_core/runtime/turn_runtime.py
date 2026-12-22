@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
 
 from aios_core.storage.idempotency import canonical_json_dumps
+from aios_core.cleaning import GarbageReviewService
 from aios_core.cleaning.admission import GarbageSourceAdmission
 
 from .turn_execution import TurnExecutionStore
@@ -302,6 +303,10 @@ class FusedTurnRuntime:
         self.store = store
         self.index = index
         self.vector_index = vector_index
+        candidate_reviewer = getattr(model_handler, "review_garbage_candidate", None)
+        self.garbage_review_reviewer = (
+            candidate_reviewer if callable(candidate_reviewer) else None
+        )
         self.subject_id = subject_id.strip()
         self._durable_source_admission = GarbageSourceAdmission(
             store=store,
@@ -792,6 +797,55 @@ class FusedTurnRuntime:
                 },
             ),
             self._commit_ai_world_claim,
+        )
+        registry.register(
+            CapabilitySpec(
+                name="submit_garbage_review_candidate",
+                description=(
+                    "Submit a first-pass semantic garbage hypothesis for a current Claim. "
+                    "The operation only creates an evidence-pinned review candidate; it never "
+                    "retracts a Claim or deletes an Observation. Every record_ref must already "
+                    "support the target Claim. Do not use keyword rules or fixed psychological labels."
+                ),
+                kind=CapabilityKind.WRITE,
+                side_effecting=True,
+                input_schema={
+                    "claim_ref": "{object_id:string,revision:integer}",
+                    "record_refs": "array[{object_id:string,revision:integer}]",
+                    "candidate_reason": "string",
+                },
+            ),
+            self._submit_garbage_review_candidate,
+        )
+        registry.register(
+            CapabilitySpec(
+                name="list_pending_garbage_review_candidates",
+                description=(
+                    "List a bounded set of unresolved evidence-pinned garbage review candidates "
+                    "so the Resident can continue a prior review without guessing object ids."
+                ),
+                kind=CapabilityKind.READ,
+                input_schema={"limit": "integer?"},
+            ),
+            self._list_pending_garbage_review_candidates,
+        )
+        registry.register(
+            CapabilitySpec(
+                name="review_garbage_review_candidate",
+                description=(
+                    "Run an independent second semantic pass over one pending candidate. "
+                    "The configured reviewer must explicitly return confirm/reject and a reason. "
+                    "Malformed or ambiguous output fails closed. Confirm retracts only the linked "
+                    "Claim using its pinned evidence; reject preserves the Claim and all source "
+                    "Observations. This is not available to background cognitive-derivation wakes."
+                ),
+                kind=CapabilityKind.WRITE,
+                side_effecting=True,
+                input_schema={
+                    "candidate_ref": "{object_id:string,revision:integer}",
+                },
+            ),
+            self._review_garbage_review_candidate,
         )
         registry.register(
             CapabilitySpec(
@@ -3408,6 +3462,15 @@ class FusedTurnRuntime:
         if not spec.side_effecting:
             return True
 
+        # Candidate submission and a potentially irreversible confirm/retract
+        # require an explicit user-interaction turn. They are never authorized by
+        # Periodic Review, scheduled wakes, or background cognitive derivation.
+        if spec.name in {
+            "submit_garbage_review_candidate",
+            "review_garbage_review_candidate",
+        }:
+            return snapshot.wake_reason == WakeSource.USER_INTERACTION.value
+
         # C14 is a bounded background cognition-derivation wake. It may persist only
         # cognition create/revise/retract operations; every other present or future
         # side-effecting capability is denied by default. The four allowed handlers
@@ -3420,6 +3483,8 @@ class FusedTurnRuntime:
         return spec.name in {
             "commit_claim",
             "commit_ai_world_claim",
+            "submit_garbage_review_candidate",
+            "review_garbage_review_candidate",
             "propose_entity",
             "revise_entity",
             "upsert_relation",
@@ -3581,6 +3646,89 @@ class FusedTurnRuntime:
             "claim": asdict(receipt.claim),
             "duplicate": False,
         }
+
+    def _garbage_review_service(self) -> GarbageReviewService:
+        return GarbageReviewService(
+            store=self.store,
+            index=self.index,
+            subject_id=self.subject_id,
+        )
+
+    def _submit_garbage_review_candidate(
+        self,
+        claim_ref: Mapping[str, Any],
+        record_refs: Sequence[Mapping[str, Any]],
+        candidate_reason: str,
+    ) -> dict[str, Any]:
+        if self._active_turn_time is None:
+            raise RuntimeError(
+                "submit_garbage_review_candidate is only available during an active AIOS turn"
+            )
+        target = ObjectRef(
+            object_id=str(claim_ref["object_id"]),
+            revision=int(claim_ref["revision"]),
+        )
+        candidate = self._garbage_review_service().submit_candidate(
+            claim_ref=target,
+            record_refs=self._coerce_refs(record_refs),
+            candidate_reason=candidate_reason,
+            submitted_at=self._active_turn_time,
+        )
+        return {
+            "candidate_ref": candidate.model_dump(mode="json"),
+            "review_state": "pending",
+            "next_capability": "review_garbage_review_candidate",
+        }
+
+    def _list_pending_garbage_review_candidates(
+        self,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        candidates = self._garbage_review_service().list_pending_candidates()
+        bounded = candidates[: max(1, min(int(limit), 50))]
+        return {
+            "candidates": [
+                {
+                    "candidate_ref": {
+                        "object_id": item.object_id,
+                        "revision": item.revision,
+                    },
+                    "target_claim_ref": item.target_claim_ref.model_dump(mode="json"),
+                    "record_refs": [
+                        ref.model_dump(mode="json") for ref in item.record_refs
+                    ],
+                    "candidate_reason": item.candidate_reason,
+                    "review_state": item.review_state.value,
+                    "review_reason": item.review_reason,
+                }
+                for item in bounded
+            ],
+            "total_pending": len(candidates),
+        }
+
+    def _review_garbage_review_candidate(
+        self,
+        candidate_ref: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if self._active_turn_time is None:
+            raise RuntimeError(
+                "review_garbage_review_candidate is only available during an active AIOS turn"
+            )
+        if self.garbage_review_reviewer is None:
+            raise RuntimeError(
+                "configured model handler does not expose the independent garbage reviewer"
+            )
+        target = ObjectRef(
+            object_id=str(candidate_ref["object_id"]),
+            revision=int(candidate_ref["revision"]),
+        )
+        reviewed = self._garbage_review_service().review_candidate_with_model(
+            candidate_ref=target,
+            reviewer=self.garbage_review_reviewer,
+            reviewed_at=self._active_turn_time,
+            reviewer_id="resident_ai:independent_second_pass",
+        )
+        return reviewed.model_dump(mode="json")
 
     def _commit_claim(
         self,

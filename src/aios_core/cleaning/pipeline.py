@@ -60,12 +60,9 @@ class GarbageRetractionService:
         """Retract the Claim with one or more exact source revisions as counter-evidence."""
         if record_ref is not None and record_refs is not None:
             raise ValueError("provide record_ref or record_refs, not both")
-        if record_refs is not None:
-            pinned_records = tuple(record_refs)
-        elif record_ref is not None:
-            pinned_records = (record_ref,)
-        else:
-            pinned_records = ()
+        pinned_records = tuple(
+            record_refs if record_refs is not None else (() if record_ref is None else (record_ref,))
+        )
         if not pinned_records or any(ref.revision is None for ref in pinned_records):
             raise ValueError("retraction requires pinned source record references")
         request = ClaimRevisionRequest(
@@ -376,7 +373,7 @@ class GarbageReviewService:
         if current.subject_id != self.subject_id:
             raise ValueError("garbage review candidate crosses the configured subject scope")
 
-        if current.review_state is GarbageReviewState.PENDING:
+        if current.review_state is GarbageReviewState.PENDING and decision == "confirm":
             target_latest = self.store.get_payload(current.target_claim_ref.object_id)
             if (
                 int(target_latest.get("revision") or 0) != current.target_claim_ref.revision
@@ -487,7 +484,33 @@ class GarbageReviewService:
         reviewed_at: datetime,
         reviewer_id: str = "resident_ai",
     ) -> GarbageReviewCandidate:
-        """Run an independent second semantic pass; malformed output leaves PENDING."""
+        """Review pending candidates once; resume confirming intents without another model call."""
+        if candidate_ref.revision is None:
+            raise ValueError("candidate_ref must pin an exact candidate revision")
+        # Always inspect the latest candidate state. A prior call may already have
+        # durably stored CONFIRMING while the caller only knows the original ref.
+        latest = GarbageReviewCandidate.model_validate(
+            self.store.get_payload(candidate_ref.object_id)
+        )
+        if latest.subject_id != self.subject_id:
+            raise ValueError("garbage review candidate crosses the configured subject scope")
+        if latest.review_state in {
+            GarbageReviewState.CONFIRMED,
+            GarbageReviewState.REJECTED,
+        }:
+            return latest
+        if latest.review_state is GarbageReviewState.CONFIRMING:
+            # The model verdict and reason are already durable. Recovery is pure
+            # local replay and must not incur another provider call.
+            return self.review_candidate(
+                candidate_ref=candidate_ref,
+                decision="confirm",
+                reason=latest.review_reason,
+                reviewed_at=latest.reviewed_at,
+                reviewer_id=latest.reviewer_id or reviewer_id,
+            )
+        if candidate_ref.revision != latest.revision:
+            raise ValueError("pending garbage review candidate reference is stale")
         payload = self.review_payload(candidate_ref)
         result = reviewer(payload)
         if not isinstance(result, Mapping) or set(result) != {"decision", "reason"}:
