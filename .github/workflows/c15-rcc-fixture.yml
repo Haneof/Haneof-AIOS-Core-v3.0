@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - "reviews/internal_habitation/c15-rcc/v1/**"
-      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - "AIOS_v3.0_CURRENT_CHECKPOINT.md"
       - ".github/workflows/c15-rcc-fixture.yml"
   workflow_dispatch:
