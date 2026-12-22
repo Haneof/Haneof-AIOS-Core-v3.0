@@ -338,7 +338,9 @@ def test_daily_digest_excludes_summary_with_confirmed_garbage_source_lineage(tmp
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
         record_ref=ObjectRef(object_id=noise_id, revision=1),
         reason="独立复核确认这是无持久价值的临时促销通知。",
-        changed_at=noise_at + timedelta(minutes=2),
+        # Retraction happens after the day summary and cross-dimension
+        # digest have both been durably published.
+        changed_at=DAY + timedelta(days=1, minutes=10),
     )
     index.catch_up()
 
