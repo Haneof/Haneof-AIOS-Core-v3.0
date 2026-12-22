@@ -117,14 +117,14 @@ class DailyDigestService:
         path.add(key)
         try:
             for raw_ref in raw_refs:
-                try:
+                    try:
                     ref = SourceRef.model_validate(raw_ref)
                     if ref.revision is None:
                         return False
                     source = self.store.get_payload(
                         ref.object_id,
                         revision=ref.revision,
-                    )
+                        )
                 except Exception:
                     return False
                 if str(source.get("subject_id") or "") not in self.source_subject_ids:
@@ -174,23 +174,25 @@ class DailyDigestService:
         target_id = self._summary_id(start, end)
 
         sources: list[DimensionSummarySource] = []
-        for payload in self.store.list_payloads(
-            object_type=ObjectType.SUMMARY, subject_id=self.subject_id,
-        ):
-            if str(payload.get("granularity") or "") != "day":
+        for source_subject_id in self.source_subject_ids:
+            for payload in self.store.list_payloads(
+                object_type=ObjectType.SUMMARY,
+                subject_id=source_subject_id,
+            ):
+                if str(payload.get("granularity") or "") != "day":
                 continue
-            metadata = payload.get("metadata") or {}
-            dimension = metadata.get("dimension")
-            if not isinstance(dimension, str) or not dimension or dimension == DIGEST_DIMENSION:
+                metadata = payload.get("metadata") or {}
+                dimension = metadata.get("dimension")
+                if not isinstance(dimension, str) or not dimension or dimension == DIGEST_DIMENSION:
                 continue
-            if payload.get("status", "active") != "active":
+                if payload.get("status", "active") != "active":
                 continue
-            if payload.get("summary_status") != "current":
+                if payload.get("summary_status") != "current":
                 continue
-            if not self._source_is_admitted(str(payload["object_id"]), payload):
+                if not self._source_is_admitted(str(payload["object_id"]), payload):
                 continue
-            extent = payload.get("summary_time")
-            if not isinstance(extent, dict):
+                extent = payload.get("summary_time")
+                if not isinstance(extent, dict):
                 continue
             try:
                 summary_start = as_utc(
@@ -201,13 +203,13 @@ class DailyDigestService:
                     datetime.fromisoformat(str(extent.get("end")).replace("Z", "+00:00")),
                     "summary_time.end",
                 )
-            except ValueError:
+                except ValueError:
                 continue
-            if summary_start < start or summary_end > end:
+                if summary_start < start or summary_end > end:
                 continue
-            if payload.get("object_id") == target_id:
+                if payload.get("object_id") == target_id:
                 continue
-            sources.append(
+                sources.append(
                 DimensionSummarySource(
                     object_id=str(payload["object_id"]),
                     revision=int(payload["revision"]),
@@ -255,10 +257,10 @@ class DailyDigestService:
                 as_of_world_revision=prepared.source_world_revision,
             )
             current = self.store.get_payload(source.object_id)
-            if (current["subject_id"] != self.subject_id
+            if (current["subject_id"] not in self.source_subject_ids
                     or int(current["revision"]) != source.revision
                     or current.get("object_type") != ObjectType.SUMMARY.value):
-                raise ValueError("digest source must be a current summary of this subject")
+                raise ValueError("digest source must be a current summary within configured source subjects")
             metadata = current.get("metadata") or {}
             if (metadata.get("dimension") == DIGEST_DIMENSION
                     or str(current.get("granularity") or "") != "day"
