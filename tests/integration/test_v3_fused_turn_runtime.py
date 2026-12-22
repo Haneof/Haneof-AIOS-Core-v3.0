@@ -1868,3 +1868,22 @@ def test_cg001_historical_ai_world_reads_preserve_latest_knowable_revision(tmp_p
     )
 
     assert result.runtime.response == "historical cognition stayed on rev1"
+
+def test_dimension_summary_source_admission_is_forwarded_into_scheduler(tmp_path):
+    db = tmp_path / "world.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+
+    def source_admission(_object_id, _object_type, _payload):
+        return False
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="ok"),
+        dimension_summary_handler=lambda _prepared: "summary",
+        source_admission=source_admission,
+    )
+
+    assert runtime.dimension_summary_scheduler is not None
+    assert runtime.dimension_summary_scheduler.service.source_admission is source_admission
