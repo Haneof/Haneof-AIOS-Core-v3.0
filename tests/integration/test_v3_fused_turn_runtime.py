@@ -8,6 +8,7 @@ from aios_core.ai_world import (
     AIWorldCognitionService,
     AIWorldDomain,
 )
+from aios_core.cleaning import GarbageRetractionService
 from aios_core.contracts.enums import SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -1887,3 +1888,95 @@ def test_dimension_summary_source_admission_is_forwarded_into_scheduler(tmp_path
 
     assert runtime.dimension_summary_scheduler is not None
     assert runtime.dimension_summary_scheduler.service.source_admission is source_admission
+
+def test_confirmed_garbage_is_hidden_from_chat_recall_and_projection_but_historical_cut_remains(tmp_path):
+    db = tmp_path / "memory-admission-runtime.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    noise_time = NOW + timedelta(minutes=10)
+    noise = Observation(
+        object_id="obs_chat_garbage_admission",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(noise_time),
+        learned_at=noise_time,
+        recorded_at=noise_time,
+        created_by="memory-admission-runtime-test",
+        source_kind="test_external",
+        modality="text",
+        value="商城广告推送：限时促销，无长期价值",
+        metadata={"dimension": "dim:note"},
+    )
+    store.commit(
+        [noise],
+        OperationRequest(
+            operation_name="test.seed_chat_garbage",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a source which is later confirmed as garbage",
+            idempotency_key="chat-garbage-admission-seed",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.rebuild()
+
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="用户收到了一条商城广告推送。",
+            evidence_refs=(ObjectRef(object_id=noise.object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:note",
+        ),
+        learned_at=NOW + timedelta(minutes=11),
+    )
+    GarbageRetractionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).retract(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_ref=ObjectRef(object_id=noise.object_id, revision=1),
+        reason="二次门禁确认：无长期价值广告噪声",
+        changed_at=NOW + timedelta(minutes=20),
+    )
+    index.catch_up()
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="ok"),
+    )
+
+    # At a knowledge cut before the retract, the source remains visible.
+    runtime._active_turn_time = NOW + timedelta(minutes=15)
+    historical_hits = runtime._search_world("商城广告推送", limit=20)
+    assert any(item["object_id"] == noise.object_id for item in historical_hits)
+
+    # At the current cut, direct search, proactive topic recall and ALL_DIMENSIONS
+    # all share the durable source-admission boundary.
+    runtime._active_turn_time = NOW + timedelta(minutes=30)
+    current_hits = runtime._search_world("商城广告推送", limit=20)
+    assert noise.object_id not in {item["object_id"] for item in current_hits}
+
+    recommendation = runtime.recommender.recommend(
+        current_topic="商城广告推送",
+        subject_id="user_1",
+        as_of=runtime._active_turn_time,
+    )
+    assert noise.object_id not in {card.object_id for card in recommendation.cards}
+
+    projection = runtime._request_all_dimensions_projection(
+        dimensions=("dim:note",),
+        window_start=NOW.isoformat(),
+        window_end=(NOW + timedelta(days=1)).isoformat(),
+        query="商城广告推送",
+    )
+    projected_ids = {
+        item["object_id"]
+        for slice_ in projection["slices"]
+        for item in slice_["items"]
+    }
+    assert noise.object_id not in projected_ids
