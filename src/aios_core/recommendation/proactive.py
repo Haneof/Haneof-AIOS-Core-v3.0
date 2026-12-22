@@ -10,6 +10,7 @@ truth and never injects history when the current conversation has no valid topic
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -60,6 +61,7 @@ class ProactiveMemoryRecommender:
         store: SQLiteWorldStore,
         default_limit: int = 5,
         vector_index: Any | None = None,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
     ) -> None:
         if default_limit < 1:
             raise ValueError("default_limit must be >= 1")
@@ -67,6 +69,19 @@ class ProactiveMemoryRecommender:
         self.store = store
         self.default_limit = default_limit
         self.vector_index = vector_index
+        self.source_admission = source_admission
+
+    def _is_admitted(self, hit: Any, payload: dict[str, Any]) -> bool:
+        return (
+            self.source_admission is None
+            or bool(
+                self.source_admission(
+                    hit.object_id,
+                    hit.object_type,
+                    payload,
+                )
+            )
+        )
 
     def _memory_directive_anchors(
         self,
@@ -112,6 +127,8 @@ class ProactiveMemoryRecommender:
                         raise
                     continue
 
+                if not self._is_admitted(hit, payload):
+                    continue
                 metadata = payload.get("metadata")
                 if not isinstance(metadata, dict):
                     metadata = {}
@@ -237,6 +254,8 @@ class ProactiveMemoryRecommender:
                 # projected objects are skipped; durable storage failures are not hidden.
                 continue
 
+            if not self._is_admitted(hit, payload):
+                continue
             metadata = payload.get("metadata")
             if not isinstance(metadata, dict):
                 metadata = {}
@@ -313,6 +332,8 @@ class ProactiveMemoryRecommender:
                         raise
                     continue
 
+                if not self._is_admitted(hit, payload):
+                    continue
                 metadata = payload.get("metadata")
                 if not isinstance(metadata, dict):
                     metadata = {}
