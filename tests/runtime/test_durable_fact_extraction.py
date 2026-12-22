@@ -104,6 +104,7 @@ def test_extractor_receives_turn_and_persists_fact(tmp_path: Path) -> None:
     assert extracted["dimension"] == "dim:ai_user_understanding"
     assert extracted["subject_id"] == "user_1"
     assert extracted["duplicate"] is False
+    # The extractor creates a durable, evidence-backed dimension Claim.
     claim_id = extracted["claim"]["claim_id"]
     persisted = runtime.store.get_payload(claim_id)
     assert persisted["content"] == "用户叫老王，做 23cm 柔性屏手环"
