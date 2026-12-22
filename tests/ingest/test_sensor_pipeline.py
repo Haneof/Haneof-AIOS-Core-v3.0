@@ -54,6 +54,7 @@ def test_imu_50hz_stream_collapses_and_bounds_error(pipeline: WearableSensorPipe
         payload = store.get_payload(obs.object_id)
         assert payload is not None
         assert payload["source_kind"] == "wearable_imu"
+        assert payload["metadata"]["dimension"] == "dim:wearable_motion"
         assert payload["data_quality"]["error_bound_holds"] is True
         assert payload["data_quality"]["hardware_derivative_computed"] is False
 
@@ -75,6 +76,7 @@ def test_imu_dual_condition_impact_triggers_p0_fall_alert(pipeline: WearableSens
     assert len(impact_obs) >= 1
     assert impact_obs[0].value["suspect_fall"] is True
     assert impact_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
+    assert store.get_payload(impact_obs[0].object_id)["metadata"]["dimension"] == "dim:wearable_motion"
 
 
 def test_ppg_steady_resting_collapses_to_episode_mean(pipeline: WearableSensorPipeline, store: SQLiteWorldStore):
@@ -91,6 +93,7 @@ def test_ppg_steady_resting_collapses_to_episode_mean(pipeline: WearableSensorPi
 
     for obs in obs_list:
         assert obs.source_kind == "wearable_ppg"
+        assert store.get_payload(obs.object_id)["metadata"]["dimension"] == "dim:wearable_vitals"
         assert obs.value["mean_bpm"] == pytest.approx(70.75, abs=1.0)
 
 
@@ -107,6 +110,7 @@ def test_ppg_acute_arrhythmia_triggers_anomaly_escalation(pipeline: WearableSens
     assert len(anomaly_obs) >= 1
     assert anomaly_obs[0].value["peak_bpm"] == 185.0
     assert anomaly_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
+    assert store.get_payload(anomaly_obs[0].object_id)["metadata"]["dimension"] == "dim:wearable_vitals"
 
 
 def test_audio_noise_purged_and_voiceprint_registered(pipeline: WearableSensorPipeline, store: SQLiteWorldStore):
@@ -134,6 +138,7 @@ def test_audio_noise_purged_and_voiceprint_registered(pipeline: WearableSensorPi
     assert obs_speech.value["raw_bytes_retained"] is False
     assert obs_speech.raw_locator is None  # Zero raw blob in store
     assert obs_speech.value["speaker_entity_id"] == "entity:chief_architect"
+    assert store.get_payload(obs_speech.object_id)["metadata"]["dimension"] == "dim:wearable_audio"
 
     # Verify voiceprint in registry
     vp_id = obs_speech.value["voiceprint_id"]
@@ -168,3 +173,4 @@ def test_camera_substandard_photo_purged_and_good_photo_captioned_only(
     assert obs_good.raw_locator is None  # Zero binary blob
     assert obs_good.value["raw_bytes_retained"] is False
     assert obs_good.data_quality["raw_image_purged"] is True
+    assert store.get_payload(obs_good.object_id)["metadata"]["dimension"] == "dim:wearable_camera"
