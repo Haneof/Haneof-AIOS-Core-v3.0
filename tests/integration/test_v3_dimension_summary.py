@@ -345,3 +345,73 @@ def test_superseded_observation_stales_old_summary_then_scheduler_rebuilds_curre
         for item in current_edges
     }
     assert current_dependency_refs == expected_current_refs
+
+
+    # Once all remaining sources are superseded, the scheduler must publish a
+    # forward STALE revision even though it has no replacement source set yet.
+    remaining_refs = [
+        (object_id, revision)
+        for object_id, revision in original_source_refs
+        if object_id != superseded_id
+    ]
+    retired_at = DAY + timedelta(days=2, minutes=7)
+    retire_more = []
+    for object_id, revision in remaining_refs:
+        payload = store.get_payload(object_id, revision=revision)
+        retire_more.append(
+            Observation.model_validate(
+                {
+                    **payload,
+                    "revision": revision + 1,
+                    "status": "superseded",
+                    "learned_at": retired_at,
+                    "recorded_at": retired_at,
+                }
+            )
+        )
+    store.commit(
+        retire_more,
+        OperationRequest(
+            operation_name="test.dimension_summary.supersede_all_sources",
+            expected_world_revision=store.current_world_revision(),
+            reason="make the current source window empty",
+            idempotency_key="dimension-summary-test:supersede-all-sources",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    empty_run = scheduler.run_due(
+        now=DAY + timedelta(days=2, minutes=10),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert empty_run.commits == ()
+    empty_stale = store.get_payload(first.object_id, revision=4)
+    assert empty_stale["summary_status"] == "stale"
+    assert empty_stale["source_refs"] == current_payload["source_refs"]
+
+    # A later source reopens the same dimension/window; the scheduler then creates
+    # the next CURRENT revision, preserving all stale history.
+    replacement_at = DAY + timedelta(hours=21)
+    _commit_observation(
+        store,
+        object_id="obs_dimension_summary_replacement",
+        value="新的有效观察重新开启这个维度窗口。",
+        occurred_at=replacement_at,
+    )
+    index.catch_up()
+    rebuilt_run = scheduler.run_due(
+        now=DAY + timedelta(days=2, minutes=15),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert len(rebuilt_run.commits) == 1
+    assert rebuilt_run.commits[0].object_id == first.object_id
+    assert rebuilt_run.commits[0].revision == 5
+    latest = store.get_payload(first.object_id)
+    assert latest["summary_status"] == "current"
+    assert [ref["object_id"] for ref in latest["source_refs"]] == [
+        "obs_dimension_summary_replacement"
+    ]
