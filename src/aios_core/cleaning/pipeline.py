@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from aios_core.contracts.enums import ObjectType, SourceClass
-from aios_core.contracts.models import EvidenceCoverage, EvidenceSet
+from aios_core.contracts.models import Dependency, EvidenceCoverage, EvidenceSet
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
@@ -296,6 +296,16 @@ class GarbageRetractionService:
             ),
             metadata={"cleaning_confirmation": confirmation},
         )
+        dependency = Dependency(
+            object_id=f"dep_cleaning_confirm_{suffix}",
+            subject_id=self.subject_id,
+            learned_at=changed,
+            recorded_at=changed,
+            created_by="cleaning.second_pass_confirmation:dependency",
+            dependent_ref=ObjectRef(object_id=evidence_id, revision=1),
+            dependency_ref=record_ref,
+            dependency_type="evidence_set_contains_source",
+        )
         operation = OperationRequest(
             operation_id=f"op_cleaning_confirm_{suffix}",
             operation_name="cleaning.record_second_pass_confirmation",
@@ -311,7 +321,7 @@ class GarbageRetractionService:
             idempotency_key=f"cleaning-second-pass-confirmation:{suffix}",
             source_class=SourceClass.AI_COGNITION,
         )
-        self.store.commit([evidence], operation)
+        self.store.commit([evidence, dependency], operation)
         return ObjectRef(object_id=evidence_id, revision=1)
 
     def _load_confirmation(
