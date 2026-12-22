@@ -3005,11 +3005,24 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
     assert t1_dependency_leaf.object_id in str(observed["lineage"])
 
 
-def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(tmp_path):
+
+@pytest.mark.parametrize(
+    ("domain", "expected_subject", "expected_dimension"),
+    [
+        (AIWorldDomain.USER_UNDERSTANDING, "user_1", "dim:ai_user_understanding"),
+        (AIWorldDomain.SELF, AI_SELF_SUBJECT_ID, "dim:ai_self"),
+    ],
+)
+def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_revision(
+    tmp_path,
+    domain,
+    expected_subject,
+    expected_dimension,
+):
     store, index = _world(tmp_path)
     conversation = ConversationIngestor(store)
     turn = conversation.commit_turn(
-        session_id="c14-ai-self-maintenance-evidence",
+        session_id=f"c14-{domain.value}-maintenance-evidence",
         turn_index=1,
         user_text="你之前遇到类似问题时太快下结论了，之后先核对事实。",
         assistant_text="我之前会先给结论；之后会先核对事实和来源。",
@@ -3018,10 +3031,15 @@ def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(t
     user_ref = ObjectRef(object_id=turn.user_observation_id, revision=1)
     assistant_ref = ObjectRef(object_id=turn.assistant_observation_id, revision=1)
 
+    initial_statement = (
+        "我在类似问题上会先给出结论，再核对事实。"
+        if domain is AIWorldDomain.SELF
+        else "用户反馈模型在类似问题上应先核对事实和来源。"
+    )
     initial = AIWorldCognitionService(store=store, index=index).commit(
         AIWorldClaimRequest(
-            domain=AIWorldDomain.SELF,
-            statement="我在类似问题上会先给出结论，再核对事实。",
+            domain=domain,
+            statement=initial_statement,
             evidence_refs=(user_ref, assistant_ref),
             confidence=0.78,
             scope_key="judgment.pacing",
@@ -3032,13 +3050,17 @@ def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(t
     claim_id = initial.claim.claim_id
     summary_ref = _summary(
         store,
-        "sum_c14_ai_self_maintenance",
+        f"sum_c14_{domain.value}_maintenance",
         (user_ref, assistant_ref),
         dimension="dim:user_ai_interaction",
         at=NOW + timedelta(minutes=10),
     )
     scheduled = _schedule(store, index, summary_ref)
-    revised_statement = "我在类似问题上容易过快下结论，应先核对事实和来源。"
+    revised_statement = (
+        "我在类似问题上容易过快下结论，应先核对事实和来源。"
+        if domain is AIWorldDomain.SELF
+        else "用户希望模型遇到类似问题时先核对事实和来源。"
+    )
     snapshots = []
 
     def model(snapshot):
@@ -3054,7 +3076,7 @@ def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(t
                             name="revise_claim",
                             arguments={
                                 "target_ref": {"object_id": claim_id, "revision": 1},
-                                "reason": "本轮用户纠正和实际回应共同修订模型自身判断习惯。",
+                                "reason": "本轮用户纠正和实际回应共同维护 AIOS 的连续认知。",
                                 "evidence_refs": [
                                     user_ref.model_dump(mode="json"),
                                     assistant_ref.model_dump(mode="json"),
@@ -3070,13 +3092,18 @@ def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(t
             assert revised.data["new_revision"] == 2
             return ModelDirective(silence=True)
 
-        self_items = snapshot.cockpit["ai_identity"][AIWorldDomain.SELF.value]
-        current = next(item for item in self_items if item["object_id"] == claim_id)
+        current_items = snapshot.cockpit["ai_identity"][domain.value]
+        current = next(item for item in current_items if item["object_id"] == claim_id)
         assert current["revision"] == 2
-        assert current["subject_id"] == AI_SELF_SUBJECT_ID
-        assert current["dimension"] == "dim:ai_self"
+        assert current["subject_id"] == expected_subject
+        assert current["dimension"] == expected_dimension
         assert current["statement"] == revised_statement
-        return ModelDirective(response="我会按更新后的自我认知先核验事实与来源。")
+        response = (
+            "我会按更新后的自我认知先核验事实与来源。"
+            if domain is AIWorldDomain.SELF
+            else "我会按更新后的用户理解先核验事实与来源。"
+        )
+        return ModelDirective(response=response)
 
     runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
     wake = runtime.run_wake(
@@ -3089,16 +3116,21 @@ def test_c14_can_revise_ai_self_dimension_and_next_chat_reads_current_revision(t
     assert wake.runtime is not None and wake.runtime.silenced is True
     latest = store.get_payload(claim_id)
     assert latest["revision"] == 2
-    assert latest["subject_id"] == AI_SELF_SUBJECT_ID
-    assert latest["metadata"]["dimension"] == "dim:ai_self"
+    assert latest["subject_id"] == expected_subject
+    assert latest["metadata"]["dimension"] == expected_dimension
     assert latest["content"] == revised_statement
 
     chat = runtime.run_turn(
-        session_id="c14-ai-self-maintenance-new-session",
+        session_id=f"c14-{domain.value}-maintenance-new-session",
         turn_index=1,
         user_input="继续处理当前工程任务。",
         current_topic=None,
         occurred_at=NOW + timedelta(minutes=45),
     )
-    assert chat.runtime.response == "我会按更新后的自我认知先核验事实与来源。"
+    expected_response = (
+        "我会按更新后的自我认知先核验事实与来源。"
+        if domain is AIWorldDomain.SELF
+        else "我会按更新后的用户理解先核验事实与来源。"
+    )
+    assert chat.runtime.response == expected_response
     assert len(snapshots) == 3
