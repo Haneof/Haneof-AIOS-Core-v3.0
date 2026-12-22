@@ -34,7 +34,7 @@ from aios_core.runtime.grok_provider import (
 # Fields that carry no meaning for the model and must stay out of the prompt: they are
 # budget arithmetic for the controller, not context. Anything else in the cockpit is
 # either rendered or is a bug.
-BOOKKEEPING_FIELDS = frozenset({"token_budget", "estimated_tokens", "truncated"})
+BOOKKEEPING_FIELDS = frozenset({"token_budget", "estimated_tokens", "truncated", "guard_rejections"})
 
 # One unique sentinel per field that must reach the model. The value is injected into
 # the field's natural position so the renderer sees a realistic shape.
@@ -208,3 +208,14 @@ def test_absent_grounding_renders_nothing() -> None:
     cockpit["task_context"] = {}
     text = _outbound_text(cockpit)
     assert "THIS TURN — GROUNDING" not in text
+
+
+def test_prompt_guard_rejections_are_audit_only():
+    cockpit = _cockpit()
+    cockpit["guard_rejections"] = (
+        {"object_id": "obs_rejected", "revision": 1, "reason": "invalidated"},
+    )
+    text = _outbound_text(cockpit)
+    assert "guard_rejections" not in text
+    assert "obs_rejected" not in text
+    assert "invalidated" not in text
