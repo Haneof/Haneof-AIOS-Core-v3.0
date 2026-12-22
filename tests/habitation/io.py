@@ -461,12 +461,24 @@ def _safe_provenance_endpoint(value: object) -> str:
         parts = urllib_parse.urlsplit(endpoint)
     except ValueError:
         return _SYNTHETIC_REDACTION_MARKER
-    # Query credentials have already been replaced by safe_endpoint_for_provenance.
-    # Validate the remaining path independently so opaque path tokens are rejected.
-    if any(pattern.search(parts.path) for pattern in _PROVENANCE_SECRET_PATTERNS):
+    # Query parameters with known credential names have already been redacted.
+    # Reject token-shaped material in every remaining URL component, including
+    # hostnames and values carried under generic parameter names.
+    if any(
+        pattern.search(parts.hostname or "")
+        or pattern.search(parts.path)
+        for pattern in _PROVENANCE_SECRET_PATTERNS
+    ):
         return _SYNTHETIC_REDACTION_MARKER
     if _PROVENANCE_PATH_PATTERN.search(parts.path):
         return _SYNTHETIC_REDACTION_MARKER
+    for _key, query_value in urllib_parse.parse_qsl(
+        parts.query, keep_blank_values=True
+    ):
+        if any(pattern.search(query_value) for pattern in _PROVENANCE_SECRET_PATTERNS):
+            return _SYNTHETIC_REDACTION_MARKER
+        if _PROVENANCE_PATH_PATTERN.search(query_value):
+            return _SYNTHETIC_REDACTION_MARKER
     return endpoint
 
 
