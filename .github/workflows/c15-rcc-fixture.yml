@@ -100,3 +100,4 @@ jobs:
             echo "::error::Invariant rejected: C15-RCC-FIXTURE-001 must not modify src/aios_core/**"
             exit 1
           fi
+# Temporary validation probe: preserve workflow-file self-trigger path.
