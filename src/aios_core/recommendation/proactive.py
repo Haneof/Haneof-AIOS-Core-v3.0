@@ -1,5 +1,7 @@
 """Topic-gated proactive memory recommendation for AIOS v3.0.
 
+Authorization provenance: PM-SEARCH-LIST-FIELDS-INDEX-001."""
+
 The recommender is a consumer of the public world index. It never owns search
 truth and never injects history when the current conversation has no valid topic.
 """
