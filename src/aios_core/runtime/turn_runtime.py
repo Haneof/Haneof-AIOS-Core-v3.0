@@ -3245,7 +3245,9 @@ class FusedTurnRuntime:
         }
 
     def _inspect_ai_self_mind(self) -> dict[str, Any]:
-        return self.ai_self_tracker.get_mind_summary()
+        return self.ai_self_tracker.get_mind_summary(
+            as_of=self._active_turn_time,
+        )
 
     def _open_narrative_segment(
         self,
@@ -4430,7 +4432,7 @@ class FusedTurnRuntime:
             if ai_identity is not None
             else self._ai_world_core_context(occurred_at, per_domain=3)
         )
-        mind_summary = self.ai_self_tracker.get_mind_summary()
+        mind_summary = self.ai_self_tracker.get_mind_summary(as_of=occurred_at)
         continuity_context.setdefault("symbiotic_posture", mind_summary["posture"])
         continuity_context.setdefault("rapport_score", mind_summary["rapport_score"])
         continuity_context.setdefault("rapport_tier", mind_summary["rapport_tier"])
