@@ -162,6 +162,7 @@ def test_concurrent_acquires_serialize_without_deadlock(tmp_path):
     # jitter. Keep enough observed waits to detect accidental parallel admission.
     assert elapsed >= TICK * 8
     assert sum(1 for w in waited if w >= TICK * 0.5) >= 8
+    # Aggregate elapsed time remains the primary pacing invariant under CI jitter.
 
 
 def test_primary_limiter_still_backs_resilient_text():
