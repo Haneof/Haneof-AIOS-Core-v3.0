@@ -988,6 +988,14 @@ def test_side_effecting_capability_inventory_is_fully_enumerated(tmp_path):
         "submit_garbage_review_candidate",
         "review_garbage_review_candidate",
     }
+    garbage_review_extensions = {
+        "submit_garbage_review_candidate",
+        "review_garbage_review_candidate",
+    }
+    assert garbage_review_extensions <= {item["name"] for item in catalog}, (
+        "two-pass garbage review capabilities must remain registered even though "
+        "their lifecycle is covered by the dedicated garbage-review matrix"
+    )
     reachable = sorted(
         item["name"]
         for item in catalog
