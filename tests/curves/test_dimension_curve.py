@@ -232,6 +232,28 @@ def _seed_evidence_set(
     evidence_id: str,
     subject_id: str = "user_1",
 ) -> EvidenceSet:
+    member_id = f"obs_{evidence_id}_member"
+    member = Observation(
+        object_id=member_id,
+        subject_id=subject_id,
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:evidence_member",
+        source_kind="test",
+        modality="text",
+        value="evidence-set member",
+    )
+    store.commit(
+        [member],
+        OperationRequest(
+            operation_name="test.seed_evidence_member",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed evidence-set member",
+            idempotency_key=f"seed-evidence-member-{evidence_id}",
+            source_class=SourceClass.USER,
+        ),
+    )
     evidence = EvidenceSet(
         object_id=evidence_id,
         subject_id=subject_id,
@@ -244,7 +266,7 @@ def _seed_evidence_set(
             knowledge_cutoff=NOW,
             world_revision=store.current_world_revision(),
         ),
-        member_refs=[ObjectRef(object_id="test-member", revision=1)],
+        member_refs=[ObjectRef(object_id=member_id, revision=1)],
         selection_method="explicit_test_selection",
     )
     store.commit(
