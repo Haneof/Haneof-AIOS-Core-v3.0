@@ -98,14 +98,18 @@ def test_extractor_receives_turn_and_persists_fact(tmp_path: Path) -> None:
 
     assert seen["user_input"] == "我叫老王，做 23cm 柔性屏手环。"
     assert seen["assistant_text"] == "好的，我记住了。"
-    assert result.extracted_durable_facts == (
-        {
-            "domain": "user_understanding",
-            "statement": "用户叫老王，做 23cm 柔性屏手环",
-            "confidence": 0.95,
-            "tags": ["core_context"],
-        },
-    )
+    assert len(result.extracted_durable_facts) == 1
+    extracted = result.extracted_durable_facts[0]
+    assert extracted["domain"] == "user_understanding"
+    assert extracted["dimension"] == "dim:ai_user_understanding"
+    assert extracted["subject_id"] == "user_1"
+    assert extracted["duplicate"] is False
+    claim_id = extracted["claim"]["claim_id"]
+    persisted = runtime.store.get_payload(claim_id)
+    assert persisted["content"] == "用户叫老王，做 23cm 柔性屏手环"
+    assert persisted["subject_id"] == "user_1"
+    assert persisted["metadata"]["dimension"] == "dim:ai_user_understanding"
+    assert persisted["support_evidence_set_refs"]
     assert result.durable_fact_extraction_error is None
 
 
