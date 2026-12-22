@@ -400,8 +400,14 @@ def _audit_block(day_idx: int, candidates: list[dict]) -> str:
 def build_second_pass_candidates(day_idx: int, first_pass_decisions: Any) -> list[dict]:
     """Build the exact first-pass DROP allowlist after complete source coverage validation."""
     day = DAYS[day_idx]
+    # _records_block deliberately excludes the compressed numeric stream;
+    # first-pass coverage is exact over the records actually presented.
+    presented_records = [
+        record for record in day["records"]
+        if record.get("kind") != "numeric"
+    ]
     validation = validate_first_pass_decisions(
-        day["records"],
+        presented_records,
         first_pass_decisions,
     )
     return validation["drop_candidates"]
@@ -732,15 +738,19 @@ def main() -> None:
                 # The destructive path validates the complete model output before
                 # deterministic guardrails inspect any untrusted IDs or fields.
                 try:
+                    presented_records = [
+                        record for record in day["records"]
+                        if record.get("kind") != "numeric"
+                    ]
                     validate_first_pass_decisions(
-                        day["records"], run.get("decisions")
+                        presented_records, run.get("decisions")
                     )
                     run["decisions"], overrides = apply_guardrails(
                         di, run["decisions"]
                     )
                     # Guardrail edits are themselves part of the reviewed manifest.
                     validate_first_pass_decisions(
-                        day["records"], run["decisions"]
+                        presented_records, run["decisions"]
                     )
                     guardrail_overrides.extend(overrides)
                 except Exception as exc:  # noqa: BLE001
