@@ -397,7 +397,10 @@ def _audit_block(day_idx: int, candidates: list[dict]) -> str:
 def build_second_pass_candidates(day_idx: int, first_pass_decisions: Any) -> list[dict]:
     """Build the exact first-pass DROP allowlist; malformed coverage fails closed."""
     day = DAYS[day_idx]
-    records = {str(record["id"]): record for record in day["records"]}
+    day_records = day["records"]
+    records = {str(record["id"]): record for record in day_records}
+    if len(records) != len(day_records):
+        raise ValueError("day source records contain duplicate ids")
     if not isinstance(first_pass_decisions, list):
         raise ValueError("first-pass decisions must be a JSON array")
     seen: set[str] = set()
@@ -405,27 +408,45 @@ def build_second_pass_candidates(day_idx: int, first_pass_decisions: Any) -> lis
     for decision in first_pass_decisions:
         if not isinstance(decision, dict):
             raise ValueError("first-pass decision must be an object")
+        keys = set(decision)
+        allowed_shapes = (
+            {"id", "decision", "reason"},
+            {"id", "decision", "relevance", "reason"},
+        )
+        if keys not in allowed_shapes:
+            raise ValueError("first-pass decision has an unsupported schema")
         rid = decision.get("id")
         action = decision.get("decision")
-        if not isinstance(rid, str) or not rid.strip():
-            raise ValueError("first-pass decision id must be nonblank")
+        reason = decision.get("reason")
+        relevance = decision.get("relevance")
+        if (
+            not isinstance(rid, str)
+            or not rid.strip()
+            or rid != rid.strip()
+        ):
+            raise ValueError("first-pass decision id must be a normalized nonblank string")
         if rid not in records:
             raise ValueError(f"unknown first-pass record id: {rid}")
         if rid in seen:
             raise ValueError(f"duplicate first-pass record id: {rid}")
-        if action not in {"keep", "drop"}:
+        if not isinstance(action, str) or action not in {"keep", "drop"}:
             raise ValueError(f"invalid first-pass action for {rid}")
+        if not isinstance(reason, str) or len(reason) > 200:
+            raise ValueError(f"first-pass reason must be a string of at most 200 characters: {rid}")
+        if relevance is not None and relevance not in {"user", "other", "media", "unknown"}:
+            raise ValueError(f"invalid first-pass relevance for {rid}")
         seen.add(rid)
         if action == "drop":
             rec = records[rid]
             text = rec.get("text", "")
-            if not isinstance(text, str):
-                raise ValueError(f"first-pass record content must be text: {rid}")
+            dimension = rec.get("dim")
+            if not isinstance(text, str) or not isinstance(dimension, str) or not dimension.strip():
+                raise ValueError(f"first-pass record source/content invalid: {rid}")
             candidate_rows.append({
                 "id": rid,
-                "source": str(rec.get("dim") or ""),
+                "source": dimension,
                 "content": text[:60],
-                "first_reason": str(decision.get("reason") or "")[:200],
+                "first_reason": reason,
             })
     if seen != set(records):
         missing = sorted(set(records) - seen)
@@ -435,7 +456,10 @@ def build_second_pass_candidates(day_idx: int, first_pass_decisions: Any) -> lis
 
 def _validate_day_candidates(day_idx: int, candidates: list[dict]) -> dict[str, dict]:
     """Ensure the candidate manifest is the exact source slice shown to the model."""
-    day_records = {str(record["id"]): record for record in DAYS[day_idx]["records"]}
+    records = DAYS[day_idx]["records"]
+    day_records = {str(record["id"]): record for record in records}
+    if len(day_records) != len(records):
+        raise ValueError("day source records contain duplicate ids")
     for candidate in candidates:
         candidate_id = candidate["id"]
         record = day_records.get(candidate_id)
