@@ -13,7 +13,7 @@ from typing import Any, Iterable
 
 from aios_core.contracts.enums import ObjectType
 from aios_core.contracts.models import Claim, Dependency, EvidenceSet
-from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import as_utc
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
@@ -196,7 +196,9 @@ class GarbageSourceAdmission:
         declared_refs: set[tuple[str, int]] = set()
         try:
             for raw_ref in refs_payload:
-                ref = ObjectRef.model_validate(raw_ref)
+                # Summary.source_refs are SourceRef objects and may carry
+                # source_locator; ObjectRef intentionally forbids extra fields.
+                ref = SourceRef.model_validate(raw_ref)
                 if ref.revision is None:
                     raise ValueError("summary source references must pin revisions")
                 declared_refs.add((ref.object_id, ref.revision))

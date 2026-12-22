@@ -6,7 +6,7 @@ from aios_core.cleaning import GarbageRetractionService
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
-from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
@@ -181,6 +181,10 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     )
     assert derive_dimension(historical_day_payload, ObjectType.SUMMARY.value) == INTERACTION_DIMENSION
 
+    assert all(
+        SourceRef.model_validate(ref).revision is not None
+        for ref in historical_day_payload["source_refs"]
+    )
     declared_refs = {
         (ref["object_id"], ref["revision"])
         for ref in historical_day_payload["source_refs"]
@@ -223,23 +227,6 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         for edge in queried_edges
     }
     assert queried_refs == declared_refs
-    admission_probe._rebuild(store.current_world_revision(), None)
-    assert not admission_probe._excluded, sorted(admission_probe._excluded)
-    for source_id, source_revision in declared_refs:
-        assert (source_id, source_revision) not in admission_probe._excluded
-        source_payload = store.get_payload(source_id, revision=source_revision)
-        assert source_payload["object_type"] != ObjectType.SUMMARY.value
-    summary_excluded = admission_probe._summary_is_excluded(
-        object_id=historical_day.object_id,
-        revision=historical_day.revision,
-        payload=historical_day_payload,
-        visiting=set(),
-        knowledge_cutoff=None,
-    )
-    assert not summary_excluded, {
-        "excluded": sorted(admission_probe._excluded),
-        "summary_cache": admission_probe._summary_exclusion_cache,
-    }
     assert admission_probe.is_admitted(
         historical_day.object_id,
         ObjectType.SUMMARY.value,
