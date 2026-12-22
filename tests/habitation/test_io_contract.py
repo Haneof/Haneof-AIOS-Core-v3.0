@@ -460,6 +460,41 @@ def test_provider_provenance_artifact_uses_allowlist_and_redacts_secret_strings(
     )
     assert "status_code" not in provenance["requests"][1]
 
+    # Credentials can be smuggled through a subdomain or a generic query key
+    # even when the endpoint has no userinfo or recognized credential key.
+    for endpoint in (
+        "https://" + "sk-" + "A" * 20 + ".provider.invalid/v1",
+        "https://provider.invalid/v1?x=" + "nvapi-" + "B" * 20,
+        "https://provider.invalid/v1?path=/opt/runner/private/provider.key",
+    ):
+        class EndpointComponentTarget(EchoTarget):
+            def audit_snapshot(self):
+                return {
+                    **super().audit_snapshot(),
+                    "provider_provenance": {
+                        "artifact_schema": "aios.p16.provider-provenance.v1",
+                        "endpoint": endpoint,
+                        "requests": [],
+                    },
+                }
+
+        endpoint_run = HabitationRunner().run(
+            scenario=scenario,
+            model_id="provider/offline-endpoint-component-redaction",
+            target=EndpointComponentTarget("offline-endpoint-component-redaction"),
+        )
+        endpoint_artifact = run_artifact_json(
+            scenario=scenario, run=endpoint_run
+        )
+        for component_marker in (
+            "sk-" + "A" * 20,
+            "nvapi-" + "B" * 20,
+            "/opt/runner/private/provider.key",
+        ):
+            assert component_marker not in endpoint_artifact
+        endpoint_value = json.loads(endpoint_artifact)["provider_provenance"]["endpoint"]
+        assert endpoint_value == "[SYNTHETIC_REDACTED]"
+
     # Provider-specific opaque key formats and less-common absolute paths are
     # rejected even when they appear in otherwise allowlisted response IDs.
     for secret in (
