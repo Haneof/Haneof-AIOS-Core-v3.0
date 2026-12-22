@@ -2,15 +2,21 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from aios_core.cleaning import GarbageRetractionService
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
+from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
-from aios_core.summaries.dimension_summary import DimensionSummaryService
+from aios_core.summaries.dimension_summary import (
+    DimensionSummaryService,
+    DimensionSummarySource,
+)
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 
 DAY = datetime(2026, 9, 20, 0, 0, tzinfo=timezone.utc)
@@ -70,6 +76,7 @@ def _commit_observation(
             source_class=SourceClass.USER,
         ),
     )
+    return observation
 
 
 def _summary_window(service: DimensionSummaryService):
@@ -139,49 +146,71 @@ def test_new_world_data_creates_forward_summary_revision(tmp_path):
     assert store.get_payload(second.object_id, revision=2)["content"].startswith("当天")
 
 
-def test_source_admission_excludes_noise_and_commit_rechecks_forged_sources(tmp_path):
+def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_sources(tmp_path):
     store, index, _ = _seed(tmp_path)
-    noise_id = "obs_dimension_summary_noise"
-    _commit_observation(
+    noise = _commit_observation(
         store,
-        object_id=noise_id,
+        object_id="obs_dimension_summary_confirmed_garbage",
         value="广告噪声：无长期价值",
         occurred_at=DAY + timedelta(hours=11),
-        metadata={"noise": True},
     )
     index.catch_up()
 
-    allow_clean_sources = lambda object_id, object_type, payload: not bool(
-        (payload.get("metadata") or {}).get("noise")
-    )
-    service = DimensionSummaryService(
+    writeback = CognitionWritebackService(
         store=store,
         index=index,
-        source_admission=allow_clean_sources,
+        subject_id="user_1",
     )
-    unfiltered = DimensionSummaryService(store=store, index=index).prepare(
-        dimension=INTERACTION_DIMENSION,
-        granularity="day",
-        window_start=DAY,
-        window_end=WINDOW_END,
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="用户收到了一条无价值广告。",
+            evidence_refs=(ObjectRef(object_id=noise.object_id, revision=1),),
+            confidence=1.0,
+            dimension=INTERACTION_DIMENSION,
+        ),
+        learned_at=DAY + timedelta(hours=11, minutes=1),
     )
-    noise_source = next(item for item in unfiltered.sources if item.object_id == noise_id)
+    GarbageRetractionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).retract(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_ref=ObjectRef(object_id=noise.object_id, revision=1),
+        reason="二次门禁确认：无价值广告噪声",
+        changed_at=DAY + timedelta(hours=12),
+    )
+    index.catch_up()
 
+    # No caller-supplied callback or user-forgeable metadata flag: the service's
+    # default policy must follow the durable retraction/evidence dependency chain.
+    service = DimensionSummaryService(store=store, index=index)
     prepared = _summary_window(service)
     assert prepared.admission_filtered is True
-    assert noise_id not in {item.object_id for item in prepared.sources}
+    assert noise.object_id not in {item.object_id for item in prepared.sources}
 
+    raw = store.get_payload(noise.object_id, revision=1)
+    forged_noise = DimensionSummarySource(
+        object_id=noise.object_id,
+        revision=1,
+        object_type=ObjectType.OBSERVATION.value,
+        occurred_at=DAY + timedelta(hours=11),
+        text=raw["value"],
+        metadata=raw["metadata"],
+    )
     forged = prepared.model_copy(
-        update={"sources": (*prepared.sources, noise_source)}
+        update={"sources": (*prepared.sources, forged_noise)}
     )
     with pytest.raises(ValueError, match="summary source rejected by source admission policy"):
         service.commit(
             forged,
-            content="这份总结不得纳入噪声来源。",
+            content="这份总结不得纳入已经确认排除的噪声来源。",
             generated_at=DAY + timedelta(days=1),
         )
 
     assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+    # Cleaning is cognitive-layer only: the canonical Observation remains intact.
+    assert store.get_payload(noise.object_id, revision=1)["value"] == "广告噪声：无长期价值"
 
 
 def test_source_window_change_rejects_old_prepared_summary_without_publishing(tmp_path):
