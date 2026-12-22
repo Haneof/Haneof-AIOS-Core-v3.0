@@ -209,6 +209,20 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         store.get_payload(source_id, revision=source_revision)["subject_id"] == "user_1"
         for source_id, source_revision in declared_refs
     )
+    admission_probe = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    queried_edges = admission_probe._dependencies(
+        subject_id="user_1",
+        dependency_type="summary_uses_source",
+        dependent_ref=ObjectRef(
+            object_id=historical_day.object_id,
+            revision=historical_day.revision,
+        ),
+    )
+    queried_refs = {
+        (edge.dependency_ref.object_id, edge.dependency_ref.revision)
+        for edge in queried_edges
+    }
+    assert queried_refs == declared_refs
     assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
         historical_day.object_id,
         ObjectType.SUMMARY.value,
