@@ -9,6 +9,7 @@ from aios_core.ai_world import (
     AIWorldDomain,
 )
 from aios_core.cleaning import GarbageRetractionService
+from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -2304,3 +2305,52 @@ def test_ai_self_dimension_is_revised_and_loaded_in_a_later_session(tmp_path):
     assert model_calls == 4
     assert store.get_payload(claim_id)["revision"] == 2
     assert store.get_payload(claim_id)["subject_id"] == AI_SELF_SUBJECT_ID
+
+
+def test_model_initiated_ai_self_inspection_respects_turn_knowledge_cutoff(tmp_path):
+    db = tmp_path / "ai-self-inspection-cutoff.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    tracker = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    future_promise = tracker.record_promise(
+        description="未来才会作出的工程承诺，不应出现在当前历史回放。",
+        committed_at=NOW + timedelta(days=1),
+    )
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="inspect_ai_self_mind",
+                        arguments={},
+                    ),
+                )
+            )
+        inspection = snapshot.capability_history[-1]
+        assert inspection.ok is True
+        assert inspection.data["ai_self_subject"] == AI_SELF_SUBJECT_ID
+        assert inspection.data["outstanding_promises"] == []
+        assert inspection.data["rapport_score"] == 0.5
+        return ModelDirective(response="历史时点没有看到未来才产生的承诺。")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+    )
+    result = runtime.run_turn(
+        session_id="ai-self-historical-inspection",
+        turn_index=1,
+        user_input="检查当前时点的 AI Self 状态。",
+        current_topic=None,
+        occurred_at=NOW,
+    )
+
+    assert result.runtime.response == "历史时点没有看到未来才产生的承诺。"
+    assert store.get_payload(future_promise.promise_id)["subject_id"] == AI_SELF_SUBJECT_ID
+
