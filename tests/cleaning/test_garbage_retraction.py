@@ -172,6 +172,9 @@ def test_confirmation_cannot_be_replayed_for_another_observation(tmp_path):
 
 def test_confirmation_cannot_cross_subject_scope(tmp_path):
     store, index = _fresh(tmp_path)
+    local_ref = _ingest_record(
+        store, index, "同 subject 的 Claim 证据", external_id="rec_local_subject"
+    )
     foreign_ref = _ingest_record(
         store,
         index,
@@ -179,7 +182,7 @@ def test_confirmation_cannot_cross_subject_scope(tmp_path):
         external_id="rec_foreign_subject",
         subject_id="user_2",
     )
-    claim = _create_claim(store, index, foreign_ref)
+    claim = _create_claim(store, index, local_ref)
     claim_ref = ObjectRef(object_id=claim.claim_id, revision=1)
     rs = GarbageRetractionService(store=store, index=index, subject_id=SUBJECT)
     candidate = _candidate(store, foreign_ref)
@@ -195,6 +198,7 @@ def test_confirmation_cannot_cross_subject_scope(tmp_path):
             changed_at=CHANGED,
         )
     assert store.get_payload(claim.claim_id)["status"] != "retracted"
+    assert store.get_payload(local_ref.object_id) is not None
     assert store.get_payload(foreign_ref.object_id) is not None
 
 
