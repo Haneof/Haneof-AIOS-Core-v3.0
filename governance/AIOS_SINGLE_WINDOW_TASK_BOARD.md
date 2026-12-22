@@ -1,3 +1,12 @@
+## 2026-12-22 — C14/C15 fixture workflow trigger scope correction
+
+- **Task:** `PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm-fixture-workflow-trigger-scope-001-refresh`, rooted at `main@ef37feddc82494fea0c735068b1318c294024761`.
+- **Confirmed cause:** the C14 semantic-repair and C15 RCC fixture-only workflows include the generic `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` in `pull_request.paths`. Updating the task board therefore triggers fixture-only jobs on unrelated Core PRs; their whole-PR Core zero-diff guards then reject those PRs as designed.
+- **Authorized scope:** remove only that generic task-board path from the two workflow trigger lists. Keep fixture-owned paths, sealed checkpoint/evidence paths, and each workflow's own path. Preserve each complete whole-PR `src/aios_core/**` zero-diff guard byte-for-byte.
+- **Required verification:** task-board-only edits do not trigger either fixture workflow; C14/C15 fixture-owned paths still trigger their corresponding workflows; workflow-file paths still trigger their corresponding workflow; exact-head C14/C15 and governance CI pass.
+- **Evidence:** #454 exact head `7348c9fa4afcf79eb33d31f198c494acd750caea` has 8 workflow runs: 6 success, 2 fixture guard failures, 0 active. Formal CPython 3.12 suite: 1,824 tests / 0 failures / 0 errors / 3 skipped. These failures are trigger-scope false positives, not a reason to weaken either invariant.
+- **Boundaries:** no Core, tests, frozen fixtures, historical Resident evidence, or external repository changes; do not modify `pinned_sha` or `secret_allowlist`; no merge, paid service, or real credentials. Draft and independent review remain required.
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
