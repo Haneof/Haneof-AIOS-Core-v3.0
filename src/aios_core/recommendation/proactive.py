@@ -56,12 +56,14 @@ class ProactiveMemoryRecommender:
         index: WorldSearchIndex,
         store: SQLiteWorldStore,
         default_limit: int = 5,
+        vector_index: Any | None = None,
     ) -> None:
         if default_limit < 1:
             raise ValueError("default_limit must be >= 1")
         self.index = index
         self.store = store
         self.default_limit = default_limit
+        self.vector_index = vector_index
 
     def _memory_directive_anchors(
         self,
@@ -187,8 +189,9 @@ class ProactiveMemoryRecommender:
 
 
         take = self.default_limit if limit is None else max(1, int(limit))
-        page = self.index.recall_candidates(
+        page = self.index.hybrid_recall(
             topic,
+            vector_index=self.vector_index,
             subject=subject_id,
             as_of=as_of,
             limit=max(take * 4, take),
