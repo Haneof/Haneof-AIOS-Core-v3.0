@@ -237,3 +237,65 @@ def test_cli_warning_recognizes_dimension_summarizer_discovered_from_model_handl
     warning = capsys.readouterr().err
     assert "--round-summary-handler" in warning
     assert "--dimension-summary-handler" not in warning
+
+
+def test_provider_garbage_review_uses_fake_model_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from aios_core.runtime.grok_provider import GrokProviderConfig, GrokStreamingProvider
+
+    provider = GrokStreamingProvider(
+        GrokProviderConfig(api_key="", default_model="fake-review-model")
+    )
+    calls = []
+    candidate = {
+        "candidate_reason": "first-pass hypothesis",
+        "target_claim": {"content": "user received a notification"},
+        "source_records": [{"ref": {"object_id": "obs_1", "revision": 1}, "value": "..." }],
+    }
+
+    def fake_stream(messages, *, model=None, temperature=None):
+        calls.append((messages, model, temperature))
+        return (
+            json.dumps({"decision": "reject", "reason": "source context may be useful"}),
+            object(),
+            object(),
+        )
+
+    monkeypatch.setattr(provider, "stream_chat", fake_stream)
+    result = provider.review_garbage_candidate(candidate)
+    assert result == {"decision": "reject", "reason": "source context may be useful"}
+    messages, model, temperature = calls[0]
+    assert model == "fake-review-model"
+    assert temperature == 0.0
+    assert "first-pass reason is only a hypothesis" in messages[0]["content"]
+    assert "obs_1" in messages[1]["content"]
+
+    def invalid_stream(messages, *, model=None, temperature=None):
+        return "not-json", object(), object()
+
+    monkeypatch.setattr(provider, "stream_chat", invalid_stream)
+    with pytest.raises(RuntimeError, match="candidate remains pending"):
+        provider.review_garbage_candidate(candidate)
+
+
+def test_live_handler_forwards_garbage_review_to_cached_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = {"decision": "confirm", "reason": "two-pass review found only irrelevant noise"}
+    seen = []
+
+    def provider_handler(_snapshot):
+        return None
+
+    def reviewer(candidate):
+        seen.append(candidate)
+        return expected
+
+    provider_handler.review_garbage_candidate = reviewer  # type: ignore[attr-defined]
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+    candidate = {"candidate_reason": "test"}
+    assert live_handler.handler.review_garbage_candidate(candidate) == expected
+    assert seen == [candidate]

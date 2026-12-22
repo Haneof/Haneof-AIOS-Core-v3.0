@@ -23,6 +23,7 @@ class ObjectType(StrEnum):
     OUTCOME = "outcome"
     OPERATION_EXPERIENCE = "operation_experience"
     TOOL_PROPOSAL = "tool_proposal"
+    GARBAGE_REVIEW_CANDIDATE = "garbage_review_candidate"
     # --- R4 修改案（M0-023~028）新增一等对象（批准前为候选契约） ---
     PREDICTION = "prediction"
     LIFE_CHAPTER = "life_chapter"
@@ -133,6 +134,15 @@ class KnowledgeState(StrEnum):
     HYPOTHESIS = "hypothesis"
     UNKNOWN = "unknown"
     CONFLICT = "conflict"
+
+
+class GarbageReviewState(StrEnum):
+    """Semantic review lifecycle; independent of fact confidence or keywords."""
+
+    PENDING = "pending"
+    CONFIRMING = "confirming"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
 
 
 class ClaimType(StrEnum):

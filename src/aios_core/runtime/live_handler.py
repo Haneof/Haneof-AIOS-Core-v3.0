@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import os
 import urllib.parse
-from typing import Final
+from typing import Any, Final, Mapping
 
 from aios_core.runtime.cognitive_runtime import ModelDirective, ModelHandler, RuntimeSnapshot
 from aios_core.runtime.grok_provider import (
@@ -174,6 +174,17 @@ def handler(snapshot: RuntimeSnapshot) -> ModelDirective:
     return _cached_handler()(snapshot)
 
 
+def _review_garbage_candidate(candidate: Mapping[str, Any]) -> dict[str, str]:
+    """Forward second-pass semantic review through the cached live provider."""
+
+    reviewer = getattr(_cached_handler(), "review_garbage_candidate", None)
+    if not callable(reviewer):
+        raise RuntimeError(
+            "configured live model handler does not expose review_garbage_candidate"
+        )
+    return reviewer(candidate)
+
+
 def _summarize_dimension(prepared: object) -> str:
     """Forward dimension summarization through the cached live provider."""
 
@@ -203,6 +214,7 @@ def _extract_durable_facts(
 # Preserve the provider capability across this module-level cached wrapper.
 handler.extract_durable_facts = _extract_durable_facts  # type: ignore[attr-defined]
 handler.summarize_dimension = _summarize_dimension  # type: ignore[attr-defined]
+handler.review_garbage_candidate = _review_garbage_candidate  # type: ignore[attr-defined]
 
 
 def reset_handler_cache() -> None:
