@@ -166,10 +166,14 @@ def safe_endpoint_for_provenance(endpoint: str) -> str:
         for key, value in urllib_parse.parse_qsl(
             parts.query, keep_blank_values=True
         ):
+            # Never preserve a parameter name that itself contains opaque
+            # credential material, even when its shape looks like a known key.
+            if _contains_endpoint_secret_or_path(key):
+                return "redacted-endpoint"
             if _is_sensitive_endpoint_query_key(key):
                 query.append((key, "REDACTED"))
                 continue
-            if _contains_endpoint_secret_or_path(key) or _contains_endpoint_secret_or_path(value):
+            if _contains_endpoint_secret_or_path(value):
                 return "redacted-endpoint"
             query.append((key, value))
 
