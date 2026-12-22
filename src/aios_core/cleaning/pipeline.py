@@ -447,6 +447,7 @@ class GarbageRetractionService:
         dependency = Dependency(
             object_id=f"dep_cleaning_confirm_{suffix}",
             subject_id=self.subject_id,
+            occurred=TemporalExtent.point(changed),
             learned_at=changed,
             recorded_at=changed,
             created_by="cleaning.second_pass_confirmation:dependency",
