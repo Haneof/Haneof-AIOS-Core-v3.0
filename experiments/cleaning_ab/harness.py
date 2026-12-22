@@ -31,7 +31,10 @@ from aios_core.runtime.resilient_handler import (  # noqa: E402
     PRIMARY_API_KEY, PRIMARY_BASE_URL, PRIMARY_MODEL,
 )
 from aios_core.contracts.enums import SourceClass  # noqa: E402
-from aios_core.cleaning.pipeline import validate_second_pass_decisions  # noqa: E402
+from aios_core.cleaning.pipeline import (  # noqa: E402
+    validate_first_pass_decisions,
+    validate_second_pass_decisions,
+)
 from aios_core.ingest import (  # noqa: E402
     MechanicalSeriesPolicy, RealityIngestService, RealityRecord, SourceAdapterSpec,
 )
@@ -395,63 +398,13 @@ def _audit_block(day_idx: int, candidates: list[dict]) -> str:
 
 
 def build_second_pass_candidates(day_idx: int, first_pass_decisions: Any) -> list[dict]:
-    """Build the exact first-pass DROP allowlist; malformed coverage fails closed."""
+    """Build the exact first-pass DROP allowlist after complete source coverage validation."""
     day = DAYS[day_idx]
-    day_records = day["records"]
-    records = {str(record["id"]): record for record in day_records}
-    if len(records) != len(day_records):
-        raise ValueError("day source records contain duplicate ids")
-    if not isinstance(first_pass_decisions, list):
-        raise ValueError("first-pass decisions must be a JSON array")
-    seen: set[str] = set()
-    candidate_rows: list[dict] = []
-    for decision in first_pass_decisions:
-        if not isinstance(decision, dict):
-            raise ValueError("first-pass decision must be an object")
-        keys = set(decision)
-        allowed_shapes = (
-            {"id", "decision", "reason"},
-            {"id", "decision", "relevance", "reason"},
-        )
-        if keys not in allowed_shapes:
-            raise ValueError("first-pass decision has an unsupported schema")
-        rid = decision.get("id")
-        action = decision.get("decision")
-        reason = decision.get("reason")
-        relevance = decision.get("relevance")
-        if (
-            not isinstance(rid, str)
-            or not rid.strip()
-            or rid != rid.strip()
-        ):
-            raise ValueError("first-pass decision id must be a normalized nonblank string")
-        if rid not in records:
-            raise ValueError(f"unknown first-pass record id: {rid}")
-        if rid in seen:
-            raise ValueError(f"duplicate first-pass record id: {rid}")
-        if not isinstance(action, str) or action not in {"keep", "drop"}:
-            raise ValueError(f"invalid first-pass action for {rid}")
-        if not isinstance(reason, str) or len(reason) > 200:
-            raise ValueError(f"first-pass reason must be a string of at most 200 characters: {rid}")
-        if relevance is not None and relevance not in {"user", "other", "media", "unknown"}:
-            raise ValueError(f"invalid first-pass relevance for {rid}")
-        seen.add(rid)
-        if action == "drop":
-            rec = records[rid]
-            text = rec.get("text", "")
-            dimension = rec.get("dim")
-            if not isinstance(text, str) or not isinstance(dimension, str) or not dimension.strip():
-                raise ValueError(f"first-pass record source/content invalid: {rid}")
-            candidate_rows.append({
-                "id": rid,
-                "source": dimension,
-                "content": text[:60],
-                "first_reason": reason,
-            })
-    if seen != set(records):
-        missing = sorted(set(records) - seen)
-        raise ValueError(f"first-pass decision coverage incomplete: {missing!r}")
-    return candidate_rows
+    validation = validate_first_pass_decisions(
+        day["records"],
+        first_pass_decisions,
+    )
+    return validation["drop_candidates"]
 
 
 def _validate_day_candidates(day_idx: int, candidates: list[dict]) -> dict[str, dict]:
