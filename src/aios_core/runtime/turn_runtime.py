@@ -4209,6 +4209,15 @@ class FusedTurnRuntime:
             ),
         }
 
+        def _prompt_card_guard(card: Any) -> Any:
+            return self.index.check_prompt_card(
+                card.object_id,
+                card.revision,
+                card.object_type,
+                expected_subject_id=self.subject_id,
+                as_of=occurred_at,
+            )
+
         context = self.context_controller.assemble(
             user_input=user_input,
             current_topic=topic_state.topic,
@@ -4220,6 +4229,7 @@ class FusedTurnRuntime:
             task_context=current_task_context,
             capability_catalog=self._cockpit_capability_catalog(),
             token_budget=token_budget,
+            card_guard=_prompt_card_guard,
         )
 
         self._active_turn_time = occurred_at

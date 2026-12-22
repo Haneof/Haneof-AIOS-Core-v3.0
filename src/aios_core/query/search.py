@@ -267,6 +267,14 @@ class MindSearchPage:
     query_intent: str = ""
 
 
+@dataclass(frozen=True)
+class PromptCardCheck:
+    """Store-backed verdict for one candidate memory card at prompt time."""
+
+    ok: bool
+    reason: str
+
+
 class WorldSearchIndex:
     """Rebuildable projection index over one AIOS world database."""
 
@@ -846,6 +854,139 @@ class WorldSearchIndex:
             if bool(payload.get("stale")):
                 return False
         return True
+
+    def check_prompt_card(
+        self,
+        object_id: str,
+        revision: int,
+        object_type: str,
+        *,
+        expected_subject_id: str | None = None,
+        as_of: datetime | None = None,
+    ) -> PromptCardCheck:
+        """Revalidate a recalled card against World immediately before prompting.
+
+        This checks exact revision, object type, subject, activity and invalidating
+        annotations. It does not infer semantic contradictions or age-expire facts.
+        Historical turns use the same knowledge-time cutoff as recall.
+        """
+        if (
+            not isinstance(object_id, str)
+            or not object_id.strip()
+            or isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 1
+            or not isinstance(object_type, str)
+            or not object_type.strip()
+        ):
+            return PromptCardCheck(ok=False, reason="invalid_reference")
+        if expected_subject_id is not None and (
+            not isinstance(expected_subject_id, str) or not expected_subject_id.strip()
+        ):
+            return PromptCardCheck(ok=False, reason="invalid_subject")
+        try:
+            cutoff = None if as_of is None else as_utc(as_of, "as_of")
+        except (TypeError, ValueError):
+            return PromptCardCheck(ok=False, reason="invalid_as_of")
+
+        # Reinterpretations are projection-only rows without a World payload.
+        # Resolve their target so an annotation cannot cross subject boundaries.
+        try:
+            with self._connect() as conn:
+                annotation = conn.execute(
+                    "SELECT target_object_id, target_object_type, created_at "
+                    "FROM search_annotations WHERE annotation_id=?",
+                    (object_id,),
+                ).fetchone()
+        except Exception:  # noqa: BLE001 - a prompt safety boundary
+            return PromptCardCheck(ok=False, reason="guard_error:annotation_lookup")
+
+        if annotation is not None:
+            if object_type != "reinterpretation":
+                return PromptCardCheck(ok=False, reason="type_mismatch")
+            created_at = annotation["created_at"]
+            if cutoff is not None:
+                if not isinstance(created_at, str) or not created_at.strip():
+                    return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
+                try:
+                    created = as_utc(
+                        datetime.fromisoformat(created_at.replace("Z", "+00:00")),
+                        "annotation_created_at",
+                    )
+                except (TypeError, ValueError):
+                    return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
+                if created > cutoff:
+                    return PromptCardCheck(ok=False, reason="not_found")
+            target_id = str(annotation["target_object_id"] or "").strip()
+            if not target_id:
+                return PromptCardCheck(ok=False, reason="invalid_annotation_target")
+            try:
+                target = self._store.get_payload(target_id, knowledge_cutoff=cutoff)
+            except StoreError as exc:
+                reason = "not_found" if exc.code is ErrorCode.NOT_FOUND else "unreadable"
+                return PromptCardCheck(ok=False, reason=reason)
+            except Exception:  # noqa: BLE001 - fail closed if World cannot be read
+                return PromptCardCheck(ok=False, reason="unreadable")
+            if target.get("object_type") != str(annotation["target_object_type"] or ""):
+                return PromptCardCheck(ok=False, reason="annotation_target_type_mismatch")
+            if expected_subject_id is not None and target.get("subject_id") != expected_subject_id:
+                return PromptCardCheck(ok=False, reason="subject_mismatch")
+            return PromptCardCheck(ok=True, reason="ok")
+
+        if cutoff is None:
+            try:
+                with self._connect() as conn:
+                    tombstoned = conn.execute(
+                        "SELECT 1 FROM search_tombstones WHERE object_id=?",
+                        (object_id,),
+                    ).fetchone() is not None
+            except Exception:  # noqa: BLE001 - fail closed on guard lookup errors
+                return PromptCardCheck(ok=False, reason="guard_error:tombstone_lookup")
+            if tombstoned:
+                return PromptCardCheck(ok=False, reason="tombstoned")
+
+        try:
+            payload = self._store.get_payload(object_id, knowledge_cutoff=cutoff)
+        except StoreError as exc:
+            reason = "not_found" if exc.code is ErrorCode.NOT_FOUND else "unreadable"
+            return PromptCardCheck(ok=False, reason=reason)
+        except Exception:  # noqa: BLE001 - fail closed if World cannot be read
+            return PromptCardCheck(ok=False, reason="unreadable")
+
+        if payload.get("object_type") != object_type:
+            return PromptCardCheck(ok=False, reason="type_mismatch")
+        if int(payload.get("revision", 0)) != revision:
+            return PromptCardCheck(ok=False, reason="superseded_revision")
+        if expected_subject_id is not None and payload.get("subject_id") != expected_subject_id:
+            return PromptCardCheck(ok=False, reason="subject_mismatch")
+        if not self._payload_visible(payload):
+            return PromptCardCheck(ok=False, reason="inactive_status")
+
+        try:
+            with self._connect() as conn:
+                annotations = conn.execute(
+                    "SELECT created_at FROM search_annotations "
+                    "WHERE target_object_id=? AND is_invalidating=1",
+                    (object_id,),
+                ).fetchall()
+        except Exception:  # noqa: BLE001 - fail closed on invalidation lookup errors
+            return PromptCardCheck(ok=False, reason="guard_error:invalidation_lookup")
+        for (raw_created_at,) in annotations:
+            if cutoff is None:
+                return PromptCardCheck(ok=False, reason="invalidated")
+            if not isinstance(raw_created_at, str) or not raw_created_at.strip():
+                return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
+            try:
+                created = as_utc(
+                    datetime.fromisoformat(raw_created_at.replace("Z", "+00:00")),
+                    "annotation_created_at",
+                )
+            except (TypeError, ValueError):
+                return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
+            if created <= cutoff:
+                return PromptCardCheck(ok=False, reason="invalidated")
+
+        return PromptCardCheck(ok=True, reason="ok")
 
     def _payload_at_cutoff(
         self,
