@@ -161,13 +161,36 @@ def build_handler(
 _cached: ModelHandler | None = None
 
 
-def handler(snapshot: RuntimeSnapshot) -> ModelDirective:
-    """Headless entry point: ``--model-handler aios_core.runtime.live_handler:handler``."""
-
+def _cached_handler() -> ModelHandler:
     global _cached
     if _cached is None:
         _cached = build_handler()
-    return _cached(snapshot)
+    return _cached
+
+
+def handler(snapshot: RuntimeSnapshot) -> ModelDirective:
+    """Headless entry point: ``--model-handler aios_core.runtime.live_handler:handler``."""
+
+    return _cached_handler()(snapshot)
+
+
+def _extract_durable_facts(
+    user_input: str,
+    assistant_text: str,
+) -> list[dict[str, object]]:
+    """Forward the provider's T2' extraction pass through the CLI wrapper."""
+
+    extractor = getattr(_cached_handler(), "extract_durable_facts", None)
+    if not callable(extractor):
+        raise RuntimeError(
+            "configured live model handler does not expose extract_durable_facts"
+        )
+    return extractor(user_input, assistant_text)
+
+
+# HeadlessCore discovers optional T2' functionality on the configured callable.
+# Preserve the provider capability across this module-level cached wrapper.
+handler.extract_durable_facts = _extract_durable_facts  # type: ignore[attr-defined]
 
 
 def reset_handler_cache() -> None:
