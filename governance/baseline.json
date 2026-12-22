@@ -27,7 +27,8 @@
     "PM-HEADLESS-LEASE-STATUS-001",
     "PM-MEMORY-OPTIMIZATION-CORRECTIONS-001",
     "PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001",
-    "PM-PR417-FASTEMBED-OFFLINE-GUARDS-001"
+    "PM-PR417-FASTEMBED-OFFLINE-GUARDS-001",
+    "PM-DIMENSION-CURVE-INTEGRITY-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -48,15 +49,7 @@
     "docs/",
     "src/"
   ],
-  "secret_allowlist": [
-    {
-      "file": "src/aios_core/runtime/resilient_handler.py",
-      "pattern": "nvidia_nim_key",
-      "note": "OWNER-AUTHORIZED 例外：owner 明确要求把 NVIDIA NIM key 写死进代码（允许密钥提交仓库）。登记为显式例外而非扫描盲区，其余未授权凭证仍会被拦截。",
-      "authorized_by": "owner",
-      "authorized_at": "2026-10-26"
-    }
-  ],
+  "secret_allowlist": [],
   "require_trailer": true,
   "notes": [
     "pinned_sha 是 PM 裁决过的唯一可信实现基线。",
