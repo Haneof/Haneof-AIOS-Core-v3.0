@@ -2612,3 +2612,11 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **下一步：** 门禁可靠后，可令第一遍标注更激进提 recall（误标由门禁+护栏兜底）；可选换异构模型跑第二遍验证稳定性。
 - 证据：`experiments/cleaning_ab/RESULT_v5.md`、`/workspace/AIOS_数据清洗AB实测_v5_二次审核门禁_2026-10-30.md`。
 - Next unique READY after this state-writeback PR is merged: **C15-RCC-RES-B-PREFLIGHT-001**. No Resident experiment is released.
+
+## 2026-12-03 — PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001（C14/C15 fixture workflow 触发范围修正）
+- **状态：** REGISTERED / IMPLEMENTATION_ACTIVE；对应问题 [#431](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/431)。
+- **发现：** #417 的通用 task-board 变更触发 C14/C15 fixture-only workflows，两个 whole-PR Core 零改动门禁随后因 #417 的 `src/aios_core/**` 变更失败；这是 path-filter 过宽造成的误触发，不是 fixture 保护断言错误。
+- **范围：** 仅调整 `.github/workflows/c15-rcc-fixture.yml` 与 `.github/workflows/c14-semantic-repair-fixture.yml` 的 `pull_request.paths`，移除通用 `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` 路径。保留 fixture-owned 路径、封存 checkpoint/evidence 路径和对应 workflow 路径。
+- **安全边界：** 两个 workflow 中 whole-PR `src/aios_core/**` 零改动断言必须保持不变；不改 Core、tests、fixture bytes、历史验收证据或 `pinned_sha`。
+- **授权：** 已登记 `PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001`。每个触碰受保护 `.github/workflows/` 的实现提交必须带 `Authorized-Task: PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001`。
+- **验收：** task-board-only PR 不触发 C14/C15 fixture jobs；fixture-owned 路径仍触发；两个零 Core diff 断言逐字保持；精确 HEAD 的 governance/CI 通过。

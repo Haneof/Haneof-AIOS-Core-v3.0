@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - "reviews/internal_habitation/c14-resident/semantic-repair-v1/**"
-      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - "AIOS_v3.0_CURRENT_CHECKPOINT.md"
       - ".github/workflows/c14-semantic-repair-fixture.yml"
   workflow_dispatch:
