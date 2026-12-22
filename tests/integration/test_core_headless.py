@@ -696,3 +696,21 @@ def test_emit_flushes_stream_immediately(tmp_path):
         _emit({"status": "probe"}, stream=stream)
         # 不关写端、另开读端：内容必须已经落盘。
         assert '"probe"' in path.read_text(encoding="utf-8")
+
+def test_headless_source_admission_is_forwarded_to_fused_summary_scheduler(tmp_path):
+    def source_admission(_object_id, _object_type, _payload):
+        return False
+
+    core = HeadlessCore(
+        config=config(tmp_path),
+        model_handler=CountingHandler(),
+        dimension_summary_handler=lambda _prepared: "summary",
+        source_admission=source_admission,
+    ).start()
+    try:
+        assert core.runtime is not None
+        scheduler = core.runtime.dimension_summary_scheduler
+        assert scheduler is not None
+        assert scheduler.service.source_admission is source_admission
+    finally:
+        core.stop()
