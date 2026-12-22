@@ -891,6 +891,7 @@ def test_provider_endpoint_redacts_unknown_vendor_auth_parameter_aliases():
         ("https://provider.invalid/v1?x=" + "nvapi-" + "B" * 20, "nvapi-" + "B" * 20),
         ("https://provider.invalid/v1?" + "AKIA" + "A" * 16 + "=safe", "AKIA" + "A" * 16),
         ("https://provider.invalid/v1?path=/opt/runner/private/provider.key", "/opt/runner/private/provider.key"),
+        ("https://provider.invalid/v1?api_key_" + "AKIA" + "A" * 16 + "=safe", "AKIA" + "A" * 16),
     ],
 )
 def test_provider_public_config_redacts_opaque_endpoint_components(endpoint, marker):
