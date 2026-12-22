@@ -283,6 +283,7 @@ class FusedTurnRuntime:
         max_tool_rounds: int = 4,
         round_summary_handler: Callable[[RoundSummaryRequest], str] | None = None,
         dimension_summary_handler: Callable[[DimensionSummaryInput], str] | None = None,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
         durable_fact_extractor: Callable[[str, str], Sequence[Mapping[str, Any]]] | None = None,
         recent_turn_limit: int = 8,
         summary_chunk_turns: int = 12,
@@ -404,6 +405,7 @@ class FusedTurnRuntime:
                 summary_handler=dimension_summary_handler,
                 subject_id=subject_id,
                 source_subject_ids=(self.subject_id, self.ai_world.ai_subject_id),
+                source_admission=source_admission,
             )
         )
         self.periodic_review = PeriodicReviewService(
