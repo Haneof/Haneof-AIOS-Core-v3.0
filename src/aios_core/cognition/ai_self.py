@@ -369,11 +369,16 @@ class AISelfMindTracker:
             world_revision=commit_res.world_revision,
         )
 
-    def get_all_promises(self) -> list[PromiseEntry]:
-        """Fetch all promises from the ledger."""
+    def get_all_promises(
+        self,
+        *,
+        as_of: datetime | None = None,
+    ) -> list[PromiseEntry]:
+        """Fetch promises visible at the requested knowledge cutoff."""
         payloads = self.store.list_payloads(
             object_type=ObjectType.CLAIM,
             subject_id=self.ai_subject_id,
+            knowledge_cutoff=as_of,
         )
         entries: list[PromiseEntry] = []
         for p in payloads:
@@ -401,13 +406,24 @@ class AISelfMindTracker:
             )
         return entries
 
-    def get_active_promises(self) -> list[PromiseEntry]:
-        """Return currently outstanding unfulfilled promises (active liabilities)."""
-        return [p for p in self.get_all_promises() if p.status == PromiseStatus.PROMISED]
+    def get_active_promises(
+        self,
+        *,
+        as_of: datetime | None = None,
+    ) -> list[PromiseEntry]:
+        """Return outstanding promises as known at the requested knowledge cut."""
+        return [
+            p for p in self.get_all_promises(as_of=as_of)
+            if p.status == PromiseStatus.PROMISED
+        ]
 
-    def evaluate_rapport(self) -> RapportAssessment:
-        """Evaluate symbiotic rapport and determine optimal posture."""
-        promises = self.get_all_promises()
+    def evaluate_rapport(
+        self,
+        *,
+        as_of: datetime | None = None,
+    ) -> RapportAssessment:
+        """Evaluate symbiotic rapport from promises visible at the requested cut."""
+        promises = self.get_all_promises(as_of=as_of)
         active_count = sum(1 for p in promises if p.status == PromiseStatus.PROMISED)
         fulfilled_count = sum(1 for p in promises if p.status == PromiseStatus.FULFILLED)
         cancelled_count = sum(1 for p in promises if p.status == PromiseStatus.CANCELLED)
@@ -443,10 +459,14 @@ class AISelfMindTracker:
             summary=summary,
         )
 
-    def get_mind_summary(self) -> dict[str, Any]:
-        """Export compact AI self status for ModelContextBundle injection."""
-        rapport = self.evaluate_rapport()
-        active_promises = self.get_active_promises()
+    def get_mind_summary(
+        self,
+        *,
+        as_of: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Export compact AI self status at the supplied knowledge cutoff."""
+        rapport = self.evaluate_rapport(as_of=as_of)
+        active_promises = self.get_active_promises(as_of=as_of)
         return {
             "ai_self_subject": self.ai_subject_id,
             "posture": rapport.current_posture.value,
