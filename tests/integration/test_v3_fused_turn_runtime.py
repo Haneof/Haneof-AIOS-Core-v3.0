@@ -9,7 +9,7 @@ from aios_core.ai_world import (
     AIWorldDomain,
 )
 from aios_core.cleaning import GarbageRetractionService
-from aios_core.contracts.enums import SourceClass
+from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -1980,3 +1980,91 @@ def test_confirmed_garbage_is_hidden_from_chat_recall_and_projection_but_histori
         for item in slice_["items"]
     }
     assert noise.object_id not in projected_ids
+
+def test_t2_prime_automatically_persists_user_relationship_and_ai_self_with_correct_evidence(tmp_path):
+    db = tmp_path / "world-t2-prime.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    user_input = "我长期维护 AIOS 多维记忆系统；我们约定工程推进前先核验证据。"
+    assistant_text = "我承诺后续工程任务中先核实证据，再自主处理实现细节。"
+
+    def extractor(user_text: str, assistant_reply: str):
+        assert user_text == user_input
+        assert assistant_reply == assistant_text
+        return [
+            {
+                "domain": AIWorldDomain.USER_UNDERSTANDING.value,
+                "statement": "用户长期维护 AIOS 多维记忆系统。",
+                "confidence": 0.96,
+                "tags": ["core_context"],
+            },
+            {
+                "domain": AIWorldDomain.RELATIONSHIP.value,
+                "statement": "双方约定工程推进前先核验证据。",
+                "confidence": 0.94,
+                "tags": ["core_context"],
+            },
+            {
+                "domain": AIWorldDomain.SELF.value,
+                "statement": "我会在后续工程任务中先核实证据，再自主处理实现细节。",
+                "confidence": 0.95,
+                "tags": ["core_context"],
+            },
+        ]
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response=assistant_text),
+        durable_fact_extractor=extractor,
+    )
+    result = runtime.run_turn(
+        session_id="t2-prime",
+        turn_index=1,
+        user_input=user_input,
+        current_topic=None,
+        occurred_at=NOW,
+    )
+
+    assert result.durable_fact_extraction_error is None
+    assert len(result.extracted_durable_facts) == 3
+
+    user_claims = store.list_payloads(
+        object_type=ObjectType.CLAIM,
+        subject_id="user_1",
+    )
+    self_claims = store.list_payloads(
+        object_type=ObjectType.CLAIM,
+        subject_id=AI_SELF_SUBJECT_ID,
+    )
+    claims_by_domain = {
+        item["metadata"]["ai_domain"]: item
+        for item in [*user_claims, *self_claims]
+        if item.get("metadata", {}).get("ai_world") is True
+    }
+    assert set(claims_by_domain) >= {
+        AIWorldDomain.USER_UNDERSTANDING.value,
+        AIWorldDomain.RELATIONSHIP.value,
+        AIWorldDomain.SELF.value,
+    }
+
+    user_ref = result.conversation_commit.user_observation_id
+    assistant_ref = result.conversation_commit.assistant_observation_id
+    expected_sources = {
+        AIWorldDomain.USER_UNDERSTANDING.value: {user_ref},
+        AIWorldDomain.RELATIONSHIP.value: {user_ref, assistant_ref},
+        AIWorldDomain.SELF.value: {assistant_ref},
+    }
+    for domain, expected in expected_sources.items():
+        claim = claims_by_domain[domain]
+        evidence_ref = claim["support_evidence_set_refs"][0]
+        evidence = store.get_payload(
+            evidence_ref["object_id"],
+            revision=evidence_ref["revision"],
+        )
+        actual = {ref["object_id"] for ref in evidence["member_refs"]}
+        assert actual == expected
+        if domain == AIWorldDomain.SELF.value:
+            assert claim["subject_id"] == AI_SELF_SUBJECT_ID
+        else:
+            assert claim["subject_id"] == "user_1"
