@@ -223,7 +223,24 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         for edge in queried_edges
     }
     assert queried_refs == declared_refs
-    assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
+    admission_probe._rebuild(store.current_world_revision(), None)
+    assert not admission_probe._excluded, sorted(admission_probe._excluded)
+    for source_id, source_revision in declared_refs:
+        assert (source_id, source_revision) not in admission_probe._excluded
+        source_payload = store.get_payload(source_id, revision=source_revision)
+        assert source_payload["object_type"] != ObjectType.SUMMARY.value
+    summary_excluded = admission_probe._summary_is_excluded(
+        object_id=historical_day.object_id,
+        revision=historical_day.revision,
+        payload=historical_day_payload,
+        visiting=set(),
+        knowledge_cutoff=None,
+    )
+    assert not summary_excluded, {
+        "excluded": sorted(admission_probe._excluded),
+        "summary_cache": admission_probe._summary_exclusion_cache,
+    }
+    assert admission_probe.is_admitted(
         historical_day.object_id,
         ObjectType.SUMMARY.value,
         historical_day_payload,
