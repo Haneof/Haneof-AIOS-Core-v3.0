@@ -4314,40 +4314,6 @@ class FusedTurnRuntime:
                 cockpit=context.as_cockpit(),
                 model_round_offset=model_round_offset,
             )
-            # T2' 记忆抽取轮：主对话轮结束后，用独立的低温度抽取 pass
-            # 确定性落地 durable facts，不再依赖主模型「顺便」调用
-            # commit_ai_world_claim（真实端点常直接回复而跳过，导致 claim == 0）。
-            if self.durable_fact_extractor is not None:
-                response_now = runtime_result.response or ""
-                if response_now.strip():
-                    try:
-                        raw_facts = self.durable_fact_extractor(
-                            user_input, response_now
-                        )
-                        persisted: list[dict[str, Any]] = []
-                        for fact in raw_facts:
-                            if not isinstance(fact, Mapping):
-                                continue
-                            self._commit_ai_world_claim(
-                                domain=str(fact.get("domain", "")),
-                                statement=str(fact.get("statement", "")),
-                                evidence_refs=[
-                                    {
-                                        "object_id": user_commit.observation_id,
-                                        "revision": 1,
-                                    }
-                                ],
-                                confidence=float(fact.get("confidence", 0.9)),
-                                tags=tuple(fact.get("tags") or ["core_context"]),
-                                # The pass re-reads every turn, so it can re-derive
-                                # a fact the anchor already holds. Dedup belongs
-                                # here, not on the capability path.
-                                dedupe=True,
-                            )
-                            persisted.append(dict(fact))
-                        extracted_facts = tuple(persisted)
-                    except Exception as exc:  # noqa: BLE001
-                        extraction_error = f"{type(exc).__name__}: {exc}"
         finally:
             self._active_turn_time = None
             self._active_meter_time = None
@@ -4362,6 +4328,53 @@ class FusedTurnRuntime:
             assistant_text=assistant_text,
             occurred_at=occurred_at,
         )
+
+        # T2' extraction runs only after BOTH source observations are durable.
+        # User/relationship facts pin the user's words; AI-Self commitments pin
+        # the assistant's exact output. This keeps each dimension grounded in the
+        # correct side of the conversation.
+        if self.durable_fact_extractor is not None and assistant_text.strip():
+            self._active_turn_time = occurred_at
+            try:
+                self.index.catch_up()
+                raw_facts = self.durable_fact_extractor(user_input, assistant_text)
+                persisted: list[dict[str, Any]] = []
+                for fact in raw_facts:
+                    if not isinstance(fact, Mapping):
+                        continue
+                    domain = str(fact.get("domain", "")).strip()
+                    if domain not in {
+                        AIWorldDomain.USER_UNDERSTANDING.value,
+                        AIWorldDomain.RELATIONSHIP.value,
+                        AIWorldDomain.SELF.value,
+                    }:
+                        continue
+                    evidence_observation_id = (
+                        assistant_commit.observation_id
+                        if domain == AIWorldDomain.SELF.value
+                        else user_commit.observation_id
+                    )
+                    persisted.append(
+                        self._commit_ai_world_claim(
+                            domain=domain,
+                            statement=str(fact.get("statement", "")),
+                            evidence_refs=[
+                                {
+                                    "object_id": evidence_observation_id,
+                                    "revision": 1,
+                                }
+                            ],
+                            confidence=float(fact.get("confidence", 0.9)),
+                            tags=tuple(fact.get("tags") or ["core_context"]),
+                            dedupe=True,
+                        )
+                    )
+                extracted_facts = tuple(persisted)
+            except Exception as exc:  # noqa: BLE001
+                extraction_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self._active_turn_time = None
+
         commit = ConversationCommit(
             world_revision=assistant_commit.world_revision,
             user_observation_id=user_commit.observation_id,
