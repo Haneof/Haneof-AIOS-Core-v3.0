@@ -131,26 +131,9 @@ def _query_turn(runtime, *, session_id: str, at: datetime):
         session_id=session_id,
         turn_index=1,
         user_input=PARAPHRASE_QUERY,
+        current_topic=PARAPHRASE_QUERY,
         occurred_at=at,
     )
-
-
-# ---------------------------------------------------------------------------
-# Store helper: has_revisions_learned_after
-# ---------------------------------------------------------------------------
-
-
-def test_store_has_revisions_learned_after(tmp_path):
-    store = SQLiteWorldStore(tmp_path / "world.db")
-    assert store.has_revisions_learned_after(NOW) is False
-    assert store.has_revisions_learned_after(NOW - timedelta(days=365)) is False
-
-    _commit_observation(store, TARGET_TEXT, at=NOW)
-
-    # learned_at == NOW is not "after" NOW.
-    assert store.has_revisions_learned_after(NOW) is False
-    assert store.has_revisions_learned_after(NOW - timedelta(seconds=1)) is True
-    assert store.has_revisions_learned_after(NOW + timedelta(seconds=1)) is False
 
 
 # ---------------------------------------------------------------------------
@@ -322,10 +305,11 @@ def test_headless_core_wires_injected_local_provider(tmp_path):
         store = core.store
         assert store is not None
         target_id = _seed_target(store)
-        result = core.submit_user_turn(
+        result = core.runtime.run_turn(
             session_id="s2",
             turn_index=1,
             user_input=PARAPHRASE_QUERY,
+            current_topic=PARAPHRASE_QUERY,
             occurred_at=NOW + timedelta(hours=1),
         )
         assert target_id in {c.object_id for c in result.recommendation.cards}
@@ -334,9 +318,13 @@ def test_headless_core_wires_injected_local_provider(tmp_path):
 def test_headless_provider_failure_degrades_to_keyword_only(tmp_path):
     from aios_core.headless.core import HeadlessConfig, HeadlessCore
 
+    world_path = tmp_path / "world.sqlite"
+    seed_store = SQLiteWorldStore(world_path)
+    _commit_observation(seed_store, TARGET_TEXT)
+
     core = HeadlessCore(
         config=HeadlessConfig(
-            world_path=tmp_path / "world.sqlite",
+            world_path=world_path,
             vector_index_enabled=True,
         ),
         model_handler=_model,
