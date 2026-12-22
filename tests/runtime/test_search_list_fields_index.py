@@ -18,7 +18,7 @@ from aios_core.contracts.models import (
 )
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent
-from aios_core.query.search import WorldSearchIndex
+from aios_core.query.search import WorldSearchIndex, index_texts_for
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.tools.proposal_pipeline import ToolProposalStatus
 
@@ -149,3 +149,31 @@ def test_list_field_search_has_no_unrelated_hit_and_communication_experience_sti
         hit.object_id == "cme_search_after_dedup"
         for hit in communication_page.hits
     )
+
+
+
+def test_shared_projection_whitelists_only_searchable_contract_text():
+    payload = {
+        "value": {"title": "周末羽毛球", "notes": ["上午十点", "带球拍"]},
+        "description": "不应从未知字段进入索引",
+        "password": "synthetic-secret-never-index",
+        "metadata": {"private_note": "synthetic-private-note-never-index"},
+    }
+
+    texts = index_texts_for(payload, "observation")
+
+    assert texts == ["notes", "上午十点", "带球拍", "title", "周末羽毛球"]
+    joined = "\\n".join(texts)
+    assert "synthetic-secret-never-index" not in joined
+    assert "synthetic-private-note-never-index" not in joined
+
+
+def test_shared_projection_preserves_approved_list_fields():
+    assert index_texts_for(
+        {"use_cases": ["casequartz", "", "  "], "current_limitations": ["manual only"]},
+        "tool_proposal",
+    ) == ["casequartz", "manual only"]
+    assert index_texts_for(
+        {"theme_tags": ["tagcobalt", ""]},
+        "narrative_segment",
+    ) == ["tagcobalt"]
