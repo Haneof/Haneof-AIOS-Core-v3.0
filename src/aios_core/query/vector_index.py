@@ -43,6 +43,8 @@ import hashlib
 import heapq
 import json
 import sqlite3
+import math
+import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -290,17 +292,19 @@ class WorldVectorIndex:
         ]
         vectors: dict[tuple[str, int], bytes] = {}
         if to_embed:
-            import numpy as np
-
             for offset in range(0, len(to_embed), _EMBED_BATCH):
                 batch = to_embed[offset : offset + _EMBED_BATCH]
                 raw = self.provider.embed([text for _oid, _rev, text in batch])
-                arr = np.array(raw, dtype=np.float64)
-                norms = np.linalg.norm(arr, axis=1, keepdims=True)
-                norms[norms == 0] = 1.0
-                arr = arr / norms
-                for (oid, rev, _text), vec in zip(batch, arr):
-                    vectors[(oid, rev)] = np.asarray(vec, dtype="<f4").tobytes()
+                if len(raw) != len(batch):
+                    raise RuntimeError("embedding provider returned wrong batch size")
+                for (oid, rev, _text), vector in zip(batch, raw):
+                    values = [float(value) for value in vector]
+                    if len(values) != int(self.provider.dim):
+                        raise RuntimeError("embedding provider returned wrong vector dimension")
+                    norm = math.sqrt(sum(value * value for value in values))
+                    if norm:
+                        values = [value / norm for value in values]
+                    vectors[(oid, rev)] = struct.pack("<" + "f" * len(values), *values)
 
         # Phase 3: write + advance watermark (short transaction).
         with self._connect() as conn:
@@ -408,22 +412,19 @@ class WorldVectorIndex:
         if self.watermark() < current:
             self.catch_up()
 
-        try:
-            import numpy as np
-        except ImportError as exc:  # pragma: no cover - missing optional dep
-            raise RuntimeError(
-                "numpy is not installed; install the vector extra: "
-                "pip install -e '.[vector]'"
-            ) from exc
-
-        qvec = np.array(self.provider.embed([query])[0], dtype=np.float64)
-        norm = float(np.linalg.norm(qvec))
+        raw_query = self.provider.embed([query])
+        if len(raw_query) != 1:
+            raise RuntimeError("embedding provider returned wrong query batch size")
+        qvec = [float(value) for value in raw_query[0]]
+        expected_dim = int(self.provider.dim)
+        if len(qvec) != expected_dim:
+            raise RuntimeError("embedding provider returned wrong query dimension")
+        norm = math.sqrt(sum(value * value for value in qvec))
         if norm == 0.0:
             return []
-        qvec = qvec / norm
+        qvec = [value / norm for value in qvec]
 
         scored: list[tuple[float, str, int]] = []
-        expected_dim = self.provider.dim
         with self._connect() as conn:
             sql = "SELECT object_id, revision, dim, vector FROM vector_docs"
             params: tuple[str, ...] = ()
@@ -436,16 +437,16 @@ class WorldVectorIndex:
                 chunk = cursor.fetchmany(_SCAN_CHUNK)
                 if not chunk:
                     break
-                rows = [r for r in chunk if int(r["dim"]) == expected_dim]
-                if not rows:
-                    continue
-                mat = np.frombuffer(
-                    b"".join(bytes(r["vector"]) for r in rows), dtype="<f4"
-                )
-                mat = mat.reshape(len(rows), expected_dim).astype(np.float64)
-                sims = mat @ qvec
-                for row, sim in zip(rows, sims):
-                    if float(sim) > min_cosine:
-                        scored.append((float(sim), str(row["object_id"]), int(row["revision"])))
+                for row in chunk:
+                    if int(row["dim"]) != expected_dim:
+                        continue
+                    vector = struct.unpack(
+                        "<" + "f" * expected_dim, bytes(row["vector"])
+                    )
+                    cosine = sum(left * right for left, right in zip(vector, qvec))
+                    if cosine > min_cosine:
+                        scored.append(
+                            (float(cosine), str(row["object_id"]), int(row["revision"]))
+                        )
         top = heapq.nlargest(top_k, scored, key=lambda item: (item[0], item[1]))
         return [VectorHit(object_id=oid, revision=rev, cosine=cos) for cos, oid, rev in top]
