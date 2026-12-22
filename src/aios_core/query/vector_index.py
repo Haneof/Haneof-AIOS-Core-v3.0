@@ -1,6 +1,6 @@
 """Step-1 hybrid recall: rebuildable semantic vector index (plan §5 step 1).
 
-Authorization provenance: PM-SEARCH-LIST-FIELDS-INDEX-001."""
+Authorization provenance: PM-SEARCH-LIST-FIELDS-INDEX-001.
 
 Governance notes — same discipline as ``WorldSearchIndex`` (``search.py``):
 ------------------------------------------------------------------------
