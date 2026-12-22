@@ -1,3 +1,16 @@
+## 2026-12-22 — PM-DIMENSION-CURVE-INTEGRITY-001 REGISTERED / IMPLEMENTATION PENDING
+
+- **Issue:** [#451](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/issues/451) — typed provenance integrity and newest-window maintenance for dimension curves.
+- **Work branch:** `pm-dimension-curve-integrity-001`, created from `main` at `ef37feddc82494fea0c735068b1318c294024761`. This registration is branch-only; it is not on `main` and does not alter `pinned_sha`.
+- **Baseline registration:** `governance/baseline.json` now includes `PM-DIMENSION-CURVE-INTEGRITY-001` in `task_id`. The unsafe credential exception list was cleared; no hardcoded credential or authorization claim is part of this task registration.
+- **Authorized implementation scope (not yet started):** require `dimension_ref` to resolve to a pinned same-subject `DimensionDefinition`; validate optional summary and evidence-set refs for exact object type and subject; retain public chronological `query_points(ascending=True)` behavior while making derivative, inflection, and burnout calculations use the newest bounded history rather than the oldest 500 points.
+- **Required regressions:** wrong dimension type; wrong provenance type; cross-subject refs; valid same-subject refs; more than 500 points with latest-point derivatives and newest-window trend/burnout behavior. No second store, historical rewrite, lifecycle change, or semantic dimension judgment.
+- **Protected-path commit trailer:** `Authorized-Task: PM-DIMENSION-CURVE-INTEGRITY-001`.
+- **Current status:** implementation NOT STARTED; no `src/` or `tests/` changes in this registration commit. Exact-head implementation tests and independent review are still required.
+- **Guardrails:** no merge, no `pinned_sha` update, no paid service, no real secrets, and no writes to another repository.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
