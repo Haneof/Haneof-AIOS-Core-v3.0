@@ -100,3 +100,4 @@ jobs:
             echo "::error::Invariant rejected: C14-SEM-REPAIR-FIX-001 must not modify frozen v2 fixture or Resident A/B evidence"
             exit 1
           fi
+# Temporary validation probe: preserve workflow-file self-trigger path.
