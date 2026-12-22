@@ -25,6 +25,7 @@ on:
   pull_request:
     paths:
       - "src/aios_core/contracts/models.py"
+      - "src/aios_core/cognition/ai_self.py"
       - "src/aios_core/cleaning/**"
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
@@ -37,6 +38,8 @@ on:
       - "tests/integration/test_v3_dimension_summary.py"
       - "tests/integration/test_v3_sensor_dimension_summary.py"
       - "tests/integration/test_v3_garbage_review.py"
+      - "tests/integration/test_v3_daily_digest.py"
+      - "tests/cognition/test_ai_self.py"
       - "tests/runtime/test_durable_fact_extraction.py"
 
 jobs:
