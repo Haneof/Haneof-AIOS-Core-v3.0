@@ -67,6 +67,7 @@ from aios_core.policy import (
 )
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.query.search import WorldSearchIndex
+from aios_core.query.vector_index import WorldVectorIndex
 from aios_core.recommendation.proactive import (
     ProactiveMemoryRecommender,
     RecommendationBundle,
@@ -273,6 +274,7 @@ class FusedTurnRuntime:
         store: SQLiteWorldStore,
         index: WorldSearchIndex,
         model_handler: ModelHandler,
+        vector_index: WorldVectorIndex | None = None,
         subject_id: str = "user_1",
         context_controller: ContextController | None = None,
         recommendation_limit: int = 5,
@@ -295,6 +297,7 @@ class FusedTurnRuntime:
             raise ValueError("max_round_summaries_per_turn must be >= 0")
         self.store = store
         self.index = index
+        self.vector_index = vector_index
         self.subject_id = subject_id.strip()
         self.ingestor = ConversationIngestor(store, subject_id=self.subject_id)
         self.turn_executions = TurnExecutionStore(store.db_path)
@@ -325,6 +328,7 @@ class FusedTurnRuntime:
             index=index,
             store=store,
             default_limit=recommendation_limit,
+            vector_index=vector_index,
         )
         self.topic_state = TopicStateService()
         self.context_controller = context_controller or ContextController()
@@ -4128,6 +4132,7 @@ class FusedTurnRuntime:
             index=self.index,
             store=self._cutoff_store(occurred_at),
             default_limit=self.recommender.default_limit,
+            vector_index=self.vector_index,
         ).recommend(
             current_topic=topic_state.topic,
             subject_id=self.subject_id,
