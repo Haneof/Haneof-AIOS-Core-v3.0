@@ -466,6 +466,7 @@ def test_provider_provenance_artifact_uses_allowlist_and_redacts_secret_strings(
         "https://" + "sk-" + "A" * 20 + ".provider.invalid/v1",
         "https://provider.invalid/v1?x=" + "nvapi-" + "B" * 20,
         "https://provider.invalid/v1?path=/opt/runner/private/provider.key",
+        "https://provider.invalid/v1?" + "AKIA" + "A" * 16 + "=safe",
     ):
         class EndpointComponentTarget(EchoTarget):
             def audit_snapshot(self):
@@ -490,6 +491,7 @@ def test_provider_provenance_artifact_uses_allowlist_and_redacts_secret_strings(
             "sk-" + "A" * 20,
             "nvapi-" + "B" * 20,
             "/opt/runner/private/provider.key",
+            "AKIA" + "A" * 16,
         ):
             assert component_marker not in endpoint_artifact
         endpoint_value = json.loads(endpoint_artifact)["provider_provenance"]["endpoint"]
