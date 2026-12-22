@@ -509,3 +509,36 @@ def test_provider_provenance_artifact_uses_allowlist_and_redacts_secret_strings(
         scenario=scenario, run=path_run
     )
 
+    token = "AKIA" + "A" * 16
+
+    class TypedMetadataTokenTarget(EchoTarget):
+        def audit_snapshot(self):
+            return {
+                **super().audit_snapshot(),
+                "provider_provenance": {
+                    "artifact_schema": "aios.p16.provider-provenance.v1",
+                    "provider": "openai",
+                    "model": "offline-typed-metadata",
+                    "api_key_env": token,
+                    "requests": [
+                        {
+                            "sequence": 1,
+                            "error_type": token,
+                            "status_code": 503,
+                            "error_message": "provider failure",
+                        }
+                    ],
+                },
+            }
+
+    typed_run = HabitationRunner().run(
+        scenario=scenario,
+        model_id="provider/offline-typed-metadata",
+        target=TypedMetadataTokenTarget("offline-typed-metadata"),
+    )
+    typed_artifact = run_artifact_json(scenario=scenario, run=typed_run)
+    assert token not in typed_artifact
+    typed_provenance = json.loads(typed_artifact)["provider_provenance"]
+    assert typed_provenance["api_key_env"] == "[SYNTHETIC_REDACTED]"
+    assert typed_provenance["requests"][0]["error_type"] == "[SYNTHETIC_REDACTED]"
+
