@@ -1,3 +1,14 @@
+## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / CI RUNNING
+
+- **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` = IMPLEMENTATION_COMPLETE / DRAFT_PR_OPEN / CI_IN_PROGRESS. It is registered in `governance/baseline.json` (24 task IDs). Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430) targets PR #417's feature branch.
+- **Exact scope:** `tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider` and `tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval` only. The two tests in `tests/runtime/test_turn_vector_wiring.py` remain unchanged because they already probe the first embedding inside their guard.
+- **Implementation:** both query evaluation tests now keep provider construction and the first real `provider.embed()` probe inside one prerequisite guard. The classifier recognizes missing optional dependency via wrapped `ImportError`, transport/cache failures, and FastEmbed `ValueError` messages for "could not load/find model" or download failure; unrelated runtime/value errors are re-raised. Deterministic classification tests cover these cases and negative controls.
+- **Authorization:** all protected-path commits carry exactly `Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001`. No production source changes.
+- **Exact-head CI:** code now keeps provider construction and the first lazy embedding probe inside one guard; a wrapped `ImportError` cause from the missing optional `fastembed` dependency is recognized, while unrelated RuntimeErrors still propagate. This governance update triggers another exact-head CI run; acceptance requires checking the resulting head's JUnit and all checks.
+- **Acceptance:** independent review and exact-head JUnit remain pending. PR #430 stays Draft; no merge or pin change.
+
+---
+
 ## 2026-12-02 — PR #417 CORRECTIVE / EXPANDED ERROR-PATH TESTS IN CI
 
 - **Task:** `PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001` = IMPLEMENTATION_COMPLETE / CI_RERUN_PENDING / AWAITING_INDEPENDENT_ACCEPTANCE. Registered in `governance/baseline.json` (23 task IDs). Corrective PR [#428](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/428) targets PR #417 branch `pm-memory-optimization-corrections-001`.

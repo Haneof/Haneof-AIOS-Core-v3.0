@@ -12,6 +12,7 @@ Acceptance (from the optimisation plan, step 1):
 
 from __future__ import annotations
 
+import builtins
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -593,23 +594,151 @@ def _reciprocal_rank(hits: list[str], target: str) -> float:
     return 1.0 / (hits.index(target) + 1)
 
 
+def _is_fastembed_prerequisite_error(exc: Exception) -> bool:
+    """Return True only for unavailable FastEmbed/model prerequisites.
+
+    Do not turn arbitrary filesystem, HTTP-client, or import failures into
+    skips: those can be real test or product defects.
+    """
+    message = str(exc).lower()
+    import_error = exc if isinstance(exc, ImportError) else exc.__cause__
+    if isinstance(import_error, ImportError):
+        missing_name = getattr(import_error, "name", None)
+        import_message = str(import_error).lower()
+        optional_modules = ("fastembed", "onnxruntime", "tokenizers")
+        if missing_name in optional_modules or any(
+            f"no module named '{name}'" in import_message
+            or f'no module named "{name}"' in import_message
+            for name in optional_modules
+        ):
+            return True
+
+    # Only recognized network failure types from the model-download stack
+    # qualify. Do not skip every exception merely because it came from an
+    # HTTP/Hugging Face package.
+    module = type(exc).__module__
+    error_name = type(exc).__name__
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if module.startswith("requests.exceptions") and error_name in {
+        "ConnectionError", "ConnectTimeout", "ReadTimeout", "Timeout"
+    }:
+        return True
+    if module.startswith("httpx") and error_name in {
+        "ConnectError", "ConnectTimeout", "ReadTimeout", "TimeoutException",
+        "NetworkError"
+    }:
+        return True
+    if module.startswith("huggingface_hub") and error_name == "LocalEntryNotFoundError":
+        return True
+
+    if isinstance(exc, FileNotFoundError):
+        return any(marker in message for marker in ("model", "fastembed", "onnx", "cache"))
+
+    if isinstance(exc, (RuntimeError, ValueError)):
+        has_model_reference = any(
+            marker in message for marker in ("model", "fastembed", "onnx")
+        )
+        has_availability_signal = any(
+            marker in message
+            for marker in (
+                "download", "cache", "offline", "connection",
+                "network", "unavailable", "huggingface",
+                "could not load", "could not find",
+            )
+        )
+        return has_model_reference and has_availability_signal
+    return False
+
+
+def _load_fastembed_provider():
+    """Import FastEmbed, skipping only when its declared optional stack is absent."""
+    try:
+        from aios_core.query.vector_index import FastEmbedProvider
+    except ImportError as exc:
+        if not _is_fastembed_prerequisite_error(exc):
+            raise
+        pytest.skip(f"FastEmbed optional dependency unavailable: {exc}")
+    return FastEmbedProvider
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RuntimeError("model download failed: cache entry missing"), True),
+        (RuntimeError("FastEmbed model unavailable in offline mode"), True),
+        (RuntimeError("model returned an invalid vector dimension"), False),
+        (RuntimeError("unexpected arithmetic failure"), False),
+        (ValueError("Could not load model BAAI/bge-small-zh-v1.5 from any source"), True),
+        (ValueError("Could not find model files in the offline cache"), True),
+        (ValueError("model metadata has an invalid field"), False),
+        (ValueError("model metadata is missing a required field"), False),
+        (FileNotFoundError("model cache file is missing"), True),
+        (OSError("unexpected disk failure"), False),
+        (PermissionError("permission denied while reading model cache"), False),
+        (ImportError("No module named 'unrelated_optional_module'"), False),
+        (ImportError("No module named 'tokenizers'"), True),
+    ],
+)
+def test_fastembed_prerequisite_error_classification(error, expected):
+    assert _is_fastembed_prerequisite_error(error) is expected
+
+
+def test_fastembed_missing_optional_dependency_is_skippable():
+    error = RuntimeError("fastembed is not installed; install the vector extra")
+    error.__cause__ = ImportError("No module named 'fastembed'")
+    assert _is_fastembed_prerequisite_error(error)
+
+
+@pytest.mark.parametrize(
+    ("missing_module", "should_skip"),
+    [
+        ("fastembed", True),
+        ("onnxruntime", True),
+        ("tokenizers", True),
+        ("unrelated_optional_module", False),
+    ],
+)
+def test_fastembed_import_guard_skips_only_declared_optional_dependencies(
+    monkeypatch, missing_module, should_skip
+):
+    real_import = builtins.__import__
+
+    def import_with_missing_module(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "aios_core.query.vector_index":
+            error = ImportError(f"No module named '{missing_module}'")
+            error.name = missing_module
+            raise error
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", import_with_missing_module)
+    if should_skip:
+        with pytest.raises(pytest.skip.Exception):
+            _load_fastembed_provider()
+    else:
+        with pytest.raises(ImportError, match=missing_module):
+            _load_fastembed_provider()
+
+
 def test_offline_eval_real_provider(tmp_path, capsys):
     """Offline eval: keyword-only vs hybrid on 48 observations, 24 queries.
 
     Skipped (not failed) when the embedding model cannot be loaded, so a
     clean checkout without the model cache still passes the suite.
     """
-    try:
-        from aios_core.query.vector_index import FastEmbedProvider
-    except ImportError:
-        pytest.skip("fastembed not installed")
+    FastEmbedProvider = _load_fastembed_provider()
     # Prefer the durable model cache over fastembed's /tmp default.
     cache_dir = Path.home() / "workspace" / "aios_step1_models_fastembed_cache"
     kwargs = {"cache_dir": str(cache_dir)} if cache_dir.is_dir() else {}
     try:
+        # FastEmbed loads the model lazily: construction alone is not a
+        # prerequisite check. Probe the first real embedding inside this guard.
         provider = FastEmbedProvider(**kwargs)
-    except Exception as exc:  # model download / cache unavailable
-        pytest.skip(f"embedding model unavailable: {exc}")
+        provider.embed(["AIOS FastEmbed prerequisite probe"])
+    except Exception as exc:
+        if not _is_fastembed_prerequisite_error(exc):
+            raise
+        pytest.skip(f"embedding model prerequisite unavailable: {type(exc).__name__}: {exc}")
 
     store = SQLiteWorldStore(tmp_path / "world.db")
     targets: dict[str, str] = {}
