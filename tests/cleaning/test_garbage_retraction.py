@@ -12,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 from aios_core.cleaning import GarbageRetractionService, current_claim_ref  # noqa: E402
 from aios_core.contracts.enums import SourceClass  # noqa: E402
 from aios_core.contracts.refs import ObjectRef  # noqa: E402
-from aios_core.ingest import RealityIngestService, RealityRecord, SourceAdapterSpec  # noqa: E402
+from aios_core.ingest.reality import RealityIngestService
+from aios_core.ingest.reality import RealityRecord
+from aios_core.ingest.reality import SourceAdapterSpec  # noqa: E402
 from aios_core.query.search import WorldSearchIndex  # noqa: E402
 from aios_core.storage.sqlite_store import SQLiteWorldStore  # noqa: E402
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService  # noqa: E402
