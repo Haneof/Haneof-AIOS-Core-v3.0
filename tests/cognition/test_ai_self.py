@@ -167,3 +167,39 @@ def test_seed_dimensions_carry_dimension_key_and_repair_existing_worlds(tmp_path
     tracker._ensure_ai_dimensions()
     for key in legacy:
         assert store.get_payload(key)["metadata"]["dimension_key"] == key
+
+
+def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+
+    promise = tracker.record_promise(
+        description="为后续工程班次补做记忆链路验证。",
+        committed_at=NOW + timedelta(hours=2),
+    )
+
+    before_promise = tracker.get_mind_summary(as_of=NOW + timedelta(hours=1))
+    assert before_promise["outstanding_promises"] == []
+    assert before_promise["rapport_score"] == 0.5
+
+    during_promise = tracker.get_mind_summary(as_of=NOW + timedelta(hours=3))
+    assert [item["promise_id"] for item in during_promise["outstanding_promises"]] == [
+        promise.promise_id
+    ]
+    assert during_promise["rapport_score"] == 0.45
+
+    tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_note="验证已经完成。",
+        fulfilled_at=NOW + timedelta(hours=4),
+    )
+
+    before_fulfilment = tracker.get_mind_summary(as_of=NOW + timedelta(hours=3, minutes=30))
+    assert [item["promise_id"] for item in before_fulfilment["outstanding_promises"]] == [
+        promise.promise_id
+    ]
+    assert before_fulfilment["rapport_score"] == 0.45
+
+    after_fulfilment = tracker.get_mind_summary(as_of=NOW + timedelta(hours=5))
+    assert after_fulfilment["outstanding_promises"] == []
+    assert after_fulfilment["rapport_score"] == 0.6
