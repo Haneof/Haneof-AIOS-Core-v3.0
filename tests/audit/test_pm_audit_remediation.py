@@ -119,7 +119,7 @@ def test_communication_experience_updates_automatically_in_turns(tmp_path):
     )
     assert res1.runtime.termination_reason == "responded"
     assert runtime.experience_tracker.get_style_stats("daily_chat") == []
-    assert runtime.experience_tracker.current(scenario="daily_chat") == ()
+    assert runtime.experience_tracker._load_experiences(scenario="daily_chat") == []
 
     # Turn 2: explicit resistance evaluates only the immediately prior assistant output.
     res2 = runtime.run_turn(
@@ -134,7 +134,7 @@ def test_communication_experience_updates_automatically_in_turns(tmp_path):
     assert detailed_2.accepted_count == 0
 
     _, _, assistant_turn_1_id = runtime.ingestor._turn_identity(session_id, 1)
-    experience_2 = runtime.experience_tracker.current(scenario="daily_chat")[0]
+    experience_2 = runtime.experience_tracker._load_experiences(scenario="daily_chat")[0]
     assert experience_2.action_ref.object_id == assistant_turn_1_id
     assert experience_2.action_ref.revision == 1
 
@@ -152,7 +152,7 @@ def test_communication_experience_updates_automatically_in_turns(tmp_path):
     assert detailed_3.total_samples == 2
 
     _, _, assistant_turn_2_id = runtime.ingestor._turn_identity(session_id, 2)
-    experiences = runtime.experience_tracker.current(scenario="daily_chat")
+    experiences = runtime.experience_tracker._load_experiences(scenario="daily_chat")
     by_reaction = {item.user_reaction: item for item in experiences}
     assert by_reaction[UserReaction.RESISTED].action_ref.object_id == assistant_turn_1_id
     assert by_reaction[UserReaction.ACCEPTED].action_ref.object_id == assistant_turn_2_id
