@@ -156,6 +156,25 @@ def test_nvidia_public_config_and_provenance_redact_endpoint_credentials():
 
 
 
+def test_nvidia_public_config_redacts_opaque_endpoint_components():
+    markers = (
+        "nvapi-" + "SYNTHETIC" + "NVIDIA" + "TOKEN0001",
+        "AKIA" + "A" * 16,
+    )
+    endpoints = (
+        "https://" + markers[0] + ".provider.invalid/v1",
+        "https://provider.invalid/v1?" + markers[1] + "=safe",
+    )
+    for endpoint, marker in zip(endpoints, markers):
+        config = NVIDIAProviderConfig(
+            provider="nvidia", model="offline-opaque-endpoint", endpoint=endpoint
+        )
+        public = json.dumps(config.public_config(), sort_keys=True)
+        assert marker not in public
+        assert marker not in config.config_fingerprint
+        assert config.public_config()["endpoint"] == "redacted-endpoint"
+
+
 def test_nvidia_endpoint_fingerprint_ignores_endpoint_credentials():
     first = NVIDIAProviderConfig(
         provider="nvidia",
