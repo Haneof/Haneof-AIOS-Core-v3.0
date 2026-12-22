@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from aios_core.cleaning import GarbageRetractionService
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -292,6 +293,28 @@ def test_daily_digest_excludes_summary_with_confirmed_garbage_source_lineage(tmp
     day_payload = store.get_payload(day_commit.object_id)
     assert any(ref["object_id"] == noise_id for ref in day_payload["source_refs"])
 
+    # The same-day cross-dimension digest may consume this clean summary while
+    # its exact source lineage is still admitted.
+    digest_service = DailyDigestService(store=store, index=index)
+    digest_window_end = DAY + timedelta(days=1) - timedelta(microseconds=1)
+    before_cleaning = digest_service.prepare(
+        window_start=DAY,
+        window_end=digest_window_end,
+    )
+    assert any(item.object_id == day_commit.object_id for item in before_cleaning.sources)
+    digest_commit = digest_service.commit(
+        before_cleaning,
+        content="跨维汇总：当天有一条短期促销通知。",
+        generated_at=DAY + timedelta(days=1, minutes=2),
+    )
+    digest_payload = store.get_payload(digest_commit.object_id)
+    admission_probe = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    assert admission_probe.is_admitted(
+        digest_commit.object_id,
+        ObjectType.SUMMARY.value,
+        digest_payload,
+    )
+
     # Durably confirm the exact source revision as garbage.
     writeback = CognitionWritebackService(
         store=store,
@@ -318,6 +341,15 @@ def test_daily_digest_excludes_summary_with_confirmed_garbage_source_lineage(tmp
         changed_at=noise_at + timedelta(minutes=2),
     )
     index.catch_up()
+
+    # The already-published daily digest must now be excluded through its
+    # digest_uses_day_summary -> summary_uses_source dependency chain.
+    digest_payload = store.get_payload(digest_commit.object_id)
+    assert not admission_probe.is_admitted(
+        digest_commit.object_id,
+        ObjectType.SUMMARY.value,
+        digest_payload,
+    )
 
     # Cross-dimension digest must recursively apply the same durable source
     # admission to its DAY summary input, rather than re-introducing the noise.
