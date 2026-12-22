@@ -15,6 +15,7 @@ from aios_core.headless import (
 from aios_core.headless.testing import deterministic_model_handler
 from aios_core.headless.cli import main as headless_cli_main
 from aios_core.ingest.reality import RealityRecord, SourceAdapterSpec
+from aios_core.runtime import live_handler
 from aios_core.runtime.background_attempt import BackgroundModelExecutionInDoubt
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
@@ -714,3 +715,28 @@ def test_headless_source_admission_is_forwarded_to_fused_summary_scheduler(tmp_p
         assert scheduler.service.source_admission is source_admission
     finally:
         core.stop()
+
+def test_headless_discovers_t2_prime_extractor_through_default_live_handler(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    extracted = [{"domain": "self", "statement": "我会先核实证据。"}]
+
+    def provider_extractor(user_input: str, assistant_text: str):
+        assert user_input == "普通输入"
+        assert assistant_text == "普通回复"
+        return extracted
+
+    def provider_handler(_snapshot):
+        return None
+
+    provider_handler.extract_durable_facts = provider_extractor  # type: ignore[attr-defined]
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+
+    with HeadlessCore(
+        config=config(tmp_path),
+        model_handler=live_handler.handler,
+    ) as core:
+        assert core.runtime is not None
+        assert callable(core.runtime.durable_fact_extractor)
+        assert core.runtime.durable_fact_extractor("普通输入", "普通回复") == extracted
