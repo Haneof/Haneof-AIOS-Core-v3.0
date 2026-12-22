@@ -1145,9 +1145,10 @@ class GrokStreamingProvider:
             "Claim may be retracted; the original source record is retained.\\n"
             + json.dumps(candidate, ensure_ascii=False, sort_keys=True)
         )
+        effective_model = model or self.config.default_model
         text, _usage, _provenance = self.stream_chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            model=model,
+            model=effective_model,
             temperature=0.0,
         )
         try:
@@ -1233,9 +1234,10 @@ class GrokStreamingProvider:
             "or omit a competing interpretation.\\n"
             + json.dumps(request, ensure_ascii=False, sort_keys=True)
         )
+        effective_model = model or self.config.default_model
         text, _usage, _provenance = self.stream_chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            model=model,
+            model=effective_model,
             temperature=0.2,
         )
         summary = text.strip()

@@ -15,12 +15,12 @@ from typing import Any, Callable, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aios_core.contracts.enums import ErrorCode, MaintenanceClass, SourceClass, SummaryStatus
+from aios_core.contracts.enums import ErrorCode, MaintenanceClass, ObjectType, SourceClass, SummaryStatus
 from aios_core.contracts.models import Dependency, Summary
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
-from aios_core.query.search import WorldSearchIndex, derive_dimension
+from aios_core.query.search import MindSearchHit, WorldSearchIndex, derive_dimension
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
@@ -355,6 +355,73 @@ class DimensionSummaryService:
                 admission_filtered = True
                 continue
             eligible.append((hit, payload))
+
+        # A summary is already a bounded, canonical World object. When building a
+        # higher-scale summary, recover any current lower-scale summaries omitted
+        # by a lagging/rebuilt search projection directly from WorldStore. Raw
+        # Reality selection remains index-based; this is only a completeness repair
+        # for the bottom-up summary ladder and still passes the same admission gate.
+        if include_summary_sources and target_rank is not None:
+            indexed_refs = {
+                (str(hit.object_id), int(hit.revision))
+                for hit, _payload in eligible
+            }
+            for source_subject in self.source_subject_ids:
+                for payload in self.store.iter_latest_payloads(
+                    object_type=ObjectType.SUMMARY,
+                    subject_id=source_subject,
+                    metadata_equals={"dimension": dimension},
+                ):
+                    summary_id = str(payload.get("object_id") or "")
+                    summary_revision = int(payload.get("revision") or 0)
+                    identity = (summary_id, summary_revision)
+                    if not summary_id or summary_revision < 1 or identity in indexed_refs:
+                        continue
+                    if (
+                        payload.get("summary_status") != SummaryStatus.CURRENT
+                        or payload.get("status", "active") != "active"
+                        or derive_dimension(payload, ObjectType.SUMMARY.value) != dimension
+                    ):
+                        continue
+                    source_granularity = str(payload.get("granularity") or "")
+                    source_rank = _SUMMARY_SCALE_RANK.get(source_granularity)
+                    if source_rank is None or source_rank >= target_rank:
+                        continue
+                    extent = payload.get("summary_time")
+                    if not isinstance(extent, dict):
+                        continue
+                    raw_start, raw_end = extent.get("start"), extent.get("end")
+                    if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+                        continue
+                    try:
+                        summary_start = as_utc(
+                            datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+                            "summary_time.start",
+                        )
+                        summary_end = as_utc(
+                            datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+                            "summary_time.end",
+                        )
+                    except ValueError:
+                        continue
+                    if summary_start < start or summary_end > end:
+                        continue
+                    if not self._source_is_admitted(
+                        summary_id, ObjectType.SUMMARY.value, payload
+                    ):
+                        admission_filtered = True
+                        continue
+                    synthetic_hit = MindSearchHit(
+                        object_id=summary_id,
+                        revision=summary_revision,
+                        object_type=ObjectType.SUMMARY.value,
+                        subject_id=source_subject,
+                        score=0,
+                        dimension=dimension,
+                        excerpt=str(payload.get("content") or "")[:200],
+                    )
+                    eligible.append((synthetic_hit, payload))
+                    indexed_refs.add(identity)
 
         truncated = (saturated or len(eligible) > effective_cap
                      or source_world_revision != self.store.current_world_revision())

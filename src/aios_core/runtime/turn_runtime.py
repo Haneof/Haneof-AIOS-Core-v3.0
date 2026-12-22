@@ -3647,11 +3647,20 @@ class FusedTurnRuntime:
             "duplicate": False,
         }
 
-    def _garbage_review_service(self) -> GarbageReviewService:
+    def _garbage_review_service(
+        self,
+        *,
+        subject_id: str | None = None,
+    ) -> GarbageReviewService:
+        target_subject = self.subject_id if subject_id is None else str(subject_id).strip()
+        allowed_target_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
+        if target_subject not in allowed_target_subjects:
+            raise ValueError("garbage review target Claim is outside user/AI-Self subject scope")
         return GarbageReviewService(
             store=self.store,
             index=self.index,
-            subject_id=self.subject_id,
+            subject_id=target_subject,
+            evidence_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
         )
 
     def _submit_garbage_review_candidate(
@@ -3668,7 +3677,12 @@ class FusedTurnRuntime:
             object_id=str(claim_ref["object_id"]),
             revision=int(claim_ref["revision"]),
         )
-        candidate = self._garbage_review_service().submit_candidate(
+        target_claim = self.store.get_payload(
+            target.object_id,
+            revision=target.revision,
+        )
+        target_subject = str(target_claim.get("subject_id") or "")
+        candidate = self._garbage_review_service(subject_id=target_subject).submit_candidate(
             claim_ref=target,
             record_refs=self._coerce_refs(record_refs),
             candidate_reason=candidate_reason,
@@ -3684,8 +3698,18 @@ class FusedTurnRuntime:
         self,
         limit: int = 10,
     ) -> dict[str, Any]:
-        candidates = self._garbage_review_service().list_pending_candidates()
-        bounded = candidates[: max(1, min(int(limit), 50))]
+        candidates = (
+            *self._garbage_review_service().list_pending_candidates(),
+            *self._garbage_review_service(
+                subject_id=AI_SELF_SUBJECT_ID
+            ).list_pending_candidates(),
+        )
+        unique = {item.object_id: item for item in candidates}
+        ordered = sorted(
+            unique.values(),
+            key=lambda item: (-item.learned_at.timestamp(), item.object_id),
+        )
+        bounded = ordered[: max(1, min(int(limit), 50))]
         return {
             "candidates": [
                 {
@@ -3693,6 +3717,7 @@ class FusedTurnRuntime:
                         "object_id": item.object_id,
                         "revision": item.revision,
                     },
+                    "subject_id": item.subject_id,
                     "target_claim_ref": item.target_claim_ref.model_dump(mode="json"),
                     "record_refs": [
                         ref.model_dump(mode="json") for ref in item.record_refs
@@ -3722,7 +3747,14 @@ class FusedTurnRuntime:
             object_id=str(candidate_ref["object_id"]),
             revision=int(candidate_ref["revision"]),
         )
-        reviewed = self._garbage_review_service().review_candidate_with_model(
+        candidate_payload = self.store.get_payload(
+            target.object_id,
+            revision=target.revision,
+        )
+        candidate_subject = str(candidate_payload.get("subject_id") or "")
+        service = self._garbage_review_service(subject_id=candidate_subject)
+        candidate = service.get_candidate(target)
+        reviewed = service.review_candidate_with_model(
             candidate_ref=target,
             reviewer=self.garbage_review_reviewer,
             reviewed_at=self._active_turn_time,
@@ -4501,9 +4533,9 @@ class FusedTurnRuntime:
         )
 
         # T2' extraction runs only after BOTH source observations are durable.
-        # User/relationship facts pin the user's words; AI-Self commitments pin
-        # the assistant's exact output. This keeps each dimension grounded in the
-        # correct side of the conversation.
+        # User-understanding facts pin the user's words. Relationship and AI-Self
+        # commitments pin both the user's initiating reality and the assistant's
+        # exact output; assistant prose alone is AI cognition, not a grounding leaf.
         if self.durable_fact_extractor is not None and assistant_text.strip():
             self._active_turn_time = occurred_at
             try:
@@ -4520,22 +4552,16 @@ class FusedTurnRuntime:
                         AIWorldDomain.SELF.value,
                     }:
                         continue
-                    evidence_refs = (
-                        [
-                            {
-                                "object_id": assistant_commit.observation_id,
-                                "revision": 1,
-                            }
-                        ]
-                        if domain == AIWorldDomain.SELF.value
-                        else [
-                            {
-                                "object_id": user_commit.observation_id,
-                                "revision": 1,
-                            }
-                        ]
-                    )
-                    if domain == AIWorldDomain.RELATIONSHIP.value:
+                    evidence_refs = [
+                        {
+                            "object_id": user_commit.observation_id,
+                            "revision": 1,
+                        }
+                    ]
+                    if domain in {
+                        AIWorldDomain.RELATIONSHIP.value,
+                        AIWorldDomain.SELF.value,
+                    }:
                         evidence_refs.append(
                             {
                                 "object_id": assistant_commit.observation_id,

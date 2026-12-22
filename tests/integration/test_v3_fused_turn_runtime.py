@@ -2053,7 +2053,7 @@ def test_t2_prime_automatically_persists_user_relationship_and_ai_self_with_corr
     expected_sources = {
         AIWorldDomain.USER_UNDERSTANDING.value: {user_ref},
         AIWorldDomain.RELATIONSHIP.value: {user_ref, assistant_ref},
-        AIWorldDomain.SELF.value: {assistant_ref},
+        AIWorldDomain.SELF.value: {user_ref, assistant_ref},
     }
     for domain, expected in expected_sources.items():
         claim = claims_by_domain[domain]
@@ -2184,7 +2184,7 @@ def test_t2_prime_core_context_is_loaded_by_a_later_new_session(tmp_path):
     expected_evidence = {
         AIWorldDomain.USER_UNDERSTANDING.value: {first_user_ref},
         AIWorldDomain.RELATIONSHIP.value: {first_user_ref, first_assistant_ref},
-        AIWorldDomain.SELF.value: {first_assistant_ref},
+        AIWorldDomain.SELF.value: {first_user_ref, first_assistant_ref},
     }
     for domain, expected_refs in expected_evidence.items():
         claim = claims_by_domain[domain]
@@ -2206,3 +2206,101 @@ def test_t2_prime_core_context_is_loaded_by_a_later_new_session(tmp_path):
     assert second.runtime.response == second_assistant
     assert extraction_calls == 2
     assert len(snapshots) == 2
+
+
+def test_ai_self_dimension_is_revised_and_loaded_in_a_later_session(tmp_path):
+    db = tmp_path / "world-ai-self-maintenance.sqlite"
+    store = SQLiteWorldStore(db)
+    ingestor = ConversationIngestor(store)
+    seed = ingestor.commit_turn(
+        session_id="ai-self-maintenance-evidence",
+        turn_index=1,
+        user_text="你上次判断太快了，之后遇到类似情况先核对事实。",
+        assistant_text="我会先给出结论，再核验。",
+        occurred_at=NOW - timedelta(minutes=10),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.catch_up()
+    claim_id = None
+    model_calls = 0
+    revised_statement = "我在类似判断中容易过快下结论，应先核对事实。"
+
+    def model(snapshot):
+        nonlocal claim_id, model_calls
+        model_calls += 1
+        history = snapshot.capability_history
+        if model_calls == 1:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="commit_ai_world_claim",
+                        arguments={
+                            "domain": "self",
+                            "statement": "我在类似判断中应更快给出结论。",
+                            "evidence_refs": [
+                                {"object_id": seed.user_observation_id, "revision": 1},
+                                {"object_id": seed.assistant_observation_id, "revision": 1},
+                            ],
+                            "confidence": 0.62,
+                            "scope_key": "judgment.pacing",
+                            "tags": ["core_context"],
+                        },
+                    ),
+                )
+            )
+        if model_calls == 2:
+            created = history[-1]
+            assert created.ok is True
+            claim_id = created.data["claim"]["claim_id"]
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="revise_claim",
+                        arguments={
+                            "target_ref": {"object_id": claim_id, "revision": 1},
+                            "reason": "用户提供了直接纠正，修订模型自身的判断习惯认知。",
+                            "evidence_refs": [
+                                {"object_id": seed.user_observation_id, "revision": 1},
+                                {"object_id": seed.assistant_observation_id, "revision": 1},
+                            ],
+                            "replacement_content": revised_statement,
+                            "confidence": 0.94,
+                        },
+                    ),
+                )
+            )
+        if model_calls == 3:
+            revised = history[-1]
+            assert revised.ok is True
+            assert revised.data["new_revision"] == 2
+            return ModelDirective(response="我已修订自身维度中的判断习惯。")
+
+        # The new session must receive the latest active AI-Self claim from World.
+        self_items = snapshot.cockpit["ai_identity"][AIWorldDomain.SELF.value]
+        current = next(item for item in self_items if item["object_id"] == claim_id)
+        assert current["revision"] == 2
+        assert current["subject_id"] == AI_SELF_SUBJECT_ID
+        assert current["dimension"] == "dim:ai_self"
+        assert current["statement"] == revised_statement
+        return ModelDirective(response="我会按修订后的自我认知先核实证据。")
+
+    runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
+    first = runtime.run_turn(
+        session_id="ai-self-maintenance-write",
+        turn_index=1,
+        user_input="请根据刚才的纠正维护你的自我认知。",
+        current_topic=None,
+        occurred_at=NOW,
+    )
+    assert first.runtime.response == "我已修订自身维度中的判断习惯。"
+    second = runtime.run_turn(
+        session_id="ai-self-maintenance-read",
+        turn_index=1,
+        user_input="继续处理工程任务。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=1),
+    )
+    assert second.runtime.response == "我会按修订后的自我认知先核实证据。"
+    assert model_calls == 4
+    assert store.get_payload(claim_id)["revision"] == 2
+    assert store.get_payload(claim_id)["subject_id"] == AI_SELF_SUBJECT_ID

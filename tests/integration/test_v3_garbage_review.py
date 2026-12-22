@@ -5,8 +5,12 @@ import pytest
 import aios_core.cleaning.pipeline as cleaning_pipeline
 from aios_core.cleaning import GarbageReviewService
 from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.ai_world import AIWorldClaimRequest, AIWorldCognitionService, AIWorldDomain, AI_SELF_SUBJECT_ID
 from aios_core.contracts.enums import GarbageReviewState, ObjectType
 from aios_core.contracts.refs import ObjectRef
+from aios_core.runtime.capabilities import CapabilityCall
+from aios_core.runtime.cognitive_runtime import ModelDirective
+from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -362,3 +366,223 @@ def test_runtime_exposes_candidate_submission_and_independent_review_capabilitie
     assert "list_pending_garbage_review_candidates" in {
         item["name"] for item in runtime.registry.catalog()
     }
+
+
+def _ai_self_scenario(tmp_path, suffix: str):
+    db = tmp_path / f"world-ai-self-{suffix}.sqlite"
+    store = SQLiteWorldStore(db)
+    ingestor = ConversationIngestor(store)
+    turn = ingestor.commit_turn(
+        session_id=f"garbage-review-ai-self-{suffix}",
+        turn_index=1,
+        user_text="请在这次协作中按约定先核验来源和证据。",
+        assistant_text="我会在本次任务中先核验来源，再决定是否持久化结论。",
+        occurred_at=NOW,
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.catch_up()
+    claim = AIWorldCognitionService(store=store, index=index).commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.SELF,
+            statement=f"AI Self 可审计候选 {suffix}：我会先核验来源。",
+            evidence_refs=(
+                ObjectRef(object_id=turn.user_observation_id, revision=1),
+                ObjectRef(object_id=turn.assistant_observation_id, revision=1),
+            ),
+            confidence=0.9,
+            tags=("core_context",),
+        ),
+        learned_at=NOW + timedelta(minutes=1),
+    )
+    service = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        evidence_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    claim_ref = ObjectRef(object_id=claim.claim.claim_id, revision=1)
+    record_refs = (
+        ObjectRef(object_id=turn.user_observation_id, revision=1),
+        ObjectRef(object_id=turn.assistant_observation_id, revision=1),
+    )
+    return store, index, service, claim_ref, record_refs
+
+
+def test_ai_self_garbage_review_supports_cross_subject_evidence_and_preserves_sources(tmp_path):
+    store, _index, service, claim_ref, record_refs = _ai_self_scenario(tmp_path, "reject")
+    candidate_ref = service.submit_candidate(
+        claim_ref=claim_ref,
+        record_refs=record_refs,
+        candidate_reason="第一遍认为这条模型自我承诺可能只是一次性表述。",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    rejected = service.review_candidate_with_model(
+        candidate_ref=candidate_ref,
+        reviewer=lambda _payload: {
+            "decision": "reject",
+            "reason": "该自我承诺与用户明确要求及本轮实际回应有关，具有持续维护价值。",
+        },
+        reviewed_at=NOW + timedelta(minutes=3),
+        reviewer_id="fake-ai-self-reviewer",
+    )
+    assert rejected.review_state is GarbageReviewState.REJECTED
+    assert store.get_payload(claim_ref.object_id)["subject_id"] == AI_SELF_SUBJECT_ID
+    assert store.get_payload(claim_ref.object_id)["status"] == "active"
+    for ref in record_refs:
+        assert store.get_payload(ref.object_id, revision=ref.revision)["subject_id"] == "user_1"
+
+
+def test_ai_self_garbage_review_confirmation_retracts_self_claim_not_user_observations(tmp_path):
+    store, _index, service, claim_ref, record_refs = _ai_self_scenario(tmp_path, "confirm")
+    candidate_ref = service.submit_candidate(
+        claim_ref=claim_ref,
+        record_refs=record_refs,
+        candidate_reason="第一遍认为这条候选不是持续有效的自我认知。",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    confirmed = service.review_candidate_with_model(
+        candidate_ref=candidate_ref,
+        reviewer=lambda _payload: {
+            "decision": "confirm",
+            "reason": "独立复核表明该说法只针对单次任务，不应保留为持续自我维度主张。",
+        },
+        reviewed_at=NOW + timedelta(minutes=3),
+        reviewer_id="fake-ai-self-reviewer",
+    )
+    assert confirmed.review_state is GarbageReviewState.CONFIRMED
+    claim = store.get_payload(claim_ref.object_id)
+    assert claim["subject_id"] == AI_SELF_SUBJECT_ID
+    assert claim["status"] == "retracted"
+    for ref in record_refs:
+        raw = store.get_payload(ref.object_id, revision=ref.revision)
+        assert raw["subject_id"] == "user_1"
+        assert raw["status"] == "active"
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    for ref in record_refs:
+        raw = store.get_payload(ref.object_id, revision=ref.revision)
+        assert not admission.is_admitted(ref.object_id, ObjectType.OBSERVATION.value, raw)
+
+
+def test_runtime_routes_garbage_review_capabilities_to_ai_self_subject(tmp_path):
+    store, index, _service, claim_ref, record_refs = _ai_self_scenario(
+        tmp_path,
+        "runtime",
+    )
+    reviewer_calls = []
+
+    def model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="submit_garbage_review_candidate",
+                        arguments={
+                            "claim_ref": claim_ref.model_dump(mode="json"),
+                            "record_refs": [
+                                ref.model_dump(mode="json") for ref in record_refs
+                            ],
+                            "candidate_reason": "第一遍认为这条 AI Self 可能只是单次任务承诺。",
+                        },
+                    ),
+                )
+            )
+        if len(history) == 1:
+            submitted = history[-1]
+            assert submitted.ok is True
+            assert submitted.data["review_state"] == "pending"
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="list_pending_garbage_review_candidates",
+                        arguments={"limit": 10},
+                    ),
+                )
+            )
+        if len(history) == 2:
+            listed = history[-1]
+            assert listed.ok is True
+            candidate = next(
+                item
+                for item in listed.data["candidates"]
+                if item["target_claim_ref"]["object_id"] == claim_ref.object_id
+            )
+            assert candidate["subject_id"] == AI_SELF_SUBJECT_ID
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="review_garbage_review_candidate",
+                        arguments={"candidate_ref": candidate["candidate_ref"]},
+                    ),
+                )
+            )
+        reviewed = history[-1]
+        assert reviewed.ok is True
+        assert reviewed.data["review_state"] == GarbageReviewState.REJECTED.value
+        return ModelDirective(response="AI Self 候选已被独立审核，原始主体和证据均已保留。")
+
+    def fake_reviewer(payload):
+        reviewer_calls.append(payload)
+        return {
+            "decision": "reject",
+            "reason": "该自我承诺有用户反馈和模型回应双侧证据，保留为持续自我维度记忆。",
+        }
+
+    model.review_garbage_candidate = fake_reviewer  # type: ignore[attr-defined]
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        max_tool_rounds=4,
+    )
+    result = runtime.run_turn(
+        session_id="garbage-review-ai-self-runtime",
+        turn_index=1,
+        user_input="检查这条 AI Self 候选。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=5),
+    )
+    assert result.runtime.response.startswith("AI Self 候选已被独立审核")
+    assert [
+        item.name for item in result.runtime.capability_history
+    ] == [
+        "submit_garbage_review_candidate",
+        "list_pending_garbage_review_candidates",
+        "review_garbage_review_candidate",
+    ]
+    assert len(reviewer_calls) == 1
+    assert store.get_payload(claim_ref.object_id)["subject_id"] == AI_SELF_SUBJECT_ID
+    assert store.get_payload(claim_ref.object_id)["status"] == "active"
+    for ref in record_refs:
+        raw = store.get_payload(ref.object_id, revision=ref.revision)
+        assert raw["subject_id"] == "user_1"
+        assert raw["status"] == "active"
+
+
+def test_ai_self_candidate_listing_isolated_to_the_evidence_user(tmp_path):
+    store, index, owner_service, claim_ref, record_refs = _ai_self_scenario(
+        tmp_path,
+        "tenant-isolation",
+    )
+    candidate_ref = owner_service.submit_candidate(
+        claim_ref=claim_ref,
+        record_refs=record_refs,
+        candidate_reason="AI Self claim sourced from User One's conversation.",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    assert [item.object_id for item in owner_service.list_pending_candidates()] == [
+        candidate_ref.object_id
+    ]
+
+    other_user_service = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        evidence_subject_ids=("user_2", AI_SELF_SUBJECT_ID),
+    )
+    assert other_user_service.list_pending_candidates() == ()
+    with pytest.raises(ValueError, match="evidence subject scope"):
+        other_user_service.get_candidate(candidate_ref)

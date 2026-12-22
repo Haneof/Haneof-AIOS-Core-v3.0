@@ -43,9 +43,13 @@ class GarbageRetractionService:
         store: SQLiteWorldStore,
         index: WorldSearchIndex | None = None,
         subject_id: str = "user_1",
+        evidence_subject_ids: Sequence[str] | None = None,
     ) -> None:
         self._revision = CognitionRevisionService(
-            store=store, index=index, subject_id=subject_id
+            store=store,
+            index=index,
+            subject_id=subject_id,
+            evidence_subject_ids=evidence_subject_ids,
         )
 
     def retract(
@@ -60,9 +64,12 @@ class GarbageRetractionService:
         """Retract the Claim with one or more exact source revisions as counter-evidence."""
         if record_ref is not None and record_refs is not None:
             raise ValueError("provide record_ref or record_refs, not both")
-        pinned_records = tuple(
-            record_refs if record_refs is not None else (() if record_ref is None else (record_ref,))
-        )
+        if record_refs is not None:
+            pinned_records = tuple(record_refs)
+        elif record_ref is not None:
+            pinned_records = (record_ref,)
+        else:
+            pinned_records = ()
         if not pinned_records or any(ref.revision is None for ref in pinned_records):
             raise ValueError("retraction requires pinned source record references")
         request = ClaimRevisionRequest(
@@ -88,10 +95,17 @@ class GarbageReviewService:
         store: SQLiteWorldStore,
         index: WorldSearchIndex | None = None,
         subject_id: str = "user_1",
+        evidence_subject_ids: Sequence[str] | None = None,
     ) -> None:
         self.store = store
         self.index = index
-        self.subject_id = subject_id
+        self.subject_id = str(subject_id).strip()
+        allowed = tuple(dict.fromkeys((self.subject_id, *(evidence_subject_ids or ()))))
+        self.evidence_subject_ids = frozenset(
+            str(item).strip() for item in allowed if str(item).strip()
+        )
+        if not self.subject_id or not self.evidence_subject_ids:
+            raise ValueError("garbage review requires a target subject and evidence subjects")
 
     def submit_candidate(
         self,
@@ -134,6 +148,8 @@ class GarbageReviewService:
                     evidence_ref.object_id, revision=evidence_ref.revision
                 )
             )
+            if evidence.subject_id != self.subject_id:
+                raise ValueError("Claim evidence set crosses the target Claim subject scope")
             supported_records.update(
                 (member.object_id, int(member.revision or 0))
                 for member in evidence.member_refs
@@ -144,8 +160,10 @@ class GarbageReviewService:
                 record_ref.object_id, revision=record_ref.revision
             )
             Observation.model_validate(raw)
-            if str(raw.get("subject_id") or "") != self.subject_id:
-                raise ValueError("garbage candidate source crosses the configured subject scope")
+            if str(raw.get("subject_id") or "") not in self.evidence_subject_ids:
+                raise ValueError(
+                    "garbage candidate source crosses the configured evidence subject scope"
+                )
             if (record_ref.object_id, int(record_ref.revision)) not in supported_records:
                 raise ValueError(
                     "garbage candidate source is not pinned support evidence for the target Claim"
@@ -232,13 +250,23 @@ class GarbageReviewService:
             subject_id=self.subject_id,
         )
         candidates = tuple(GarbageReviewCandidate.model_validate(row) for row in rows)
-        return tuple(
-            candidate for candidate in candidates
-            if candidate.review_state in {
+        visible: list[GarbageReviewCandidate] = []
+        for candidate in candidates:
+            if candidate.review_state not in {
                 GarbageReviewState.PENDING,
                 GarbageReviewState.CONFIRMING,
+            }:
+                continue
+            # AI-Self Claims share one subject id, but their source evidence is
+            # scoped to the initiating user. Never surface another user's review
+            # candidate merely because its target Claim belongs to AI Self.
+            source_subjects = {
+                str(self.store.get_payload(ref.object_id, revision=ref.revision).get("subject_id") or "")
+                for ref in candidate.record_refs
             }
-        )
+            if source_subjects.issubset(self.evidence_subject_ids):
+                visible.append(candidate)
+        return tuple(visible)
 
     def get_candidate(self, candidate_ref: ObjectRef) -> GarbageReviewCandidate:
         if candidate_ref.revision is None:
@@ -249,6 +277,20 @@ class GarbageReviewService:
         candidate = GarbageReviewCandidate.model_validate(payload)
         if candidate.subject_id != self.subject_id:
             raise ValueError("garbage review candidate crosses the configured subject scope")
+        target_payload = self.store.get_payload(
+            candidate.target_claim_ref.object_id,
+            revision=candidate.target_claim_ref.revision,
+        )
+        target_claim = Claim.model_validate(target_payload)
+        if target_claim.subject_id != self.subject_id:
+            raise ValueError("garbage review candidate target Claim subject mismatch")
+        for ref in candidate.record_refs:
+            raw = self.store.get_payload(ref.object_id, revision=ref.revision)
+            Observation.model_validate(raw)
+            if str(raw.get("subject_id") or "") not in self.evidence_subject_ids:
+                raise ValueError(
+                    "garbage candidate source crosses the configured evidence subject scope"
+                )
         return candidate
 
     def review_payload(self, candidate_ref: ObjectRef) -> dict[str, Any]:
@@ -458,6 +500,7 @@ class GarbageReviewService:
             store=self.store,
             index=self.index,
             subject_id=self.subject_id,
+            evidence_subject_ids=tuple(self.evidence_subject_ids),
         ).retract(
             claim_ref=current.target_claim_ref,
             record_refs=current.record_refs,

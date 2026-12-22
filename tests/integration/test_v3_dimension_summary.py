@@ -173,6 +173,10 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         window_end=WINDOW_END,
         include_summary_sources=True,
     )
+    assert any(
+        item.object_id == historical_day.object_id
+        for item in historical_week_input.sources
+    )
     historical_week = before_cleaning.commit(
         historical_week_input,
         content="历史周总结引用了日总结。",
