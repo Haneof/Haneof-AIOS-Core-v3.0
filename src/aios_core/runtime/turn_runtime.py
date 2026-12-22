@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
 
 from aios_core.storage.idempotency import canonical_json_dumps
+from aios_core.cleaning.admission import GarbageSourceAdmission
 
 from .turn_execution import TurnExecutionStore
 
@@ -302,6 +303,25 @@ class FusedTurnRuntime:
         self.index = index
         self.vector_index = vector_index
         self.subject_id = subject_id.strip()
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+        )
+        self._external_source_admission = source_admission
+
+        def admit_memory_source(
+            object_id: str,
+            object_type: str,
+            payload: dict[str, Any],
+        ) -> bool:
+            if not self._durable_source_admission(object_id, object_type, payload):
+                return False
+            return (
+                self._external_source_admission is None
+                or bool(self._external_source_admission(object_id, object_type, payload))
+            )
+
+        self._admit_memory_source = admit_memory_source
         self.ingestor = ConversationIngestor(store, subject_id=self.subject_id)
         self.turn_executions = TurnExecutionStore(store.db_path)
         self.continuity = ConversationContinuityService(
@@ -332,6 +352,7 @@ class FusedTurnRuntime:
             store=store,
             default_limit=recommendation_limit,
             vector_index=vector_index,
+            source_admission=self._admit_memory_source,
         )
         self.topic_state = TopicStateService()
         self.context_controller = context_controller or ContextController()
@@ -1790,17 +1811,22 @@ class FusedTurnRuntime:
             as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
         )
-        return [
-            {
-                "object_id": hit.object_id,
-                "revision": hit.revision,
-                "object_type": hit.object_type,
-                "dimension": hit.dimension,
-                "excerpt": hit.excerpt,
-                "retrieval_score": hit.score,
-            }
-            for hit in page.hits
-        ]
+        results: list[dict[str, Any]] = []
+        for hit in page.hits:
+            payload = self.store.get_payload(hit.object_id, revision=hit.revision)
+            if not self._admit_memory_source(hit.object_id, hit.object_type, payload):
+                continue
+            results.append(
+                {
+                    "object_id": hit.object_id,
+                    "revision": hit.revision,
+                    "object_type": hit.object_type,
+                    "dimension": hit.dimension,
+                    "excerpt": hit.excerpt,
+                    "retrieval_score": hit.score,
+                }
+            )
+        return results
 
     def _cutoff_store(
         self,
@@ -2611,6 +2637,7 @@ class FusedTurnRuntime:
             index=self.index,
             subject_id=self.subject_id,
             max_items_per_dimension=self.all_dimensions.max_items_per_dimension,
+            source_admission=self._admit_memory_source,
         )
         projection = projection_reader.project(
             dimensions=dimensions,
@@ -2645,7 +2672,15 @@ class FusedTurnRuntime:
             as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
         )
-        return [self._search_hit_payload(hit) for hit in page.hits]
+        return [
+            self._search_hit_payload(hit)
+            for hit in page.hits
+            if self._admit_memory_source(
+                hit.object_id,
+                hit.object_type,
+                self.store.get_payload(hit.object_id, revision=hit.revision),
+            )
+        ]
 
     def _search_timeline(
         self,
@@ -2667,7 +2702,15 @@ class FusedTurnRuntime:
             as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 100)),
         )
-        return [self._search_hit_payload(hit) for hit in page.hits]
+        return [
+            self._search_hit_payload(hit)
+            for hit in page.hits
+            if self._admit_memory_source(
+                hit.object_id,
+                hit.object_type,
+                self.store.get_payload(hit.object_id, revision=hit.revision),
+            )
+        ]
 
     def _follow_relation(
         self,
