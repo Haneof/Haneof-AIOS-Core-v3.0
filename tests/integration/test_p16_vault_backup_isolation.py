@@ -23,13 +23,22 @@ def _create_synthetic_vault_file(path: Path) -> str:
             """
             CREATE TABLE credentials (
                 credential_id TEXT PRIMARY KEY,
+                platform TEXT NOT NULL,
+                account_label TEXT NOT NULL,
+                created_at TEXT NOT NULL,
                 protected_secret BLOB NOT NULL
             )
             """
         )
         connection.execute(
-            "INSERT INTO credentials VALUES (?, ?)",
-            ("synthetic-credential-id", SYNTHETIC_PROTECTED_SECRET),
+            "INSERT INTO credentials VALUES (?, ?, ?, ?, ?)",
+            (
+                "synthetic-credential-id",
+                "synthetic.example",
+                "Synthetic account label",
+                "2026-12-22T00:00:00Z",
+                SYNTHETIC_PROTECTED_SECRET,
+            ),
         )
         connection.commit()
     return _sha256(path)
@@ -55,10 +64,19 @@ def _assert_unrelated_vault_files_unchanged(
     assert _sha256(vault_path) == expected_hash
     with sqlite3.connect(vault_path) as connection:
         row = connection.execute(
-            "SELECT protected_secret FROM credentials WHERE credential_id = ?",
+            """
+            SELECT platform, account_label, created_at, protected_secret
+            FROM credentials
+            WHERE credential_id = ?
+            """,
             ("synthetic-credential-id",),
         ).fetchone()
-    assert row == (SYNTHETIC_PROTECTED_SECRET,)
+    assert row == (
+        "synthetic.example",
+        "Synthetic account label",
+        "2026-12-22T00:00:00Z",
+        SYNTHETIC_PROTECTED_SECRET,
+    )
     assert wal.read_bytes() == expected_wal
     assert shm.read_bytes() == expected_shm
 
