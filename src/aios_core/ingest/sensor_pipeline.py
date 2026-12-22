@@ -149,6 +149,7 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_imu",
                 source_kind="wearable_imu",
+                metadata={"dimension": "dim:wearable_motion", "source_family": "wearable_sensor"},
                 modality="motion",
                 value={
                     "motion_class": macro.motion_class,
@@ -181,6 +182,7 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_imu",
                 source_kind="wearable_imu_impact",
+                metadata={"dimension": "dim:wearable_motion", "source_family": "wearable_sensor"},
                 modality="motion_impact",
                 value={
                     "peak_g": impact.peak_g,
@@ -242,6 +244,7 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_ppg",
                 source_kind="wearable_ppg",
+                metadata={"dimension": "dim:wearable_vitals", "source_family": "wearable_sensor"},
                 modality="vital_hr",
                 value={
                     "mean_bpm": ep.mean_value,
@@ -275,6 +278,7 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_ppg",
                 source_kind="wearable_ppg_anomaly",
+                metadata={"dimension": "dim:wearable_vitals", "source_family": "wearable_sensor"},
                 modality="vital_hr_anomaly",
                 value={
                     "peak_bpm": peak_bpm,
@@ -366,6 +370,7 @@ class WearableSensorPipeline:
             recorded_at=now,
             created_by="pipeline:wearable_audio",
             source_kind="wearable_mic",
+            metadata={"dimension": "dim:wearable_audio", "source_family": "wearable_sensor"},
             modality="audio_transcript",
             value={
                 "transcript": transcript,
@@ -424,6 +429,7 @@ class WearableSensorPipeline:
             recorded_at=now,
             created_by="pipeline:wearable_camera",
             source_kind="wearable_camera",
+            metadata={"dimension": "dim:wearable_camera", "source_family": "wearable_sensor"},
             modality="image_caption",
             value={
                 "caption": caption,
