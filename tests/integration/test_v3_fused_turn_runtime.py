@@ -637,6 +637,250 @@ def test_runtime_can_create_revise_and_retract_ai_self_world_claim(tmp_path):
     )
     assert store.get_payload(claim_id, revision=3)["status"] == "retracted"
 
+def test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users(tmp_path):
+    db = tmp_path / "ai_world_conflict_lifecycle.db"
+    store = SQLiteWorldStore(db)
+    old_observation = Observation(
+        object_id="obs_ai_world_conflict_old_preference",
+        subject_id="user_A",
+        occurred=TemporalExtent.point(NOW - timedelta(days=2)),
+        learned_at=NOW - timedelta(days=2),
+        recorded_at=NOW - timedelta(days=2),
+        created_by="ai-world-conflict-lifecycle-test",
+        source_kind="conversation",
+        modality="text",
+        value="我之前明确偏好简短回答。",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [old_observation],
+        OperationRequest(
+            operation_name="test.seed.ai_world_conflict_lifecycle.old",
+            expected_world_revision=0,
+            reason="seed User A's earlier communication preference",
+            idempotency_key="ai-world-conflict-lifecycle-old",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service_a = AIWorldCognitionService(
+        store=store,
+        index=index,
+        user_id="user_A",
+    )
+    user_claim = service_a.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="用户当前偏好简短回答。",
+            evidence_refs=(ObjectRef(object_id=old_observation.object_id, revision=1),),
+            confidence=0.94,
+            scope_key="communication.detail_level",
+        ),
+        learned_at=NOW - timedelta(days=1),
+    )
+    calibration = service_a.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.CALIBRATION,
+            statement="我曾把用户的沟通偏好固定为简短回答，需要根据新反馈持续校准。",
+            evidence_refs=(
+                ObjectRef(object_id=user_claim.claim.claim_id, revision=1),
+                ObjectRef(object_id=old_observation.object_id, revision=1),
+            ),
+            confidence=0.84,
+            scope_key="calibration.communication_detail_level",
+        ),
+        learned_at=NOW - timedelta(days=1) + timedelta(seconds=1),
+    )
+    calibration_id = calibration.claim.claim_id
+    user_claim_id = user_claim.claim.claim_id
+
+    correction_observation = Observation(
+        object_id="obs_ai_world_conflict_new_correction",
+        subject_id="user_A",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="ai-world-conflict-lifecycle-test",
+        source_kind="conversation",
+        modality="text",
+        value="我现在明确要求回答更完整详细，不再偏好简短回答。",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [correction_observation],
+        OperationRequest(
+            operation_name="test.seed.ai_world_conflict_lifecycle.correction",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed User A's newer contradictory direct feedback",
+            idempotency_key="ai-world-conflict-lifecycle-correction",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    user_revision = service_a.revise(
+        target_ref=ObjectRef(object_id=user_claim_id, revision=1),
+        evidence_refs=(ObjectRef(object_id=correction_observation.object_id, revision=1),),
+        counter_evidence_refs=(ObjectRef(object_id=old_observation.object_id, revision=1),),
+        replacement_statement="用户当前明确要求回答更完整详细，不再偏好简短回答。",
+        reason="新的直接反馈与此前的简短回答偏好相反。",
+        confidence=0.98,
+        changed_at=NOW + timedelta(seconds=1),
+    )
+    assert user_revision.new_revision == 2
+    assert store.get_payload(user_claim_id, revision=1)["content"] == "用户当前偏好简短回答。"
+    current_user_claim = store.get_payload(user_claim_id)
+    assert current_user_claim["revision"] == 2
+    assert current_user_claim["status"] == "active"
+    user_counter_ref = current_user_claim["counter_evidence_set_refs"][0]
+    user_counter_set = store.get_payload(
+        user_counter_ref["object_id"],
+        revision=user_counter_ref["revision"],
+    )
+    assert {
+        "object_id": old_observation.object_id,
+        "revision": 1,
+    } in user_counter_set["member_refs"]
+
+    calibration_v1 = store.get_payload(calibration_id, revision=1)
+    calibration_v2 = store.get_payload(calibration_id)
+    assert calibration_v1["subject_id"] == AI_SELF_SUBJECT_ID
+    assert calibration_v1["status"] == "active"
+    assert calibration_v2["revision"] == 2
+    assert calibration_v2["status"] == "stale_review_required"
+    assert {
+        "object_id": user_claim_id,
+        "revision": 1,
+    } in calibration_v2["metadata"]["stale_due_to_refs"]
+    assert (calibration_id, 1) in user_revision.stale_refs
+
+    def user_a_model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="revise_claim",
+                        arguments={
+                            "target_ref": {
+                                "object_id": calibration_id,
+                                "revision": 2,
+                            },
+                            "reason": "上游用户理解已被新证据修正，重评 AI Self Calibration。",
+                            "evidence_refs": [
+                                {"object_id": user_claim_id, "revision": 2},
+                                {"object_id": correction_observation.object_id, "revision": 1},
+                            ],
+                            "counter_evidence_refs": [
+                                {"object_id": old_observation.object_id, "revision": 1}
+                            ],
+                            "replacement_content": (
+                                "我必须把用户沟通偏好视为随新证据更新的状态；"
+                                "用户目前明确要求回答更完整详细，不应继续沿用旧的简短偏好判断。"
+                            ),
+                            "confidence": 0.97,
+                        },
+                    ),
+                )
+            )
+
+        revised = history[-1]
+        assert revised.name == "revise_claim"
+        assert revised.ok is True
+        assert revised.data["claim_id"] == calibration_id
+        assert revised.data["previous_revision"] == 2
+        assert revised.data["new_revision"] == 3
+        return ModelDirective(response="AI Self Calibration 已根据新旧证据重新校准。")
+
+    runtime_a = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=user_a_model,
+        subject_id="user_A",
+    )
+    reevaluation = runtime_a.run_turn(
+        session_id="user-a-calibration-review",
+        turn_index=1,
+        user_input="请重新评估被标记为过时的自我校准记录。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(seconds=2),
+    )
+    assert [item.name for item in reevaluation.runtime.capability_history] == ["revise_claim"]
+    assert reevaluation.runtime.response == "AI Self Calibration 已根据新旧证据重新校准。"
+
+    calibration_v3 = store.get_payload(calibration_id)
+    assert calibration_v3["revision"] == 3
+    assert calibration_v3["status"] == "active"
+    assert calibration_v3["subject_id"] == AI_SELF_SUBJECT_ID
+    assert "更完整详细" in calibration_v3["content"]
+    calibration_support_ref = calibration_v3["support_evidence_set_refs"][0]
+    calibration_support = store.get_payload(
+        calibration_support_ref["object_id"],
+        revision=calibration_support_ref["revision"],
+    )
+    assert {
+        "object_id": user_claim_id,
+        "revision": 2,
+    } in calibration_support["member_refs"]
+    assert {
+        "object_id": correction_observation.object_id,
+        "revision": 1,
+    } in calibration_support["member_refs"]
+    calibration_counter_ref = calibration_v3["counter_evidence_set_refs"][0]
+    calibration_counter = store.get_payload(
+        calibration_counter_ref["object_id"],
+        revision=calibration_counter_ref["revision"],
+    )
+    assert {
+        "object_id": old_observation.object_id,
+        "revision": 1,
+    } in calibration_counter["member_refs"]
+
+    def user_b_model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="read_ai_world",
+                        arguments={
+                            "domains": ["user_understanding", "calibration"],
+                            "limit": 50,
+                        },
+                    ),
+                )
+            )
+
+        read = history[-1]
+        assert read.name == "read_ai_world"
+        assert read.ok is True
+        assert user_claim_id not in {item["object_id"] for item in read.data}
+        shared_calibration = next(
+            item for item in read.data if item["object_id"] == calibration_id
+        )
+        assert shared_calibration["revision"] == 3
+        assert shared_calibration["subject_id"] == AI_SELF_SUBJECT_ID
+        assert "更完整详细" in shared_calibration["statement"]
+        return ModelDirective(response="User B 只读到了共享的 AI Self Calibration。")
+
+    runtime_b = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=user_b_model,
+        subject_id="user_B",
+    )
+    user_b_result = runtime_b.run_turn(
+        session_id="user-b-calibration-isolation",
+        turn_index=1,
+        user_input="读取我的用户理解与 AI Self Calibration。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(seconds=3),
+    )
+    assert [item.name for item in user_b_result.runtime.capability_history] == ["read_ai_world"]
+    assert user_b_result.runtime.response == "User B 只读到了共享的 AI Self Calibration。"
+
+
 def test_new_session_loads_only_explicit_core_ai_world_context(tmp_path):
     db = tmp_path / "world.db"
     store = SQLiteWorldStore(db)
