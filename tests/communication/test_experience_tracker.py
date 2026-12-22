@@ -318,3 +318,74 @@ def test_followup_feedback_evidence_cannot_be_consumed_twice(tmp_path):
             action_ref=assistant_ref,
             recorded_at=NOW + timedelta(minutes=3),
         )
+
+
+def test_counterexamples_are_not_feedback_timing_or_consumption_evidence(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "counterexample-separation.db")
+    tracker = ExperienceTracker(store=store)
+
+    assistant_s1 = _seed_conversation_message(
+        store, obs_id="assistant_s1_turn_1", role="assistant",
+        session_id="s1", turn_index=1, occurred_at=NOW, text="第一段助手回复。",
+    )
+    feedback_s1 = _seed_conversation_message(
+        store, obs_id="user_s1_turn_2", role="user",
+        session_id="s1", turn_index=2,
+        occurred_at=NOW + timedelta(minutes=1),
+        text="第一段回答太长，请简洁一点。",
+    )
+    assistant_s2 = _seed_conversation_message(
+        store, obs_id="assistant_s2_turn_1", role="assistant",
+        session_id="s2", turn_index=1,
+        occurred_at=NOW + timedelta(minutes=2), text="第二段助手回复。",
+    )
+    counterexample_s2 = _seed_conversation_message(
+        store, obs_id="user_s2_turn_2", role="user",
+        session_id="s2", turn_index=2,
+        occurred_at=NOW + timedelta(minutes=3),
+        text="这条证据先作为另一经验的反例保存。",
+    )
+
+    first = tracker.record_interaction_experience(
+        scenario="daily_chat", style="detailed",
+        user_reaction=UserReaction.RESISTED,
+        evidence_refs=[feedback_s1], action_ref=assistant_s1,
+        counterexample_refs=[counterexample_s2],
+        recorded_at=NOW + timedelta(minutes=4),
+    )
+    first_payload = store.get_payload(first.experience_id, revision=first.revision)
+    source_keys = {
+        (item.get("object_id"), item.get("revision"))
+        for item in first_payload.get("source_refs", [])
+        if isinstance(item, dict)
+    }
+    metadata = first_payload.get("metadata") or {}
+    evidence_keys = {
+        (item.get("object_id"), item.get("revision"))
+        for item in metadata.get("evidence_refs", [])
+        if isinstance(item, dict)
+    }
+    counterexample_key = (counterexample_s2.object_id, counterexample_s2.revision)
+    assert counterexample_key in source_keys
+    assert counterexample_key not in evidence_keys
+    stored_counterexamples = {
+        (item.get("object_id"), item.get("revision"))
+        for item in first_payload.get("counterexample_refs", [])
+        if isinstance(item, dict)
+    }
+    assert counterexample_key in stored_counterexamples
+
+    # The same Observation can later be consumed as real feedback for the
+    # assistant output in its own session; its earlier counterexample role
+    # must not trigger a false timing or duplicate-consumption rejection.
+    second = tracker.record_interaction_experience(
+        scenario="daily_chat", style="detailed",
+        user_reaction=UserReaction.ACCEPTED,
+        evidence_refs=[counterexample_s2], action_ref=assistant_s2,
+        recorded_at=NOW + timedelta(minutes=5),
+    )
+    assert second.experience_id != first.experience_id
+    second_payload = store.get_payload(second.experience_id, revision=second.revision)
+    assert second_payload["metadata"]["evidence_refs"] == [
+        counterexample_s2.model_dump(mode="json")
+    ]

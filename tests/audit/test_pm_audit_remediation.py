@@ -90,60 +90,75 @@ def test_overflow_turns_persist_across_restarts(tmp_path):
 
 
 def test_communication_experience_updates_automatically_in_turns(tmp_path):
-    """DEF-002: FusedTurnRuntime must automatically evaluate and record communication experiences across turns."""
+    """DEF-002: only a later explicit user reaction updates the prior output's style."""
     db = tmp_path / "world.db"
     store = SQLiteWorldStore(db)
     index = WorldSearchIndex(db, store=store)
     index.rebuild()
 
-    turn_count = 0
+    responses = iter(
+        [
+            "今天杭州天气以晴到多云为主，当前气温约22度，午后温度可能继续上升；"
+            "如果长时间在户外，建议留意紫外线和补水，晚间出行可带一件薄外套。",
+            "我理解你的反馈。接下来我会先给出结论，再按重要程度说明原因、关键条件"
+            "和可能的例外，并把不确定的信息单独标出来，避免把猜测当成事实。",
+            "好的，我会先给结论，再用简短要点说明依据和需要注意的例外。",
+        ]
+    )
 
     def model(snapshot):
-        nonlocal turn_count
-        turn_count += 1
-        if turn_count == 1:
-            return ModelDirective(response="今天杭州天气晴朗，气温22度。")
-        elif turn_count == 2:
-            return ModelDirective(response="收到，已切换为精简直言模式。")
-        return ModelDirective(response="好的。")
+        return ModelDirective(response=next(responses))
 
     runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
     session_id = "comm_test_session"
 
-    # Turn 1: Normal friendly question -> triggers automatic ACCEPTED feedback
+    # Turn 1: a request is not feedback on the assistant answer generated after it.
     res1 = runtime.run_turn(
-        session_id=session_id,
-        turn_index=1,
-        user_input="今天天气怎么样？",
-        occurred_at=NOW,
+        session_id=session_id, turn_index=1,
+        user_input="今天天气怎么样？", occurred_at=NOW,
     )
     assert res1.runtime.termination_reason == "responded"
+    assert runtime.experience_tracker.get_style_stats("daily_chat") == []
+    assert runtime.experience_tracker.current(scenario="daily_chat") == ()
 
-    stats_1 = runtime.experience_tracker.get_style_stats("daily_chat")
-    assert len(stats_1) >= 1
-    concise_stat = next((s for s in stats_1 if s.style == "concise"), None)
-    assert concise_stat is not None
-    assert concise_stat.accepted_count >= 1
-    assert concise_stat.resisted_count == 0
-
-    # Turn 2: User explicitly expresses resistance ("太啰嗦了，别废话，挑重点讲")
+    # Turn 2: explicit resistance evaluates only the immediately prior assistant output.
     res2 = runtime.run_turn(
-        session_id=session_id,
-        turn_index=2,
-        user_input="太啰嗦了，别废话，挑重点讲！",
+        session_id=session_id, turn_index=2,
+        user_input="回答太长了，请简洁一点。",
         occurred_at=NOW + timedelta(minutes=1),
     )
     assert res2.runtime.termination_reason == "responded"
-
-    # Verify that RESISTED reaction was automatically recorded
     stats_2 = runtime.experience_tracker.get_style_stats("daily_chat")
-    concise_stat_2 = next(s for s in stats_2 if s.style == "concise")
-    assert concise_stat_2.resisted_count >= 1
+    detailed_2 = next(s for s in stats_2 if s.style == "detailed")
+    assert detailed_2.resisted_count == 1
+    assert detailed_2.accepted_count == 0
 
-    # Verify Bayesian effective style computation incorporates this resistance
+    _, _, assistant_turn_1_id = runtime.ingestor._turn_identity(session_id, 1)
+    experience_2 = runtime.experience_tracker.current(scenario="daily_chat")[0]
+    assert experience_2.action_ref.object_id == assistant_turn_1_id
+    assert experience_2.action_ref.revision == 1
+
+    # Turn 3: explicit positive feedback evaluates turn 2, not this new answer.
+    res3 = runtime.run_turn(
+        session_id=session_id, turn_index=3,
+        user_input="这个回答很清楚，也很有帮助。",
+        occurred_at=NOW + timedelta(minutes=2),
+    )
+    assert res3.runtime.termination_reason == "responded"
+    stats_3 = runtime.experience_tracker.get_style_stats("daily_chat")
+    detailed_3 = next(s for s in stats_3 if s.style == "detailed")
+    assert detailed_3.resisted_count == 1
+    assert detailed_3.accepted_count == 1
+    assert detailed_3.total_samples == 2
+
+    _, _, assistant_turn_2_id = runtime.ingestor._turn_identity(session_id, 2)
+    experiences = runtime.experience_tracker.current(scenario="daily_chat")
+    by_reaction = {item.user_reaction: item for item in experiences}
+    assert by_reaction[UserReaction.RESISTED].action_ref.object_id == assistant_turn_1_id
+    assert by_reaction[UserReaction.ACCEPTED].action_ref.object_id == assistant_turn_2_id
+
     effective = runtime.experience_tracker.get_effective_style("daily_chat")
-    assert effective.sample_count >= 2
-
+    assert effective.sample_count == 2
 
 def test_tool_proposal_authorization_and_safety_boundary(tmp_path):
     """DEF-001: ToolProposal execution must require explicit authorization and embed safety metadata."""

@@ -181,9 +181,14 @@ class CommunicationExperienceService:
                 continue
             if not existing.get("action_ref"):
                 continue
+            metadata = (
+                existing.get("metadata")
+                if isinstance(existing.get("metadata"), dict)
+                else {}
+            )
             used = {
                 (str(item.get("object_id") or ""), int(item.get("revision") or 0))
-                for item in (existing.get("source_refs") or [])
+                for item in (metadata.get("evidence_refs") or [])
                 if isinstance(item, dict)
             }
             if candidate & used:
@@ -209,7 +214,7 @@ class CommunicationExperienceService:
                 )
             self._validate_followup_attribution(
                 action_ref=request.action_ref,
-                feedback_refs=all_refs,
+                feedback_refs=request.evidence_refs,
                 recorded_at=recorded,
             )
         for ref in all_refs:
@@ -227,7 +232,7 @@ class CommunicationExperienceService:
         )
         if request.action_ref is not None:
             self._ensure_feedback_not_consumed(
-                feedback_refs=all_refs,
+                feedback_refs=request.evidence_refs,
                 experience_id=experience_id,
             )
 
