@@ -473,7 +473,11 @@ class GarbageRetractionService:
             target_ref=claim_ref,
             mode="retract",
             reason=reason,
-            evidence_refs=(record_ref, confirmation_ref),
+            # The confirmation EvidenceSet is the policy-approved proof root;
+            # its pinned dependency/member closure reaches the exact Observation.
+            # Passing the raw Observation directly would bypass the EvidenceSet
+            # boundary expected by cognition revision policy.
+            evidence_refs=(confirmation_ref,),
         )
         return self._revision.apply(request, changed_at=changed_at)
 
