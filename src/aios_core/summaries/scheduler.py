@@ -431,6 +431,14 @@ class MultiScaleSummaryScheduler:
                     if self._unchanged(prepared):
                         skipped_unchanged.append(job)
                         continue
+                    # Source identity changed while a CURRENT summary exists.
+                    # Invalidate it before model work so timeouts/budget exhaustion
+                    # cannot leave an obsolete summary visible as current.
+                    self.service.mark_stale_if_present(
+                        prepared,
+                        changed_at=current,
+                        reason="summary source window changed; rebuilding from current sources",
+                    )
                     if semantic_jobs >= max_jobs:
                         truncated = True
                         continue
@@ -448,16 +456,6 @@ class MultiScaleSummaryScheduler:
                             FailedSummaryJob(job=job, error="handler returned blank text")
                         )
                         continue
-                    # The source identity changed while a CURRENT summary
-                    # exists. Forward-mark that revision STALE first (retaining its
-                    # exact source dependencies), then publish the replacement as
-                    # the next revision. This keeps the stale transition observable
-                    # even when the new source set is already non-empty.
-                    self.service.mark_stale_if_present(
-                        prepared,
-                        changed_at=current,
-                        reason="summary source window changed; rebuilding from current sources",
-                    )
                     try:
                         committed = self.service.commit(
                             prepared,
