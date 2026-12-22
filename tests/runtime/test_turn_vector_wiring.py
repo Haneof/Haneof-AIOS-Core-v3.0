@@ -417,7 +417,7 @@ def _semantic_runtime(tmp_path):
 
 
 def test_search_world_capability_uses_hybrid_semantic_recall(tmp_path):
-    _store, _index, _vector, runtime, target_id = _semantic_runtime(tmp_path)
+    _store, _index, _vector, runtime, _target_id = _semantic_runtime(tmp_path)
     assert not (tokens_for(PARAPHRASE_QUERY) & tokens_for(TARGET_TEXT))
 
     result = _run_search_capability(
@@ -500,7 +500,7 @@ def test_model_initiated_hybrid_recall_keeps_subject_isolation(tmp_path):
 
 
 def test_model_initiated_hybrid_recall_honors_historical_cutoff(tmp_path):
-    store, index, vector, runtime, target_id = _semantic_runtime(tmp_path)
+    store, _index, _vector, runtime, target_id = _semantic_runtime(tmp_path)
     assert store.has_revisions_learned_after(NOW - timedelta(days=1)) is True
 
     def model(snapshot):
