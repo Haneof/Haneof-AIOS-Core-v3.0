@@ -8,6 +8,7 @@ on:
       - "src/aios_core/headless/core.py"
       - "src/aios_core/runtime/turn_runtime.py"
       - "src/aios_core/runtime/live_handler.py"
+      - "src/aios_core/runtime/grok_provider.py"
       - "src/aios_core/runtime/cognitive_runtime.py"
       - "src/aios_core/recommendation/**"
       - "src/aios_core/query/**"
