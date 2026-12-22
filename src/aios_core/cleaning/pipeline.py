@@ -165,24 +165,27 @@ class GarbageRetractionService:
         self,
         *,
         candidate_id: str,
+        candidates: Sequence[Mapping[str, Any]],
+        decisions: Any,
         record_ref: ObjectRef,
         claim_ref: ObjectRef,
-        reason: str,
-        candidate_manifest_sha256: str,
-        decision_set_sha256: str,
         changed_at: datetime,
     ) -> ObjectRef:
-        """Persist one validated confirm as a pinned, auditable EvidenceSet."""
+        """Revalidate and persist one exact confirm as a pinned EvidenceSet."""
         candidate_id = candidate_id.strip() if isinstance(candidate_id, str) else ""
-        reason = reason.strip() if isinstance(reason, str) else ""
         if not candidate_id:
             raise ValueError("candidate_id must be nonblank")
-        if not reason or len(reason) > _MAX_DECISION_REASON_CHARS:
-            raise ValueError("confirmation reason must contain 1..200 characters")
-        if not _SHA256_RE.fullmatch(candidate_manifest_sha256 or ""):
-            raise ValueError("candidate manifest must be a lowercase SHA-256 digest")
-        if not _SHA256_RE.fullmatch(decision_set_sha256 or ""):
-            raise ValueError("decision set must be a lowercase SHA-256 digest")
+        validation = validate_second_pass_decisions(candidates, decisions)
+        if candidate_id not in validation["candidate_ids"]:
+            raise ValueError("confirmation candidate is outside the submitted manifest")
+        decision = next(
+            item for item in validation["decisions"] if item["id"] == candidate_id
+        )
+        if decision["action"] != "confirm":
+            raise ValueError("only a confirm decision can authorize retraction")
+        reason = decision["reason"]
+        candidate_manifest_sha256 = validation["candidate_manifest_sha256"]
+        decision_set_sha256 = validation["decision_set_sha256"]
 
         record_ref_data = self._pinned_ref(record_ref, "record_ref")
         claim_ref_data = self._pinned_ref(claim_ref, "claim_ref")
