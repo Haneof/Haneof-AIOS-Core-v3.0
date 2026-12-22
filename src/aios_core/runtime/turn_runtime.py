@@ -4349,21 +4349,33 @@ class FusedTurnRuntime:
                         AIWorldDomain.SELF.value,
                     }:
                         continue
-                    evidence_observation_id = (
-                        assistant_commit.observation_id
+                    evidence_refs = (
+                        [
+                            {
+                                "object_id": assistant_commit.observation_id,
+                                "revision": 1,
+                            }
+                        ]
                         if domain == AIWorldDomain.SELF.value
-                        else user_commit.observation_id
+                        else [
+                            {
+                                "object_id": user_commit.observation_id,
+                                "revision": 1,
+                            }
+                        ]
                     )
+                    if domain == AIWorldDomain.RELATIONSHIP.value:
+                        evidence_refs.append(
+                            {
+                                "object_id": assistant_commit.observation_id,
+                                "revision": 1,
+                            }
+                        )
                     persisted.append(
                         self._commit_ai_world_claim(
                             domain=domain,
                             statement=str(fact.get("statement", "")),
-                            evidence_refs=[
-                                {
-                                    "object_id": evidence_observation_id,
-                                    "revision": 1,
-                                }
-                            ],
+                            evidence_refs=evidence_refs,
                             confidence=float(fact.get("confidence", 0.9)),
                             tags=tuple(fact.get("tags") or ["core_context"]),
                             dedupe=True,
