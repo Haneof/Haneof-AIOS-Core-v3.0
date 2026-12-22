@@ -242,7 +242,6 @@ class GarbageRetractionService:
                 world_revision=world_revision,
             ),
             member_refs=[record_ref],
-            context_refs=[claim_ref],
             selection_method=_CONFIRMATION_SELECTION_METHOD,
             coverage=EvidenceCoverage(
                 expected_count=1,
@@ -311,11 +310,8 @@ class GarbageRetractionService:
         if marker.get("record_ref") != expected_record:
             raise ValueError("confirmation does not bind this exact Observation revision")
         members = [ref.model_dump(mode="json") for ref in evidence.member_refs]
-        contexts = [ref.model_dump(mode="json") for ref in evidence.context_refs]
         if expected_record not in members:
             raise ValueError("confirmation EvidenceSet is missing its Observation member")
-        if expected_claim not in contexts:
-            raise ValueError("confirmation EvidenceSet is missing its Claim context")
 
         record_payload = self.store.get_payload(
             record_ref.object_id,
