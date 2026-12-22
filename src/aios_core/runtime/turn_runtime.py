@@ -314,7 +314,12 @@ class FusedTurnRuntime:
             object_type: str,
             payload: dict[str, Any],
         ) -> bool:
-            if not self._durable_source_admission(object_id, object_type, payload):
+            if not self._durable_source_admission.is_admitted(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=self._active_turn_time,
+            ):
                 return False
             return (
                 self._external_source_admission is None
@@ -1813,7 +1818,11 @@ class FusedTurnRuntime:
         )
         results: list[dict[str, Any]] = []
         for hit in page.hits:
-            payload = self.store.get_payload(hit.object_id, revision=hit.revision)
+            payload = self.store.get_payload(
+                hit.object_id,
+                revision=hit.revision,
+                knowledge_cutoff=self._active_turn_time,
+            )
             if not self._admit_memory_source(hit.object_id, hit.object_type, payload):
                 continue
             results.append(
@@ -2678,7 +2687,11 @@ class FusedTurnRuntime:
             if self._admit_memory_source(
                 hit.object_id,
                 hit.object_type,
-                self.store.get_payload(hit.object_id, revision=hit.revision),
+                self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                ),
             )
         ]
 
@@ -2788,7 +2801,19 @@ class FusedTurnRuntime:
             as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 100)),
         )
-        return [self._search_hit_payload(hit) for hit in page.hits]
+        return [
+            self._search_hit_payload(hit)
+            for hit in page.hits
+            if self._admit_memory_source(
+                hit.object_id,
+                hit.object_type,
+                self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                ),
+            )
+        ]
 
     def _inspect_outcome(
         self,
