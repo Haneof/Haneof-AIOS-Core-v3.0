@@ -1656,6 +1656,7 @@ def test_followup_style_feedback_is_attributed_to_previous_assistant_output(tmp_
     prior_answer = (
         "这里是一段足够长的说明，专门用于验证系统会把后续反馈关联到上一轮的"
         "真实助手输出，而不是当前轮新生成的回答。"
+        "本段继续补充细节，确保长度分类稳定地落入 detailed，而非 concise。"
     )
     runtime = FusedTurnRuntime(
         store=store,
