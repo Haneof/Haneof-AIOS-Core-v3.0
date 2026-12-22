@@ -2612,3 +2612,104 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **下一步：** 门禁可靠后，可令第一遍标注更激进提 recall（误标由门禁+护栏兜底）；可选换异构模型跑第二遍验证稳定性。
 - 证据：`experiments/cleaning_ab/RESULT_v5.md`、`/workspace/AIOS_数据清洗AB实测_v5_二次审核门禁_2026-10-30.md`。
 - Next unique READY after this state-writeback PR is merged: **C15-RCC-RES-B-PREFLIGHT-001**. No Resident experiment is released.
+
+---
+
+## 2026-12-21 — PM-P16-CREDENTIAL-ISOLATION-AND-VAULT-001 — P16 Credential Vault / ordinary-World secret boundary corrective
+
+- **Status:** implementation authorization registered in #449 baseline; task-board scope recorded in this governance-only Draft PR. Neither PR is merged into `main`.
+- **Starting main:** `ef37feddc82494fea0c735068b1318c294024761`.
+- **Purpose:** consolidate the local Credential Vault and chat/ingest secret boundary from the existing #440/#442/#447/#448 lineages into a clean, independently authorized increment. Existing PR histories remain unchanged and are not retroactively authorized.
+- **Confirmed exact-head blockers from the old lineage:** mocked DPAPI failure raised `AttributeError: ctypes has no attribute get_last_error`; shared POSIX parent rejection hit the owner/mode combined branch before reporting group/other permissions; the whole-repository zero-private-key scan found complete synthetic PEM private-key header literals in `tests/security/test_credential_vault.py`; C15 resident-surface rejected the untrailed Core change.
+- **Protected-path scope authorized by this task:**
+  - `src/aios_core/security/credential_vault.py`
+  - `src/aios_core/security/__init__.py` (Vault security package exports)
+  - `src/aios_core/security/credential_vault_cli.py`
+  - `src/aios_core/security/sensitive_input.py`
+  - `src/aios_core/ingest/conversation.py`
+  - `src/aios_core/ingest/reality.py`
+  - `src/aios_core/runtime/turn_runtime.py`
+  - `src/aios_core/storage/sqlite_store.py`
+  - `tests/security/test_credential_vault.py`
+  - `tests/security/test_credential_vault_cli.py`
+  - `tests/security/test_sensitive_input.py`
+  - `.github/workflows/credential-vault-windows.yml`
+- **Implementation acceptance conditions:** preserve DPAPI native output/input zeroing on all exception paths; avoid references to absent non-Windows ctypes last-error helpers in mocked tests while retaining genuine Windows error information when available; distinguish POSIX ownership errors from group/other access errors while rejecting both; retain all PEM formats as runtime negative test cases without writing full PEM private-key headers into repository source; retain no-plaintext-to-ordinary-World protections and existing current-user Vault ACL restrictions.
+- **Commit authorization:** each implementation commit touching a protected path must carry `Authorized-Task: PM-P16-CREDENTIAL-ISOLATION-AND-VAULT-001`. Governance registration precedes implementation. No unrelated task IDs may authorize this scope.
+- **Explicit exclusions:** no real secret values, secret CI injection, live provider/model calls, paid benchmarks/services, `reviews/internal_habitation/` edits, merge, or `pinned_sha` advancement.
+- **Implementation and exact-head verification:** #449 head `5203d11956a041873daba710a26bf20964acf404` carries all registered protected-path work under matching `Authorized-Task` trailers. All 54/54 check runs passed. `credential-vault-windows-dpapi`, P16 convergence, C14 cognitive derivation runtime/loop/scheduler, background recovery formal gate, formal Python 3.12 full suite, constitutional closure, core scale, and baseline-drift all concluded SUCCESS. The formal Python 3.12 full suite reported 1,952 tests, 0 failures, 0 errors, 8 skipped (four synthetic provider-credential tests plus the new SQLite deletion/overflow-page regression). Windows DPAPI printed 44 passed and 13 skipped. PR remains Draft/unmerged; `main` and `pinned_sha` are unchanged.
+
+
+---
+
+## 2026-12-21 — PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001 — rate-limit isolation test determinism
+
+- **Status:** registered in companion candidate `#449` baseline; task-board documentation supplied by this governance-only Draft PR. No production runtime code is authorized.
+- **Scope:** `tests/runtime/test_resilient_rate_limit_isolation.py` only.
+- **Observed failure:** the #442 P16 convergence regression failed `test_different_endpoints_are_isolated` because a 50 ms wall-clock assertion measured 14.5 ms under runner scheduling. The test was depending on scheduler timing rather than persisted quota semantics.
+- **Correction in #449:** seed a future timestamp in the selected limiter bucket. An independent bucket must remain immediately available; another handle for the shared bucket must observe the same reservation and wait. The old 50 ms assertion is removed.
+- **Authorization:** implementation commit carries `Authorized-Task: PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001`. No production limiter code is changed.
+- **Explicit exclusions:** no provider API calls, real keys, paid services, merge, or pin advancement.
+- **Verification status:** #449 exact-head regression, P16 convergence, and C14 cognitive-derivation runtime/loop/scheduler workflows all passed. The test is covered by the full Python 3.12 suite (1,947 tests, zero failures) and the relevant runtime workflows. No production limiter code was modified.
+
+
+---
+
+## 2026-12-21 — PM-SECURITY-ENV-ONLY-PROVIDER-CREDENTIALS-001 — remove hardcoded provider credentials and require environment-only configuration
+
+- **Status:** implementation authorization registered in #449 baseline; scope and acceptance recorded in this governance-only PR. Neither PR is merged.
+- **Observed issue:** `src/aios_core/runtime/resilient_handler.py` previously supplied a source-code default for the primary provider key when `AIOS_PRIMARY_API_KEY` was absent; the secondary key also implicitly inherited the primary key. The baseline carried a matching `secret_allowlist` exception.
+- **Exact protected scope:**
+  - `src/aios_core/runtime/resilient_handler.py`
+  - `tests/runtime/test_resilient_provider_credentials.py`
+- **Required behavior:** primary and secondary provider credentials are read independently from `AIOS_PRIMARY_API_KEY` and `AIOS_SECONDARY_API_KEY`; missing primary key fails closed before request construction; secondary key absence never falls back to primary; credentials are not written into logs, tests, artifacts, prompts or provenance.
+- **Implementation:** #449 commit `fcfb3ffadd0425babc17b3a778ec399e5dc08ed3` carries `Authorized-Task: PM-SECURITY-ENV-ONLY-PROVIDER-CREDENTIALS-001`. It removes the source-code fallback, removes implicit secondary-key inheritance, and adds four synthetic-only tests covering absent credentials, independent values and fail-closed behavior.
+- **Governance:** the legacy `secret_allowlist` entry for this source file has been removed from the #449 candidate baseline. Candidate `secret_allowlist` count is zero; `pinned_sha` is unchanged. No hardcoded-key exception is added.
+- **Historical security note:** removing a secret from the current tree does not erase prior Git objects. A provider credential that was previously committed must be treated as exposed and revoked/rotated through its provider control plane; do not reuse it or inject it into CI.
+- **Explicit exclusions:** no real provider key is copied into this task, CI, tests, issue text, comments, or artifacts; no live provider calls; no paid services/benchmarks; no secret-history rewrite or force-push; no merge or pin advancement.
+- **Verification:** #449 exact head `5203d11956a041873daba710a26bf20964acf404` passed 54/54 checks, including baseline-drift/secret scan and the Python 3.12 full suite (1,952 tests, 0 failures, 0 errors, 8 skipped). Windows DPAPI, P16 convergence, C14 runtime/loop/scheduler, and background recovery also passed. The provider-credential tests use synthetic strings only; no live provider call or real key was used.
+
+
+---
+
+## 2026-12-21 — P16 Credential Vault deletion / backup boundary audit continuation
+
+- **Vault implementation candidate:** PR #449, exact head at this audit checkpoint `5203d11956a041873daba710a26bf20964acf404` (open Draft; not merged).
+- **Deletion-residue regression:** `tests/security/test_credential_vault.py::test_deleted_credential_ciphertext_is_removed_from_database_pages` now uses a synthetic 16,416-byte protected payload and probes three ranges located beyond the first SQLite page. It proves those ciphertext ranges exist in the committed DB before deletion and are absent after deletion; it also checks `-wal`, `-shm`, and `-journal` sidecars are absent. POSIX mode 0600 is checked only on POSIX; Windows relies on the independent owner/DACL tests.
+- **Windows exact-head result:** `credential-vault-windows-dpapi` on #449 head `5203d11` concluded SUCCESS; the test output contained 44 passed, 13 skipped, 0 failed. The previous Windows failure was solely an invalid POSIX mode-bit expectation in the new test and has been corrected. The exact-head comprehensive gate later concluded 54/54 PASS; formal Python 3.12 reported 1,952 tests, 0 failures/errors, 8 skipped.
+- **Final exact-head verification:** #449 head `5203d11956a041873daba710a26bf20964acf404` passed 54/54 checks (0 failure, 0 pending). P16 full-core, formal Python 3.12 (1,952 passed, 0 failed, 0 errors, 8 skipped), background recovery, C14 runtime/loop/scheduler, constitutional closure, core scale, baseline-drift, and Windows DPAPI all concluded SUCCESS. Windows DPAPI reported 44 passed, 13 skipped. PR #449 remains Draft/unmerged.
+- **Backup/export gap:** repository inspection found no product `src/aios_core` backup/export/restore subsystem or call site that packages CredentialVault. The P16 design requires default exclusion, but implementation-level backup exclusion therefore remains **UNVERIFIED / OPEN**, not PASS. Existing files named backup/restore are review probes/evidence, not a production backup service. The manual P16 resident/evaluator workflows are provider-backed and remain untriggered; they must not be launched without explicit approval and cost authorization.
+- **Platform scope:** current production protector and interactive CLI are Windows DPAPI / Windows-console implementations. No native macOS/Linux key-protection implementation was found; do not claim cross-platform equivalence.
+- **Deletion guarantee boundary:** tests prove SQLite logical page cleanup for the sampled inline and overflow BLOB ranges and absence of active SQLite sidecars. They do not prove physical erasure from SSD wear-leveling, filesystem snapshots, old backups, or historical Git objects. Any backups/snapshots containing prior encrypted Vault bytes remain within the separate backup-retention threat model.
+- **P16 semantic acceptance:** deterministic CI/harness checks do not replace the required independent, real Resident and evaluator evidence specified in `governance/P16_INTERNAL_MODEL_HABITATION_REVIEW_PROTOCOL.md`. P16 remains OPEN until that independent acceptance is completed.
+- **Explicit safety boundary:** no real credential, key, provider call, paid service, history rewrite, or merge was used for this audit.
+
+
+---
+
+## 2026-12-22 — PM-P16-PROVIDER-ERROR-ARTIFACT-REDACTION-001 — provider failure message / artifact redaction
+
+- **Status:** implementation authorization registered in #449 candidate baseline; code remains in #449 Draft; governance record is this document-only PR. No merge/pin advancement.
+- **Confirmed leakage path:** provider HTTP error bodies and URL transport reasons were copied into `ProviderTransportError`; `ProviderClient.request()` persisted arbitrary `str(exc)` in provenance; resident/evaluator failure runners persisted and printed raw exception text.
+- **Scope:** `tests/habitation/provider_runtime.py`, `tests/habitation/io.py`, `tests/habitation/run_provider_benchmark.py`, `tests/habitation/run_provider_evaluator.py`, `tests/habitation/test_provider_runtime.py`, `tests/habitation/test_io_contract.py`, and NVIDIA model-catalog error-chain hardening in `tests/habitation/nvidia_provider_runtime.py` / `tests/habitation/test_nvidia_provider_runtime.py`.
+- **Required behavior:** do not read/persist provider error response bodies or URL reasons; normalize arbitrary transport exceptions before exposing them to caller layers; provenance stores only fixed generic error text, exception type and validated numeric HTTP status; nested provider-provenance error messages in run artifacts are sanitized; runner failure JSON and stderr never echo `str(exc)`; suppress raw exception chaining from the NVIDIA model-catalog helper. Public provider endpoint metadata strips URL userinfo/fragments and redacts credential/auth/signature-like query values before serialization and fingerprinting while preserving the original configured endpoint for requests. Provider usage provenance is allowlisted to known non-negative integer token counters only; unknown provider-returned metadata is discarded.
+- **Implementation commits:** #449 commit `2217abca6e4be8e349d53360a621516d9d01d21b` implements generic transport/provenance/runner/artifact sanitization under this task trailer. Commit `8e5b24eb15e9bed71011478d03922756f0f378c2` adds offline tests proving resident and evaluator failure artifacts omit injected markers. NVIDIA catalog error-chain hardening is a follow-up under the same task. Final-head commit `c44434c5fb4bf0bc56b2daa564a3ff61a33a8ca4` preserves the already-sanitized provenance mapping in the final snapshot and aligns endpoint redaction assertions with the stable `REDACTED` marker.
+- **Safety:** all tests use synthetic markers and monkeypatched transports; no live provider call, real key, paid service, allowlist exception, or sealed evidence change.
+- **Exact-head CI revalidation (2026-12-22):** #449 branch head `c44434c5fb4bf0bc56b2daa564a3ff61a33a8ca4` has 26/26 `pull_request` workflow runs completed with conclusion `success`. The formal CPython 3.12 run `50903492276` is confirmed by workflow-run metadata to reference this exact head; its JUnit report is 1,968 tests / 0 failures / 0 errors / 8 skipped. P16 convergence run `50903492380` (`full-core-regression`), Windows DPAPI run `50903492322` (`windows-dpapi`), and baseline-drift/secret-scan run `50903492470` all concluded `success`. These figures count workflow runs and JUnit tests, not check runs. GitHub reports 0 review submissions and 0 inline review threads on #449, so independent acceptance remains outstanding. #449 remains Draft/unmerged; `main` and `pinned_sha` are unchanged. No merge or pin advancement is authorized.
+
+
+---
+
+## 2026-12-22 — PM-P16-PROVIDER-ERROR-ARTIFACT-REDACTION-001 FINAL EXACT-HEAD CI / AWAITING INDEPENDENT ACCEPTANCE
+
+- **Candidate / source of truth:** PR #449 head `0e3e8727e9277d711586cd14ffc470cf0909d588`, based on `main` `ef37feddc82494fea0c735068b1318c294024761`. PR #449 remains OPEN / Draft / unmerged. The governance-only companion PR #450 remains OPEN / Draft / unmerged.
+- **Exact-head CI:** GitHub reports **26/26 applicable `pull_request` workflow runs completed / success; 0 failures, 0 pending** for exact head `0e3e8727...`. This is a workflow-run count, not a check-run count.
+- **Formal suite:** run `50943215776`, Python `3.12.14`, Pydantic `2.14.4`, pytest `8.4.2`; JUnit **1,975 tests / 0 failures / 0 errors / 8 skipped**. GitHub run metadata confirms `head_sha=0e3e8727...`.
+- **Security / convergence gates:** P16 convergence `50943215891`, P16 habitation harness `50943215851`, Windows DPAPI `50943215838`, governance drift `50943215907`, background recovery `50943215943`, constitutional closure `50943215809`, Core recovery `50943215852`, Core scale `50943215831`, and C14 runtime / loop / scheduler all completed SUCCESS. The remaining applicable P9–P15, P12/P13, C09/C15, World and fused-turn workflows also completed SUCCESS.
+- **Corrective history:** prior candidate `1ee07593...` exposed two P16 harness regressions (121 passed / 2 failed): token patterns embedded after `_` were not detected in endpoint query names, and rejected endpoint metadata was not normalized to the artifact's synthetic redaction marker. Follow-up commits `4fb81b2a...` and `0e3e8727...` corrected both. The final exact-head P16 habitation and full convergence gates are green.
+- **Scope / governance:** #449 remains exactly 24 changed files, within the existing candidate authorization; the provider-error-redaction task is registered in the #449 candidate baseline and relevant protected-path commits carry their task trailer. `pinned_sha` remains `defddddde9396b7291f50914e393641c8036edaf`; no baseline advancement, force-push, merge, or history rewrite occurred.
+- **Independent acceptance remains OPEN:** #449 has 0 submitted GitHub reviews and 0 inline review threads. The successful CI and PM's own inspection are not an independent acceptance. Keep the PR Draft until a non-implementer with collaborator review permission examines the exact `0e3e8727...` diff and submits a review.
+- **Real P16 / annual Resident evidence remains OPEN / NOT PASS:** deterministic CI does not prove provider-backed cognition. Required evidence still needs multiple real model configurations to inhabit the same sealed resident-visible life, a fresh private World per candidate, evaluator-only oracle isolation, auditable provider/model/config/run provenance and raw artifacts, plus the segmented Resident continuity and cognition requirements in `governance/P16_INTERNAL_MODEL_HABITATION_REVIEW_PROTOCOL.md`. No live provider run or paid experiment was launched in this pass.
+- **Backup / export exclusion remains OPEN / UNVERIFIED:** current `main` has no production Credential Vault implementation or product backup/export/restore path that can be exercised; the design requirement to exclude Vault contents by default cannot yet be claimed as an implementation PASS. Existing backup/restore-named files are review probes/evidence, not a production backup subsystem.
+- **Platform boundary:** the validated native protection path is Windows DPAPI. Do not claim native macOS/Linux key-protection parity without separate implementation and evidence.
+- **Disposition:** `PM-P16-PROVIDER-ERROR-ARTIFACT-REDACTION-001` = IMPLEMENTATION COMPLETE / EXACT-HEAD CI PASS / AWAITING INDEPENDENT ACCEPTANCE. P16 overall remains OPEN / NOT PASS; P17 remains blocked. Do not merge #449/#450 or advance `pinned_sha` as part of this record.
