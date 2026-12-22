@@ -180,6 +180,35 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         for item in stored_day_summaries
     )
     assert derive_dimension(historical_day_payload, ObjectType.SUMMARY.value) == INTERACTION_DIMENSION
+
+    declared_refs = {
+        (ref["object_id"], ref["revision"])
+        for ref in historical_day_payload["source_refs"]
+    }
+    dependency_rows = list(
+        store.iter_latest_payloads(
+            object_type=ObjectType.DEPENDENCY,
+            subject_id="user_1",
+        )
+    )
+    summary_edges = [
+        row for row in dependency_rows
+        if row.get("dependency_type") == "summary_uses_source"
+        and row.get("dependent_ref") == {
+            "object_id": historical_day.object_id,
+            "revision": historical_day.revision,
+        }
+    ]
+    durable_refs = {
+        (row["dependency_ref"]["object_id"], row["dependency_ref"]["revision"])
+        for row in summary_edges
+    }
+    assert durable_refs == declared_refs
+    assert len(summary_edges) == len(declared_refs)
+    assert all(
+        store.get_payload(source_id, revision=source_revision)["subject_id"] == "user_1"
+        for source_id, source_revision in declared_refs
+    )
     assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
         historical_day.object_id,
         ObjectType.SUMMARY.value,
