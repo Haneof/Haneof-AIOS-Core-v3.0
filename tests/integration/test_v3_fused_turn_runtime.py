@@ -1646,3 +1646,89 @@ def test_current_turn_request_is_not_learned_as_feedback_on_its_own_answer(tmp_p
     )
 
     assert runtime.experience_tracker.get_style_stats("daily_chat") == []
+
+
+def test_followup_style_feedback_is_attributed_to_previous_assistant_output(tmp_path):
+    db = tmp_path / "followup_feedback_attribution.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    prior_answer = (
+        "这里是一段足够长的说明，专门用于验证系统会把后续反馈关联到上一轮的"
+        "真实助手输出，而不是当前轮新生成的回答。"
+    )
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda snapshot: ModelDirective(
+            response=(
+                prior_answer
+                if snapshot.cockpit["task_context"]["topic_state"]["topic"] is None
+                and "请给我一个较长说明" in snapshot.cockpit["user_input"]
+                else "收到，我会更简洁。"
+            )
+        ),
+    )
+
+    first = runtime.run_turn(
+        session_id="feedback-session",
+        turn_index=1,
+        user_input="请给我一个较长说明。",
+        current_topic=None,
+        occurred_at=NOW,
+    )
+    second = runtime.run_turn(
+        session_id="feedback-session",
+        turn_index=2,
+        user_input="回答太长了，请简洁一点。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=5),
+    )
+
+    stats = runtime.experience_tracker.get_style_stats("daily_chat")
+    assert len(stats) == 1
+    assert stats[0].style == "detailed"
+    assert stats[0].resisted_count == 1
+    assert stats[0].accepted_count == 0
+
+    experiences = runtime.experience_tracker._load_experiences("daily_chat")
+    assert len(experiences) == 1
+    experience = experiences[0]
+    assert experience.action_ref == ObjectRef(
+        object_id=first.conversation_commit.assistant_observation_id,
+        revision=1,
+    )
+    payload = store.get_payload(experience.object_id)
+    feedback_refs = payload["metadata"]["evidence_refs"]
+    assert feedback_refs == [
+        {"object_id": second.conversation_commit.user_observation_id, "revision": 1}
+    ]
+
+
+def test_neutral_followup_does_not_train_communication_style(tmp_path):
+    db = tmp_path / "neutral_followup_no_learning.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda snapshot: ModelDirective(response="上一轮回答。"),
+    )
+
+    runtime.run_turn(
+        session_id="neutral-feedback",
+        turn_index=1,
+        user_input="先说明一下项目背景。",
+        current_topic=None,
+        occurred_at=NOW,
+    )
+    runtime.run_turn(
+        session_id="neutral-feedback",
+        turn_index=2,
+        user_input="接下来请解释项目的部署流程。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=3),
+    )
+
+    assert runtime.experience_tracker.get_style_stats("daily_chat") == []

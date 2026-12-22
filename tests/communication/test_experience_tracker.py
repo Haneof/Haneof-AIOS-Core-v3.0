@@ -198,3 +198,123 @@ def test_assistant_output_alone_is_not_feedback(tmp_path):
             user_reaction=UserReaction.ACCEPTED,
             evidence_refs=[ai_ref],
         )
+
+
+
+def _seed_conversation_message(
+    store: SQLiteWorldStore,
+    *,
+    obs_id: str,
+    role: str,
+    session_id: str,
+    turn_index: int,
+    occurred_at: datetime,
+    text: str,
+) -> ObjectRef:
+    created_by = (
+        "conversation_ingest:assistant"
+        if role == "assistant"
+        else "conversation_ingest:user"
+    )
+    obs = Observation(
+        object_id=obs_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(occurred_at),
+        learned_at=occurred_at,
+        recorded_at=occurred_at,
+        created_by=created_by,
+        source_kind="user_ai_interaction",
+        modality="text",
+        value=text,
+        metadata={
+            "dimension": "dim:user_ai_interaction",
+            "session_id": session_id,
+            "turn_index": turn_index,
+            "role": role,
+        },
+    )
+    store.commit(
+        [obs],
+        OperationRequest(
+            operation_name="test.seed_conversation_message",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed exact conversational provenance",
+            idempotency_key=f"seed-conversation-{obs_id}",
+            source_class=SourceClass.USER,
+        ),
+    )
+    return ObjectRef(object_id=obs_id, revision=1)
+
+
+def test_followup_feedback_requires_later_turn_and_same_session(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "followup-order.db")
+    tracker = ExperienceTracker(store=store)
+    assistant_ref = _seed_conversation_message(
+        store,
+        obs_id="assistant_turn_2",
+        role="assistant",
+        session_id="s1",
+        turn_index=2,
+        occurred_at=NOW,
+        text="此前回答。",
+    )
+    same_turn_feedback = _seed_conversation_message(
+        store,
+        obs_id="user_turn_2",
+        role="user",
+        session_id="s1",
+        turn_index=2,
+        occurred_at=NOW + timedelta(minutes=1),
+        text="回答太长。",
+    )
+
+    with pytest.raises(ValueError, match="later turn"):
+        tracker.record_interaction_experience(
+            scenario="daily_chat",
+            style="detailed",
+            user_reaction=UserReaction.RESISTED,
+            evidence_refs=[same_turn_feedback],
+            action_ref=assistant_ref,
+            recorded_at=NOW + timedelta(minutes=2),
+        )
+
+
+def test_followup_feedback_evidence_cannot_be_consumed_twice(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "followup-once.db")
+    tracker = ExperienceTracker(store=store)
+    assistant_ref = _seed_conversation_message(
+        store,
+        obs_id="assistant_turn_1",
+        role="assistant",
+        session_id="s1",
+        turn_index=1,
+        occurred_at=NOW,
+        text="此前回答。",
+    )
+    feedback_ref = _seed_conversation_message(
+        store,
+        obs_id="user_turn_2",
+        role="user",
+        session_id="s1",
+        turn_index=2,
+        occurred_at=NOW + timedelta(minutes=1),
+        text="回答太长了，请简洁一点。",
+    )
+    tracker.record_interaction_experience(
+        scenario="daily_chat",
+        style="detailed",
+        user_reaction=UserReaction.RESISTED,
+        evidence_refs=[feedback_ref],
+        action_ref=assistant_ref,
+        recorded_at=NOW + timedelta(minutes=2),
+    )
+
+    with pytest.raises(ValueError, match="already been consumed"):
+        tracker.record_interaction_experience(
+            scenario="daily_chat",
+            style="concise",
+            user_reaction=UserReaction.ACCEPTED,
+            evidence_refs=[feedback_ref],
+            action_ref=assistant_ref,
+            recorded_at=NOW + timedelta(minutes=3),
+        )

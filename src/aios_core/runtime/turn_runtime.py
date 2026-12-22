@@ -2993,34 +2993,72 @@ class FusedTurnRuntime:
             ],
         }
 
-    def _record_turn_experience(
+    @staticmethod
+    def _explicit_communication_reaction(user_input: str) -> UserReaction | None:
+        """Return only an explicit style/communication reaction; never infer acceptance."""
+        text = " ".join(str(user_input).split())
+        if not text:
+            return None
+        lowered = text.lower()
+        resisted_cues = (
+            "回答太长",
+            "解释太长",
+            "太啰嗦",
+            "有点啰嗦",
+            "别废话",
+            "说重点",
+            "别绕弯",
+            "说得太复杂",
+            "太正式了",
+            "太随意了",
+            "语气不合适",
+            "表达不清楚",
+            "说清楚点",
+            "解释不清楚",
+        )
+        accepted_cues = (
+            "回答很清楚",
+            "解释得很清楚",
+            "说得很清楚",
+            "表达很清晰",
+            "这个回答有帮助",
+            "这样的回答很好",
+            "这样解释很好",
+            "简洁明了",
+            "这种表达很好",
+        )
+        if any(cue in lowered for cue in resisted_cues):
+            return UserReaction.RESISTED
+        if any(cue in lowered for cue in accepted_cues):
+            return UserReaction.ACCEPTED
+        return None
+
+    def _record_followup_experience(
         self,
         *,
         user_input: str,
-        assistant_text: str,
-        user_obs_ref: ObjectRef,
+        prior_assistant_message: Mapping[str, Any],
+        feedback_user_obs_ref: ObjectRef,
         occurred_at: datetime,
     ) -> None:
-        """Close the Bayesian communication adaptation loop (DEF-002 Remediation).
+        """Attribute explicit feedback only to the exact assistant output from the prior turn."""
+        reaction = self._explicit_communication_reaction(user_input)
+        if reaction is None:
+            return
 
-        Evaluates explicit and implicit user sentiment/reaction signals:
-        - If user resists (e.g. '太啰嗦', '别废话', '说重点', '烦', '闭嘴', '不需要大道理'):
-          records UserReaction.RESISTED against the current style, penalizing it in future turns.
-        - If user ignores or gives empty/dismissive response:
-          records UserReaction.IGNORED.
-        - Otherwise (default cooperation / acceptance):
-          records UserReaction.ACCEPTED, reinforcing successful symbiotic rapport.
-        """
-        user_lower = user_input.lower().strip()
-        resisted_cues = ("太长", "太啰嗦", "废话", "别废话", "说重点", "烦", "闭嘴", "不需要你教", "大道理", "少废话")
-        accepted_cues = ("好的", "对", "明白", "可以", "谢谢", "收到", "赞", "同意", "不错", "挺好")
+        raw_action_ref = prior_assistant_message.get("object_ref")
+        if not isinstance(raw_action_ref, Mapping):
+            return
+        try:
+            action_ref = ObjectRef.model_validate(raw_action_ref)
+        except Exception:
+            return
+        if action_ref.revision is None:
+            return
 
-        reaction = UserReaction.ACCEPTED
-        if any(cue in user_lower for cue in resisted_cues):
-            reaction = UserReaction.RESISTED
-        elif not user_lower:
-            reaction = UserReaction.IGNORED
-
+        assistant_text = str(prior_assistant_message.get("text") or "").strip()
+        if not assistant_text:
+            return
         style = "concise" if len(assistant_text) <= 60 else "detailed"
         if "抱歉" in assistant_text or "对不起" in assistant_text:
             style = "supportive"
@@ -3030,18 +3068,18 @@ class FusedTurnRuntime:
                 scenario="daily_chat",
                 style=style,
                 user_reaction=reaction,
-                evidence_refs=[user_obs_ref],
+                evidence_refs=[feedback_user_obs_ref],
+                action_ref=action_ref,
                 recorded_at=occurred_at,
             )
         except Exception:
-            # G-2: never swallow this silently — the turn's feedback would be
-            # lost with no signal. The turn itself still completes; the failure
-            # is observable via the counter and the warning log.
             self.experience_record_failures += 1
             _LOGGER.warning(
-                "failed to record turn experience (style=%s, reaction=%s)",
+                "failed to record causally attributed turn experience "
+                "(style=%s, reaction=%s, action_ref=%s)",
                 style,
                 reaction,
+                action_ref.object_id,
                 exc_info=True,
             )
 
@@ -4314,9 +4352,33 @@ class FusedTurnRuntime:
             occurred_at=occurred_at,
         )
 
-        # Feedback is never inferred from the request that preceded this answer.
-        # Until a later-turn, exact-output attribution is available, fail closed:
-        # keep the raw observations, but do not train communication preferences.
+        # A user turn may only evaluate the immediately preceding assistant output.
+        # The continuity snapshot was cut before this incomplete current turn, so the
+        # selected assistant Observation is durable and cannot be this turn's answer.
+        previous_turn = (
+            continuity_snapshot.recent_turns[-1]
+            if continuity_snapshot.recent_turns
+            else None
+        )
+        if isinstance(previous_turn, Mapping):
+            try:
+                previous_turn_index = int(previous_turn.get("turn_index", 0))
+            except (TypeError, ValueError):
+                previous_turn_index = 0
+            previous_assistant = previous_turn.get("assistant")
+            if (
+                previous_turn_index == turn_index - 1
+                and isinstance(previous_assistant, Mapping)
+            ):
+                self._record_followup_experience(
+                    user_input=user_input,
+                    prior_assistant_message=previous_assistant,
+                    feedback_user_obs_ref=ObjectRef(
+                        object_id=user_commit.observation_id,
+                        revision=1,
+                    ),
+                    occurred_at=occurred_at,
+                )
 
         # Summarization is maintenance after the user-visible turn. Deterministic
         # code decides when a closed range needs summarization; an injected real
