@@ -431,9 +431,9 @@ class MultiScaleSummaryScheduler:
                     if self._unchanged(prepared):
                         skipped_unchanged.append(job)
                         continue
-                    # Source identity changed while a CURRENT summary exists.
-                    # Invalidate it before model work so timeouts/budget exhaustion
-                    # cannot leave an obsolete summary visible as current.
+                    # A source-window identity change invalidates the previous
+                    # CURRENT summary before model work; this stale transition is
+                    # observable even when the replacement generation later fails.
                     self.service.mark_stale_if_present(
                         prepared,
                         changed_at=current,
