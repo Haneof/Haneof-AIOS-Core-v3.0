@@ -8,11 +8,13 @@ caller-controlled metadata flags.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Iterable
 
 from aios_core.contracts.enums import ObjectType
 from aios_core.contracts.models import Claim, Dependency, EvidenceSet
 from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.time import as_utc
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
@@ -38,6 +40,7 @@ class GarbageSourceAdmission:
         self.store = store
         self.subject_ids = subjects
         self._world_revision = -1
+        self._knowledge_cutoff: datetime | None = None
         self._excluded: frozenset[tuple[str, int]] = frozenset()
         self._summary_exclusion_cache: dict[tuple[str, int], bool] = {}
 
@@ -47,10 +50,12 @@ class GarbageSourceAdmission:
         subject_id: str,
         dependency_type: str,
         dependent_ref: ObjectRef,
+        knowledge_cutoff: datetime | None = None,
     ) -> list[Dependency]:
         rows = self.store.iter_latest_payloads(
             object_type=ObjectType.DEPENDENCY,
             subject_id=subject_id,
+            knowledge_cutoff=knowledge_cutoff,
             payload_equals={
                 "dependency_type": dependency_type,
                 "dependent_ref.object_id": dependent_ref.object_id,
@@ -59,7 +64,11 @@ class GarbageSourceAdmission:
         )
         return [Dependency.model_validate(row) for row in rows]
 
-    def _rebuild(self, world_revision: int) -> None:
+    def _rebuild(
+        self,
+        world_revision: int,
+        knowledge_cutoff: datetime | None,
+    ) -> None:
         excluded: set[tuple[str, int]] = set()
         for subject_id in self.subject_ids:
             # The immutable retraction Dependency is the event anchor. Do not
@@ -71,6 +80,7 @@ class GarbageSourceAdmission:
                 payload_equals={
                     "dependency_type": "claim_retract_uses_evidence_set",
                 },
+                knowledge_cutoff=knowledge_cutoff,
             )
             for raw_edge in all_dependencies:
                 if raw_edge.get("dependency_type") != "claim_retract_uses_evidence_set":
@@ -85,11 +95,13 @@ class GarbageSourceAdmission:
                     raw_claim = self.store.get_payload(
                         claim_ref.object_id,
                         revision=claim_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
                     )
                     claim = Claim.model_validate(raw_claim)
                     raw_evidence = self.store.get_payload(
                         evidence_ref.object_id,
                         revision=evidence_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
                     )
                     evidence = EvidenceSet.model_validate(raw_evidence)
                 except Exception as exc:
@@ -146,10 +158,12 @@ class GarbageSourceAdmission:
                         "durable garbage source evidence dependencies are incomplete"
                     )
                 excluded.update(declared_refs)
+                excluded.add((claim.object_id, claim.revision - 1))
 
         self._excluded = frozenset(excluded)
         self._summary_exclusion_cache.clear()
         self._world_revision = world_revision
+        self._knowledge_cutoff = knowledge_cutoff
 
     def _summary_is_excluded(
         self,
@@ -158,6 +172,7 @@ class GarbageSourceAdmission:
         revision: int,
         payload: dict[str, Any],
         visiting: set[tuple[str, int]],
+        knowledge_cutoff: datetime | None,
     ) -> bool:
         key = (object_id, revision)
         if key in self._excluded:
@@ -194,6 +209,7 @@ class GarbageSourceAdmission:
             subject_id=subject_id,
             dependency_type="summary_uses_source",
             dependent_ref=summary_ref,
+            knowledge_cutoff=knowledge_cutoff,
         )
         durable_refs = {
             (edge.dependency_ref.object_id, edge.dependency_ref.revision)
@@ -212,6 +228,7 @@ class GarbageSourceAdmission:
                     source = self.store.get_payload(
                         source_id,
                         revision=source_revision,
+                        knowledge_cutoff=knowledge_cutoff,
                     )
                 except Exception:
                     excluded = True
@@ -224,6 +241,7 @@ class GarbageSourceAdmission:
                     revision=source_revision,
                     payload=source,
                     visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
                 ):
                     excluded = True
                     break
@@ -233,15 +251,25 @@ class GarbageSourceAdmission:
         self._summary_exclusion_cache[key] = excluded
         return excluded
 
-    def __call__(
+    def is_admitted(
         self,
         object_id: str,
         object_type: str,
         payload: dict[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
     ) -> bool:
-        revision = self.store.current_world_revision()
-        if revision != self._world_revision:
-            self._rebuild(revision)
+        cutoff = (
+            None
+            if knowledge_cutoff is None
+            else as_utc(knowledge_cutoff, "knowledge_cutoff")
+        )
+        world_revision = self.store.current_world_revision()
+        if (
+            world_revision != self._world_revision
+            or cutoff != self._knowledge_cutoff
+        ):
+            self._rebuild(world_revision, cutoff)
         source_revision = int(payload.get("revision") or 0)
         if (object_id, source_revision) in self._excluded:
             return False
@@ -251,5 +279,14 @@ class GarbageSourceAdmission:
                 revision=source_revision,
                 payload=payload,
                 visiting=set(),
+                knowledge_cutoff=cutoff,
             )
         return True
+
+    def __call__(
+        self,
+        object_id: str,
+        object_type: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        return self.is_admitted(object_id, object_type, payload)
