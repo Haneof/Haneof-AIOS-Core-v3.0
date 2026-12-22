@@ -472,9 +472,13 @@ def _safe_provenance_endpoint(value: object) -> str:
         return _SYNTHETIC_REDACTION_MARKER
     if _PROVENANCE_PATH_PATTERN.search(parts.path):
         return _SYNTHETIC_REDACTION_MARKER
-    for _key, query_value in urllib_parse.parse_qsl(
+    for query_key, query_value in urllib_parse.parse_qsl(
         parts.query, keep_blank_values=True
     ):
+        if any(pattern.search(query_key) for pattern in _PROVENANCE_SECRET_PATTERNS):
+            return _SYNTHETIC_REDACTION_MARKER
+        if _PROVENANCE_PATH_PATTERN.search(query_key):
+            return _SYNTHETIC_REDACTION_MARKER
         if any(pattern.search(query_value) for pattern in _PROVENANCE_SECRET_PATTERNS):
             return _SYNTHETIC_REDACTION_MARKER
         if _PROVENANCE_PATH_PATTERN.search(query_value):
