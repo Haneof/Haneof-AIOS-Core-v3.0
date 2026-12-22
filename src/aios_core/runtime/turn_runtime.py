@@ -1880,8 +1880,9 @@ class FusedTurnRuntime:
         return tuple(catalog)
 
     def _search_world(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
-        page = self.index.recall_candidates(
+        page = self.index.hybrid_recall(
             str(query),
+            vector_index=self.vector_index,
             subject=self.subject_id,
             as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
@@ -1903,6 +1904,7 @@ class FusedTurnRuntime:
                     "dimension": hit.dimension,
                     "excerpt": hit.excerpt,
                     "retrieval_score": hit.score,
+                    "retrieval_source": hit.retrieval_source,
                 }
             )
         return results
@@ -2736,6 +2738,7 @@ class FusedTurnRuntime:
             "dimension": hit.dimension,
             "excerpt": hit.excerpt,
             "retrieval_score": hit.score,
+            "retrieval_source": hit.retrieval_source,
         }
 
     def _focus_entity(
@@ -2864,8 +2867,9 @@ class FusedTurnRuntime:
         dimension: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        page = self.index.recall_candidates(
+        page = self.index.hybrid_recall(
             str(query),
+            vector_index=self.vector_index,
             subject=self.subject_id,
             dimension=(None if dimension is None else str(dimension)),
             as_of=self._active_turn_time,
