@@ -93,6 +93,10 @@ class AISelfMindTracker:
         self.store = store
         self.ai_subject_id = ai_subject_id
         self.user_subject_id = user_subject_id
+        # AI-Self dimensions are part of the resident model's baseline WORLD MAP,
+        # not a side effect that should wait for the first promise write.
+        # This also repairs pre-existing worlds as soon as the tracker is attached.
+        self._ensure_ai_dimensions()
 
     def _ensure_ai_dimensions(self) -> None:
         """Ensure standard AI self cognitive dimensions exist in the store."""
