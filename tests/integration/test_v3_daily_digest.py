@@ -7,7 +7,7 @@ import pytest
 from aios_core.cleaning import GarbageRetractionService
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.ai_world import AI_SELF_SUBJECT_ID
-from aios_core.contracts.enums import ObjectType, SourceClass
+from aios_core.contracts.enums import ObjectType, SourceClass, WakeSource
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -1093,3 +1093,22 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         (ref["object_id"], ref["revision"])
         for ref in stale_digest["source_refs"]
     } == original_digest_refs
+
+    derivation_wakes = [
+        payload
+        for payload in store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id="user_1",
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+    ]
+    assert any(
+        {
+            "object_id": original_day["object_id"],
+            "revision": 3,
+        } in {
+            (ref["object_id"], ref["revision"])
+            for ref in wake.get("evidence_refs", [])
+        }
+        for wake in derivation_wakes
+    )
