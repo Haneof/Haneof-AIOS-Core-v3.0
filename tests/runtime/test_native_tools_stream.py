@@ -244,3 +244,38 @@ def test_usage_and_provenance_are_recorded() -> None:
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+def test_partial_native_tool_usage_is_explicitly_estimated() -> None:
+    request_id = "native-tool-partial-usage-001"
+    lines = [
+        {
+            "id": request_id,
+            "model": "native-tool-partial-test",
+            "choices": [{"delta": {"content": "继续处理本轮记忆。"}}],
+        },
+        {
+            "id": request_id,
+            "model": "native-tool-partial-test",
+            "choices": [{"finish_reason": "stop", "delta": {}}],
+        },
+        {
+            "id": request_id,
+            "model": "native-tool-partial-test",
+            "usage": {
+                "prompt_tokens": 80,
+                "completion_tokens": 12,
+                # total_tokens intentionally missing: this is partial provider usage.
+            },
+        },
+    ]
+
+    completion, _ = _run(lines, tools=_TOOLS)
+
+    assert completion.provenance.request_id == request_id
+    assert completion.usage.usage_source == "estimated"
+    assert completion.usage.input_tokens == 80
+    assert completion.usage.output_tokens == 12
+    assert completion.usage.total_tokens == 92
+    assert completion.usage.reasoning_tokens is None
+    assert completion.usage.cached_input_tokens is None
+
