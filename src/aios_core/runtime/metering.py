@@ -125,7 +125,7 @@ class ModelMeteringLedger:
                     background_attempt_id TEXT,
                     usage_complete INTEGER NOT NULL
                         CHECK(usage_complete IN (0, 1)),
-                    usage_source TEXT NOT NULL
+                    usage_source TEXT NOT NULL DEFAULT 'legacy_unknown'
                         CHECK(usage_source IN ('provider_reported', 'estimated', 'unavailable', 'legacy_unknown')),
                     input_tokens INTEGER CHECK(input_tokens IS NULL OR input_tokens >= 0),
                     output_tokens INTEGER CHECK(output_tokens IS NULL OR output_tokens >= 0),
