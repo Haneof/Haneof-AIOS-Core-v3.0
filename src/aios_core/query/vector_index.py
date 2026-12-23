@@ -256,6 +256,10 @@ class WorldVectorIndex:
                 f"vector index was built with dimension {bound_dim['value']!r}, "
                 f"provider dimension is {self.provider.dim!r}; call rebuild() to re-index"
             )
+        if (bound_model is None) != (bound_dim is None):
+            raise RuntimeError(
+                "vector index model metadata is incomplete; call rebuild() to re-index"
+            )
 
         rows = self._store.revisions_after(start, limit=max_rows, complete_commits=True)
         if not rows:
