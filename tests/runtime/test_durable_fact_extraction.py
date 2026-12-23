@@ -360,3 +360,87 @@ def test_t2_runtime_retracts_with_current_turn_evidence_and_preserves_history(tm
         "object_id": retracted.conversation_commit.user_observation_id,
         "revision": 1,
     }]
+
+
+def test_t2_runtime_rechecks_latest_revision_after_model_selects_target(tmp_path: Path) -> None:
+    runtime_holder = {}
+
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        runtime = runtime_holder["runtime"]
+        if not current_claims:
+            return [{
+                "action": "add",
+                "domain": "user_understanding",
+                "statement": "用户持续负责 AIOS 记忆主线。",
+                "confidence": 0.9,
+                "tags": ["core_context"],
+            }]
+        candidate = current_claims[0]
+        # Simulate a concurrent valid correction after candidate selection but
+        # before T2' applies the model-proposed revision against the old ref.
+        runtime._revise_claim(
+            target_ref={
+                "object_id": candidate["object_id"],
+                "revision": candidate["revision"],
+            },
+            reason="并发路径已先行修订该 Claim。",
+            evidence_refs=[{
+                "object_id": runtime_holder["current_user_observation"],
+                "revision": 1,
+            }],
+            replacement_content="用户当前负责 AIOS 多维记忆主线。",
+            confidence=0.96,
+        )
+        return [{
+            "action": "revise",
+            "domain": candidate["domain"],
+            "target_ref": {
+                "object_id": candidate["object_id"],
+                "revision": candidate["revision"],
+            },
+            "reason": "模型尝试基于旧候选进行再次修订。",
+            "replacement_statement": "用户已完成 AIOS 记忆主线验收。",
+            "confidence": 0.97,
+        }]
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    runtime_holder["runtime"] = runtime
+    start = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    first = runtime.run_turn(
+        session_id="semantic-race",
+        turn_index=1,
+        user_input="我持续负责 AIOS 记忆主线。",
+        occurred_at=start,
+    )
+    claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+    runtime_holder["current_user_observation"] = None
+
+    # The callback learns the real current observation from the second turn's
+    # durable ingestor record before it performs the simulated concurrent write.
+    original_extractor = runtime.durable_fact_extractor
+
+    def racing_extractor(user_input, assistant_text, *, current_claims=()):
+        runtime_holder["current_user_observation"] = next(
+            item["object_id"]
+            for item in runtime.store.list_payloads(subject_id="user_1")
+            if item.get("object_type") == "observation"
+            and item.get("value") == user_input
+        )
+        return original_extractor(
+            user_input, assistant_text, current_claims=current_claims
+        )
+
+    runtime.durable_fact_extractor = racing_extractor
+    result = runtime.run_turn(
+        session_id="semantic-race",
+        turn_index=2,
+        user_input="这轮对旧 Claim 做一次更新。",
+        occurred_at=start.replace(minute=1),
+    )
+    latest = runtime.store.get_payload(claim_id)
+    assert latest["revision"] == 2
+    assert latest["content"] == "用户当前负责 AIOS 多维记忆主线。"
+    assert result.extracted_durable_facts == ()
+    assert "target revision/owner/domain changed before write" in (
+        result.durable_fact_extraction_error or ""
+    )
