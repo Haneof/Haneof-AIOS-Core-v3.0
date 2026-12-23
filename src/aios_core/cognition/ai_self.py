@@ -31,7 +31,6 @@ from aios_core.contracts.ids import new_object_id
 from aios_core.contracts.models import (
     Claim,
     DimensionDefinition,
-    EvidenceSelector,
     EvidenceSet,
     ObjectRef,
 )
@@ -109,11 +108,6 @@ class AISelfMindTracker:
         # not a side effect that should wait for the first promise write.
         # This also repairs pre-existing worlds as soon as the tracker is attached.
         self._ensure_ai_dimensions()
-        # Reconcile a missing current rapport point once on startup. This is
-        # deterministic for the current promise state and does not add a new
-        # point on every restart when the snapshot already exists.
-        if not self.dimension_curves.query_points("dim:ai_rapport_depth", limit=1):
-            self.record_rapport_snapshot(known_at=datetime.now(timezone.utc))
 
     def _ensure_ai_dimensions(self) -> None:
         """Ensure standard AI self cognitive dimensions exist in the store."""
@@ -230,6 +224,10 @@ class AISelfMindTracker:
             ObjectRef(object_id=item.promise_id, revision=item.revision)
             for item in promises
         ]
+        if not member_refs:
+            # Empty rapport is represented by the dimension's neutral definition;
+            # never invent a relationship event during process startup.
+            return None
         support_refs = [
             ObjectRef(object_id=item.promise_id, revision=item.revision)
             for item in promises
@@ -251,20 +249,6 @@ class AISelfMindTracker:
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
         world_revision = self.store.current_world_revision()
-        selector = None
-        if not member_refs:
-            selector = EvidenceSelector(
-                selector_type="ai_self_promise_ledger_snapshot",
-                subject_id=self.ai_subject_id,
-                time_range=TemporalExtent.point(cutoff),
-                dimension_refs=[dimension_ref],
-                filters={
-                    "claim_type": ClaimType.PROMISE.value,
-                    "knowledge_cutoff": cutoff.isoformat(),
-                    "world_revision": world_revision,
-                },
-                algorithm_version="ai_self.promise_ledger.snapshot.v1",
-            )
         evidence = EvidenceSet(
             object_id=evidence_id,
             subject_id=self.ai_subject_id,
@@ -280,7 +264,6 @@ class AISelfMindTracker:
             member_refs=member_refs,
             support_refs=support_refs,
             counter_refs=counter_refs,
-            selector=selector,
             selection_method="ai_self.promise_ledger.snapshot.v1",
             aggregation_method="bounded_rapport_score",
             aggregation_version="v1",
