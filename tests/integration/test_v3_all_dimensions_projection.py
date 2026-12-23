@@ -104,6 +104,83 @@ def test_projection_can_be_topic_filtered_without_inventing_causality(tmp_path):
     assert projection.query == "加班"
 
 
+def test_projection_reads_authorized_worlds_and_preserves_subject_fairness(tmp_path):
+    store, index = _seed(tmp_path)
+    for number in range(3):
+        user_source = _obs(
+            f"obs_work_user_extra_{number}",
+            "dim:work",
+            f"用户工作记录 {number} 加班",
+            DAY + timedelta(hours=11 + number),
+        )
+        store.commit(
+            [user_source],
+            OperationRequest(
+                operation_name="test.seed_user_projection_owner_fairness",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed additional user-owned candidates for projection fairness",
+                idempotency_key=f"user-projection-fairness:{number}",
+                source_class=SourceClass.USER,
+            ),
+        )
+    ai_source_time = DAY + timedelta(hours=15)
+    ai_source = Observation(
+        object_id="obs_work_ai_self_owner",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(ai_source_time),
+        learned_at=ai_source_time,
+        recorded_at=ai_source_time,
+        created_by="projection-ai-self-test",
+        source_kind="ai_self_mind",
+        modality="text",
+        value="AI-self 工作维度记录自己的交付和复盘。",
+        metadata={"dimension": "dim:work"},
+    )
+    store.commit(
+        [ai_source],
+        OperationRequest(
+            operation_name="test.seed_ai_self_projection_owner",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed AI-self source in the same explicit dimension",
+            idempotency_key="ai-self-work-projection-owner",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index.catch_up()
+
+    user_only = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).project(
+        dimensions=["dim:work"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+        object_types=("observation",),
+    )
+    assert all(item.subject_id == "user_1" for item in user_only.slices[0].items)
+    assert all(item.object_id != ai_source.object_id for item in user_only.slices[0].items)
+
+    multi_world = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        allowed_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        max_items_per_dimension=2,
+    ).project(
+        dimensions=["dim:work"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+        object_types=("observation",),
+    )
+    items = multi_world.slices[0].items
+    assert len(items) == 2
+    owners = {item.subject_id for item in items}
+    assert owners == {"user_1", AI_SELF_SUBJECT_ID}
+    assert ai_source.object_id in {item.object_id for item in items}
+    assert all(item.dimension == "dim:work" for item in items)
+
+
 def test_projection_mandatorily_excludes_confirmed_garbage_and_its_summary(tmp_path):
     store, index = _seed(tmp_path)
     source_ref = ObjectRef(object_id="obs_work_1", revision=1)
