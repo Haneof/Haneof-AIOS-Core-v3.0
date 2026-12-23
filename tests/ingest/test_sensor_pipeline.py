@@ -76,6 +76,9 @@ def test_imu_dual_condition_impact_triggers_p0_fall_alert(pipeline: WearableSens
     assert len(impact_obs) >= 1
     assert impact_obs[0].value["suspect_fall"] is True
     assert impact_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
+    assert impact_obs[0].occurred.end == impact_obs[0].occurred.start + timedelta(
+        seconds=max(0.1, impact_obs[0].value["duration_s"])
+    )
     impact_payload = store.get_payload(impact_obs[0].object_id)
     assert impact_payload["metadata"]["dimension"] == "dim:wearable_motion"
     assert impact_payload["metadata"]["source_batch_sample_count"] == len(samples)
@@ -114,6 +117,9 @@ def test_ppg_acute_arrhythmia_triggers_anomaly_escalation(pipeline: WearableSens
     assert len(anomaly_obs) >= 1
     assert anomaly_obs[0].value["peak_bpm"] == 185.0
     assert anomaly_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
+    assert anomaly_obs[0].occurred.end == anomaly_obs[0].occurred.start + timedelta(
+        seconds=max(0.1, anomaly_obs[0].value.get("duration_s", 0.0))
+    )
     anomaly_payload = store.get_payload(anomaly_obs[0].object_id)
     assert anomaly_payload["metadata"]["dimension"] == "dim:wearable_vitals"
     assert anomaly_payload["metadata"]["source_batch_sample_count"] == len(samples)
