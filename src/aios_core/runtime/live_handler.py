@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import os
 import urllib.parse
-from typing import Any, Final, Mapping
+from typing import Any, Callable, Final, Mapping, Sequence
 
 from aios_core.runtime.cognitive_runtime import ModelDirective, ModelHandler, RuntimeSnapshot
 from aios_core.runtime.grok_provider import (
