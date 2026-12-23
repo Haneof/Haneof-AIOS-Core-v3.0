@@ -91,7 +91,7 @@ def test_ingested_conversation_summary_is_readable_by_a_later_chat_turn(tmp_path
         index=index,
         summary_handler=lambda prepared: (
             "synthetic durable recall marker summary: "
-            + " ".join(source.content for source in prepared.sources)
+            + " ".join(source.text for source in prepared.sources)
         ),
         subject_id="user_1",
     )
