@@ -1175,11 +1175,15 @@ class GrokStreamingProvider:
             + json.dumps(candidate, ensure_ascii=False, sort_keys=True)
         )
         effective_model = model or self.config.default_model
-        text, _usage, _provenance = self.stream_chat(
+        text, usage, provenance = self.stream_chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             model=effective_model,
             temperature=0.0,
         )
+        # Independent semantic review is a billable auxiliary model pass. Record
+        # provider identity and usage before parsing so malformed replies remain
+        # auditable rather than disappearing from the cost ledger.
+        self._record_auxiliary_call("garbage_review", usage, provenance)
         try:
             result = json.loads(text.strip())
         except (TypeError, ValueError) as exc:
