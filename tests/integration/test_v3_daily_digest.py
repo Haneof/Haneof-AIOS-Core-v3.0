@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from aios_core.cleaning import GarbageRetractionService
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.ai_world import AI_SELF_SUBJECT_ID
