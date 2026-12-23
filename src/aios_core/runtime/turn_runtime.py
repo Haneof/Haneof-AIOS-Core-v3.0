@@ -1880,16 +1880,109 @@ class FusedTurnRuntime:
             catalog.append(entry)
         return tuple(catalog)
 
+    def _hybrid_memory_hits(
+        self,
+        query: str,
+        *,
+        dimension: str | None = None,
+        limit: int,
+    ) -> list[Any]:
+        """Search the current user and AI-self Worlds independently, then merge."""
+        take = max(1, min(int(limit), 100))
+        subjects = (self.subject_id, self.ai_world.ai_subject_id)
+        pages = [
+            self.index.hybrid_recall(
+                str(query),
+                vector_index=self.vector_index,
+                subject=subject,
+                dimension=dimension,
+                as_of=self._active_turn_time,
+                limit=take,
+            )
+            for subject in dict.fromkeys(subjects)
+        ]
+        merged = [
+            (rank, hit)
+            for rank, page in enumerate(pages)
+            for hit in page.hits
+        ]
+        merged.sort(
+            key=lambda item: (
+                -int(item[1].score),
+                item[0],
+                item[1].subject_id,
+                item[1].object_id,
+                item[1].revision,
+            )
+        )
+        hits: list[Any] = []
+        seen: set[tuple[str, int]] = set()
+        for _rank, hit in merged:
+            identity = (hit.object_id, hit.revision)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            hits.append(hit)
+            if len(hits) >= take:
+                break
+        return hits
+
+    def _mind_memory_hits(
+        self,
+        *,
+        keywords: Sequence[str] = (),
+        dimension: str | None = None,
+        object_types: Sequence[str] | None = None,
+        time_range: tuple[datetime, datetime] | None = None,
+        limit: int,
+    ) -> list[Any]:
+        """Run keyword/timeline search per authorized World before ranking merge."""
+        take = max(1, min(int(limit), 100))
+        pages = [
+            self.index.search_mind(
+                keywords=keywords,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                as_of=self._active_turn_time,
+                limit=take,
+            )
+            for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id))
+        ]
+        merged = [
+            (rank, hit)
+            for rank, page in enumerate(pages)
+            for hit in page.hits
+        ]
+        merged.sort(
+            key=lambda item: (
+                -int(item[1].score),
+                item[0],
+                item[1].subject_id,
+                item[1].object_id,
+                item[1].revision,
+            )
+        )
+        hits: list[Any] = []
+        seen: set[tuple[str, int]] = set()
+        for _rank, hit in merged:
+            identity = (hit.object_id, hit.revision)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            hits.append(hit)
+            if len(hits) >= take:
+                break
+        return hits
+
     def _search_world(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
-        page = self.index.hybrid_recall(
+        hits = self._hybrid_memory_hits(
             str(query),
-            vector_index=self.vector_index,
-            subject=self.subject_id,
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
         )
         results: list[dict[str, Any]] = []
-        for hit in page.hits:
+        for hit in hits:
             payload = self.store.get_payload(
                 hit.object_id,
                 revision=hit.revision,
@@ -2781,22 +2874,24 @@ class FusedTurnRuntime:
     ) -> list[dict[str, Any]]:
         start = datetime.fromisoformat(str(window_start).replace("Z", "+00:00"))
         end = datetime.fromisoformat(str(window_end).replace("Z", "+00:00"))
-        page = self.index.search_mind(
+        hits = self._mind_memory_hits(
             keywords=(() if query is None or not str(query).strip() else (str(query),)),
-            subject=self.subject_id,
             dimension=(None if dimension is None else str(dimension)),
             object_types=(None if object_types is None else tuple(str(x) for x in object_types)),
             time_range=(start, end),
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 100)),
         )
         return [
             self._search_hit_payload(hit)
-            for hit in page.hits
+            for hit in hits
             if self._admit_memory_source(
                 hit.object_id,
                 hit.object_type,
-                self.store.get_payload(hit.object_id, revision=hit.revision),
+                self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                ),
             )
         ]
 
@@ -2807,17 +2902,18 @@ class FusedTurnRuntime:
     ) -> list[dict[str, Any]]:
         target = str(object_id)
         matched: list[dict[str, Any]] = []
-        for payload in self._cutoff_store().list_payloads(
-            object_type=ObjectType.RELATION,
-            subject_id=self.subject_id,
-        ):
-            left = payload.get("left") or {}
-            right = payload.get("right") or {}
-            if str(left.get("object_id") or "") != target and str(right.get("object_id") or "") != target:
-                continue
-            matched.append(payload)
-            if len(matched) >= max(1, min(int(limit), 100)):
-                break
+        for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)):
+            for payload in self._cutoff_store().list_payloads(
+                object_type=ObjectType.RELATION,
+                subject_id=subject,
+            ):
+                left = payload.get("left") or {}
+                right = payload.get("right") or {}
+                if str(left.get("object_id") or "") != target and str(right.get("object_id") or "") != target:
+                    continue
+                matched.append(payload)
+                if len(matched) >= max(1, min(int(limit), 100)):
+                    return matched
         return matched
 
     def _compare_claims(
@@ -2869,17 +2965,14 @@ class FusedTurnRuntime:
         dimension: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        page = self.index.hybrid_recall(
+        hits = self._hybrid_memory_hits(
             str(query),
-            vector_index=self.vector_index,
-            subject=self.subject_id,
             dimension=(None if dimension is None else str(dimension)),
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 100)),
         )
         return [
             self._search_hit_payload(hit)
-            for hit in page.hits
+            for hit in hits
             if self._admit_memory_source(
                 hit.object_id,
                 hit.object_type,
