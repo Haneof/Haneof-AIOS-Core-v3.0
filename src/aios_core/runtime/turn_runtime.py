@@ -3747,6 +3747,7 @@ class FusedTurnRuntime:
         self,
         claim_payload: Mapping[str, Any],
         *,
+        store: Any | None = None,
         max_sources: int = 3,
     ) -> dict[str, list[dict[str, Any]]]:
         """Render a small, pinned evidence preview for T2' semantic maintenance.
@@ -3761,6 +3762,7 @@ class FusedTurnRuntime:
         expected_dimension = str(metadata.get("dimension") or "")
         claim_subject_id = str(claim_payload.get("subject_id") or "")
         allowed_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
+        source_store = self.store if store is None else store
         if claim_subject_id not in allowed_subjects:
             raise ValueError("T2' Claim owner is outside the configured subject scope")
 
@@ -3774,7 +3776,7 @@ class FusedTurnRuntime:
                 set_ref = ObjectRef.model_validate(raw_set_ref)
                 if set_ref.revision is None:
                     raise ValueError(f"T2' {field_name} must pin EvidenceSet revisions")
-                evidence_set = self.store.get_payload(
+                evidence_set = source_store.get_payload(
                     set_ref.object_id,
                     revision=set_ref.revision,
                 )
@@ -3799,7 +3801,7 @@ class FusedTurnRuntime:
                     member = ObjectRef.model_validate(raw_member)
                     if member.revision is None:
                         raise ValueError(f"T2' {field_name} source refs must pin revisions")
-                    source = self.store.get_payload(
+                    source = source_store.get_payload(
                         member.object_id,
                         revision=member.revision,
                     )
@@ -4876,17 +4878,21 @@ class FusedTurnRuntime:
             try:
                 self.index.catch_up()
                 current_claims = []
-                for claim_index, item in enumerate(self.ai_world.current(
+                cutoff_store = self._cutoff_store(occurred_at)
+                for claim_index, item in enumerate(self._ai_world_reader(occurred_at).current(
                     domains=(AIWorldDomain.USER_UNDERSTANDING,
                              AIWorldDomain.RELATIONSHIP, AIWorldDomain.SELF),
                     limit=200,
                 )):
-                    claim_payload = self.store.get_payload(
+                    claim_payload = cutoff_store.get_payload(
                         item.object_id,
                         revision=item.revision,
                     )
                     evidence_context = (
-                        self._t2_claim_evidence_context(claim_payload)
+                        self._t2_claim_evidence_context(
+                            claim_payload,
+                            store=cutoff_store,
+                        )
                         if claim_index < 24
                         else {"support_evidence": [], "counter_evidence": []}
                     )
