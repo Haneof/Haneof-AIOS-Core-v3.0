@@ -581,9 +581,8 @@ class GarbageSourceAdmission:
                         # contract: dim:ai_self sources feed dim:ai_self_maintenance.
                         excluded = True
                         break
-                if self._summary_is_excluded(
-                    excluded = True
-                    break
+                # The full nested provenance closure is checked below after
+                # confirming this pinned source is still its owner's current revision.
                 # A source must still be the latest revision at this knowledge cut.
                 try:
                     latest_source = self.store.get_payload(

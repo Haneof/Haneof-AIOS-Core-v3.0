@@ -15,7 +15,11 @@ from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
-from aios_core.dimensions import DimensionProposalRequest, DimensionRegistryService
+from aios_core.dimensions import (
+    DimensionProposalRequest,
+    DimensionRegistryService,
+    DimensionTransitionRequest,
+)
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, _id_token, tokens_for
 from aios_core.runtime.capabilities import CapabilityCall
@@ -3958,3 +3962,190 @@ def test_runtime_final_guard_rejects_foreign_retracted_and_invalidated_world_hit
     assert runtime._search_hit_is_admitted(hit(foreign)) is False
     assert runtime._search_hit_is_admitted(hit(retracted_v1)) is False
     assert runtime._search_hit_is_admitted(hit(invalidated)) is False
+
+
+def test_dynamic_dimension_candidate_trial_observation_auto_summary_restart_world_map_chat_recall(tmp_path):
+    """Prove one registered dynamic axis survives the complete memory lifecycle."""
+    dimension = "dim:learning_ability"
+    marker = "dynamicaxismarker"
+    db = tmp_path / "dynamic-dimension-vertical-e2e.sqlite"
+    store = SQLiteWorldStore(db)
+
+    # All records in this test are synthetic test fixtures, not user or provider data.
+    proposal_evidence = Observation(
+        object_id="obs_dynamic_dimension_proposal_evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW - timedelta(days=5)),
+        learned_at=NOW - timedelta(days=5),
+        recorded_at=NOW - timedelta(days=5),
+        created_by="test.dynamic-dimension-e2e",
+        source_kind="test_external",
+        modality="text",
+        value="Synthetic proposal evidence for a durable learning observation axis.",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [proposal_evidence],
+        OperationRequest(
+            operation_name="test.seed.dynamic_dimension_proposal_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic pinned evidence for dynamic dimension registration",
+            idempotency_key="test:dynamic-dimension-proposal-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    registry = DimensionRegistryService(store=store, index=index)
+    proposed = registry.propose(
+        DimensionProposalRequest(
+            dimension_key=dimension,
+            name="学习能力",
+            description="持续观察有证据支持的学习能力变化。",
+            data_shape="evidence_grounded_cognition_over_time",
+            evidence_refs=(ObjectRef(object_id=proposal_evidence.object_id, revision=1),),
+            why_existing_dimensions_are_insufficient="交互事实轴记录单次事件，不能作为能力变化的长期观察轴。",
+            continuity_rationale="后续学习过程和结果可以持续补入同一观察轴。",
+            user_value_rationale="可帮助调整长期学习支持。",
+            maintenance_cost_rationale="仅保留可追溯变化和摘要，不复制原始来源。",
+            confidence=0.74,
+        ),
+        proposed_at=NOW - timedelta(days=4),
+    )
+    assert proposed.lifecycle == "candidate"
+    assert store.get_payload(proposed.dimension_id)["lifecycle"] == "candidate"
+
+    transitioned = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposed.dimension_id, revision=1),
+            new_lifecycle="trial",
+            reason="synthetic end-to-end regression advances the evidence-backed candidate into real-data trial",
+            evidence_refs=(ObjectRef(object_id=proposal_evidence.object_id, revision=1),),
+        ),
+        changed_at=NOW - timedelta(days=3),
+    )
+    assert transitioned.previous_lifecycle == "candidate"
+    assert transitioned.new_lifecycle == "trial"
+    assert transitioned.new_revision == 2
+    assert store.get_payload(proposed.dimension_id)["lifecycle"] == "trial"
+
+    # This is the first Observation whose metadata points to the newly registered axis.
+    dynamic_observation = Observation(
+        object_id="obs_dynamic_dimension_first_trial_data",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW - timedelta(days=2, hours=2)),
+        learned_at=NOW - timedelta(days=2, hours=2),
+        recorded_at=NOW - timedelta(days=2, hours=2),
+        created_by="test.dynamic-dimension-e2e",
+        source_kind="test_external",
+        modality="text",
+        value=f"Synthetic {marker}: repeated practice improved independent problem solving.",
+        metadata={"dimension": dimension, "test_fixture": True},
+    )
+    store.commit(
+        [dynamic_observation],
+        OperationRequest(
+            operation_name="test.seed.dynamic_dimension_first_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic post-trial Observation in the new dimension",
+            idempotency_key="test:dynamic-dimension-first-observation",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"synthetic test-only summary for {prepared.dimension}: "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+        subject_id="user_1",
+    )
+    # No dimensions argument: the default production discovery path must include
+    # the registered non-terminal dynamic dimension without a hard-coded list.
+    assert dimension in scheduler.active_dimensions()
+    scheduled = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        max_jobs=16,
+    )
+    assert scheduled.failed == ()
+    assert scheduled.truncated is False
+    dynamic_jobs = [job for job in scheduled.attempted_jobs if job.dimension == dimension]
+    assert len(dynamic_jobs) == 1
+    dynamic_summaries = [
+        payload
+        for item in scheduled.commits
+        for payload in (store.get_payload(item.object_id, revision=item.revision),)
+        if payload.get("metadata", {}).get("dimension") == dimension
+    ]
+    assert len(dynamic_summaries) == 1
+    summary = dynamic_summaries[0]
+    assert summary["summary_status"] == "current"
+    assert summary["subject_id"] == "user_1"
+    assert summary["source_refs"] == [{"object_id": dynamic_observation.object_id, "revision": 1}]
+
+    # Reopen both durable store and projection; the later chat sees the registered
+    # Trial dimension in World Map and can retrieve both its Observation and Summary.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    summary_id = summary["object_id"]
+
+    def recall_model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(CapabilityCall(name="read_world_map", arguments={}),)
+            )
+        if len(history) == 1:
+            world_map = history[-1]
+            assert world_map.ok is True
+            entry = next(item for item in world_map.data["dimensions"] if item["dimension"] == dimension)
+            assert entry["registered"] is True
+            assert entry["lifecycle"] == "trial"
+            assert entry["definition_ref"]["object_id"] == proposed.dimension_id
+            assert entry["current_object_count"] >= 1
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": marker, "limit": 30},
+                    ),
+                )
+            )
+        assert len(history) == 2
+        recalled = history[-1]
+        assert recalled.ok is True
+        recalled_ids = {item["object_id"] for item in recalled.data}
+        assert dynamic_observation.object_id in recalled_ids
+        assert summary_id in recalled_ids
+        assert all(
+            item["dimension"] == dimension
+            for item in recalled.data
+            if item["object_id"] in {dynamic_observation.object_id, summary_id}
+        )
+        return ModelDirective(response="动态维度已从 Trial 数据持续到摘要、重启后的 World Map 与聊天读取。")
+
+    runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=recall_model,
+        max_tool_rounds=3,
+    )
+    later_chat = runtime.run_turn(
+        session_id="dynamic-dimension-after-restart",
+        turn_index=1,
+        user_input="请读取 dynamicaxismarker 对应的新维度数据和摘要。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=1),
+    )
+    assert [item.name for item in later_chat.runtime.capability_history] == [
+        "read_world_map",
+        "search_world",
+    ]
+    assert later_chat.runtime.termination_reason == "responded"
+    assert "动态维度" in later_chat.runtime.response

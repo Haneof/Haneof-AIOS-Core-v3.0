@@ -1766,3 +1766,369 @@ def test_single_dimension_summary_owner_is_enforced_during_write_and_chat_recall
     )
     assert recalled.runtime.termination_reason == "responded"
     assert recalled.runtime.response.startswith("混合 owner 的历史总结")
+
+
+def _commit_read_admission_observation(
+    store: SQLiteWorldStore,
+    *,
+    object_id: str,
+    subject_id: str,
+    dimension: str,
+    value: str,
+) -> ObjectRef:
+    occurred_at = DAY + timedelta(hours=8)
+    observation = Observation(
+        object_id=object_id,
+        subject_id=subject_id,
+        occurred=TemporalExtent.point(occurred_at),
+        learned_at=occurred_at,
+        recorded_at=occurred_at,
+        created_by="test.summary-read-admission-fixture",
+        source_kind="test_external",
+        modality="text",
+        value=value,
+        metadata={"dimension": dimension, "test_fixture": True},
+    )
+    store.commit(
+        [observation],
+        OperationRequest(
+            operation_name="test.seed.summary_read_admission_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a synthetic source for direct read-admission regression",
+            idempotency_key=f"test:summary-read-admission-observation:{object_id}",
+            source_class=(
+                SourceClass.AI_COGNITION
+                if subject_id == "ai_agent_self"
+                else SourceClass.USER
+            ),
+        ),
+    )
+    return ObjectRef(object_id=object_id, revision=1)
+
+
+def _commit_read_admission_summary(
+    store: SQLiteWorldStore,
+    *,
+    object_id: str,
+    subject_id: str,
+    dimension: str,
+    granularity: str,
+    source_refs: tuple[ObjectRef, ...],
+    generated_at: datetime,
+    dependency_type: str = "summary_uses_source",
+    summary_kind: str = "single_dimension_temporal",
+    summary_status: str = "current",
+    revision: int = 1,
+) -> ObjectRef:
+    window_end = (
+        WINDOW_END
+        if granularity == "day"
+        else DAY + timedelta(days=7) - timedelta(microseconds=1)
+    )
+    extent = TemporalExtent(
+        start=DAY,
+        end=window_end,
+        precision=TimePrecision.DAY,
+    )
+    world_revision = store.current_world_revision()
+    metadata = {"dimension": dimension}
+    if summary_kind:
+        metadata["summary_kind"] = summary_kind
+    summary = Summary(
+        object_id=object_id,
+        subject_id=subject_id,
+        revision=revision,
+        occurred=extent,
+        learned_at=generated_at,
+        recorded_at=generated_at,
+        source_refs=[
+            SourceRef(object_id=ref.object_id, revision=ref.revision)
+            for ref in source_refs
+        ],
+        created_by="test.summary-read-admission-fixture",
+        summary_time=extent,
+        granularity=granularity,
+        content=f"synthetic read-admission fixture {object_id}",
+        source_world_revision=world_revision,
+        coverage={
+            "dimension": dimension,
+            "source_count": len(source_refs),
+            "truncated": False,
+        },
+        summary_status=summary_status,
+        metadata=metadata,
+    )
+    dependencies = [
+        Dependency(
+            object_id=f"dep_{object_id}_{revision}_{index}",
+            subject_id=subject_id,
+            learned_at=generated_at,
+            recorded_at=generated_at,
+            created_by="test.summary-read-admission-fixture",
+            dependent_ref=ObjectRef(object_id=object_id, revision=revision),
+            dependency_ref=ref,
+            dependency_type=dependency_type,
+        )
+        for index, ref in enumerate(source_refs)
+    ]
+    store.commit(
+        [summary, *dependencies],
+        OperationRequest(
+            operation_id=f"op_test_summary_read_admission_{object_id}_{revision}",
+            operation_name="test.seed.fully_linked_summary_read_admission_fixture",
+            expected_world_revision=world_revision,
+            reason="seed a fully linked synthetic Summary while bypassing writer admission",
+            idempotency_key=f"test:fully-linked-summary-read-admission:{object_id}:{revision}",
+            source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+        ),
+    )
+    return ObjectRef(object_id=object_id, revision=revision)
+
+
+def test_read_admission_rejects_fully_linked_cross_dimension_equal_scale_and_noncurrent_children(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "forged-summary-read-admission.sqlite")
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1", "ai_agent_self"),
+    )
+    generated_at = DAY + timedelta(days=1)
+
+    # 1) A complete dependency graph does not authorize a cross-dimension source.
+    foreign_axis_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_forged_cross_dimension_source",
+        subject_id="user_1",
+        dimension="dim:forged_source_axis",
+        value="synthetic source on a different dimension axis",
+    )
+    cross_dimension = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_cross_dimension_target",
+        subject_id="user_1",
+        dimension="dim:forged_target_axis",
+        granularity="week",
+        source_refs=(foreign_axis_source,),
+        generated_at=generated_at,
+    )
+
+    # 2) A complete graph still fails when a week Summary cites another week
+    # Summary: the read path independently enforces strict bottom-up scale order.
+    same_scale_axis = "dim:forged_same_scale_axis"
+    same_scale_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_forged_same_scale_source",
+        subject_id="user_1",
+        dimension=same_scale_axis,
+        value="synthetic source for same-scale nested summary",
+    )
+    same_scale_child = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_same_scale_child",
+        subject_id="user_1",
+        dimension=same_scale_axis,
+        granularity="week",
+        source_refs=(same_scale_source,),
+        generated_at=generated_at,
+    )
+    same_scale_parent = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_same_scale_parent",
+        subject_id="user_1",
+        dimension=same_scale_axis,
+        granularity="week",
+        source_refs=(same_scale_child,),
+        generated_at=generated_at + timedelta(minutes=1),
+    )
+
+    # 3) A parent pins revision 1 of a child that now has a stale revision 2.
+    stale_axis = "dim:forged_noncurrent_child_axis"
+    stale_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_forged_noncurrent_child_source",
+        subject_id="user_1",
+        dimension=stale_axis,
+        value="synthetic source for superseded child summary",
+    )
+    child_v1 = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_noncurrent_child",
+        subject_id="user_1",
+        dimension=stale_axis,
+        granularity="day",
+        source_refs=(stale_source,),
+        generated_at=generated_at,
+        revision=1,
+    )
+    stale_parent = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_noncurrent_parent",
+        subject_id="user_1",
+        dimension=stale_axis,
+        granularity="week",
+        source_refs=(child_v1,),
+        generated_at=generated_at + timedelta(minutes=1),
+    )
+    child_v2 = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_noncurrent_child",
+        subject_id="user_1",
+        dimension=stale_axis,
+        granularity="day",
+        source_refs=(stale_source,),
+        generated_at=generated_at + timedelta(minutes=2),
+        summary_status="stale",
+        revision=2,
+    )
+
+    targets = (cross_dimension, same_scale_parent, stale_parent)
+    for target in targets:
+        edges = admission._dependencies(
+            subject_id="user_1",
+            dependency_type="summary_uses_source",
+            dependent_ref=target,
+        )
+        assert edges, "the forged Summary must have a real Dependency edge, not a missing-edge failure"
+        declared = store.get_payload(target.object_id, revision=target.revision)["source_refs"]
+        assert len(edges) == len(declared)
+
+    assert child_v2.revision == 2
+    assert not admission.is_admitted(
+        cross_dimension.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(cross_dimension.object_id, revision=cross_dimension.revision),
+    )
+    assert not admission.is_admitted(
+        same_scale_parent.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(same_scale_parent.object_id, revision=same_scale_parent.revision),
+    )
+    assert not admission.is_admitted(
+        stale_parent.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(stale_parent.object_id, revision=stale_parent.revision),
+    )
+    assert not admission.is_admitted(
+        child_v2.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(child_v2.object_id, revision=child_v2.revision),
+    )
+
+
+def test_read_admission_keeps_ai_self_maintenance_daily_digest_exceptions_and_owner_isolation(tmp_path):
+    from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION
+
+    store = SQLiteWorldStore(tmp_path / "summary-read-admission-exceptions.sqlite")
+    generated_at = DAY + timedelta(days=1)
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1", "ai_agent_self"),
+        summary_subject_ids=("user_1", "ai_agent_self"),
+    )
+
+    # AI Self Maintenance is deliberately User-readable only through AI-Self-owned
+    # dim:ai_self source records; ordinary cross-owner summaries remain forbidden.
+    ai_self_maintenance_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_ai_self_maintenance_exception",
+        subject_id="ai_agent_self",
+        dimension="dim:ai_self",
+        value="synthetic AI Self maintenance source",
+    )
+    maintenance_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_ai_self_maintenance_exception",
+        subject_id="user_1",
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        granularity="day",
+        source_refs=(ai_self_maintenance_source,),
+        generated_at=generated_at,
+    )
+
+    # Build two independently valid day summaries in distinct Worlds/dimensions;
+    # the Daily Digest exception may aggregate those pinned day summaries only.
+    user_digest_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_daily_digest_user_dimension",
+        subject_id="user_1",
+        dimension="dim:work",
+        value="synthetic User work dimension source",
+    )
+    ai_digest_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_daily_digest_ai_self_dimension",
+        subject_id="ai_agent_self",
+        dimension="dim:ai_self",
+        value="synthetic AI Self dimension source for digest",
+    )
+    user_day_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_daily_digest_user_day",
+        subject_id="user_1",
+        dimension="dim:work",
+        granularity="day",
+        source_refs=(user_digest_source,),
+        generated_at=generated_at,
+    )
+    ai_day_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_daily_digest_ai_self_day",
+        subject_id="ai_agent_self",
+        dimension="dim:ai_self",
+        granularity="day",
+        source_refs=(ai_digest_source,),
+        generated_at=generated_at,
+    )
+    daily_digest = _commit_read_admission_summary(
+        store,
+        object_id="sum_daily_digest_exception",
+        subject_id="user_1",
+        dimension="dim:daily_digest",
+        granularity="day",
+        source_refs=(user_day_summary, ai_day_summary),
+        generated_at=generated_at + timedelta(minutes=1),
+        dependency_type="digest_uses_day_summary",
+        summary_kind="cross_dimension_daily_digest",
+    )
+
+    # A normal single-dimension User Summary cannot launder a same-dimension
+    # Observation owned by AI Self, even though both owners are in the audit scope.
+    user_owner_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_owner_isolation_user_source",
+        subject_id="user_1",
+        dimension="dim:owner_isolation_axis",
+        value="synthetic User-owned owner isolation source",
+    )
+    ai_owner_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_owner_isolation_ai_source",
+        subject_id="ai_agent_self",
+        dimension="dim:owner_isolation_axis",
+        value="synthetic AI Self-owned owner isolation source",
+    )
+    mixed_owner_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_forged_owner_mixed_summary",
+        subject_id="user_1",
+        dimension="dim:owner_isolation_axis",
+        granularity="day",
+        source_refs=(user_owner_source, ai_owner_source),
+        generated_at=generated_at + timedelta(minutes=2),
+    )
+
+    assert admission.is_admitted(
+        maintenance_summary.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(maintenance_summary.object_id, revision=maintenance_summary.revision),
+    )
+    assert admission.is_admitted(
+        daily_digest.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(daily_digest.object_id, revision=daily_digest.revision),
+    )
+    assert not admission.is_admitted(
+        mixed_owner_summary.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(mixed_owner_summary.object_id, revision=mixed_owner_summary.revision),
+    )
