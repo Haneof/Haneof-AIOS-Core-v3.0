@@ -835,7 +835,8 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
     assert not admission.is_admitted(digest.object_id, ObjectType.SUMMARY.value, current_digest)
 
     def model(snapshot):
-        if not snapshot.capability_history:
+        history = snapshot.capability_history
+        if not history:
             return ModelDirective(
                 capability_calls=(
                     CapabilityCall(
@@ -844,11 +845,26 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
                     ),
                 )
             )
-        search = snapshot.capability_history[-1]
-        assert search.ok is True
-        assert noise.object_id not in {item["object_id"] for item in search.data}
-        assert day_summary.object_id not in {item["object_id"] for item in search.data}
-        assert digest.object_id not in {item["object_id"] for item in search.data}
+        if len(history) == 1:
+            raw_search = history[-1]
+            assert raw_search.ok is True
+            assert noise.object_id not in {item["object_id"] for item in raw_search.data}
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": "复核", "limit": 20},
+                    ),
+                )
+            )
+        derived_search = history[-1]
+        assert derived_search.ok is True
+        assert day_summary.object_id not in {
+            item["object_id"] for item in derived_search.data
+        }
+        assert digest.object_id not in {
+            item["object_id"] for item in derived_search.data
+        }
         return ModelDirective(response="撤回后的当前搜索视图未返回垃圾来源或其派生摘要。")
 
     runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
