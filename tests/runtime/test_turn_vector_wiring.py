@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import threading
 
 import pytest
 
@@ -266,6 +267,95 @@ def test_run_turn_with_vector_index_historical_cutoff_stays_keyword(tmp_path):
         c.match_reason == "current_topic_index_overlap"
         for c in result.recommendation.cards
     )
+
+
+
+def test_vector_catch_up_discards_stale_concurrent_snapshot(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    object_id = _commit_observation(store, "old revision")
+    first_revision = store.get_payload(object_id)
+    newer = {
+        **first_revision,
+        "revision": 2,
+        "value": "new revision",
+        "learned_at": (NOW + timedelta(minutes=1)).isoformat(),
+        "recorded_at": (NOW + timedelta(minutes=1)).isoformat(),
+    }
+    store.commit(
+        [__import__("aios_core.contracts", fromlist=["Observation"]).Observation.model_validate(newer)],
+        OperationRequest(
+            operation_name="turn.vector.wiring.test.revise",
+            expected_world_revision=store.current_world_revision(),
+            reason="advance synthetic observation revision",
+            idempotency_key="vector-race-revision-2",
+            source_class=SourceClass.PLATFORM,
+        ),
+    )
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    class DelayedFirstBatchProvider:
+        model_id = "stub/concurrent-v1"
+        dim = 4
+
+        def __init__(self):
+            self.calls = 0
+            self.lock = threading.Lock()
+
+        def embed(self, texts):
+            with self.lock:
+                self.calls += 1
+                first = self.calls == 1
+            if first:
+                entered.set()
+                assert release.wait(timeout=5), "test did not release delayed embedding"
+            return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+    provider = DelayedFirstBatchProvider()
+    vector = WorldVectorIndex(tmp_path / "vectors.sqlite", store=store, provider=provider)
+    failures = []
+
+    def delayed_worker():
+        try:
+            vector.catch_up()
+        except BaseException as exc:  # surfaced in the test thread
+            failures.append(exc)
+
+    worker = threading.Thread(target=delayed_worker)
+    worker.start()
+    assert entered.wait(timeout=5), "first worker did not reach embedding phase"
+
+    # A second worker observes both revisions and publishes the newer one first.
+    assert vector.catch_up() == 2
+    release.set()
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "delayed vector worker did not finish"
+    assert failures == []
+    assert vector.watermark() == store.current_world_revision()
+
+    with vector._connect() as conn:
+        rows = conn.execute(
+            "SELECT revision FROM vector_docs WHERE object_id=?",
+            (object_id,),
+        ).fetchall()
+    assert [int(row["revision"]) for row in rows] == [2]
+
+
+def test_vector_search_rejects_same_dimension_model_drift(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    _commit_observation(store, "a durable memory")
+    first = StubProvider({"a durable memory": [1.0, 0.0, 0.0, 0.0]})
+    vector = WorldVectorIndex(tmp_path / "vectors.sqlite", store=store, provider=first)
+    vector.rebuild()
+
+    class DifferentModelSameDimension(StubProvider):
+        model_id = "stub/different-model-v1"
+
+    vector.provider = DifferentModelSameDimension()
+    with pytest.raises(RuntimeError, match="built with model"):
+        vector.search("a durable memory", subject="user_1")
+
 
 
 def test_non_finite_embedding_rejected_and_hybrid_recall_falls_back(tmp_path):
