@@ -21,11 +21,26 @@ from aios_core.contracts.models import (
 )
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import as_utc
+from aios_core.query.search import derive_dimension
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
 AI_SELF_SUBJECT_ID = "ai_agent_self"
 AI_SELF_MAINTENANCE_DIMENSION = "dim:ai_self_maintenance"
+
+# Keep read-time summary admission aligned with the writer bottom-up ladder.
+_SUMMARY_SCALE_RANK = {
+    "day": 0,
+    "week": 1,
+    "month": 2,
+    "quarter": 3,
+    "half_year": 4,
+    "year": 5,
+    "multi_year": 6,
+    "multi_year_3y": 6,
+    "multi_year_5y": 7,
+    "decade": 8,
+}
 
 
 class GarbageSourceAdmission:
@@ -59,8 +74,9 @@ class GarbageSourceAdmission:
             raise ValueError("summary subjects must stay within the authorized admission scope")
         self.store = store
         # subject_ids bounds which owners' garbage-review audit chains can affect
-        # admission; summary_subject_ids separately prevents cross-owner summary
-        # provenance even when those audit chains legitimately cite another owner.
+        # admission. A review only excludes source records owned by the reviewed
+        # Claim owner; cross-owner evidence is not garbage in the source owner's World.
+        # summary_subject_ids separately scopes which owners may own readable summaries.
         self.subject_ids = subjects
         self.summary_subject_ids = summary_subjects
         self._world_revision = -1
@@ -373,7 +389,17 @@ class GarbageSourceAdmission:
                     raise ValueError(
                         "durable garbage source evidence dependencies are incomplete"
                     )
-                excluded.update(declared_refs)
+                # Garbage is an owner-scoped cognition decision. When an AI-Self
+                # Claim cites User dialogue as evidence, retracting that AI-Self Claim
+                # must not hide independently owned User Observations.
+                for source_id, source_revision in declared_refs:
+                    source_payload = self.store.get_payload(
+                        source_id,
+                        revision=source_revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                    if str(source_payload.get("subject_id") or "") == subject_id:
+                        excluded.add((source_id, source_revision))
                 excluded.add((claim.object_id, claim.revision - 1))
 
         self._excluded = frozenset(excluded)
@@ -402,6 +428,13 @@ class GarbageSourceAdmission:
             return True
         if str(payload.get("object_type") or "") != ObjectType.SUMMARY.value:
             return False
+        if (
+            str(payload.get("status") or "active").strip().lower() != "active"
+            or str(payload.get("summary_status") or "current").strip().lower() != "current"
+            or bool(payload.get("stale"))
+        ):
+            self._summary_exclusion_cache[key] = True
+            return True
 
         subject_id = str(payload.get("subject_id") or "")
         refs_payload = payload.get("source_refs")
@@ -422,10 +455,10 @@ class GarbageSourceAdmission:
             self._summary_exclusion_cache[key] = True
             return True
 
-        # A Summary without exact source refs has no auditable provenance closure.
-        # The builder already rejects empty windows; the read-time gate must also
-        # fail closed for imported, forged, or otherwise bypass-written summaries.
-        if not declared_refs:
+        # A Summary without exact, unique source refs has no auditable provenance closure.
+        # The builder already rejects empty/duplicate windows; the read-time gate must
+        # also fail closed for imported, forged, or otherwise bypass-written summaries.
+        if not declared_refs or len(declared_refs) != len(refs_payload):
             self._summary_exclusion_cache[key] = True
             return True
 
@@ -441,6 +474,17 @@ class GarbageSourceAdmission:
             metadata.get("summary_kind") == "cross_dimension_daily_digest"
             or dimension == "dim:daily_digest"
         )
+        target_granularity = str(payload.get("granularity") or "").strip()
+        target_rank = _SUMMARY_SCALE_RANK.get(target_granularity)
+        if is_cross_dimension_digest:
+            # The only cross-dimension contract is the legacy daily digest:
+            # it may cite only authorized-owner day summaries.
+            if dimension != "dim:daily_digest" or target_granularity != "day":
+                self._summary_exclusion_cache[key] = True
+                return True
+        elif not isinstance(dimension, str) or not dimension.strip() or target_rank is None:
+            self._summary_exclusion_cache[key] = True
+            return True
         if is_cross_dimension_digest:
             allowed_source_subjects = self.summary_subject_ids
         elif dimension == AI_SELF_MAINTENANCE_DIMENSION:
@@ -467,7 +511,7 @@ class GarbageSourceAdmission:
             for edge in edges
             if edge.dependency_ref.revision is not None
         }
-        if durable_refs != declared_refs:
+        if len(edges) != len(declared_refs) or durable_refs != declared_refs:
             self._summary_exclusion_cache[key] = True
             return True
 
@@ -485,6 +529,58 @@ class GarbageSourceAdmission:
                     excluded = True
                     break
                 if str(source.get("subject_id") or "") not in allowed_source_subjects:
+                    excluded = True
+                    break
+                source_type = str(source.get("object_type") or "")
+                if (
+                    str(source.get("status") or "active").strip().lower() != "active"
+                    or bool(source.get("stale"))
+                    or source.get("event_status") in {"rejected", "merged", "split"}
+                ):
+                    excluded = True
+                    break
+                if source_type == ObjectType.SUMMARY.value:
+                    source_metadata = source.get("metadata")
+                    source_metadata = source_metadata if isinstance(source_metadata, dict) else {}
+                    source_dimension = source_metadata.get("dimension")
+                    source_granularity = str(source.get("granularity") or "").strip()
+                    if str(source.get("summary_status") or "current").strip().lower() != "current":
+                        excluded = True
+                        break
+                    if is_cross_dimension_digest:
+                        if (
+                            source_granularity != "day"
+                            or not isinstance(source_dimension, str)
+                            or not source_dimension.strip()
+                            or source_dimension == "dim:daily_digest"
+                        ):
+                            excluded = True
+                            break
+                    else:
+                        source_rank = _SUMMARY_SCALE_RANK.get(source_granularity)
+                        if (
+                            source_dimension != dimension
+                            or source_rank is None
+                            or target_rank is None
+                            or source_rank >= target_rank
+                        ):
+                            excluded = True
+                            break
+                elif is_cross_dimension_digest or derive_dimension(source, source_type) != dimension:
+                    # Single-dimension summaries only cite sources from their own
+                    # declared axis; the daily digest only cites day Summaries.
+                    excluded = True
+                    break
+                # A source must still be the latest revision at this knowledge cut.
+                try:
+                    latest_source = self.store.get_payload(
+                        source_id,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except Exception:
+                    excluded = True
+                    break
+                if int(latest_source.get("revision") or 0) != source_revision:
                     excluded = True
                     break
                 if self._summary_is_excluded(

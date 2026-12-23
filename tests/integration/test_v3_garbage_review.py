@@ -486,10 +486,11 @@ def test_ai_self_garbage_review_confirmation_retracts_self_claim_not_user_observ
     )
     for ref in record_refs:
         raw = store.get_payload(ref.object_id, revision=ref.revision)
-        assert not admission.is_admitted(ref.object_id, ObjectType.OBSERVATION.value, raw)
+        assert admission.is_admitted(ref.object_id, ObjectType.OBSERVATION.value, raw)
 
-    # The User summary must remain User-only, while its durable admission gate
-    # still observes an AI-Self review that cited these User observations.
+    # The AI-Self Claim was judged non-durable; that does not make its User-owned
+    # source dialogue garbage. The original User observations remain summary- and
+    # chat-readable, while only the AI-Self Claim revision is retracted.
     from aios_core.summaries.dimension_summary import DimensionSummaryService
 
     retained_turn = ConversationIngestor(store).commit_turn(
@@ -516,9 +517,45 @@ def test_ai_self_garbage_review_confirmation_retracts_self_claim_not_user_observ
         window_end=window_end,
     )
     assert {source.object_id for source in prepared.sources} == {
+        *(ref.object_id for ref in record_refs),
         retained_turn.user_observation_id,
         retained_turn.assistant_observation_id,
     }
+
+    # Verify the same owner-scoped result through the model-facing chat path.
+    observed = {}
+
+    def recall_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": "按约定先核验来源和证据", "limit": 20},
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.ok is True
+        observed["ids"] = {item["object_id"] for item in result.data}
+        assert record_refs[0].object_id in observed["ids"]
+        return ModelDirective(response="AI-Self garbage review did not suppress User-owned chat memory.")
+
+    recall_runtime = FusedTurnRuntime(
+        store=store,
+        index=_index,
+        model_handler=recall_model,
+        subject_id="user_1",
+    )
+    recalled = recall_runtime.run_turn(
+        session_id="ai-self-garbage-user-memory-remains-readable",
+        turn_index=1,
+        user_input="请读取此前按约定先核验来源和证据的对话。",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=10),
+    )
+    assert recalled.runtime.termination_reason == "responded"
+    assert record_refs[0].object_id in observed["ids"]
 
 
 def test_runtime_routes_garbage_review_capabilities_to_ai_self_subject(tmp_path):
