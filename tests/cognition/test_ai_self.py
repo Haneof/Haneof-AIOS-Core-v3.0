@@ -914,8 +914,11 @@ def test_tracker_replays_intermediate_promise_revisions_after_multiple_interrupt
         assert point.learned_at == datetime.fromisoformat(
             evidence["learned_at"].replace("Z", "+00:00")
         )
-    assert points[0].learned_at == first_known
-    assert points[1].learned_at == second_known
+        assert datetime.fromisoformat(
+            evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+        ) == (first_known if point is points[0] else second_known)
+    assert points[0].learned_at >= first_known
+    assert points[1].learned_at >= second_known
 
     # Reconciliation on a second startup is idempotent.
     AISelfMindTracker(store=store)
