@@ -25,6 +25,7 @@ from aios_core.contracts.models import (
     Summary,
 )
 from aios_core.contracts.operations import OperationRequest
+from aios_core.curves.provenance import dimension_curve_point_is_admissible
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import MindSearchHit, WorldSearchIndex, derive_dimension
@@ -266,169 +267,12 @@ class DimensionSummaryService:
         *,
         expected_dimension: str,
     ) -> bool:
-        """Validate dimension-curve provenance before it enters a summary."""
-        try:
-            point = DimensionCurvePoint.model_validate(payload)
-            metadata = payload.get("metadata")
-            if not isinstance(metadata, dict):
-                return False
-            if metadata.get("dimension") != expected_dimension:
-                return False
-            dimension_ref = point.dimension_ref
-            if dimension_ref.revision is None:
-                return False
-            raw_dimension = self.store.get_payload(
-                dimension_ref.object_id,
-                revision=dimension_ref.revision,
-            )
-            dimension = DimensionDefinition.model_validate(raw_dimension)
-            if (
-                dimension.subject_id != point.subject_id
-                or (dimension.metadata or {}).get("dimension_key") != expected_dimension
-            ):
-                return False
-
-            if expected_dimension != "dim:ai_rapport_depth":
-                return True
-
-            evidence_ref = point.source_evidence_set_ref
-            if evidence_ref is None or evidence_ref.revision is None:
-                return False
-            evidence = EvidenceSet.model_validate(
-                self.store.get_payload(
-                    evidence_ref.object_id,
-                    revision=evidence_ref.revision,
-                )
-            )
-            evidence_cutoff = as_utc(
-                evidence.knowledge_window.knowledge_cutoff,
-                "rapport_evidence.knowledge_cutoff",
-            )
-            evidence_world_revision = int(evidence.knowledge_window.world_revision)
-            context_refs = {
-                (ref.object_id, ref.revision)
-                for ref in evidence.context_refs
-                if ref.revision is not None
-            }
-            if (
-                evidence.subject_id != point.subject_id
-                or evidence.selection_method != "ai_self.promise_ledger.snapshot.v1"
-                or evidence.stale
-                or len(context_refs) != len(evidence.context_refs)
-                or (dimension_ref.object_id, dimension_ref.revision) not in context_refs
-                or evidence.occurred.start != point.point_time
-                or evidence.learned_at != point.learned_at
-                or metadata.get("rapport_evidence_set_id") != evidence.object_id
-            ):
-                return False
-
-            # The dimension revision itself must have been visible at this
-            # evidence cut, not merely exist in today's World.
-            dimension_learned_at = as_utc(
-                datetime.fromisoformat(
-                    str(raw_dimension["learned_at"]).replace("Z", "+00:00")
-                ),
-                "rapport_dimension.learned_at",
-            )
-            dimension_revision_record = self.store.object_revision_record(
-                dimension_ref.object_id,
-                revision=dimension_ref.revision,
-            )
-            if (
-                dimension_learned_at > evidence_cutoff
-                or int(dimension_revision_record["world_revision"]) > evidence_world_revision
-            ):
-                return False
-
-            member_refs = {
-                (ref.object_id, ref.revision)
-                for ref in evidence.member_refs
-                if ref.revision is not None
-            }
-            if not member_refs or len(member_refs) != len(evidence.member_refs):
-                return False
-            statuses: dict[tuple[str, int], str] = {}
-            for object_id, revision in member_refs:
-                raw_claim = self.store.get_payload(object_id, revision=revision)
-                claim = Claim.model_validate(raw_claim)
-                if (
-                    claim.subject_id != point.subject_id
-                    or claim.claim_type is not ClaimType.PROMISE
-                    or claim.metadata.get("dimension") != "dim:ai_promises_ledger"
-                ):
-                    return False
-                claim_learned_at = as_utc(
-                    datetime.fromisoformat(
-                        str(raw_claim["learned_at"]).replace("Z", "+00:00")
-                    ),
-                    "rapport_promise.learned_at",
-                )
-                claim_revision_record = self.store.object_revision_record(
-                    object_id,
-                    revision=revision,
-                )
-                if (
-                    claim_learned_at > evidence_cutoff
-                    or int(claim_revision_record["world_revision"]) > evidence_world_revision
-                ):
-                    return False
-                status = str(claim.metadata.get("promise_status") or "promised")
-                if status not in {"promised", "fulfilled", "cancelled"}:
-                    return False
-                statuses[(object_id, revision)] = status
-
-            support_pairs = [
-                (ref.object_id, ref.revision)
-                for ref in evidence.support_refs
-            ]
-            counter_pairs = [
-                (ref.object_id, ref.revision)
-                for ref in evidence.counter_refs
-            ]
-            support_refs = set(support_pairs)
-            counter_refs = set(counter_pairs)
-            if (
-                len(support_refs) != len(support_pairs)
-                or len(counter_refs) != len(counter_pairs)
-            ):
-                return False
-            expected_support = {
-                ref for ref, status in statuses.items() if status == "fulfilled"
-            }
-            expected_counter = {
-                ref for ref, status in statuses.items() if status == "promised"
-            }
-            if (
-                support_refs != expected_support
-                or counter_refs != expected_counter
-            ):
-                return False
-
-            active = len(expected_counter)
-            fulfilled = len(expected_support)
-            cancelled = sum(1 for status in statuses.values() if status == "cancelled")
-            expected_score = max(0.1, min(1.0, 0.5 + fulfilled * 0.1 - active * 0.05))
-            expected_rate = (
-                fulfilled / (fulfilled + cancelled)
-                if fulfilled + cancelled > 0
-                else 1.0
-            )
-            expected_tier = (
-                "深厚共生 (Comrade)"
-                if expected_score >= 0.75
-                else "亲和陪伴 (Old Friend)"
-                if expected_score >= 0.45
-                else "严谨克制 (Expert Advisor)"
-            )
-            return (
-                abs(float(point.value) - expected_score) < 1e-9
-                and metadata.get("active_promises") == active
-                and metadata.get("fulfilled_promises") == fulfilled
-                and abs(float(metadata.get("fulfilment_rate")) - expected_rate) < 1e-9
-                and metadata.get("rapport_tier") == expected_tier
-            )
-        except (StoreError, TypeError, ValueError, KeyError, AttributeError):
-            return False
+        """Use the shared provenance gate for every dimension-curve consumer."""
+        return dimension_curve_point_is_admissible(
+            self.store,
+            payload,
+            expected_dimension=expected_dimension,
+        )
 
     def _validate_sources(self, prepared: DimensionSummaryInput) -> None:
         if not prepared.sources:
