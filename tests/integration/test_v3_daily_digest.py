@@ -1437,7 +1437,7 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
             external_record_id="daily-digest-backfill-001",
             occurred_at=DAY + timedelta(hours=6),
             received_at=learned_late_at,
-            value="补录的历史事实：当天早些时候还发生了另一项重要进展。",
+            value="补录的历史事实：当天早些时候关于 indexing 还有另一项重要进展。",
             modality="text",
             source_locator="external://backfill/daily-digest-001",
             provenance={"provider": "test-backfill-feed", "backfill": True},
@@ -1683,7 +1683,7 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
                     CapabilityCall(
                         name="search_world",
                         arguments={
-                            "query": "当天早些时候还发生了另一项重要进展",
+                            "query": "indexing",
                             "limit": 50,
                         },
                     ),
@@ -1841,6 +1841,13 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
             for item in search.data
         }
         assert (late_receipt.observation_id, 1) not in found
+        # Positive control: the same query must still retrieve at least one
+        # source already known before the backfill, proving the negative
+        # assertions are cutoff filtering rather than a vacuous empty search.
+        original_source_ids = {
+            ref["object_id"] for ref in original_day["source_refs"]
+        }
+        assert original_source_ids & {object_id for object_id, _revision in found}
         assert (original_day["object_id"], 3) not in found
         assert (original_digest["object_id"], 3) not in found
         historical_chat_calls.append(found)
