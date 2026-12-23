@@ -584,28 +584,55 @@ class WearableSensorPipeline:
                 raise ValueError(f"audio_feature_128 must contain exactly {FEATURE_DIM} values")
             if any(not math.isfinite(value) for value in feature):
                 raise ValueError("audio_feature_128 must contain finite numeric values")
-            candidates = self._voiceprint_index.candidate_search(feature, k=1)
-            if candidates and candidates[0][1] <= 15:
-                voiceprint_id = candidates[0][0]
+            if math.sqrt(sum(value * value for value in feature)) == 0.0:
+                raise ValueError("audio_feature_128 must not be the zero vector")
+            candidates = self._voiceprint_index.candidate_search(feature, k=10)
+            matched_voiceprint = next(
+                (
+                    candidate_id
+                    for candidate_id, distance in candidates
+                    if distance <= 15
+                    and self._voiceprint_registry.get(candidate_id) is not None
+                    and self._voiceprint_registry.get(candidate_id).entity_id
+                    == speaker_entity_id
+                    and not self._voiceprint_registry.is_tombstone(candidate_id)
+                ),
+                None,
+            )
+            if matched_voiceprint is not None:
+                voiceprint_id = matched_voiceprint
                 self._voiceprint_registry.note_contact(voiceprint_id, now)
             else:
                 feat_hash = hashlib.sha256(
                     bytes(int(abs(x) * 1000) & 0xFF for x in feature)
                 ).hexdigest()[:16]
-                # Stable across process restarts so an identical event replay
-                # does not acquire a new random speaker identity.
-                voiceprint_id = f"vp:{feat_hash}"
-                profile = VoiceprintProfile(
-                    voiceprint_id=voiceprint_id,
-                    entity_id=speaker_entity_id,
-                    feature_hash=feat_hash,
-                    first_detected_at=now,
-                    last_contact_at=now,
-                )
-                self._voiceprint_registry.register(profile)
-                self._voiceprint_index.add(
-                    voiceprint_id, audio_feature_128, speaker_entity_id
-                )
+                identity = json.dumps(
+                    {
+                        "subject_id": self._subject_id,
+                        "feature_hash": feat_hash,
+                        "speaker_entity_id": speaker_entity_id,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                stable_identity = hashlib.sha256(identity).hexdigest()
+                voiceprint_id = f"vp:{stable_identity}"
+                existing_profile = self._voiceprint_registry.get(voiceprint_id)
+                if existing_profile is None:
+                    profile = VoiceprintProfile(
+                        voiceprint_id=voiceprint_id,
+                        entity_id=speaker_entity_id,
+                        feature_hash=feat_hash,
+                        first_detected_at=now,
+                        last_contact_at=now,
+                    )
+                    self._voiceprint_registry.register(profile)
+                    self._voiceprint_index.add(
+                        voiceprint_id, feature, speaker_entity_id
+                    )
+                else:
+                    self._voiceprint_registry.note_contact(voiceprint_id, now)
 
         event_at = as_utc(occurred_at, "occurred_at") if occurred_at is not None else now
         obs = Observation(
