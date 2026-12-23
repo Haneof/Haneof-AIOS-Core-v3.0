@@ -199,15 +199,19 @@ def _summarize_dimension(prepared: object) -> str:
 def _extract_durable_facts(
     user_input: str,
     assistant_text: str,
+    *,
+    current_claims: Sequence[Mapping[str, object]] = (),
 ) -> list[dict[str, object]]:
-    """Forward the provider's T2' extraction pass through the CLI wrapper."""
+    """Forward T2' extraction and current claim cards through the CLI wrapper."""
 
     extractor = getattr(_cached_handler(), "extract_durable_facts", None)
     if not callable(extractor):
         raise RuntimeError(
             "configured live model handler does not expose extract_durable_facts"
         )
-    return extractor(user_input, assistant_text)
+    return extractor(
+        user_input, assistant_text, current_claims=current_claims
+    )
 
 
 # HeadlessCore discovers optional T2' functionality on the configured callable.
