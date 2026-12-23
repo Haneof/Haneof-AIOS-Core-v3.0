@@ -68,6 +68,14 @@ class BrokenProvider:
         raise RuntimeError("model unavailable (test)")
 
 
+class NonFiniteProvider:
+    model_id = "stub/non-finite-v1"
+    dim = 4
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        return [[1.0, float("nan"), 0.0, 0.0] for _ in texts]
+
+
 def _model(snapshot):  # noqa: ARG001 - stub resident model
     return ModelDirective(response="收到。")
 
@@ -258,6 +266,33 @@ def test_run_turn_with_vector_index_historical_cutoff_stays_keyword(tmp_path):
         c.match_reason == "current_topic_index_overlap"
         for c in result.recommendation.cards
     )
+
+
+def test_non_finite_embedding_rejected_and_hybrid_recall_falls_back(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    target_id = _seed_target(store)
+    vector = WorldVectorIndex(
+        tmp_path / "vectors.db",
+        store=store,
+        provider=NonFiniteProvider(),
+    )
+
+    # Embedding failures must not write corrupt vectors or advance the sidecar.
+    with pytest.raises(RuntimeError, match="non-finite"):
+        vector.rebuild()
+    assert vector.watermark() == 0
+
+    # A failed semantic channel is isolated; the authoritative keyword path remains usable.
+    page = index.hybrid_recall(
+        TARGET_TEXT,
+        vector_index=vector,
+        subject="user_1",
+        limit=10,
+    )
+    assert target_id in {hit.object_id for hit in page.hits}
+    assert all(hit.retrieval_source == "keyword" for hit in page.hits)
 
 
 def test_run_turn_with_broken_vector_index_falls_back(tmp_path):
