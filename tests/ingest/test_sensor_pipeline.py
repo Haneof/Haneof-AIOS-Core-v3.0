@@ -575,6 +575,25 @@ def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
 
 
+def test_audio_rejects_blank_speaker_entity_before_world_write(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    with pytest.raises(ValueError, match="speaker_entity_id must be None or a non-blank string"):
+        pipeline.ingest_audio_event(
+            transcript="无效实体绑定不得进入 World。",
+            audio_feature_128=[0.1] * 128,
+            speaker_entity_id=" ",
+            occurred_at=datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc),
+            source_event_id="audio-blank-speaker-001",
+        )
+    assert store.list_payloads(
+        object_type=ObjectType.OBSERVATION,
+        subject_id="user_1",
+    ) == []
+    assert len(pipeline.voiceprint_registry.active_hot) == 0
+    assert len(pipeline._voiceprint_index) == 0
+
+
 def test_audio_source_identity_conflict_does_not_leave_orphan_voiceprint(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     pipeline = WearableSensorPipeline(store, subject_id="user_1")
