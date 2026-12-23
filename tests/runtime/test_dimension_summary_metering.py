@@ -126,3 +126,90 @@ def test_auxiliary_usage_with_missing_usage_is_not_faked_as_zero(tmp_path):
     assert record.reasoning_tokens is None
     assert record.cached_input_tokens is None
     assert int(store.current_world_revision()) == before
+
+
+def test_t2_provider_call_is_metered_by_runtime_without_becoming_world_memory(tmp_path):
+    from aios_core.runtime.grok_provider import TurnCompletion
+
+    db = tmp_path / "t2-meter-world.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+
+    main_usage = ModelUsage(
+        input_tokens=18, output_tokens=8, total_tokens=26,
+        provider="xai", model="main-test", request_id="main-turn-request",
+    )
+    main_provenance = ModelCallProvenance(
+        provider="xai", model="main-test", request_id="main-turn-request",
+    )
+    t2_usage = ModelUsage(
+        input_tokens=27, output_tokens=11, reasoning_tokens=3,
+        cached_input_tokens=6, total_tokens=41,
+        provider="xai", model="t2-test", request_id="t2-memory-request",
+    )
+    t2_provenance = ModelCallProvenance(
+        provider="xai", model="t2-test", request_id="t2-memory-request",
+    )
+
+    def fake_stream_chat_with_tools(messages, *, model=None, tools=None, **kwargs):
+        return TurnCompletion(
+            text="我会按本轮明确证据回应。",
+            usage=main_usage,
+            provenance=main_provenance,
+            tool_calls=(),
+        )
+
+    def fake_stream_chat(messages, *, model=None, **kwargs):
+        return (
+            '{"call":"commit_ai_world_claim","arguments":{'
+            '"domain":"user_understanding",'
+            '"statement":"用户长期维护 AIOS 多维记忆主线。",'
+            '"confidence":0.94,"tags":["core_context"]}}',
+            t2_usage,
+            t2_provenance,
+        )
+
+    provider.stream_chat_with_tools = fake_stream_chat_with_tools
+    provider.stream_chat = fake_stream_chat
+    handler = provider.as_model_handler()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=handler,
+        durable_fact_extractor=handler.extract_durable_facts,
+    )
+    start = DAY + timedelta(hours=12)
+    result = runtime.run_turn(
+        session_id="t2-metered",
+        turn_index=1,
+        user_input="我长期维护 AIOS 多维记忆主线。",
+        occurred_at=start,
+    )
+    assert result.durable_fact_extraction_error is None
+    assert len(result.extracted_durable_facts) == 1
+
+    records = runtime.metering.list_model_calls(subject_id="user_1")
+    t2_records = [
+        item for item in records
+        if item.wake_reason == "durable_memory_maintenance"
+    ]
+    assert len(t2_records) == 1
+    record = t2_records[0]
+    assert record.provider_request_id == "t2-memory-request"
+    assert record.model == "t2-test"
+    assert record.input_tokens == 27
+    assert record.output_tokens == 11
+    assert record.reasoning_tokens == 3
+    assert record.cached_input_tokens == 6
+    assert record.total_tokens == 41
+    assert record.session_id == "t2-metered"
+    # The ledger record is written after source observations and before the
+    # derived Claim; it must not itself advance or become a WorldObject.
+    claim_id = result.extracted_durable_facts[0]["claim"]["claim_id"]
+    claim = store.get_payload(claim_id)
+    assert record.world_revision < claim["metadata"]["knowledge_window"]["world_revision"]
+    assert all(
+        item["object_id"] != record.record_id
+        for item in store.list_payloads(subject_id="user_1")
+    )
