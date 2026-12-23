@@ -248,18 +248,37 @@ class AllDimensionsProjectionService:
             # Prefer coarse summaries when they exist, then events/claims, while
             # retaining observations for drill-down and evidence.
             type_rank = {"summary": 0, "event": 1, "claim": 2, "reinterpretation": 2, "observation": 3}
-            candidates.sort(
-                key=lambda hit: (
-                    type_rank.get(hit.object_type, 4),
-                    -hit.revision,
-                    hit.subject_id,
-                    hit.object_id,
+            owner_order = tuple(sorted(self.allowed_subject_ids))
+            owner_candidates: dict[str, list[Any]] = {
+                owner: sorted(
+                    (hit for hit in candidates if hit.subject_id == owner),
+                    key=lambda hit: (
+                        type_rank.get(hit.object_type, 4),
+                        -hit.revision,
+                        hit.object_id,
+                    ),
                 )
-            )
+                for owner in owner_order
+            }
+            # Round-robin subjects before applying the per-dimension cap. Each
+            # owner keeps its own type priority, but a high-volume World cannot
+            # consume every slot and starve another authorized World.
+            fair_candidates: list[Any] = []
+            depth = 0
+            while len(fair_candidates) < len(candidates):
+                added = False
+                for owner in owner_order:
+                    owner_items = owner_candidates[owner]
+                    if depth < len(owner_items):
+                        fair_candidates.append(owner_items[depth])
+                        added = True
+                if not added:
+                    break
+                depth += 1
 
             truncated = len(candidates) > self.max_items_per_dimension
             items: list[ProjectionItem] = []
-            for hit in candidates[: self.max_items_per_dimension]:
+            for hit in fair_candidates[: self.max_items_per_dimension]:
                 try:
                     payload = self.store.get_payload(
                         hit.object_id,
