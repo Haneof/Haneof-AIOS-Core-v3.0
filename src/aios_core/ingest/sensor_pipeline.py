@@ -138,14 +138,30 @@ class WearableSensorPipeline:
                 "data_quality": dict(observation.data_quality or {}),
                 "metadata": metadata,
             }
-            identity_bytes = json.dumps(
-                identity,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-                allow_nan=False,
-            ).encode("utf-8")
+            source_event_id = metadata.get("source_event_id")
+            if source_event_id is not None:
+                stable_identity = [
+                    "wearable_event",
+                    self._subject_id,
+                    source_kind,
+                    str(metadata.get("device") or ""),
+                    str(source_event_id),
+                ]
+                identity_bytes = json.dumps(
+                    stable_identity,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            else:
+                identity_bytes = json.dumps(
+                    identity,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                    allow_nan=False,
+                ).encode("utf-8")
             external_record_id = hashlib.sha256(identity_bytes).hexdigest()
             adapter_id = f"wearable.{source_kind}.v1"
             spec = SourceAdapterSpec(
@@ -487,6 +503,11 @@ class WearableSensorPipeline:
         device: str = "band_wearable_mic",
     ) -> tuple[SensorIngestSummary, Observation | None]:
         """Ingest mic audio event with Voiceprint LSH, 180d TTL, and Iron Rule 4 byte purging."""
+        purged_bytes = 0
+        if raw_audio_bytes:
+            purged_bytes = len(raw_audio_bytes)
+            # Iron Rule 4: Substandard/transient raw audio bytes physically zeroed & discarded
+            self._byte_sink.purge(raw_audio_bytes)
         if source_event_id is not None:
             source_event_id = str(source_event_id).strip()
             if not source_event_id:
@@ -495,11 +516,6 @@ class WearableSensorPipeline:
                 raise ValueError("stable audio source_event_id requires occurred_at")
         if not isinstance(device, str) or not device.strip():
             raise ValueError("device must not be blank")
-        purged_bytes = 0
-        if raw_audio_bytes:
-            purged_bytes = len(raw_audio_bytes)
-            # Iron Rule 4: Substandard/transient raw audio bytes physically zeroed & discarded
-            self._byte_sink.purge(raw_audio_bytes)
 
         if is_environment_noise or not transcript.strip():
             # Street noise / chatter without intelligible content -> zero DB bloat
@@ -594,6 +610,10 @@ class WearableSensorPipeline:
         device: str = "band_wearable_camera",
     ) -> tuple[SensorIngestSummary, Observation | None]:
         """Ingest wearable camera snapshot with Article 33.5 quality gate and byte purge."""
+        purged_bytes = 0
+        if raw_image_bytes:
+            purged_bytes = len(raw_image_bytes)
+            self._byte_sink.purge(raw_image_bytes)
         if source_event_id is not None:
             source_event_id = str(source_event_id).strip()
             if not source_event_id:
@@ -602,10 +622,6 @@ class WearableSensorPipeline:
                 raise ValueError("stable camera source_event_id requires occurred_at")
         if not isinstance(device, str) or not device.strip():
             raise ValueError("device must not be blank")
-        purged_bytes = 0
-        if raw_image_bytes:
-            purged_bytes = len(raw_image_bytes)
-            self._byte_sink.purge(raw_image_bytes)
 
         # Quality Gate (< 0.4 discarded immediately per Constitution)
         if quality_score < 0.4 or not caption.strip():
