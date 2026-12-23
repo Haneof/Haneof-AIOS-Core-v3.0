@@ -1827,7 +1827,7 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
                     CapabilityCall(
                         name="search_world",
                         arguments={
-                            "query": "补录的历史事实 当天早些时候 另一项重要进展",
+                            "query": "indexing",
                             "limit": 50,
                         },
                     ),
