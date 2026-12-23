@@ -818,3 +818,104 @@ def test_dimension_summary_commit_rejects_empty_source_window(tmp_path):
             generated_at=NOW + timedelta(days=1),
         )
     assert not store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1")
+
+
+
+def test_late_arriving_observation_reopens_historical_summary_window(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"{prepared.granularity}:{prepared.dimension}:"
+            f"{len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+
+    initial_run = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert len(initial_run.commits) == 1
+    initial = initial_run.commits[0]
+    original = store.get_payload(initial.object_id, revision=initial.revision)
+    original_refs = {
+        (item["object_id"], item["revision"])
+        for item in original["source_refs"]
+    }
+    assert len(original_refs) == 4
+
+    # This event happened inside the already summarized day, but arrives only
+    # after the CURRENT summary was published. Its earlier event-time must
+    # reopen the old window rather than being summarized on the arrival day.
+    learned_late_at = DAY + timedelta(days=2, minutes=1)
+    late_observation = Observation(
+        object_id="obs_dimension_summary_backfilled_late",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=8)),
+        learned_at=learned_late_at,
+        recorded_at=learned_late_at,
+        created_by="dimension-summary-late-arrival-test",
+        source_kind="test_external",
+        modality="text",
+        value="补录的历史事实：该日早些时候还发生了一项工作进展。",
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    late_receipt = store.commit(
+        [late_observation],
+        OperationRequest(
+            operation_name="test.dimension_summary.backfilled_late_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="append an old event after its day summary is already current",
+            idempotency_key="dimension-summary-backfilled-late-observation",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    rebuilt_run = scheduler.run_due(
+        now=learned_late_at + timedelta(minutes=5),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+
+    assert len(rebuilt_run.commits) == 1
+    rebuilt = rebuilt_run.commits[0]
+    assert rebuilt.object_id == initial.object_id
+    assert rebuilt.revision == 3
+
+    stale = store.get_payload(initial.object_id, revision=2)
+    current = store.get_payload(initial.object_id)
+    assert stale["summary_status"] == "stale"
+    assert {
+        (item["object_id"], item["revision"])
+        for item in stale["source_refs"]
+    } == original_refs
+
+    current_refs = {
+        (item["object_id"], item["revision"])
+        for item in current["source_refs"]
+    }
+    assert current["revision"] == 3
+    assert current["summary_status"] == "current"
+    assert current_refs == original_refs | {(late_observation.object_id, 1)}
+    assert current["source_world_revision"] == late_receipt.world_revision
+    assert "5 sources" in current["content"]
+
+    stale_edges = [
+        item
+        for item in store.list_payloads(
+            object_type=ObjectType.DEPENDENCY,
+            subject_id="user_1",
+        )
+        if item.get("dependency_type") == "stale_summary_preserves_source"
+        and item["dependent_ref"] == {"object_id": initial.object_id, "revision": 2}
+    ]
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in stale_edges
+    } == original_refs
