@@ -4420,6 +4420,7 @@ class FusedTurnRuntime:
         ).recommend(
             current_topic=topic_state.topic,
             subject_id=self.subject_id,
+            source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
             exclude_session_id=session,
             limit=effective_recommendation_limit,
             history_needed=topic_state.history_may_help,
