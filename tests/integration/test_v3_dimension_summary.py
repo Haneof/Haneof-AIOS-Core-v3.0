@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.cleaning import GarbageRetractionService
+from aios_core.cognition.ai_self import AISelfMindTracker
+from aios_core.curves.dimension_curve import DimensionCurveTracker
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
@@ -334,6 +336,76 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     }
     # Cleaning is cognitive-layer only: the canonical Observation remains intact.
     assert store.get_payload(noise.object_id, revision=1)["value"] == "广告噪声：无长期价值"
+
+
+def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "ai-self-world.db")
+    tracker = AISelfMindTracker(store=store)
+    committed_at = datetime.now(timezone.utc)
+    promise = tracker.record_promise(
+        description="用可追溯的 AI-self rapport 曲线验证摘要闭环。",
+        committed_at=committed_at,
+    )
+    points = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points) == 1
+    authentic = points[0]
+
+    # A forged point may claim the right dimension and plausible metadata, but
+    # without a pinned EvidenceSet it must be excluded from summary inputs.
+    curves = DimensionCurveTracker(store=store, subject_id="ai_agent_self")
+    dimension_payload = store.get_payload("dim:ai_rapport_depth")
+    forged = curves.record_point(
+        dimension_ref=ObjectRef(
+            object_id="dim:ai_rapport_depth",
+            revision=int(dimension_payload["revision"]),
+        ),
+        point_time=committed_at + timedelta(minutes=1),
+        value=0.99,
+        granularity="hour",
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "rapport_tier": "深厚共生 (Comrade)",
+            "active_promises": 0,
+            "fulfilled_promises": 99,
+            "fulfilment_rate": 1.0,
+        },
+    )
+
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="ai_agent_self",
+    )
+    prepared = service.prepare(
+        dimension="dim:ai_rapport_depth",
+        granularity="day",
+        window_start=committed_at - timedelta(minutes=1),
+        window_end=committed_at + timedelta(minutes=3),
+    )
+    source_refs = {(item.object_id, item.revision) for item in prepared.sources}
+    assert source_refs == {(authentic.object_id, 1)}
+    assert (forged.point_id, forged.revision) not in source_refs
+    assert len(prepared.sources) == 1
+    assert "rapport_tier" in prepared.sources[0].text
+
+    committed = service.commit(
+        prepared,
+        content="AI 自身承诺负债与履约状态形成一条带证据的 rapport 轨迹。",
+        generated_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+    summary = store.get_payload(committed.object_id, revision=committed.revision)
+    assert summary["subject_id"] == "ai_agent_self"
+    assert summary["metadata"]["dimension"] == "dim:ai_rapport_depth"
+    assert {
+        (item["object_id"], item["revision"])
+        for item in summary["source_refs"]
+    } == {(authentic.object_id, 1)}
+    assert store.get_payload(promise.promise_id)["revision"] == 1
 
 
 def test_source_window_change_rejects_old_prepared_summary_without_publishing(tmp_path):
