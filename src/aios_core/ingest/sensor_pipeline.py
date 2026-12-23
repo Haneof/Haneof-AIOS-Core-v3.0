@@ -161,6 +161,11 @@ class WearableSensorPipeline:
                     f"{external_record_id}"
                 )
             )
+            sample_count = (
+                int(observation.value.get("sample_count") or 1)
+                if isinstance(observation.value, Mapping)
+                else 1
+            )
             record = RealityRecord(
                 external_record_id=external_record_id,
                 external_revision="1",
@@ -178,6 +183,16 @@ class WearableSensorPipeline:
                     "legacy_pipeline": "WearableSensorPipeline",
                     "legacy_created_by": observation.created_by,
                     "ingest_reason": reason,
+                    "source_record_range": {
+                        "first_occurred_at": occurred_at.isoformat(),
+                        "last_occurred_at": (
+                            occurred_end_at.isoformat()
+                            if occurred_end_at is not None
+                            else occurred_at.isoformat()
+                        ),
+                        "sample_count": sample_count,
+                    },
+                    "source_identity_granularity": "compressed_observation_range",
                 },
             )
             receipt = self._reality_ingest.ingest_record(spec, record)
@@ -272,7 +287,11 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_imu",
                 source_kind="wearable_imu_impact",
-                metadata={"dimension": "dim:wearable_motion", "source_family": "wearable_sensor"},
+                metadata={
+                    "dimension": "dim:wearable_motion",
+                    "source_family": "wearable_sensor",
+                    "device": device,
+                },
                 modality="motion_impact",
                 value={
                     "peak_g": impact.peak_g,
@@ -375,7 +394,11 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_ppg",
                 source_kind="wearable_ppg_anomaly",
-                metadata={"dimension": "dim:wearable_vitals", "source_family": "wearable_sensor"},
+                metadata={
+                    "dimension": "dim:wearable_vitals",
+                    "source_family": "wearable_sensor",
+                    "device": device,
+                },
                 modality="vital_hr_anomaly",
                 value={
                     "peak_bpm": peak_bpm,
