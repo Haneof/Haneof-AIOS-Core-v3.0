@@ -74,6 +74,7 @@ class PromiseEntry:
     fulfilment_note: str | None
     red_line_offset_receipt: str | None
     state_changed_at: datetime
+    state_known_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,12 +246,13 @@ class AISelfMindTracker:
         if not promises:
             return
         latest_state_time = max(item.state_changed_at for item in promises)
-        # Reconstruct the latest durable state using what is known now. The
-        # point retains its historical event time while its knowledge timestamp
-        # remains the actual recovery time.
+        latest_knowledge_time = max(item.state_known_at for item in promises)
+        # Reconstruct the latest durable state using its actual knowledge cut.
+        # The point retains the event time while learned_at records when the
+        # state became available to this World.
         self.record_rapport_snapshot(
             known_at=latest_state_time,
-            knowledge_cutoff=latest_state_time,
+            knowledge_cutoff=latest_knowledge_time,
         )
 
     def record_rapport_snapshot(
@@ -423,12 +425,13 @@ class AISelfMindTracker:
             "dimension": "dim:ai_promises_ledger",
         }
 
+        learned_at = datetime.now(timezone.utc)
         claim = Claim(
             object_id=promise_id,
             subject_id=self.ai_subject_id,
             occurred=TemporalExtent.point(dt),
-            learned_at=dt,
-            recorded_at=dt,
+            learned_at=learned_at,
+            recorded_at=learned_at,
             created_by="ai_self:promise_engine",
             claimant_id=self.ai_subject_id,
             claim_type=ClaimType.PROMISE,
@@ -448,7 +451,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([claim], op)
-        self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=dt)
+        self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=learned_at)
 
         return PromiseReceipt(
             promise_id=promise_id,
@@ -495,10 +498,8 @@ class AISelfMindTracker:
         if fulfilment_evidence_ref is not None:
             meta["fulfilment_evidence_ref"] = fulfilment_evidence_ref.model_dump(mode="python")
 
-        rec_at = max(dt, old_claim.recorded_at)
-        lrn_at = max(dt, old_claim.learned_at)
-        if rec_at < lrn_at:
-            rec_at = lrn_at
+        lrn_at = max(datetime.now(timezone.utc), old_claim.learned_at)
+        rec_at = lrn_at
 
         new_claim = Claim(
             object_id=old_claim.object_id,
@@ -527,7 +528,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([new_claim], op)
-        self.record_rapport_snapshot(known_at=lrn_at, knowledge_cutoff=lrn_at)
+        self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=lrn_at)
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
@@ -636,7 +637,8 @@ class AISelfMindTracker:
                 datetime.fromisoformat(str(raw_state_time).replace("Z", "+00:00")),
                 "promise.state_changed_at",
             )
-            state_changed_at = max(learned_at, declared_state_time)
+            state_changed_at = declared_state_time
+            state_known_at = max(learned_at, declared_state_time)
             entries.append(
                 PromiseEntry(
                     promise_id=p["object_id"],
@@ -648,6 +650,7 @@ class AISelfMindTracker:
                     fulfilment_note=meta.get("fulfilment_note"),
                     red_line_offset_receipt=meta.get("accounting_type"),
                     state_changed_at=state_changed_at,
+                    state_known_at=state_known_at,
                 )
             )
         return entries
