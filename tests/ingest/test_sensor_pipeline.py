@@ -136,7 +136,7 @@ def test_audio_noise_purged_and_voiceprint_registered(pipeline: WearableSensorPi
     )
     assert obs_speech is not None
     assert obs_speech.value["raw_bytes_retained"] is False
-    assert obs_speech.raw_locator is None  # Zero raw blob in store
+    assert obs_speech.raw_locator.startswith("wearable://")  # Logical source locator, never a blob
     assert obs_speech.value["speaker_entity_id"] == "entity:chief_architect"
     assert store.get_payload(obs_speech.object_id)["metadata"]["dimension"] == "dim:wearable_audio"
 
@@ -170,7 +170,60 @@ def test_camera_substandard_photo_purged_and_good_photo_captioned_only(
     )
     assert obs_good is not None
     assert obs_good.value["caption"] == "办公室白板上的 AIOS 架构图"
-    assert obs_good.raw_locator is None  # Zero binary blob
+    assert obs_good.raw_locator.startswith("wearable://")  # Logical source locator, never a blob
     assert obs_good.value["raw_bytes_retained"] is False
     assert obs_good.data_quality["raw_image_purged"] is True
     assert store.get_payload(obs_good.object_id)["metadata"]["dimension"] == "dim:wearable_camera"
+
+
+def test_wearable_pipeline_uses_stable_canonical_source_identity(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    batch_start = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    samples = [(i * 20_000, 1.0 + (i % 3) * 0.05) for i in range(500)]
+
+    _, first = pipeline.ingest_imu_stream(samples, started_at=batch_start)
+    _, replay = pipeline.ingest_imu_stream(samples, started_at=batch_start)
+
+    assert first
+    assert [item.object_id for item in replay] == [item.object_id for item in first]
+    for item in first:
+        payload = store.get_payload(item.object_id)
+        metadata = payload["metadata"]
+        assert metadata["adapter_id"] == "wearable.wearable_imu.v1"
+        assert metadata["external_record_id"]
+        assert metadata["external_revision"] == "1"
+        assert metadata["source_digest"]
+        assert metadata["source_class"] == "sensor"
+        assert metadata["legacy_pipeline"] == "WearableSensorPipeline"
+        assert payload["raw_locator"].startswith("wearable://user_1/wearable_imu/")
+        assert metadata["source_family"] == "wearable_sensor"
+
+
+def test_wearable_audio_and_camera_keep_logical_source_locators_only(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    event_at = datetime(2026, 12, 2, 9, 30, tzinfo=timezone.utc)
+
+    _, audio = pipeline.ingest_audio_event(
+        transcript="确认早晨会议记录进入音频维度。",
+        occurred_at=event_at,
+    )
+    _, image = pipeline.ingest_camera_snapshot(
+        caption="白板上的多维记忆结构。",
+        quality_score=0.9,
+        raw_image_bytes=b"binary-that-must-not-persist",
+        occurred_at=event_at,
+    )
+
+    assert audio is not None and image is not None
+    for item, adapter in (
+        (audio, "wearable.wearable_mic.v1"),
+        (image, "wearable.wearable_camera.v1"),
+    ):
+        payload = store.get_payload(item.object_id)
+        assert payload["metadata"]["adapter_id"] == adapter
+        assert payload["raw_locator"].startswith("wearable://")
+        assert "binary" not in payload["raw_locator"]
+        assert payload["metadata"]["source_digest"]
+        assert item.occurred.start == event_at
