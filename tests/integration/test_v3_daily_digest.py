@@ -611,3 +611,82 @@ def test_daily_digest_includes_ai_self_dimension_summaries_without_changing_owne
         for ref in digest_payload["source_refs"]
     )
 
+
+
+def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    ai_source_at = DAY + timedelta(hours=14)
+    ai_source = Observation(
+        object_id="obs_scheduler_ai_self_dimension",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(ai_source_at),
+        learned_at=ai_source_at,
+        recorded_at=ai_source_at,
+        created_by="daily-summary-ai-self-source",
+        source_kind="ai_self_cognition",
+        modality="text",
+        value="AI 主动识别了召回遗漏，并改进了记忆索引策略。",
+        metadata={"dimension": "dim:ai_self_maintenance", "role": "assistant"},
+    )
+    store.commit(
+        [ai_source],
+        OperationRequest(
+            operation_name="test.seed.scheduler_ai_self_dimension",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed AI Self dimension for the production multi-subject summary scheduler",
+            idempotency_key="scheduler-ai-self-dimension-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index.catch_up()
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        summary_handler=_summarize,
+    )
+    result = scheduler.run_due(
+        now=CLOSED,
+        scales=(SummaryScale.DAY,),
+        max_jobs=64,
+    )
+
+    ai_dimension_summaries = [
+        payload
+        for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+        if (payload.get("metadata") or {}).get("dimension")
+        == "dim:ai_self_maintenance"
+        and payload.get("granularity") == "day"
+    ]
+    assert len(ai_dimension_summaries) == 1
+    ai_summary = ai_dimension_summaries[0]
+    assert ai_summary["subject_id"] == "user_1"
+    assert any(
+        ref["object_id"] == ai_source.object_id and ref["revision"] == 1
+        for ref in ai_summary["source_refs"]
+    )
+    assert any(
+        commit.object_id == ai_summary["object_id"]
+        for commit in result.commits
+    )
+
+    daily_digests = [
+        payload
+        for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+        if (payload.get("metadata") or {}).get("dimension") == DIGEST_DIMENSION
+    ]
+    assert len(daily_digests) == 1
+    digest = daily_digests[0]
+    assert any(
+        ref["object_id"] == ai_summary["object_id"]
+        and ref["revision"] == ai_summary["revision"]
+        for ref in digest["source_refs"]
+    )
