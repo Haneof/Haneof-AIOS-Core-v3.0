@@ -2067,54 +2067,7 @@ class FusedTurnRuntime:
         )
         results: list[dict[str, Any]] = []
         for hit in hits:
-            if hit.object_type == "reinterpretation":
-                # Retrospective annotations are projection-only: they have no
-                # WorldStore payload. Resolve and validate their target instead of
-                # treating the annotation id as a durable World object.
-                guard = self.index.check_prompt_card(
-                    hit.object_id,
-                    hit.revision,
-                    hit.object_type,
-                    allowed_subject_ids=(
-                        self.subject_id,
-                        self.ai_world.ai_subject_id,
-                    ),
-                    as_of=self._active_turn_time,
-                )
-                if not guard.ok:
-                    continue
-                target = self.index.get_annotation_target_payload(
-                    hit.object_id,
-                    as_of=self._active_turn_time,
-                )
-                if target is None:
-                    continue
-                target_id, target_type, target_payload = target
-                if not self._admit_memory_source(
-                    target_id,
-                    target_type,
-                    target_payload,
-                ):
-                    continue
-                results.append(
-                    {
-                        "object_id": hit.object_id,
-                        "revision": hit.revision,
-                        "object_type": hit.object_type,
-                        "dimension": hit.dimension,
-                        "excerpt": hit.excerpt,
-                        "retrieval_score": hit.score,
-                        "retrieval_source": hit.retrieval_source,
-                    }
-                )
-                continue
-
-            payload = self.store.get_payload(
-                hit.object_id,
-                revision=hit.revision,
-                knowledge_cutoff=self._active_turn_time,
-            )
-            if not self._admit_memory_source(hit.object_id, hit.object_type, payload):
+            if not self._search_hit_is_admitted(hit):
                 continue
             results.append(
                 {
@@ -2950,6 +2903,45 @@ class FusedTurnRuntime:
         )
         return projection.model_dump(mode="json")
 
+    def _search_hit_is_admitted(self, hit: Any) -> bool:
+        """Apply one World-backed admission boundary to World and projection hits."""
+        if hit.object_type == "reinterpretation":
+            guard = self.index.check_prompt_card(
+                hit.object_id,
+                hit.revision,
+                hit.object_type,
+                allowed_subject_ids=(
+                    self.subject_id,
+                    self.ai_world.ai_subject_id,
+                ),
+                as_of=self._active_turn_time,
+            )
+            if not guard.ok:
+                return False
+            target = self.index.get_annotation_target_payload(
+                hit.object_id,
+                as_of=self._active_turn_time,
+            )
+            if target is None:
+                return False
+            target_id, target_type, target_payload = target
+            return self._admit_memory_source(
+                target_id,
+                target_type,
+                target_payload,
+            )
+
+        payload = self.store.get_payload(
+            hit.object_id,
+            revision=hit.revision,
+            knowledge_cutoff=self._active_turn_time,
+        )
+        return self._admit_memory_source(
+            hit.object_id,
+            hit.object_type,
+            payload,
+        )
+
     @staticmethod
     def _search_hit_payload(hit) -> dict[str, Any]:
         return {
@@ -2976,15 +2968,7 @@ class FusedTurnRuntime:
         return [
             self._search_hit_payload(hit)
             for hit in hits
-            if self._admit_memory_source(
-                hit.object_id,
-                hit.object_type,
-                self.store.get_payload(
-                    hit.object_id,
-                    revision=hit.revision,
-                    knowledge_cutoff=self._active_turn_time,
-                ),
-            )
+            if self._search_hit_is_admitted(hit)
         ]
 
     def _search_timeline(
