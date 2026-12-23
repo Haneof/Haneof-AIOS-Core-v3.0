@@ -976,6 +976,62 @@ class WorldSearchIndex:
                     invalidated.add(target_id)
         return invalidated
 
+    def get_annotation_target_payload(
+        self,
+        annotation_id: str,
+        *,
+        as_of: datetime | None = None,
+    ) -> tuple[str, str, dict[str, Any]] | None:
+        """Resolve a projection-only annotation to its target World payload.
+
+        This is intentionally a data accessor, not an authorization decision.
+        Callers must still run check_prompt_card() and source admission before
+        exposing the annotation to a model.
+        """
+        if not isinstance(annotation_id, str) or not annotation_id.strip():
+            return None
+        try:
+            cutoff = None if as_of is None else as_utc(as_of, "as_of")
+        except (TypeError, ValueError):
+            return None
+        try:
+            with self._connect() as conn:
+                annotation = conn.execute(
+                    "SELECT target_object_id, target_object_type, created_at "
+                    "FROM search_annotations WHERE annotation_id=?",
+                    (annotation_id,),
+                ).fetchone()
+        except Exception:  # noqa: BLE001 - projection read is a trust boundary
+            return None
+        if annotation is None:
+            return None
+        created_raw = annotation["created_at"]
+        if cutoff is not None:
+            if not isinstance(created_raw, str) or not created_raw.strip():
+                return None
+            try:
+                created = as_utc(
+                    datetime.fromisoformat(created_raw.replace("Z", "+00:00")),
+                    "annotation_created_at",
+                )
+            except (TypeError, ValueError):
+                return None
+            if created > cutoff:
+                return None
+        target_id = str(annotation["target_object_id"] or "").strip()
+        target_type = str(annotation["target_object_type"] or "").strip()
+        if not target_id or not target_type:
+            return None
+        try:
+            payload = self._store.get_payload(target_id, knowledge_cutoff=cutoff)
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return None
+            raise
+        if payload.get("object_type") != target_type:
+            return None
+        return target_id, target_type, payload
+
     def check_prompt_card(
         self,
         object_id: str,
