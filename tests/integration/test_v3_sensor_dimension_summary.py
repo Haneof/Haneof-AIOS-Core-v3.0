@@ -87,13 +87,25 @@ def test_sensor_reality_and_conversation_sources_share_dimension_summary_pipelin
     db = tmp_path / "unified-source-world.sqlite"
     store = SQLiteWorldStore(db)
     index = WorldSearchIndex(db, store=store)
-    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1", index=index)
     now = utc_now()
 
     _, motion = pipeline.ingest_imu_stream(
         [(i * 20_000, 1.0 + (i % 3) * 0.05) for i in range(2_000)],
         started_at=now,
         device="band-imu-A",
+    )
+    # Wearable -> canonical Reality adapter -> shared keyword index is immediate.
+    assert index.watermark() == store.current_world_revision()
+    wearable_search = index.recall_candidates(
+        "wearable",
+        subject="user_1",
+        dimension="dim:wearable_motion",
+        object_types=("observation",),
+        limit=20,
+    )
+    assert {hit.object_id for hit in wearable_search.hits}.issuperset(
+        {item.object_id for item in motion}
     )
 
     reality = RealityIngestService(
