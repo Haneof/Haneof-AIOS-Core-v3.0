@@ -118,6 +118,60 @@ def test_rapport_and_posture_evaluation(tmp_path):
     assert "铁律二" in summary["ethical_invariants"][1]
 
 
+def test_tracker_construction_bootstraps_ai_self_dimensions_without_a_promise(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+
+    tracker = AISelfMindTracker(store=store)
+    summary = tracker.get_mind_summary()
+
+    assert summary["ai_self_subject"] == "ai_agent_self"
+    for key in ("dim:ai_promises_ledger", "dim:ai_rapport_depth"):
+        payload = store.get_payload(key)
+        assert payload["subject_id"] == "ai_agent_self"
+        assert payload["metadata"]["dimension_key"] == key
+
+
+def test_tracker_construction_repairs_a_partially_bootstrapped_ai_world(tmp_path):
+    from aios_core.contracts.enums import SourceClass
+    from aios_core.contracts.models import DimensionDefinition
+    from aios_core.contracts.operations import OperationRequest
+    from aios_core.contracts.time import TemporalExtent
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    now = NOW
+    only_promises = DimensionDefinition(
+        object_id="dim:ai_promises_ledger",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:partial_ai_self_bootstrap",
+        name="AI承诺负债与兑现账本",
+        description="partial bootstrap fixture",
+        data_shape="text",
+        metadata={"dimension_key": "dim:ai_promises_ledger"},
+    )
+    store.commit(
+        [only_promises],
+        OperationRequest(
+            operation_name="test.seed_partial_ai_self_world",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed one of two mandatory AI-self dimensions",
+            idempotency_key="test:partial-ai-self-world",
+            source_class=SourceClass.MAINTENANCE,
+        ),
+    )
+
+    # Construction must discover the missing rapport axis instead of assuming
+    # that the presence of the promises ledger means bootstrap is complete.
+    tracker = AISelfMindTracker(store=store)
+    assert store.get_payload("dim:ai_promises_ledger")["revision"] == 1
+    rapport = store.get_payload("dim:ai_rapport_depth")
+    assert rapport["subject_id"] == "ai_agent_self"
+    assert rapport["metadata"]["dimension_key"] == "dim:ai_rapport_depth"
+    assert tracker.get_mind_summary()["ai_self_subject"] == "ai_agent_self"
+
+
 def test_seed_dimensions_carry_dimension_key_and_repair_existing_worlds(tmp_path):
     """FIX-DIMENSION-SEED-NOT-VISIBLE.
 
