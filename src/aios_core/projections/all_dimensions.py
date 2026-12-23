@@ -24,6 +24,7 @@ class ProjectionItem(BaseModel):
 
     object_id: str
     revision: int = Field(ge=1)
+    subject_id: str = Field(min_length=1)
     object_type: str
     dimension: str
     occurred_at: datetime | None = None
@@ -183,55 +184,65 @@ class AllDimensionsProjectionService:
         world_revision = int(self.store.current_world_revision())
 
         for dimension in clean_dimensions:
-            # Search is used only as a world locator. The projection keeps original
-            # object types and does not turn co-occurrence into meaning.
-            if query and query.strip():
-                page = self.index.recall_candidates(
-                    query.strip(),
-                    subject=self.subject_id,
-                    dimension=dimension,
-                    object_types=object_types,
-                    time_range=(start, end),
-                    as_of=as_of,
-                    limit=self.max_items_per_dimension * 4,
-                )
-            else:
-                page = self.index.search_mind(
-                    subject=self.subject_id,
-                    dimension=dimension,
-                    object_types=object_types,
-                    time_range=(start, end),
-                    include_annotations=True,
-                    as_of=as_of,
-                    limit=self.max_items_per_dimension * 4,
-                )
+            # Each authorized private World is queried independently so a
+            # high-volume user's Top-K cannot starve AI-self (or vice versa).
+            # Items preserve subject_id; a cross-dimension view is not a merge
+            # of private ownership.
+            latest_by_id: dict[tuple[str, str], Any] = {}
+            for source_subject in self.allowed_subject_ids:
+                if query and query.strip():
+                    page = self.index.recall_candidates(
+                        query.strip(),
+                        subject=source_subject,
+                        dimension=dimension,
+                        object_types=object_types,
+                        time_range=(start, end),
+                        as_of=as_of,
+                        limit=self.max_items_per_dimension * 4,
+                    )
+                else:
+                    page = self.index.search_mind(
+                        subject=source_subject,
+                        dimension=dimension,
+                        object_types=object_types,
+                        time_range=(start, end),
+                        include_annotations=True,
+                        as_of=as_of,
+                        limit=self.max_items_per_dimension * 4,
+                    )
+                max_watermark = max(max_watermark, page.index_watermark)
+                world_revision = max(world_revision, page.world_revision)
 
-            max_watermark = max(max_watermark, page.index_watermark)
-            world_revision = max(world_revision, page.world_revision)
-
-            latest_by_id: dict[str, Any] = {}
-            for hit in page.hits:
-                try:
-                    payload = self.store.get_payload(hit.object_id, revision=hit.revision)
-                except StoreError:
-                    if not hit.is_annotation:
-                        raise
-                    payload = {
-                        "object_type": hit.object_type,
-                        "revision": hit.revision,
-                        "metadata": {},
-                        "recorded_at": None,
-                    }
-                if not self._is_admitted(
-                    object_id=hit.object_id,
-                    object_type=hit.object_type,
-                    payload=payload,
-                    knowledge_cutoff=as_of,
-                ):
-                    continue
-                current = latest_by_id.get(hit.object_id)
-                if current is None or hit.revision > current.revision:
-                    latest_by_id[hit.object_id] = hit
+                for hit in page.hits:
+                    try:
+                        payload = self.store.get_payload(
+                            hit.object_id,
+                            revision=hit.revision,
+                            knowledge_cutoff=as_of,
+                        )
+                    except StoreError:
+                        if not hit.is_annotation:
+                            raise
+                        payload = {
+                            "object_type": hit.object_type,
+                            "subject_id": hit.subject_id,
+                            "revision": hit.revision,
+                            "metadata": {},
+                            "recorded_at": None,
+                        }
+                    if str(payload.get("subject_id") or hit.subject_id) != source_subject:
+                        continue
+                    if not self._is_admitted(
+                        object_id=hit.object_id,
+                        object_type=hit.object_type,
+                        payload=payload,
+                        knowledge_cutoff=as_of,
+                    ):
+                        continue
+                    identity = (source_subject, hit.object_id)
+                    current = latest_by_id.get(identity)
+                    if current is None or hit.revision > current.revision:
+                        latest_by_id[identity] = hit
 
             candidates = list(latest_by_id.values())
             # Prefer coarse summaries when they exist, then events/claims, while
@@ -241,6 +252,7 @@ class AllDimensionsProjectionService:
                 key=lambda hit: (
                     type_rank.get(hit.object_type, 4),
                     -hit.revision,
+                    hit.subject_id,
                     hit.object_id,
                 )
             )
@@ -249,7 +261,11 @@ class AllDimensionsProjectionService:
             items: list[ProjectionItem] = []
             for hit in candidates[: self.max_items_per_dimension]:
                 try:
-                    payload = self.store.get_payload(hit.object_id, revision=hit.revision)
+                    payload = self.store.get_payload(
+                        hit.object_id,
+                        revision=hit.revision,
+                        knowledge_cutoff=as_of,
+                    )
                 except StoreError:
                     if not hit.is_annotation:
                         raise
@@ -257,6 +273,7 @@ class AllDimensionsProjectionService:
                     # outside object_revisions; only that exact case may fall back.
                     payload = {
                         "object_type": hit.object_type,
+                        "subject_id": hit.subject_id,
                         "metadata": {},
                         "recorded_at": None,
                     }
@@ -265,6 +282,7 @@ class AllDimensionsProjectionService:
                     ProjectionItem(
                         object_id=hit.object_id,
                         revision=hit.revision,
+                        subject_id=hit.subject_id,
                         object_type=hit.object_type,
                         dimension=dimension,
                         occurred_at=_occurred(payload),
