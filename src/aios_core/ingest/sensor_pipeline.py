@@ -356,10 +356,8 @@ class WearableSensorPipeline:
                 },
                 occurred=TemporalExtent(
                     start=impact.onset_time,
-                    end=max(
-                        max(at for at, _ in dt_samples),
-                        impact.onset_time + timedelta(seconds=max(0.1, impact.duration_s)),
-                    ),
+                    end=impact.onset_time
+                    + timedelta(seconds=max(0.1, impact.duration_s)),
                 ),
             )
             created_obs.append(obs)
@@ -469,10 +467,8 @@ class WearableSensorPipeline:
                 },
                 occurred=TemporalExtent(
                     start=anomaly.onset_time,
-                    end=max(
-                        max(at for at, _ in samples),
-                        anomaly.onset_time + timedelta(seconds=max(0.1, anomaly.duration_s)),
-                    ),
+                    end=anomaly.onset_time
+                    + timedelta(seconds=max(0.1, anomaly.duration_s)),
                 ),
             )
             created_obs.append(obs)
