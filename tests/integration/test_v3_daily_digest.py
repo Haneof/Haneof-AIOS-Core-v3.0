@@ -983,7 +983,10 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         index=index,
         subject_id="user_1",
         source_subject_ids=("user_1",),
-        summary_handler=_summarize,
+        summary_handler=lambda prepared: (
+            " ".join(source.text for source in prepared.sources)
+            + f" {prepared.granularity}:{prepared.dimension}:{len(prepared.sources)} sources"
+        ),
     )
 
     initial_run = scheduler.run_due(
@@ -1112,3 +1115,47 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         }
         for wake in derivation_wakes
     )
+
+
+    # The immediately following chat turn must retrieve the backfilled fact
+    # and the CURRENT rebuilt Summary/Digest revisions through normal recall.
+    def chat_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "当天早些时候还发生了另一项重要进展",
+                            "limit": 50,
+                        },
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.ok is True
+        retrieved = {
+            (item["object_id"], item["revision"])
+            for item in search.data
+        }
+        assert (late_observation.object_id, 1) in retrieved
+        assert (original_day["object_id"], 3) in retrieved
+        assert (original_digest["object_id"], 3) in retrieved
+        assert (original_day["object_id"], 1) not in retrieved
+        assert (original_digest["object_id"], 1) not in retrieved
+        return ModelDirective(response="已在当前回合读取到补录事实及最新多维总结。")
+
+    chat_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=chat_model,
+    )
+    chat_result = chat_runtime.run_turn(
+        session_id="daily-digest-late-arrival-followup",
+        turn_index=1,
+        user_input="刚补录的那项历史进展，以及更新后的日总结是什么？",
+        current_topic="历史进展与日总结",
+        occurred_at=learned_late_at + timedelta(minutes=10),
+    )
+    assert len(chat_result.runtime.capability_history) == 1
+    assert chat_result.runtime.response == "已在当前回合读取到补录事实及最新多维总结。"
