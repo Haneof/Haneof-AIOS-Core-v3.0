@@ -1384,6 +1384,15 @@ class GrokStreamingProvider:
                         "tags": list(args.get("tags") or ["core_context"]),
                     })
                 continue
+            if call.name == "defer_ai_world_claim":
+                reason = str(args.get("reason") or "").strip()
+                if reason:
+                    actions.append({
+                        "action": "uncertain",
+                        "domain": domain,
+                        "reason": reason,
+                    })
+                continue
             target_ref = args.get("target_ref")
             if not isinstance(target_ref, Mapping):
                 continue
@@ -1408,8 +1417,6 @@ class GrokStreamingProvider:
                     })
             elif call.name == "retract_claim":
                 actions.append({"action": "retract", "domain": domain, "target_ref": exact_ref, "reason": reason})
-            elif call.name == "defer_ai_world_claim":
-                actions.append({"action": "uncertain", "domain": domain, "reason": reason})
         return actions
 
     def as_executor(self, model: str | None = None) -> Callable[[str, dict[str, Any]], str]:
