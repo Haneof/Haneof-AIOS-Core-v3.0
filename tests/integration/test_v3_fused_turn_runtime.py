@@ -2770,8 +2770,154 @@ def test_prompt_card_guard_is_wired_before_the_model_and_subject_scoped(tmp_path
 
     assert result.runtime.response == "已拒绝过期记忆卡，但本轮仍可正常回答。"
     assert checked
-    assert all(item[3]["expected_subject_id"] == "user_1" for item in checked)
+    assert all(
+        item[3]["allowed_subject_ids"] == ("user_1", AI_SELF_SUBJECT_ID)
+        for item in checked
+    )
+    assert all("expected_subject_id" not in item[3] for item in checked)
     assert all(item[3]["as_of"] == NOW for item in checked)
+
+
+def test_prompt_card_guard_allows_only_explicit_user_and_ai_self_owners(tmp_path):
+    db = tmp_path / "prompt_guard_owner_allowlist.sqlite"
+    store = SQLiteWorldStore(db)
+
+    user_memory = Observation(
+        object_id="obs:prompt-guard:user-one",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:prompt_guard_owner_allowlist",
+        source_kind="test",
+        modality="text",
+        value="Synthetic user-owned prompt guard memory.",
+        metadata={"dimension": "dim:prompt_guard"},
+    )
+    foreign_memory = Observation(
+        object_id="obs:prompt-guard:user-two",
+        subject_id="user_2",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:prompt_guard_owner_allowlist",
+        source_kind="test",
+        modality="text",
+        value="Synthetic private third-party prompt guard memory.",
+        metadata={"dimension": "dim:prompt_guard"},
+    )
+    store.commit(
+        [user_memory, foreign_memory],
+        OperationRequest(
+            operation_name="test.seed_prompt_guard_user_worlds",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic user and unauthorized third-party prompt cards",
+            idempotency_key="test:prompt-guard-user-worlds",
+            source_class=SourceClass.USER,
+        ),
+    )
+    ai_self_memory = Observation(
+        object_id="obs:prompt-guard:ai-self",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:prompt_guard_owner_allowlist",
+        source_kind="ai_self_mind",
+        modality="text",
+        value="Synthetic AI Self prompt guard memory.",
+        metadata={"dimension": "dim:prompt_guard"},
+    )
+    store.commit(
+        [ai_self_memory],
+        OperationRequest(
+            operation_name="test.seed_prompt_guard_ai_self_world",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed the explicitly authorized AI Self prompt card",
+            idempotency_key="test:prompt-guard-ai-self-world",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    allowed = ("user_1", AI_SELF_SUBJECT_ID)
+
+    def check(object_id, *, allowed_subject_ids=allowed, expected_subject_id=None):
+        return index.check_prompt_card(
+            object_id,
+            1,
+            ObjectType.OBSERVATION.value,
+            allowed_subject_ids=allowed_subject_ids,
+            expected_subject_id=expected_subject_id,
+            as_of=NOW,
+        )
+
+    assert check(user_memory.object_id).ok is True
+    assert check(ai_self_memory.object_id).ok is True
+    rejected = check(foreign_memory.object_id)
+    assert rejected.ok is False
+    assert rejected.reason == "subject_mismatch"
+    assert check(
+        ai_self_memory.object_id,
+        expected_subject_id="user_1",
+    ).reason == "subject_mismatch"
+    assert check(
+        ai_self_memory.object_id,
+        allowed_subject_ids=("user_1", " "),
+    ).reason == "invalid_subject"
+    assert check(
+        ai_self_memory.object_id,
+        allowed_subject_ids=(),
+    ).reason == "invalid_subject"
+
+    # Reinterpretation rows have no World payload of their own. The prompt guard
+    # must authorize the pinned target owner, not blindly accept the annotation ID.
+    with index._connect() as conn:
+        conn.executemany(
+            "INSERT INTO search_annotations("
+            "annotation_id, target_object_id, target_object_type, "
+            "reinterpretation_claim, is_invalidating, created_at, created_by, dimension"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    "annotation:prompt-guard:ai-self",
+                    ai_self_memory.object_id,
+                    ObjectType.OBSERVATION.value,
+                    "Synthetic annotation on authorized AI Self evidence.",
+                    0,
+                    NOW.isoformat(),
+                    "test:prompt_guard_owner_allowlist",
+                    "dim:prompt_guard",
+                ),
+                (
+                    "annotation:prompt-guard:user-two",
+                    foreign_memory.object_id,
+                    ObjectType.OBSERVATION.value,
+                    "Synthetic annotation targeting an unauthorized third-party World.",
+                    0,
+                    NOW.isoformat(),
+                    "test:prompt_guard_owner_allowlist",
+                    "dim:prompt_guard",
+                ),
+            ],
+        )
+    annotation_allowed = index.check_prompt_card(
+        "annotation:prompt-guard:ai-self",
+        1,
+        "reinterpretation",
+        allowed_subject_ids=allowed,
+        as_of=NOW,
+    )
+    assert annotation_allowed.ok is True
+    annotation_rejected = index.check_prompt_card(
+        "annotation:prompt-guard:user-two",
+        1,
+        "reinterpretation",
+        allowed_subject_ids=allowed,
+        as_of=NOW,
+    )
+    assert annotation_rejected.ok is False
+    assert annotation_rejected.reason == "subject_mismatch"
 
 
 def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_path):
