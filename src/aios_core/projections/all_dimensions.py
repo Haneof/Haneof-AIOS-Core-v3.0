@@ -209,7 +209,14 @@ class AllDimensionsProjectionService:
 
         slices: list[DimensionProjectionSlice] = []
         max_watermark = self.index.watermark()
-        world_revision = int(self.store.current_world_revision())
+        # Report the World version visible at the requested knowledge cut, not
+        # today's head. Search pages expose their current projection revision;
+        # that must not overwrite historical provenance metadata.
+        world_revision = (
+            int(self.store.current_world_revision())
+            if as_of is None
+            else int(self.store.world_revision_at_knowledge_cutoff(as_of))
+        )
 
         for dimension in clean_dimensions:
             # Each authorized private World is queried independently so a
@@ -239,7 +246,8 @@ class AllDimensionsProjectionService:
                         limit=self.max_items_per_dimension * 4,
                     )
                 max_watermark = max(max_watermark, page.index_watermark)
-                world_revision = max(world_revision, page.world_revision)
+                if as_of is None:
+                    world_revision = max(world_revision, page.world_revision)
 
                 for hit in page.hits:
                     try:
