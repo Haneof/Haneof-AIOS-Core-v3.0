@@ -2860,7 +2860,7 @@ def test_prompt_card_guard_allows_only_explicit_user_and_ai_self_owners(tmp_path
     assert check(
         ai_self_memory.object_id,
         expected_subject_id="user_1",
-    ).reason == "subject_mismatch"
+    ).reason == "invalid_subject"
     assert check(
         ai_self_memory.object_id,
         allowed_subject_ids=("user_1", " "),
