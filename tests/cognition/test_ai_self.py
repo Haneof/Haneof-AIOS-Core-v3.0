@@ -510,6 +510,9 @@ def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
     promise_known_at = datetime.fromisoformat(
         first_revision["learned_at"].replace("Z", "+00:00")
     )
+    event_at = datetime.fromisoformat(
+        first_revision["asserted_at"].replace("Z", "+00:00")
+    )
 
     before_promise = tracker.get_mind_summary(
         as_of=promise_known_at - timedelta(microseconds=1)
@@ -524,6 +527,7 @@ def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
         promise.promise_id
     ]
     assert during_promise["rapport_score"] == 0.45
+    assert event_at == NOW + timedelta(hours=2)
 
     fulfilled = tracker.fulfill_promise(
         promise_id=promise.promise_id,
@@ -551,3 +555,5 @@ def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
     )
     assert after_fulfilment["outstanding_promises"] == []
     assert after_fulfilment["rapport_score"] == 0.6
+
+
