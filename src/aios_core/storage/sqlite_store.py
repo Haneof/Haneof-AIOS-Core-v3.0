@@ -664,6 +664,26 @@ class SQLiteWorldStore:
             ).fetchone()
             return _parse_world_revision_row(row)
 
+    def world_revision_at_knowledge_cutoff(self, cutoff: datetime) -> int:
+        """Return the highest object revision knowable at a learned-at cutoff.
+
+        This follows the same visibility rule as historical list_payloads:
+        a revision is visible only when its durable learned_at is no later
+        than the requested cutoff. The result is a provenance pin, not a claim
+        that every lower World commit was semantically visible.
+        """
+        cutoff_iso = _normalize_query_cutoff(cutoff)
+        with self._connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(MAX(world_revision), 0) AS world_revision
+                FROM object_revisions
+                WHERE learned_at <= ?
+                """,
+                (cutoff_iso,),
+            ).fetchone()
+        return int(row["world_revision"] or 0)
+
     def has_revisions_learned_after(self, cutoff: datetime) -> bool:
         """Return whether any durable revision was learned after a UTC cutoff.
 
