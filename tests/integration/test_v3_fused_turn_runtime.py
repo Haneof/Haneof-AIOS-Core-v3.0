@@ -17,7 +17,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.dimensions import DimensionProposalRequest, DimensionRegistryService
 from aios_core.ingest.conversation import ConversationIngestor
-from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, tokens_for
+from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, _id_token, tokens_for
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -3542,7 +3542,14 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
         conn.executemany(
             "INSERT OR IGNORE INTO search_postings(token, object_id, revision) "
             "VALUES (?, ?, 1)",
-            [(token, annotation_id) for token in tokens_for(annotation_text)],
+            [
+                (token, annotation_id)
+                for token in (
+                    *tokens_for(annotation_text),
+                    _id_token("ref", target.object_id),
+                    _id_token("ent", target.object_id),
+                )
+            ],
         )
 
     runtime = FusedTurnRuntime(
@@ -3582,9 +3589,14 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
         query="synthetic annotation recall marker",
         limit=20,
     )
-    assert target.object_id in {item["object_id"] for item in focused}
+    focused_ids = {item["object_id"] for item in focused}
+    assert target.object_id in focused_ids
+    assert annotation_id in focused_ids
 
-def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_targets(tmp_path):
+def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_targets(
+    tmp_path,
+    monkeypatch,
+):
     db = tmp_path / "runtime-annotation-boundaries.sqlite"
     store = SQLiteWorldStore(db)
 
@@ -3746,4 +3758,64 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
     assert runtime._search_hit_is_admitted(
         hit("ann_runtime_annotation_correction", "user_1")
     ) is True
+
+    # Exercise all four runtime retrieval APIs with the same mixed candidate page.
+    # The search projection is the candidate generator; every path must still pass
+    # through the same store-backed target/owner/admission boundary.
+    candidate_hits = [
+        hit(annotation_id, subject_id)
+        for annotation_id, _target_id, _invalidating, _claim in annotations
+        for subject_id in (
+            "user_2" if annotation_id == "ann_runtime_annotation_foreign" else "user_1",
+        )
+    ]
+    monkeypatch.setattr(
+        runtime,
+        "_hybrid_memory_hits",
+        lambda *args, **kwargs: candidate_hits,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_mind_memory_hits",
+        lambda **kwargs: candidate_hits,
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_entity_memory_hits",
+        lambda *args, **kwargs: candidate_hits,
+    )
+
+    expected = {
+        "ann_runtime_annotation_active",
+        "ann_runtime_annotation_correction",
+    }
+    search_world_ids = {
+        item["object_id"]
+        for item in runtime._search_world("synthetic", limit=20)
+    }
+    expand_ids = {
+        item["object_id"]
+        for item in runtime._expand_recall("synthetic", limit=20)
+    }
+    timeline_ids = {
+        item["object_id"]
+        for item in runtime._search_timeline(
+            (NOW - timedelta(hours=1)).isoformat(),
+            NOW.isoformat(),
+            query="synthetic",
+            limit=20,
+        )
+    }
+    focus_ids = {
+        item["object_id"]
+        for item in runtime._focus_entity(
+            "synthetic-entity",
+            query="synthetic",
+            limit=20,
+        )
+    }
+    assert search_world_ids == expected
+    assert expand_ids == expected
+    assert timeline_ids == expected
+    assert focus_ids == expected
 
