@@ -127,7 +127,9 @@ class WearableSensorPipeline:
             if not isinstance(feature_hash, str) or len(feature_hash) != 64:
                 continue
             entity_id = value.get("speaker_entity_id")
-            if entity_id is not None and not isinstance(entity_id, str):
+            if entity_id is not None and (
+                not isinstance(entity_id, str) or not entity_id.strip()
+            ):
                 continue
             if any(character not in "0123456789abcdef" for character in feature_hash):
                 continue
