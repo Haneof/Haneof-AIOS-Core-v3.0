@@ -203,6 +203,30 @@ class WearableSensorPipeline:
             )
         return canonical
 
+    @staticmethod
+    def _sample_batch_digest(
+        *,
+        device: str,
+        samples: Sequence[tuple[Any, float]],
+    ) -> str:
+        """Hash raw sensor samples without retaining them in the World."""
+        normalized = []
+        for occurred_at, value in samples:
+            timestamp = (
+                occurred_at.isoformat()
+                if isinstance(occurred_at, datetime)
+                else int(occurred_at)
+            )
+            normalized.append((timestamp, float(value)))
+        encoded = json.dumps(
+            {"device": str(device), "samples": normalized},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
     @property
     def byte_sink(self) -> RawByteSink:
         return self._byte_sink
@@ -237,6 +261,12 @@ class WearableSensorPipeline:
             dt_samples = samples
 
         result = self._imu_compressor.compress(dt_samples)
+        batch_digest = self._sample_batch_digest(device=device, samples=samples)
+        batch_metadata = {
+            "source_batch_digest": batch_digest,
+            "source_batch_sample_count": len(samples),
+            "device": device,
+        }
         created_obs: list[Observation] = []
         alerts: list[str] = []
         is_p0 = False
@@ -253,7 +283,7 @@ class WearableSensorPipeline:
                 metadata={
                     "dimension": "dim:wearable_motion",
                     "source_family": "wearable_sensor",
-                    "device": device,
+                    **batch_metadata,
                 },
                 modality="motion",
                 value={
@@ -290,7 +320,7 @@ class WearableSensorPipeline:
                 metadata={
                     "dimension": "dim:wearable_motion",
                     "source_family": "wearable_sensor",
-                    "device": device,
+                    **batch_metadata,
                 },
                 modality="motion_impact",
                 value={
@@ -342,6 +372,12 @@ class WearableSensorPipeline:
             return SensorIngestSummary(0, 0, 1.0, False, 0), []
 
         result = self._hr_compressor.compress(samples)
+        batch_digest = self._sample_batch_digest(device=device, samples=samples)
+        batch_metadata = {
+            "source_batch_digest": batch_digest,
+            "source_batch_sample_count": len(samples),
+            "device": device,
+        }
         created_obs: list[Observation] = []
         alerts: list[str] = []
         is_p0 = False
@@ -359,7 +395,7 @@ class WearableSensorPipeline:
                 metadata={
                     "dimension": "dim:wearable_vitals",
                     "source_family": "wearable_sensor",
-                    "device": device,
+                    **batch_metadata,
                 },
                 modality="vital_hr",
                 value={
@@ -397,13 +433,14 @@ class WearableSensorPipeline:
                 metadata={
                     "dimension": "dim:wearable_vitals",
                     "source_family": "wearable_sensor",
-                    "device": device,
+                    **batch_metadata,
                 },
                 modality="vital_hr_anomaly",
                 value={
                     "peak_bpm": peak_bpm,
                     "delta_bpm": delta_bpm,
                     "baseline_bpm": base_bpm,
+                    "sample_count": int(anomaly.sample_count or len(anomaly.samples)),
                     "suspect_arrhythmia": True,
                     "wake_priority": WakePriority.P0_CRITICAL_SAFETY.value if is_p0 else WakePriority.P1_TIME_CRITICAL.value,
                 },
