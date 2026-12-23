@@ -280,3 +280,116 @@ def test_context_controller_fails_closed_per_card_without_losing_other_context(t
         },
     )
     assert "不应泄漏的失效记忆" not in str(context.as_cockpit())
+
+
+def test_prompt_guard_rejects_annotation_when_target_is_retracted(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "annotation-retracted-target.db")
+    target_v1 = _observation(
+        "obs_prompt_guard_annotation_retracted",
+        1,
+        "synthetic target that will be retracted",
+        NOW,
+    )
+    _commit(store, target_v1, "annotation-retracted-target-v1")
+    target_v2 = target_v1.model_copy(
+        update={
+            "revision": 2,
+            "status": "retracted",
+            "learned_at": NOW + timedelta(minutes=10),
+            "recorded_at": NOW + timedelta(minutes=10),
+        }
+    )
+    _commit(store, target_v2, "annotation-retracted-target-v2")
+
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    with index._connect() as conn:
+        conn.execute(
+            "INSERT INTO search_annotations "
+            "(annotation_id, target_object_id, target_object_type, reinterpretation_claim, "
+            "is_invalidating, created_at, created_by, dimension) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "ann_prompt_guard_retracted_target",
+                target_v1.object_id,
+                "observation",
+                "Synthetic annotation must not outlive a retracted target.",
+                0,
+                (NOW + timedelta(minutes=20)).isoformat(),
+                "test.prompt_guard",
+                "dim:user_ai_interaction",
+            ),
+        )
+
+    result = index.check_prompt_card(
+        "ann_prompt_guard_retracted_target",
+        1,
+        "reinterpretation",
+        allowed_subject_ids=("user_1",),
+        as_of=NOW + timedelta(hours=1),
+    )
+    assert result == PromptCardCheck(ok=False, reason="inactive_status")
+
+
+def test_prompt_guard_rejects_noninvalidating_annotation_after_target_invalidation(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "annotation-target-invalidated.db")
+    target = _observation(
+        "obs_prompt_guard_annotation_invalidated",
+        1,
+        "synthetic target invalidated by a separate annotation",
+        NOW,
+    )
+    _commit(store, target, "annotation-target-invalidated-seed")
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+
+    with index._connect() as conn:
+        conn.executemany(
+            "INSERT INTO search_annotations "
+            "(annotation_id, target_object_id, target_object_type, reinterpretation_claim, "
+            "is_invalidating, created_at, created_by, dimension) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    "ann_prompt_guard_noninvalidating",
+                    target.object_id,
+                    "observation",
+                    "Synthetic non-invalidating reinterpretation.",
+                    0,
+                    (NOW + timedelta(minutes=1)).isoformat(),
+                    "test.prompt_guard",
+                    "dim:user_ai_interaction",
+                ),
+                (
+                    "ann_prompt_guard_actual_invalidation",
+                    target.object_id,
+                    "observation",
+                    "Synthetic correction that invalidates the target.",
+                    1,
+                    (NOW + timedelta(minutes=2)).isoformat(),
+                    "test.prompt_guard",
+                    "dim:user_ai_interaction",
+                ),
+            ],
+        )
+
+    noninvalidating = index.check_prompt_card(
+        "ann_prompt_guard_noninvalidating",
+        1,
+        "reinterpretation",
+        allowed_subject_ids=("user_1",),
+        as_of=NOW + timedelta(minutes=5),
+    )
+    invalidating = index.check_prompt_card(
+        "ann_prompt_guard_actual_invalidation",
+        1,
+        "reinterpretation",
+        allowed_subject_ids=("user_1",),
+        as_of=NOW + timedelta(minutes=5),
+    )
+
+    assert noninvalidating == PromptCardCheck(ok=False, reason="invalidated")
+    # The annotation that carries the correction remains available as the
+    # correction marker; it is excluded from invalidating its own target check.
+    assert invalidating == PromptCardCheck(ok=True, reason="ok")
+
