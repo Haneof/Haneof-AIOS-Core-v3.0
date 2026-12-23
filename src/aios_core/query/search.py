@@ -900,6 +900,77 @@ class WorldSearchIndex:
                 return False
         return True
 
+    @staticmethod
+    def _annotation_invalidates_at(
+        raw_created_at: Any,
+        cutoff: datetime | None,
+    ) -> tuple[bool, str | None]:
+        """Apply the prompt-guard invalidation rule to one annotation timestamp.
+
+        A malformed timestamp fails closed because the system cannot prove that
+        the invalidation was learned after the requested knowledge cut.
+        """
+        if cutoff is None:
+            return True, "invalidated"
+        if not isinstance(raw_created_at, str) or not raw_created_at.strip():
+            return True, "invalid_annotation_timestamp"
+        try:
+            created_at = as_utc(
+                datetime.fromisoformat(raw_created_at.replace("Z", "+00:00")),
+                "annotation_created_at",
+            )
+        except (TypeError, ValueError):
+            return True, "invalid_annotation_timestamp"
+        if created_at <= cutoff:
+            return True, "invalidated"
+        return False, None
+
+    def _invalidation_status(
+        self,
+        conn: sqlite3.Connection,
+        object_id: str,
+        *,
+        as_of: datetime | None,
+    ) -> tuple[bool, str | None]:
+        rows = conn.execute(
+            "SELECT created_at FROM search_annotations "
+            "WHERE target_object_id=? AND is_invalidating=1",
+            (object_id,),
+        ).fetchall()
+        for row in rows:
+            invalidated, reason = self._annotation_invalidates_at(row["created_at"], as_of)
+            if invalidated:
+                return True, reason
+        return False, None
+
+    def _invalidated_object_ids(
+        self,
+        conn: sqlite3.Connection,
+        object_ids: Sequence[str],
+        *,
+        as_of: datetime | None,
+    ) -> set[str]:
+        """Batch the same knowledge-time invalidation rule used at prompt time."""
+        ids = tuple(sorted({str(value) for value in object_ids if str(value)}))
+        invalidated: set[str] = set()
+        for offset in range(0, len(ids), 400):
+            chunk = ids[offset : offset + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                "SELECT target_object_id, created_at FROM search_annotations "
+                f"WHERE is_invalidating=1 AND target_object_id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                target_id = str(row["target_object_id"])
+                is_invalid, _reason = self._annotation_invalidates_at(
+                    row["created_at"],
+                    as_of,
+                )
+                if is_invalid:
+                    invalidated.add(target_id)
+        return invalidated
+
     def check_prompt_card(
         self,
         object_id: str,
@@ -1009,27 +1080,18 @@ class WorldSearchIndex:
 
         try:
             with self._connect() as conn:
-                annotations = conn.execute(
-                    "SELECT created_at FROM search_annotations "
-                    "WHERE target_object_id=? AND is_invalidating=1",
-                    (object_id,),
-                ).fetchall()
+                invalidated, invalidation_reason = self._invalidation_status(
+                    conn,
+                    object_id,
+                    as_of=cutoff,
+                )
         except Exception:  # noqa: BLE001 - fail closed on invalidation lookup errors
             return PromptCardCheck(ok=False, reason="guard_error:invalidation_lookup")
-        for (raw_created_at,) in annotations:
-            if cutoff is None:
-                return PromptCardCheck(ok=False, reason="invalidated")
-            if not isinstance(raw_created_at, str) or not raw_created_at.strip():
-                return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
-            try:
-                created = as_utc(
-                    datetime.fromisoformat(raw_created_at.replace("Z", "+00:00")),
-                    "annotation_created_at",
-                )
-            except (TypeError, ValueError):
-                return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
-            if created <= cutoff:
-                return PromptCardCheck(ok=False, reason="invalidated")
+        if invalidated:
+            return PromptCardCheck(
+                ok=False,
+                reason=invalidation_reason or "invalidated",
+            )
 
         return PromptCardCheck(ok=True, reason="ok")
 
@@ -1178,6 +1240,11 @@ class WorldSearchIndex:
                 ORDER BY o.occurred_start_us DESC
             """
             rows = conn.execute(sql, params).fetchall()
+            invalidated_ids = self._invalidated_object_ids(
+                conn,
+                [str(row["object_id"]) for row in rows],
+                as_of=None if as_of is None else as_utc(as_of, "as_of"),
+            )
 
             mind_hits: list[MindSearchHit] = []
             total_toks = 0
@@ -1189,6 +1256,8 @@ class WorldSearchIndex:
                 oid = r["object_id"]
                 rev = int(r["revision"])
                 if as_of is None and oid in tombstones:
+                    continue
+                if oid in invalidated_ids:
                     continue
                 if candidate_pairs is not None and (oid, rev) not in candidate_pairs:
                     continue
@@ -1445,6 +1514,11 @@ class WorldSearchIndex:
                     pair = (object_id, revision)
                     if pair in candidate_pairs:
                         candidate_rows[pair] = row
+            invalidated_ids = self._invalidated_object_ids(
+                conn,
+                object_ids,
+                as_of=cutoff,
+            )
 
         world_ids = tuple(
             sorted(
@@ -1475,6 +1549,8 @@ class WorldSearchIndex:
         rows: list[tuple[sqlite3.Row, int]] = []
         for (object_id, revision), score in hits_map.items():
             if cutoff is None and object_id in tombstones:
+                continue
+            if str(object_id) in invalidated_ids:
                 continue
             row = candidate_rows.get((str(object_id), int(revision)))
             if row is None:
@@ -1973,6 +2049,11 @@ class WorldSearchIndex:
                     latest[oid] = rev
                 rows[(oid, rev)] = row
 
+        invalidated_ids = self._invalidated_object_ids(
+            conn,
+            object_ids,
+            as_of=None if as_of is None else as_utc(as_of, "as_of"),
+        )
         world_ids = tuple(
             sorted(
                 {
@@ -2011,7 +2092,7 @@ class WorldSearchIndex:
 
         verified: list[dict[str, Any]] = []
         for oid, rev, cosine in candidates:
-            if oid in tombstones:
+            if oid in tombstones or oid in invalidated_ids:
                 continue
             row = rows.get((oid, rev))
             if row is None:
