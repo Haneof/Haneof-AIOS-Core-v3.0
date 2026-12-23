@@ -314,6 +314,123 @@ class DailyDigestService:
         if current_refs != prepared_refs:
             raise ValueError("daily digest source window changed or is incomplete")
 
+    def mark_stale_if_present(
+        self,
+        prepared: DimensionSummaryInput,
+        *,
+        changed_at: datetime,
+        reason: str,
+    ) -> DigestCommit | None:
+        """Forward-mark a previous digest stale when its source set is no longer complete."""
+
+        if prepared.subject_id != self.subject_id:
+            raise ValueError("digest input must be bound to this subject; prepare again")
+        expected_world_revision = int(self.store.current_world_revision())
+        changed = as_utc(changed_at, "changed_at")
+        object_id = self._summary_id(prepared.window_start, prepared.window_end)
+        try:
+            latest_payload = self.store.get_payload(object_id)
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return None
+            raise
+
+        latest = Summary.model_validate(latest_payload)
+        if latest.summary_status is SummaryStatus.STALE:
+            return DigestCommit(
+                object_id=latest.object_id,
+                revision=latest.revision,
+                world_revision=int(self.store.current_world_revision()),
+                reused_existing=True,
+            )
+
+        revision = latest.revision + 1
+        stale_reason = reason.strip()
+        metadata = {
+            **dict(latest.metadata),
+            "dimension": DIGEST_DIMENSION,
+            "summary_kind": DIGEST_SUMMARY_KIND,
+            "stale_reason": stale_reason,
+            "stale_at": changed.isoformat(),
+            "stale_due_to_incomplete_source_window": True,
+        }
+        stale = Summary.model_validate(
+            {
+                **latest.model_dump(mode="python", round_trip=True),
+                "revision": revision,
+                "learned_at": changed,
+                "recorded_at": changed,
+                "source_world_revision": expected_world_revision,
+                "summary_status": SummaryStatus.STALE,
+                "coverage": {
+                    **dict(latest.coverage),
+                    "truncated": True,
+                    "stale_reason": stale_reason,
+                },
+                "metadata": metadata,
+            }
+        )
+
+        dependencies: list[Dependency] = []
+        for ref in stale.source_refs:
+            dependencies.append(
+                Dependency(
+                    object_id="dep_" + _stable_id(
+                        stale.object_id,
+                        revision,
+                        ref.object_id,
+                        ref.revision,
+                        "stale_source",
+                    ),
+                    subject_id=self.subject_id,
+                    learned_at=changed,
+                    recorded_at=changed,
+                    created_by="daily_digest:stale_dependency",
+                    dependent_ref=ObjectRef(
+                        object_id=stale.object_id,
+                        revision=revision,
+                    ),
+                    dependency_ref=ObjectRef(
+                        object_id=ref.object_id,
+                        revision=ref.revision,
+                    ),
+                    dependency_type="stale_summary_preserves_source",
+                )
+            )
+
+        op_key = _stable_id(
+            "stale",
+            object_id,
+            revision,
+            expected_world_revision,
+            stale_reason,
+        )
+        result = self.store.commit(
+            [stale, *dependencies],
+            OperationRequest(
+                operation_id=f"op_digest_stale_{op_key}",
+                operation_name="summary.mark_daily_digest_stale",
+                arguments={
+                    "summary_id": object_id,
+                    "revision": revision,
+                    "dimension": DIGEST_DIMENSION,
+                    "granularity": "day",
+                },
+                expected_world_revision=expected_world_revision,
+                reason=stale_reason,
+                idempotency_key=f"digest-stale:{op_key}",
+                source_class=SourceClass.MAINTENANCE,
+                maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+            ),
+        )
+        self.index.catch_up()
+        return DigestCommit(
+            object_id=object_id,
+            revision=revision,
+            world_revision=result.world_revision,
+            reused_existing=result.idempotent_replay,
+        )
+
     # ---------------------------------------------------------------- commit
 
     def commit(
