@@ -161,8 +161,26 @@ def test_audio_noise_purged_and_voiceprint_registered(pipeline: WearableSensorPi
     profile = pipeline.voiceprint_registry.get(vp_id)
     assert profile is not None
     assert profile.entity_id == "entity:chief_architect"
-    assert len(profile.feature_hash) == 64
-    assert vp_id == f"vp:{hashlib.sha256(json.dumps([float(x).hex() for x in vp_vec], separators=(',', ':')).encode('utf-8')).hexdigest()}"
+    feature_payload = json.dumps(
+        [float(value).hex() for value in vp_vec],
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    expected_feature_hash = hashlib.sha256(feature_payload).hexdigest()
+    identity_payload = json.dumps(
+        {
+            "subject_id": "tester_001",
+            "feature_hash": expected_feature_hash,
+            "speaker_entity_id": "entity:chief_architect",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    expected_voiceprint_id = f"vp:{hashlib.sha256(identity_payload).hexdigest()}"
+    assert profile.feature_hash == expected_feature_hash
+    assert vp_id == expected_voiceprint_id
 
 
 def test_camera_substandard_photo_purged_and_good_photo_captioned_only(
