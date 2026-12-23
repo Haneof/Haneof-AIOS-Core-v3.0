@@ -107,24 +107,24 @@ class DailyDigestService:
         if object_type != ObjectType.SUMMARY.value:
             return True
 
-        # The external admission callback applies to the complete provenance
-        # tree, not merely the directly aggregated DAY summary. A previously
-        # published lower-level summary must not become a tunnel around a
-        # subsequently narrowed external source policy.
+        # Apply external admission to the complete provenance tree. A previously
+        # published lower-level summary must not become a tunnel around a narrowed
+        # policy. Recursive cycles, missing refs and cross-subject sources fail closed.
         raw_refs = payload.get("source_refs")
         if not isinstance(raw_refs, list):
             return False
+
         path.add(key)
         try:
             for raw_ref in raw_refs:
-                    try:
+                try:
                     ref = SourceRef.model_validate(raw_ref)
                     if ref.revision is None:
                         return False
                     source = self.store.get_payload(
                         ref.object_id,
                         revision=ref.revision,
-                        )
+                    )
                 except Exception:
                     return False
                 if str(source.get("subject_id") or "") not in self.source_subject_ids:
