@@ -265,6 +265,14 @@ def test_t2_runtime_semantic_keep_then_revise_uses_current_claim_and_turn_eviden
     )
     assert calls["candidates"][1][0]["object_id"] == claim_id
     assert calls["candidates"][2][0]["revision"] == 1
+    enriched = calls["candidates"][1][0]
+    assert "valid_time" in enriched
+    assert "unknown_items" in enriched
+    assert enriched["support_evidence"]
+    assert enriched["support_evidence"][0]["object_id"] == (
+        first.conversation_commit.user_observation_id
+    )
+    assert "AIOS 核心记忆系统" in enriched["support_evidence"][0]["excerpt"]
 
     support_ref = latest["metadata"]["revision_evidence_set_ref"]
     support = runtime.store.get_payload(support_ref["object_id"], revision=support_ref["revision"])
