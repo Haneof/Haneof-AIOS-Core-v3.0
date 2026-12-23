@@ -671,6 +671,12 @@ def test_daily_digest_includes_ai_self_dimension_summaries_without_changing_owne
 
 def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tmp_path):
     store, index, _ = _seed(tmp_path)
+
+    def summarize_current_sources(prepared):
+        return (
+            " ".join(source.text for source in prepared.sources)
+            + f" {prepared.granularity}:{prepared.dimension}:{len(prepared.sources)} sources"
+        )
     ai_source_at = DAY + timedelta(hours=14)
     ai_source = Observation(
         object_id="obs_scheduler_ai_self_dimension",
@@ -703,7 +709,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         index=index,
         subject_id="user_1",
         source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
-        summary_handler=_summarize,
+        summary_handler=summarize_current_sources,
     )
     result = scheduler.run_due(
         now=CLOSED,
@@ -807,7 +813,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         index=reopened_index,
         subject_id="user_1",
         source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
-        summary_handler=_summarize,
+        summary_handler=summarize_current_sources,
     )
     recovered = reopened_scheduler.run_due(
         now=CLOSED + timedelta(minutes=5),
@@ -987,7 +993,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         index=final_index,
         subject_id="user_1",
         source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
-        summary_handler=_summarize,
+        summary_handler=summarize_current_sources,
     )
     final_pass = final_scheduler.run_due(
         now=late_ai_at + timedelta(minutes=15),
@@ -1011,6 +1017,55 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
     }
     assert wake_states_after_second_restart == wake_states_before_second_restart
+
+    # A genuinely new user chat process must retrieve the rebuilt AI-self
+    # dimension through the CURRENT cross-dimension digest, not stale history.
+    chat_observations = []
+
+    def next_user_chat(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "AI 主动识别了召回遗漏 跨会话记忆恢复",
+                            "limit": 50,
+                        },
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.ok is True
+        retrieved = {
+            (item["object_id"], item["revision"])
+            for item in search.data
+        }
+        assert (ai_summary["object_id"], 3) in retrieved
+        assert (digest["object_id"], 3) in retrieved
+        assert (ai_summary["object_id"], 1) not in retrieved
+        assert (ai_summary["object_id"], 2) not in retrieved
+        assert (digest["object_id"], 1) not in retrieved
+        assert (digest["object_id"], 2) not in retrieved
+        chat_observations.append(retrieved)
+        return ModelDirective(response="新聊天已读取当前 AI Self 总结和跨维 Digest。")
+
+    next_chat_runtime = FusedTurnRuntime(
+        store=final_store,
+        index=final_index,
+        model_handler=next_user_chat,
+        subject_id="user_1",
+    )
+    next_chat = next_chat_runtime.run_turn(
+        session_id="after-ai-self-summary-rebuild",
+        turn_index=1,
+        user_input="最近 AI 自身的记忆维护有哪些已验证进展？",
+        current_topic="AI Self memory maintenance",
+        occurred_at=late_ai_at + timedelta(minutes=20),
+    )
+    assert next_chat.runtime is not None
+    assert next_chat.runtime.response == "新聊天已读取当前 AI Self 总结和跨维 Digest。"
+    assert len(chat_observations) == 1
 
 
 def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted(tmp_path):
