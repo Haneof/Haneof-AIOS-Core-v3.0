@@ -256,6 +256,16 @@ class VoiceprintLSHIndex:
         self._entity_ids: Dict[str, Optional[str]] = {}
 
     def add(self, voiceprint_id: str, feature: Sequence[float], entity_id: Optional[str] = None) -> None:
+        if not isinstance(voiceprint_id, str) or not voiceprint_id.strip():
+            raise ValueError("voiceprint_id must be a non-blank string")
+        if entity_id is not None and (
+            not isinstance(entity_id, str) or not entity_id.strip()
+        ):
+            raise ValueError("entity_id must be None or a non-blank string")
+        if entity_id is not None and (
+            not isinstance(entity_id, str) or not entity_id.strip()
+        ):
+            raise ValueError("entity_id must be None or a non-blank string")
         values = tuple(float(value) for value in feature)
         if len(values) != FEATURE_DIM:
             raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
