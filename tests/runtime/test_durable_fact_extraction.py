@@ -510,3 +510,41 @@ def test_t2_rejects_conflicting_same_claim_actions_before_any_write(tmp_path: Pa
     )
     assert after["revision"] == 1
     assert after["content"] == before["content"]
+
+
+def test_t2_evidence_projection_rejects_evidence_set_owned_by_other_allowed_subject(tmp_path):
+    runtime = _make_runtime(tmp_path, extractor=lambda *_args, **_kwargs: [])
+    runtime.store = type(
+        "CrossOwnerEvidenceStore",
+        (),
+        {
+            "get_payload": lambda self, object_id, revision=None: {
+                "object_type": "evidence_set",
+                "object_id": object_id,
+                "revision": revision,
+                # Both user_1 and ai_agent_self are allowed evidence subjects,
+                # but the set itself must belong to the target Claim's owner.
+                "subject_id": "ai_agent_self",
+                "metadata": {"dimension": "dim:ai_user_understanding"},
+                "member_refs": [],
+            },
+        },
+    )()
+    claim = {
+        "object_id": "claim_user_owner",
+        "revision": 1,
+        "subject_id": "user_1",
+        "metadata": {
+            "ai_world": True,
+            "ai_domain": "user_understanding",
+            "dimension": "dim:ai_user_understanding",
+        },
+        "support_evidence_set_refs": [{
+            "object_id": "evidence_owned_by_ai_self",
+            "revision": 1,
+        }],
+        "counter_evidence_set_refs": [],
+    }
+
+    with pytest.raises(ValueError, match="EvidenceSet owner does not match its Claim owner"):
+        runtime._t2_claim_evidence_context(claim)
