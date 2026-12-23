@@ -263,6 +263,19 @@ class AISelfMindTracker:
             object_id="dim:ai_rapport_depth",
             revision=int(dimension["revision"]),
         )
+        dimension_learned_at = as_utc(
+            datetime.fromisoformat(
+                str(dimension["learned_at"]).replace("Z", "+00:00")
+            ),
+            "rapport_dimension.learned_at",
+        )
+        # point_time describes when the promise state changed; learned/recorded
+        # timestamps describe when this snapshot was actually made durable.
+        snapshot_recorded_at = max(
+            cutoff,
+            dimension_learned_at,
+            datetime.now(timezone.utc),
+        )
         member_refs = [
             ObjectRef(object_id=item.promise_id, revision=item.revision)
             for item in promises
@@ -296,8 +309,8 @@ class AISelfMindTracker:
             object_id=evidence_id,
             subject_id=self.ai_subject_id,
             occurred=TemporalExtent.point(cutoff),
-            learned_at=cutoff,
-            recorded_at=cutoff,
+            learned_at=snapshot_recorded_at,
+            recorded_at=snapshot_recorded_at,
             created_by="ai_self:rapport_curve",
             purpose="Ground deterministic AI-self rapport score in the promise ledger at a pinned cutoff",
             knowledge_window=KnowledgeWindow(
@@ -306,6 +319,7 @@ class AISelfMindTracker:
             ),
             member_refs=member_refs,
             support_refs=support_refs,
+            context_refs=[dimension_ref],
             counter_refs=counter_refs,
             selection_method="ai_self.promise_ledger.snapshot.v1",
             aggregation_method="bounded_rapport_score",
@@ -360,7 +374,7 @@ class AISelfMindTracker:
             granularity="hour",
             source_evidence_set_ref=evidence_ref,
             created_by="ai_self:rapport_curve",
-            recorded_at=cutoff,
+            recorded_at=snapshot_recorded_at,
             identity_key=evidence_id,
             metadata={
                 "dimension": "dim:ai_rapport_depth",
