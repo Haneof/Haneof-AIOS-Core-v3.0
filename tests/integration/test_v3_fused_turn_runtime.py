@@ -97,14 +97,30 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
     index.rebuild()
 
     def model(snapshot):
-        cards = snapshot.cockpit["memory_cards"]
-        ai_cards = [
-            card for card in cards
-            if card["object_id"] == ai_memory.object_id
-        ]
-        assert len(ai_cards) == 1
-        assert ai_cards[0]["dimension"] == "dim:ai_rapport_depth"
-        return ModelDirective(response="我找到了自己的承诺与信任轨迹。")
+        if not snapshot.capability_history:
+            cards = snapshot.cockpit["memory_cards"]
+            ai_cards = [
+                card for card in cards
+                if card["object_id"] == ai_memory.object_id
+            ]
+            assert len(ai_cards) == 1
+            assert ai_cards[0]["dimension"] == "dim:ai_rapport_depth"
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": "rapport_tier 亲和陪伴", "limit": 8},
+                    ),
+                )
+            )
+        search_result = snapshot.capability_history[-1]
+        assert search_result.ok is True
+        assert any(
+            item["object_id"] == ai_memory.object_id
+            and item["dimension"] == "dim:ai_rapport_depth"
+            for item in search_result.data
+        )
+        return ModelDirective(response="预取和深搜都找到了自己的承诺与信任轨迹。")
 
     runtime = FusedTurnRuntime(
         store=store,
@@ -122,7 +138,8 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
 
     assert result.recommendation.cards
     assert any(card.object_id == ai_memory.object_id for card in result.recommendation.cards)
-    assert result.runtime.response == "我找到了自己的承诺与信任轨迹。"
+    assert len(result.runtime.capability_history) == 1
+    assert result.runtime.response == "预取和深搜都找到了自己的承诺与信任轨迹。"
 
 
 def test_assistant_raw_dialogue_stays_available_to_explicit_search(tmp_path):
