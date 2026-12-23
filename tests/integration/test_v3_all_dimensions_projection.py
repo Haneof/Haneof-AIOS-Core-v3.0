@@ -1,9 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+from aios_core.cleaning import GarbageRetractionService
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -98,3 +101,49 @@ def test_projection_can_be_topic_filtered_without_inventing_causality(tmp_path):
     assert work.items
     assert sleep.items == ()
     assert projection.query == "加班"
+
+
+def test_projection_mandatorily_excludes_confirmed_garbage_and_its_summary(tmp_path):
+    store, index = _seed(tmp_path)
+    source_ref = ObjectRef(object_id="obs_work_1", revision=1)
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="项目加班是当天持续工作事实。",
+            evidence_refs=(source_ref,),
+            confidence=1.0,
+            dimension="dim:work",
+        ),
+        learned_at=DAY + timedelta(days=1, minutes=1),
+    )
+    GarbageRetractionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).retract(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_ref=source_ref,
+        reason="独立复核确认该唯一 Observation 为垃圾来源。",
+        changed_at=DAY + timedelta(days=1, minutes=2),
+    )
+    index.catch_up()
+
+    # No explicit callback is supplied: the projection service itself must
+    # enforce durable source admission and recursively exclude the Summary.
+    service = AllDimensionsProjectionService(store=store, index=index)
+    projection = service.project(
+        dimensions=["dim:work"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+        object_types=("summary", "observation"),
+    )
+
+    work = projection.slices[0]
+    assert work.dimension == "dim:work"
+    assert work.items == ()
+    # The canonical source is preserved for audit/history; projection excludes it.
+    assert store.get_payload("obs_work_1", revision=1)["value"] == "项目连续加班到很晚"
+
