@@ -713,7 +713,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         payload
         for payload in store.list_payloads(
             object_type=ObjectType.SUMMARY,
-            subject_id="user_1",
+            subject_id=AI_SELF_SUBJECT_ID,
         )
         if (payload.get("metadata") or {}).get("dimension")
         == "dim:ai_self_maintenance"
@@ -721,7 +721,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     ]
     assert len(ai_dimension_summaries) == 1
     ai_summary = ai_dimension_summaries[0]
-    assert ai_summary["subject_id"] == "user_1"
+    assert ai_summary["subject_id"] == AI_SELF_SUBJECT_ID
     assert any(
         ref["object_id"] == ai_source.object_id and ref["revision"] == 1
         for ref in ai_summary["source_refs"]
@@ -746,6 +746,79 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         and ref["revision"] == ai_summary["revision"]
         for ref in digest["source_refs"]
     )
+
+    ai_wakes = [
+        payload
+        for payload in store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+        and any(
+            ref.get("object_id") == ai_summary["object_id"]
+            and int(ref.get("revision") or 0) == ai_summary["revision"]
+            for ref in payload.get("evidence_refs", [])
+        )
+    ]
+    assert len(ai_wakes) == 1
+    assert ai_wakes[0]["dedupe_key"] == (
+        f"c14:cognitive-derivation:{ai_summary['object_id']}:{ai_summary['revision']}"
+    )
+
+    # A process restart must recover the AI-self owner's C14 opportunity without
+    # attaching it to the user's Wake bus or publishing another summary/digest.
+    wake_ids_before_restart = {
+        (payload["subject_id"], payload["object_id"])
+        for owner in ("user_1", AI_SELF_SUBJECT_ID)
+        for payload in store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=owner,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+    }
+    reopened = SQLiteWorldStore(tmp_path / "world.db")
+    reopened_index = WorldSearchIndex(tmp_path / "world.db", store=reopened)
+    reopened_index.rebuild()
+    reopened_scheduler = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        summary_handler=_summarize,
+    )
+    recovered = reopened_scheduler.run_due(
+        now=CLOSED + timedelta(minutes=5),
+        scales=(SummaryScale.DAY,),
+        max_jobs=64,
+    )
+    assert recovered.commits == ()
+    reopened_ai_summary = reopened.get_payload(ai_summary["object_id"])
+    assert reopened_ai_summary["subject_id"] == AI_SELF_SUBJECT_ID
+    assert reopened_ai_summary["revision"] == ai_summary["revision"]
+    wake_ids_after_restart = {
+        (payload["subject_id"], payload["object_id"])
+        for owner in ("user_1", AI_SELF_SUBJECT_ID)
+        for payload in reopened.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=owner,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+    }
+    assert wake_ids_after_restart == wake_ids_before_restart
+    reopened_ai_wakes = [
+        payload
+        for payload in reopened.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+        and any(
+            ref.get("object_id") == ai_summary["object_id"]
+            and int(ref.get("revision") or 0) == ai_summary["revision"]
+            for ref in payload.get("evidence_refs", [])
+        )
+    ]
+    assert len(reopened_ai_wakes) == 1
 
 
 def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted(tmp_path):
