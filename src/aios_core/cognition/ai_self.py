@@ -370,8 +370,8 @@ class AISelfMindTracker:
         )
         for point in self.dimension_curves.query_points(
             "dim:ai_rapport_depth",
-            start_time=cutoff,
-            end_time=cutoff,
+            start_time=point_time,
+            end_time=point_time,
         ):
             if point.source_evidence_set_ref == evidence_ref:
                 return None
