@@ -659,7 +659,10 @@ class WearableSensorPipeline:
                 raise ValueError(f"audio_feature_128 must contain exactly {FEATURE_DIM} values")
             if any(not math.isfinite(value) for value in feature):
                 raise ValueError("audio_feature_128 must contain finite numeric values")
-            if math.sqrt(sum(value * value for value in feature)) == 0.0:
+            feature_norm = math.hypot(*feature)
+            if not math.isfinite(feature_norm):
+                raise ValueError("audio_feature_128 norm must be finite")
+            if feature_norm == 0.0:
                 raise ValueError("audio_feature_128 must not be the zero vector")
             feature_payload = json.dumps(
                 [float(value).hex() for value in feature],
@@ -682,34 +685,14 @@ class WearableSensorPipeline:
             stable_identity = hashlib.sha256(identity).hexdigest()
             voiceprint_id = f"vp:{stable_identity}"
             existing_profile = self._voiceprint_registry.get(voiceprint_id)
-            if existing_profile is None:
-                profile = VoiceprintProfile(
-                    voiceprint_id=voiceprint_id,
-                    entity_id=speaker_entity_id,
-                    feature_hash=feat_hash,
-                    first_detected_at=now,
-                    last_contact_at=now,
-                )
-                self._voiceprint_registry.register(profile)
-                self._voiceprint_index.add(
-                    voiceprint_id, feature, speaker_entity_id
-                )
-            else:
-                # Exact deterministic identity survives process restart. LSH
-                # similarity never replaces this persisted source identity.
-                if (
-                    existing_profile.entity_id != speaker_entity_id
-                    or existing_profile.feature_hash != feat_hash
-                ):
-                    raise ValueError("voiceprint identity conflicts with speaker entity binding")
-                # Contact time is updated only after canonical World ingest below;
-                # an idempotent replay must not invent a later durable contact time.
-                # The privacy-safe restart restored metadata but not raw features.
-                # Rebuild only this candidate entry when the live feature is present.
-                if not self._voiceprint_index.contains(voiceprint_id):
-                    self._voiceprint_index.add(
-                        voiceprint_id, feature, speaker_entity_id
-                    )
+            if existing_profile is not None and (
+                existing_profile.entity_id != speaker_entity_id
+                or existing_profile.feature_hash != feat_hash
+            ):
+                raise ValueError("voiceprint identity conflicts with speaker entity binding")
+            # Do not mutate the registry or candidate index until the canonical
+            # Reality/World ingest succeeds. A source-identity conflict must leave
+            # no in-memory voiceprint that is absent from durable World facts.
 
         event_at = as_utc(occurred_at, "occurred_at") if occurred_at is not None else now
         obs = Observation(
@@ -746,10 +729,30 @@ class WearableSensorPipeline:
             occurred=TemporalExtent(start=event_at, end=event_at),
         )
         obs = self._commit_observations([obs], "Audio event ingest")[0]
-        if voiceprint_id is not None:
+        if voiceprint_id is not None and voiceprint_feature_hash is not None:
+            canonical_contact = as_utc(
+                obs.recorded_at, "canonical audio recorded_at"
+            )
+            restored_profile = self._voiceprint_registry.get(voiceprint_id)
+            if restored_profile is None:
+                self._voiceprint_registry.register(
+                    VoiceprintProfile(
+                        voiceprint_id=voiceprint_id,
+                        entity_id=speaker_entity_id,
+                        feature_hash=voiceprint_feature_hash,
+                        first_detected_at=as_utc(
+                            obs.learned_at, "canonical audio learned_at"
+                        ),
+                        last_contact_at=canonical_contact,
+                    )
+                )
+            if not self._voiceprint_index.contains(voiceprint_id):
+                self._voiceprint_index.add(
+                    voiceprint_id, feature, speaker_entity_id
+                )
             self._voiceprint_registry.note_contact(
                 voiceprint_id,
-                as_utc(obs.recorded_at, "canonical audio recorded_at"),
+                canonical_contact,
             )
 
         summary = SensorIngestSummary(
