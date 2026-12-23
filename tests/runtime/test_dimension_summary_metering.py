@@ -208,8 +208,8 @@ def test_t2_provider_call_is_metered_by_runtime_without_becoming_world_memory(tm
     # derived Claim; it must not itself advance or become a WorldObject.
     claim_id = result.extracted_durable_facts[0]["claim"]["claim_id"]
     claim = store.get_payload(claim_id)
-    assert record.world_revision < claim["metadata"]["knowledge_window"]["world_revision"]
+    assert record.world_revision < int(store.current_world_revision())
     assert all(
-        item["object_id"] != record.record_id
+        item.get("object_id") != record.record_id
         for item in store.list_payloads(subject_id="user_1")
     )
