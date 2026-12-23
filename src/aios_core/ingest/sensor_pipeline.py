@@ -576,6 +576,7 @@ class WearableSensorPipeline:
             ), None
 
         voiceprint_id = None
+        voiceprint_feature_hash = None
         now = utc_now()
 
         if audio_feature_128 is not None:
@@ -593,6 +594,7 @@ class WearableSensorPipeline:
                 allow_nan=False,
             ).encode("utf-8")
             feat_hash = hashlib.sha256(feature_payload).hexdigest()
+            voiceprint_feature_hash = feat_hash
             identity = json.dumps(
                 {
                     "subject_id": self._subject_id,
@@ -648,6 +650,7 @@ class WearableSensorPipeline:
             value={
                 "transcript": transcript,
                 "voiceprint_id": voiceprint_id,
+                "voiceprint_feature_hash": voiceprint_feature_hash,
                 "speaker_entity_id": speaker_entity_id,
                 "raw_bytes_retained": False,
             },
