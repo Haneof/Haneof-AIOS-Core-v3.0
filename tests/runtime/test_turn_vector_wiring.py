@@ -679,7 +679,9 @@ def test_hybrid_vector_verification_uses_exact_historical_revision(tmp_path):
         limit=10,
     )
 
-    assert object_id not in {hit.object_id for hit in page.hits}
+    historical_hits = [hit for hit in page.hits if hit.object_id == object_id]
+    assert len(historical_hits) == 1
+    assert historical_hits[0].revision == 1
 
 
 
