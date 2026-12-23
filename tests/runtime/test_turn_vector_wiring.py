@@ -625,6 +625,64 @@ def test_model_initiated_hybrid_recall_keeps_subject_isolation(tmp_path):
     assert result.runtime.response == "subject isolation held"
 
 
+
+def test_hybrid_vector_verification_uses_exact_historical_revision(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    object_id = _commit_observation(store, "historical memory")
+    first = store.get_payload(object_id)
+    cutoff = NOW + timedelta(minutes=1)
+
+    class NewerRevisionDuringVectorSearch:
+        def watermark(self):
+            return store.current_world_revision()
+
+        def catch_up(self):
+            return 0
+
+        def search(self, _query, *, top_k, subject):
+            newer = {
+                **first,
+                "revision": 2,
+                "value": "newer memory learned later",
+                "learned_at": (cutoff + timedelta(minutes=1)).isoformat(),
+                "recorded_at": (cutoff + timedelta(minutes=1)).isoformat(),
+            }
+            from aios_core.contracts import Observation
+            store.commit(
+                [Observation.model_validate(newer)],
+                OperationRequest(
+                    operation_name="turn.vector.wiring.test.historical_race",
+                    expected_world_revision=store.current_world_revision(),
+                    reason="advance synthetic revision after historical cutoff",
+                    idempotency_key="historical-vector-race-revision-2",
+                    source_class=SourceClass.PLATFORM,
+                ),
+            )
+            return [
+                type(
+                    "VectorCandidate",
+                    (),
+                    {
+                        "object_id": object_id,
+                        "revision": 1,
+                        "cosine": 0.99,
+                    },
+                )()
+            ]
+
+    page = index.hybrid_recall(
+        "a paraphrase with no token overlap",
+        vector_index=NewerRevisionDuringVectorSearch(),
+        subject="user_1",
+        as_of=cutoff,
+        limit=10,
+    )
+
+    assert object_id not in {hit.object_id for hit in page.hits}
+
+
+
 def test_model_initiated_hybrid_recall_honors_historical_cutoff(tmp_path):
     store, _index, _vector, runtime, target_id = _semantic_runtime(tmp_path)
     assert store.has_revisions_learned_after(NOW - timedelta(days=1)) is True
