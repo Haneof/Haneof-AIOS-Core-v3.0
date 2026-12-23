@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "src/aios_core/projections/**"
+      - "src/aios_core/curves/**"
       - "src/aios_core/summaries/**"
       - "src/aios_core/query/**"
       - "tests/integration/test_v3_all_dimensions_projection.py"
@@ -12,6 +13,7 @@ on:
   pull_request:
     paths:
       - "src/aios_core/projections/**"
+      - "src/aios_core/curves/**"
       - "tests/integration/test_v3_all_dimensions_projection.py"
 
 jobs:
