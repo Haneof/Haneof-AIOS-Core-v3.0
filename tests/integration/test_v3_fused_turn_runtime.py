@@ -122,6 +122,35 @@ def test_ingested_conversation_summary_is_readable_by_a_later_chat_turn(tmp_path
     assert summary_ref.object_id in {item["object_id"] for item in recalled}
     assert ingested.user_observation_id in {item["object_id"] for item in recalled}
 
+    # Reopen the durable World database and rebuild the search index as a fresh
+    # process would. Both the derived Summary and its original observation must
+    # remain discoverable by a later chat turn without in-memory state.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    restarted_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic post-restart reply"
+        ),
+    )
+    restarted_runtime._active_turn_time = NOW + timedelta(seconds=30)
+    restarted_recalled = restarted_runtime._search_world(
+        "synthetic durable recall marker",
+        limit=20,
+    )
+    restarted_ids = {item["object_id"] for item in restarted_recalled}
+    assert summary_ref.object_id in restarted_ids
+    assert ingested.user_observation_id in restarted_ids
+    restarted_expand = restarted_runtime._expand_recall(
+        "synthetic durable recall marker",
+        limit=20,
+    )
+    restarted_expand_ids = {item["object_id"] for item in restarted_expand}
+    assert summary_ref.object_id in restarted_expand_ids
+    assert ingested.user_observation_id in restarted_expand_ids
+
     # Confirm one source as garbage after the Summary is durable. The summary
     # must immediately disappear from both chat retrieval entrances, while
     # the historical knowledge cut before retraction remains reproducible.
