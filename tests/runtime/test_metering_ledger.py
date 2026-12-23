@@ -40,6 +40,7 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
     assert record.total_tokens == 17
     assert record.reasoning_tokens == 2
     assert record.cached_input_tokens == 3
+    assert record.usage_source == "provider_reported"
 
     rows = ledger.list_model_calls(subject_id="user_1")
     assert rows == (record,)
@@ -120,6 +121,7 @@ def test_missing_provider_usage_records_unknown_call_without_fake_zero_tokens(tm
     assert first.model == "test-model"
     assert first.provider_request_id == "resp_unknown_usage"
     assert first.usage_complete is False
+    assert first.usage_source == "unavailable"
     assert first.input_tokens is None
     assert first.output_tokens is None
     assert first.total_tokens is None
@@ -204,6 +206,7 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
     assert "background_attempt_id" in columns
     assert "reasoning_tokens" in columns
     assert "cached_input_tokens" in columns
+    assert "usage_source" in columns
     assert "idx_meter_background_attempt" in indexes
     migrated_ledger = ModelMeteringLedger(store)
     migrated_record = migrated_ledger.record_model_call(
@@ -226,5 +229,41 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
     )
     assert migrated_record.reasoning_tokens == 2
     assert migrated_record.cached_input_tokens == 3
+    assert migrated_record.usage_source == "provider_reported"
     assert migrated_ledger.list_model_calls(subject_id="user_1") == (migrated_record,)
     assert int(store.current_world_revision()) == before
+
+
+
+def test_estimated_provider_fallback_is_persisted_as_estimated_not_exact(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    ledger = ModelMeteringLedger(store)
+    usage = ModelUsage(
+        input_tokens=14,
+        output_tokens=6,
+        total_tokens=20,
+        provider="grok",
+        model="estimated-model",
+        request_id="estimated-response-001",
+        usage_source="estimated",
+    )
+
+    record = ledger.record_model_call(
+        subject_id="user_1",
+        world_revision=0,
+        recorded_at=NOW,
+        execution_class="user_interaction",
+        wake_reason="user_interaction",
+        model_round_index=0,
+        usage=usage,
+        provenance=ModelCallProvenance(
+            provider="grok",
+            model="estimated-model",
+            request_id="estimated-response-001",
+        ),
+    )
+
+    assert record.usage_complete is True
+    assert record.usage_source == "estimated"
+    assert (record.input_tokens, record.output_tokens, record.total_tokens) == (14, 6, 20)
+    assert ledger.list_model_calls(subject_id="user_1") == (record,)

@@ -818,6 +818,7 @@ class GrokStreamingProvider:
         # 0 = 上游已报告且确无思考消耗；>0 = 显式记录的思考开销。
         cached_tokens = 0
         if raw_usage:
+            usage_source = "provider_reported"
             prompt_tokens = int(raw_usage.get("prompt_tokens", 0))
             completion_tokens = int(raw_usage.get("completion_tokens", 0))
             total_tokens = int(raw_usage.get("total_tokens", prompt_tokens + completion_tokens))
@@ -852,6 +853,7 @@ class GrokStreamingProvider:
             if total_tokens < billed_floor:
                 total_tokens = billed_floor
         else:
+            usage_source = "estimated"
             # Fallback estimation if endpoint omitted usage block
             est_input = max(1, sum(len(m.get("content", "")) for m in messages) // 4)
             est_output = max(1, len(full_text) // 4)
@@ -883,6 +885,7 @@ class GrokStreamingProvider:
             # both name the model the server says served the response.
             model=server_model,
             request_id=request_id,
+            usage_source=usage_source,
         )
 
         return full_text, usage, provenance
@@ -1087,6 +1090,7 @@ class GrokStreamingProvider:
             request_id=request_id,
         )
         if raw_usage:
+            usage_source = "provider_reported"
             prompt_tokens = int(raw_usage.get("prompt_tokens", 0))
             completion_tokens = int(raw_usage.get("completion_tokens", 0))
             total_tokens = int(raw_usage.get("total_tokens", prompt_tokens + completion_tokens))
@@ -1113,6 +1117,7 @@ class GrokStreamingProvider:
             if total_tokens < billed_floor:
                 total_tokens = billed_floor
         else:
+            usage_source = "estimated"
             est_input = max(1, sum(len(m.get("content", "")) for m in messages) // 4)
             est_output = max(1, len(full_text) // 4)
             prompt_tokens = est_input
@@ -1134,6 +1139,7 @@ class GrokStreamingProvider:
             # both name the model the server says served the response.
             model=server_model,
             request_id=request_id,
+            usage_source=usage_source,
         )
 
         return TurnCompletion(
@@ -1331,6 +1337,10 @@ class GrokStreamingProvider:
             "(semantic dedup, do not add); revise_claim when explicit correction or "
             "material durable change updates an existing concept; retract_claim only "
             "when explicitly withdrawn or false and no replacement is available. "
+            "CURRENT CLAIM CARDS contain active claims only. Never treat a "
+            "stale_review_required record as a T2 target; dependency-invalidated "
+            "candidates must be re-grounded through the separate C14 cognitive "
+            "derivation path before any new cognition is written. "
             "For keep/revise/retract target_ref must exactly copy object_id and revision "
             "from CURRENT CLAIM CARDS and domain must match. Never invent evidence refs, "
             "owner IDs or dimensions: runtime binds exact current-turn evidence. "
@@ -1342,7 +1352,7 @@ class GrokStreamingProvider:
             '{"call":"commit_ai_world_claim","arguments":{"domain":"user_understanding","statement":"用户长期维护 AIOS。","confidence":0.95,"tags":["core_context"]}}\n'
             '{"call":"keep_ai_world_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"同一事实的改述。"}}\n'
             '{"call":"revise_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确更正。","replacement_content":"更正后的事实。","confidence":0.96}}\n'
-            '{"call":"retract_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确撤回。"}}'
+            '{"call":"retract_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确撤回。"}}\\n'
             '{"call":"defer_ai_world_claim","arguments":{"domain":"user_understanding","reason":"现有证据无法确定是否需要修订。"}}'
         )
         user_content = (

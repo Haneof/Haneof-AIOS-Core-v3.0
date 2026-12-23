@@ -45,7 +45,8 @@ class MeteringRecord(BaseModel):
     model: str | None = None
     provider_request_id: str | None = None
     background_attempt_id: str | None = None
-    usage_complete: bool
+    usage_complete: bool  # True means token values are present, not necessarily exact.
+    usage_source: Literal["provider_reported", "estimated", "unavailable", "legacy_unknown"] = "legacy_unknown"
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     total_tokens: int | None = Field(default=None, ge=0)
@@ -68,6 +69,10 @@ class MeteringRecord(BaseModel):
                 raise ValueError(f"{field_name} must be non-blank when provided")
         if self.usage_complete and self.total_tokens is None:
             raise ValueError("complete metering record requires total_tokens")
+        if self.usage_source == "unavailable" and self.usage_complete:
+            raise ValueError("unavailable usage cannot be marked complete")
+        if self.usage_source in {"provider_reported", "estimated"} and not self.usage_complete:
+            raise ValueError("reported or estimated usage must carry token values")
         if not self.usage_complete and any(
             value is not None
             for value in (
@@ -120,6 +125,8 @@ class ModelMeteringLedger:
                     background_attempt_id TEXT,
                     usage_complete INTEGER NOT NULL
                         CHECK(usage_complete IN (0, 1)),
+                    usage_source TEXT NOT NULL
+                        CHECK(usage_source IN ('provider_reported', 'estimated', 'unavailable', 'legacy_unknown')),
                     input_tokens INTEGER CHECK(input_tokens IS NULL OR input_tokens >= 0),
                     output_tokens INTEGER CHECK(output_tokens IS NULL OR output_tokens >= 0),
                     total_tokens INTEGER CHECK(total_tokens IS NULL OR total_tokens >= 0),
@@ -151,6 +158,14 @@ class ModelMeteringLedger:
             if "cached_input_tokens" not in columns:
                 conn.execute(
                     "ALTER TABLE metering_records ADD COLUMN cached_input_tokens INTEGER"
+                )
+            if "usage_source" not in columns:
+                # Existing ledger rows predate source classification; do not
+                # retroactively claim their token counts were provider-reported.
+                conn.execute(
+                    "ALTER TABLE metering_records ADD COLUMN usage_source TEXT NOT NULL "
+                    "DEFAULT 'legacy_unknown' CHECK(usage_source IN "
+                    "('provider_reported', 'estimated', 'unavailable', 'legacy_unknown'))"
                 )
             conn.execute(
                 """
@@ -231,6 +246,7 @@ class ModelMeteringLedger:
             provider_request_id=provider_request_id,
             background_attempt_id=background_attempt_id,
             usage_complete=usage is not None,
+            usage_source="unavailable" if usage is None else usage.usage_source,
             input_tokens=None if usage is None else usage.input_tokens,
             output_tokens=None if usage is None else usage.output_tokens,
             total_tokens=None if usage is None else usage.total_tokens,
@@ -296,12 +312,13 @@ class ModelMeteringLedger:
                     provider_request_id,
                     background_attempt_id,
                     usage_complete,
+                    usage_source,
                     input_tokens,
                     output_tokens,
                     total_tokens,
                     reasoning_tokens,
                     cached_input_tokens
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.record_id,
@@ -318,6 +335,7 @@ class ModelMeteringLedger:
                     record.provider_request_id,
                     record.background_attempt_id,
                     int(record.usage_complete),
+                    record.usage_source,
                     record.input_tokens,
                     record.output_tokens,
                     record.total_tokens,
@@ -349,6 +367,7 @@ class ModelMeteringLedger:
                 "provider_request_id",
                 "background_attempt_id",
                 "usage_complete",
+                "usage_source",
                 "input_tokens",
                 "output_tokens",
                 "total_tokens",
@@ -459,6 +478,7 @@ class ModelMeteringLedger:
             provider_request_id=row["provider_request_id"],
             background_attempt_id=row["background_attempt_id"],
             usage_complete=bool(row["usage_complete"]),
+            usage_source=row["usage_source"],
             input_tokens=row["input_tokens"],
             output_tokens=row["output_tokens"],
             total_tokens=row["total_tokens"],

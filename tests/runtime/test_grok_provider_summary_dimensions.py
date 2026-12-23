@@ -131,3 +131,46 @@ def test_t2_can_defer_uncertain_claim_without_inventing_a_target():
         "reason":"本轮证据不足，无法判断当前事实是否已经改变。",
     }]
     assert "defer_ai_world_claim" in calls[0][0]["content"]
+
+
+
+def test_t2_provider_parses_retract_json_for_an_exact_current_claim():
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+    candidate = {
+        "object_id": "claim_to_retract",
+        "revision": 4,
+        "domain": "user_understanding",
+        "subject_id": "user_1",
+        "dimension": "dim:ai_user_understanding",
+        "statement": "用户以前明确表达过一项现已撤回的偏好。",
+    }
+    seen = []
+
+    def fake_stream(messages, **kwargs):
+        seen.append(messages)
+        return (
+            '{"call":"retract_claim","arguments":{'
+            '"domain":"user_understanding",'
+            '"target_ref":{"object_id":"claim_to_retract","revision":4},'
+            '"reason":"用户在本轮明确撤回该事实。"}}',
+            None,
+            None,
+        )
+
+    provider.stream_chat = fake_stream
+    actions = provider.extract_durable_facts(
+        "我明确撤回之前那项偏好，它已经不再成立。",
+        "收到，我不会再把它当作当前偏好。",
+        current_claims=(candidate,),
+    )
+
+    assert actions == [{
+        "action": "retract",
+        "domain": "user_understanding",
+        "target_ref": {"object_id": "claim_to_retract", "revision": 4},
+        "reason": "用户在本轮明确撤回该事实。",
+    }]
+    system_prompt = seen[0][0]["content"]
+    assert "retract_claim" in system_prompt
+    assert "stale_review_required" in system_prompt
+    assert "C14 cognitive derivation path" in system_prompt
