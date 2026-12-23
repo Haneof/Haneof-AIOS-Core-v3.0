@@ -513,6 +513,26 @@ def test_daily_digest_rejects_source_window_changed_after_prepare(tmp_path):
 def test_daily_digest_includes_ai_self_dimension_summaries_without_changing_owner(tmp_path):
     store, index, _ = _seed(tmp_path)
 
+    # Publish the User's own same-day DAY summary first.
+    user_summary_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+    )
+    user_prepared = user_summary_service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    user_summary = user_summary_service.commit(
+        user_prepared,
+        content="用户当天围绕智能索引讨论了后续方案。",
+        generated_at=CLOSED,
+    )
+    assert store.get_payload(user_summary.object_id)["subject_id"] == "user_1"
+
     # Publish an independent DAY summary owned by the AI Self subject.
     ai_source_at = DAY + timedelta(hours=13)
     ai_source = Observation(
