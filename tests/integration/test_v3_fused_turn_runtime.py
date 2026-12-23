@@ -128,6 +128,12 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
         model_handler=model,
         subject_id="user_1",
     )
+    runtime._active_turn_time = learned_now + timedelta(seconds=1)
+    gate_open, gate_reason = runtime._structured_topic_history_signal(
+        "请回顾 rapport_tier 亲和陪伴轨迹。"
+    )
+    assert gate_open is True
+    assert gate_reason == "indexed_current_world_anchor"
     result = runtime.run_turn(
         session_id="ai-self-recall-current-turn",
         turn_index=1,
