@@ -73,7 +73,8 @@ def test_vertical_slice_proactively_remembers_then_writes_new_turn(tmp_path):
 def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topic(tmp_path):
     db = tmp_path / "runtime-ai-self-recall.db"
     store = SQLiteWorldStore(db)
-    occurred = NOW - timedelta(days=1)
+    learned_now = datetime.now(timezone.utc)
+    occurred = learned_now - timedelta(days=1)
     tracker = AISelfMindTracker(
         store=store,
         ai_subject_id=AI_SELF_SUBJECT_ID,
@@ -114,9 +115,9 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
     result = runtime.run_turn(
         session_id="ai-self-recall-current-turn",
         turn_index=1,
-        user_input="请回顾你自己的 fulfilled promises mutual trust rapport trajectory。",
-        current_topic="fulfilled promises mutual trust rapport trajectory",
-        occurred_at=NOW,
+        user_input="请回顾你自己的 rapport_tier 亲和陪伴轨迹。",
+        current_topic="rapport_tier 亲和陪伴",
+        occurred_at=learned_now + timedelta(seconds=1),
     )
 
     assert result.recommendation.cards
