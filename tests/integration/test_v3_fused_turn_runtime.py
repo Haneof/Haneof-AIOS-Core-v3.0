@@ -3856,3 +3856,104 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
     assert focus_invalidated_ids == {"ann_runtime_annotation_correction"}
     assert focus_foreign_ids == set()
 
+
+
+def test_runtime_final_guard_rejects_foreign_retracted_and_invalidated_world_hits(tmp_path):
+    db = tmp_path / "runtime-world-final-guard.sqlite"
+    store = SQLiteWorldStore(db)
+
+    def commit(payload, key):
+        store.commit(
+            [payload],
+            OperationRequest(
+                operation_name=f"test.seed_{key}",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed synthetic final prompt-guard case",
+                idempotency_key=f"test:{key}",
+                source_class=SourceClass.USER,
+            ),
+        )
+
+    def observation(object_id, subject_id, value):
+        return Observation(
+            object_id=object_id,
+            subject_id=subject_id,
+            occurred=TemporalExtent.point(NOW - timedelta(minutes=10)),
+            learned_at=NOW - timedelta(minutes=10),
+            recorded_at=NOW - timedelta(minutes=10),
+            created_by="test.runtime_world_final_guard",
+            source_kind="test_external",
+            modality="text",
+            value=value,
+            metadata={"dimension": "dim:user_ai_interaction"},
+        )
+
+    active = observation("obs_final_guard_active", "user_1", "synthetic active memory")
+    foreign = observation("obs_final_guard_foreign", "user_2", "synthetic foreign memory")
+    retracted_v1 = observation(
+        "obs_final_guard_retracted", "user_1", "synthetic memory later retracted"
+    )
+    invalidated = observation(
+        "obs_final_guard_invalidated", "user_1", "synthetic memory invalidated"
+    )
+    for payload, key in (
+        (active, "active"),
+        (foreign, "foreign"),
+        (retracted_v1, "retracted-v1"),
+        (invalidated, "invalidated"),
+    ):
+        commit(payload, key)
+    commit(
+        retracted_v1.model_copy(
+            update={
+                "revision": 2,
+                "status": "retracted",
+                "learned_at": NOW - timedelta(minutes=1),
+                "recorded_at": NOW - timedelta(minutes=1),
+            }
+        ),
+        "retracted-v2",
+    )
+
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    with index._connect() as conn:
+        conn.execute(
+            "INSERT INTO search_annotations "
+            "(annotation_id, target_object_id, target_object_type, reinterpretation_claim, "
+            "is_invalidating, created_at, created_by, dimension) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "ann_final_guard_invalidation",
+                invalidated.object_id,
+                "observation",
+                "Synthetic correction invalidates the target.",
+                1,
+                (NOW - timedelta(minutes=1)).isoformat(),
+                "test.runtime_world_final_guard",
+                "dim:user_ai_interaction",
+            ),
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="ok"),
+    )
+    runtime._active_turn_time = NOW
+
+    def hit(payload, revision=1):
+        return MindSearchHit(
+            object_id=payload.object_id,
+            revision=revision,
+            object_type="observation",
+            subject_id=payload.subject_id,
+            score=1.0,
+            dimension="dim:user_ai_interaction",
+            excerpt="synthetic",
+        )
+
+    assert runtime._search_hit_is_admitted(hit(active)) is True
+    assert runtime._search_hit_is_admitted(hit(foreign)) is False
+    assert runtime._search_hit_is_admitted(hit(retracted_v1)) is False
+    assert runtime._search_hit_is_admitted(hit(invalidated)) is False
