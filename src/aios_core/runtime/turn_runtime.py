@@ -4439,6 +4439,9 @@ class FusedTurnRuntime:
         continuity_context.setdefault("rapport_score", mind_summary["rapport_score"])
         continuity_context.setdefault("rapport_tier", mind_summary["rapport_tier"])
         continuity_context.setdefault(
+            "rapport_history", list(mind_summary["rapport_history"])
+        )
+        continuity_context.setdefault(
             "active_promise_count", len(mind_summary["outstanding_promises"])
         )
         # Open promises and invariant constraints are part of the identity anchor,
