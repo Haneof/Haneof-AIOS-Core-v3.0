@@ -16,11 +16,11 @@ import hashlib
 import math
 from typing import Any, Mapping, Sequence
 
-from aios_core.contracts.enums import ObjectType, SourceClass
+from aios_core.contracts.enums import ErrorCode, ObjectType, SourceClass
 from aios_core.contracts.models import DimensionCurvePoint, ObjectRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent, as_utc
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 
 def _stable_id(prefix: str, *parts: object) -> str:
@@ -246,6 +246,47 @@ class DimensionCurveTracker:
             granularity=granularity,
             metadata=dict(metadata or {}),
         )
+
+        # A replay with the same identity must be a read, not a second write.
+        # Compare all semantic fields so a reused identity cannot silently rewrite
+        # an earlier point or attach different evidence to the same stable ID.
+        try:
+            existing_payload = self.store.get_payload(point_id)
+        except StoreError as exc:
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+        else:
+            existing_point = DimensionCurvePoint.model_validate(existing_payload)
+            same_identity = (
+                existing_point.subject_id == curve_point.subject_id
+                and existing_point.dimension_ref == curve_point.dimension_ref
+                and existing_point.point_time == curve_point.point_time
+                and existing_point.value == curve_point.value
+                and existing_point.velocity == curve_point.velocity
+                and existing_point.acceleration == curve_point.acceleration
+                and existing_point.confidence == curve_point.confidence
+                and existing_point.source_summary_ref == curve_point.source_summary_ref
+                and existing_point.source_evidence_set_ref == curve_point.source_evidence_set_ref
+                and existing_point.anomaly_flag == curve_point.anomaly_flag
+                and existing_point.anomaly_description == curve_point.anomaly_description
+                and existing_point.granularity == curve_point.granularity
+                and existing_point.metadata == curve_point.metadata
+            )
+            if not same_identity:
+                raise ValueError(
+                    "curve point identity conflict: stable identity already has different content"
+                )
+            return DimensionCurvePointReceipt(
+                point_id=point_id,
+                revision=int(existing_payload.get("revision") or 1),
+                dimension_id=dimension_ref.object_id,
+                point_time=existing_point.point_time,
+                value=existing_point.value,
+                velocity=existing_point.velocity,
+                acceleration=existing_point.acceleration,
+                anomaly_flag=existing_point.anomaly_flag,
+                world_revision=self.store.current_world_revision(),
+            )
 
         expected_rev = self.store.current_world_revision()
         op = OperationRequest(
