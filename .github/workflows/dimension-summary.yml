@@ -9,6 +9,7 @@ on:
       - "src/aios_core/cleaning/**"
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
+      - "src/aios_core/ingest/reality.py"
       - "src/aios_core/ingest/sensor_pipeline.py"
       - "src/aios_core/query/search.py"
       - "src/aios_core/runtime/turn_runtime.py"
@@ -16,6 +17,8 @@ on:
       - "tests/ingest/test_sensor_pipeline.py"
       - "tests/integration/test_core_headless.py"
       - "tests/integration/test_v3_dimension_summary.py"
+      - "tests/integration/test_v3_reality_ingest.py"
+      - "tests/integration/test_v3_conversation_world_ingest.py"
       - "tests/integration/test_v3_sensor_dimension_summary.py"
       - "tests/integration/test_v3_garbage_review.py"
       - "tests/integration/test_v3_daily_digest.py"
@@ -58,6 +61,8 @@ jobs:
         run: |
           pytest -q \
             tests/integration/test_v3_dimension_summary.py \
+            tests/integration/test_v3_reality_ingest.py \
+            tests/integration/test_v3_conversation_world_ingest.py \
             tests/integration/test_v3_sensor_dimension_summary.py \
             tests/integration/test_v3_daily_digest.py \
             tests/ingest/test_sensor_pipeline.py \
