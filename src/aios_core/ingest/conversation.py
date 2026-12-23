@@ -45,6 +45,12 @@ def _stable_suffix(*parts: object) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
+def _require_nonblank_message(value: str, field_name: str) -> None:
+    """Reject empty dialogue before it can become a durable memory Observation."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be non-blank text")
+
+
 class ConversationIngestor:
     """Persist raw user/assistant interaction facts into the unified world ledger."""
 
@@ -92,6 +98,7 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
+        _require_nonblank_message(user_text, "user_text")
         if not session_id.strip():
             raise ValueError("session_id must not be blank")
         session_id = session_id.strip()
@@ -391,6 +398,7 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationCommit:
+        _require_nonblank_message(user_text, "user_text")
         if not session_id.strip():
             raise ValueError("session_id must not be blank")
         session_id = session_id.strip()

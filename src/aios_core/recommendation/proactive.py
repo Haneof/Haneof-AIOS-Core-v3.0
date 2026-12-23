@@ -342,23 +342,41 @@ class ProactiveMemoryRecommender:
             # Deictic/elliptical follow-ups can have zero lexical overlap with the
             # antecedent. Expose only a small set of current/recent world candidates;
             # do not choose which one the user means.
-            recent = self.index.recent_candidates(
-                subject=subject_id,
-                as_of=as_of,
-                object_types=(
-                    ObjectType.OBSERVATION.value,
-                    ObjectType.EVENT.value,
-                    ObjectType.GOAL.value,
-                    ObjectType.TASK.value,
-                    ObjectType.CLAIM.value,
-                    ObjectType.ENTITY.value,
-                    ObjectType.RELATION.value,
-                ),
-                limit=max(take * 8, 24),
-            )
+            # Use the exact same authorized World set as lexical/vector recall.
+            # Fetch bounded pages per owner and interleave them so a high-volume
+            # User World cannot crowd AI-Self antecedents out of the candidate set.
+            recent_pages = [
+                self.index.recent_candidates(
+                    subject=query_subject,
+                    as_of=as_of,
+                    object_types=(
+                        ObjectType.OBSERVATION.value,
+                        ObjectType.EVENT.value,
+                        ObjectType.GOAL.value,
+                        ObjectType.TASK.value,
+                        ObjectType.CLAIM.value,
+                        ObjectType.ENTITY.value,
+                        ObjectType.RELATION.value,
+                    ),
+                    limit=max(take * 8, 24),
+                ).hits
+                for query_subject in query_subjects
+            ]
+            recent_hits: list[tuple[str | None, Any]] = []
+            depth = 0
+            while True:
+                added = False
+                for query_subject, page_hits in zip(query_subjects, recent_pages):
+                    if depth < len(page_hits):
+                        recent_hits.append((query_subject, page_hits[depth]))
+                        added = True
+                if not added:
+                    break
+                depth += 1
+
             external_or_structured: list[MemoryCard] = []
             prior_user_dialogue: list[MemoryCard] = []
-            for hit in recent.hits:
+            for source_subject, hit in recent_hits:
                 ref = (hit.object_id, hit.revision)
                 if ref in used:
                     continue
@@ -372,6 +390,11 @@ class ProactiveMemoryRecommender:
                         raise
                     continue
 
+                if (
+                    source_subject is not None
+                    and str(payload.get("subject_id") or "") != source_subject
+                ):
+                    continue
                 if not self._is_admitted(hit, payload):
                     continue
                 metadata = payload.get("metadata")

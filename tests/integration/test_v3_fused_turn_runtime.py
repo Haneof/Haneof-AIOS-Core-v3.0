@@ -3156,3 +3156,33 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
     )
     assert later_chat.runtime.termination_reason == "responded"
     assert later_chat.runtime.response.startswith("After restart")
+
+
+
+def test_run_turn_rejects_blank_user_input_before_persisting_or_calling_model(tmp_path):
+    db = tmp_path / "blank-runtime-input.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    model_calls = []
+
+    def model(_snapshot):
+        model_calls.append(True)
+        return ModelDirective(response="must not be called")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+    )
+    with pytest.raises(ValueError, match="user_input must be non-blank text"):
+        runtime.run_turn(
+            session_id="blank-runtime-input",
+            turn_index=1,
+            user_input=" \t\n ",
+            current_topic=None,
+            occurred_at=NOW,
+        )
+
+    assert model_calls == []
+    assert store.current_world_revision() == 0
+    assert store.list_payloads(object_type=ObjectType.OBSERVATION) == []

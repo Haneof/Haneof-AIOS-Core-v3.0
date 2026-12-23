@@ -263,3 +263,75 @@ def test_multi_subject_recall_does_not_read_unlisted_worlds(tmp_path):
     )
     assert all(card.object_id != foreign.object_id for card in bundle.cards)
 
+
+
+
+def test_antecedent_fallback_reads_ai_self_but_never_unlisted_worlds(tmp_path):
+    store, index = _system(tmp_path)
+    occurred = NOW - timedelta(days=1)
+    ai_memory = Observation(
+        object_id="obs:ai-self:antecedent-fallback",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(occurred),
+        learned_at=occurred,
+        recorded_at=occurred,
+        created_by="test:ai_self_antecedent_fallback",
+        source_kind="ai_self_mind",
+        modality="text",
+        value="AI Self maintains an internal calibration ledger for reliable reasoning patterns.",
+        metadata={"dimension": "dim:ai_self"},
+    )
+    store.commit(
+        [ai_memory],
+        OperationRequest(
+            operation_name="test.seed_ai_self_antecedent_fallback",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed an authorized synthetic AI-Self antecedent",
+            idempotency_key="test:ai-self-antecedent-fallback",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    foreign_memory = Observation(
+        object_id="obs:user-two:antecedent-fallback-private",
+        subject_id="user_2",
+        occurred=TemporalExtent.point(NOW - timedelta(minutes=5)),
+        learned_at=NOW - timedelta(minutes=5),
+        recorded_at=NOW - timedelta(minutes=5),
+        created_by="test:foreign_antecedent_fallback",
+        source_kind="test_private",
+        modality="text",
+        value="User two private memory must remain outside this user's recall scope.",
+        metadata={"dimension": "dim:private"},
+    )
+    store.commit(
+        [foreign_memory],
+        OperationRequest(
+            operation_name="test.seed_unlisted_antecedent_world",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a World that is deliberately not authorized for recall",
+            idempotency_key="test:unlisted-antecedent-world",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.rebuild()
+    recommender = ProactiveMemoryRecommender(index=index, store=store)
+
+    user_only = recommender.recommend(
+        current_topic="follow up the current matter",
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        antecedent_fallback=True,
+        as_of=NOW,
+    )
+    assert all(card.object_id != ai_memory.object_id for card in user_only.cards)
+
+    multi_world = recommender.recommend(
+        current_topic="follow up the current matter",
+        subject_id="user_1",
+        source_subject_ids=("user_1", "ai_agent_self"),
+        antecedent_fallback=True,
+        as_of=NOW,
+    )
+    assert any(card.object_id == ai_memory.object_id for card in multi_world.cards)
+    assert all(card.object_id != foreign_memory.object_id for card in multi_world.cards)

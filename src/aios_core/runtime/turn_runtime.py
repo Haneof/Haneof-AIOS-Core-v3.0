@@ -4663,6 +4663,8 @@ class FusedTurnRuntime:
             raise ValueError("turn_index must be a positive integer")
         if not isinstance(user_input, str):
             raise ValueError("user_input must be text")
+        if not user_input.strip():
+            raise ValueError("user_input must be non-blank text")
         occurred_iso = canonical_utc_iso(occurred_at, "occurred_at")
         _, _, assistant_id = self.ingestor._turn_identity(session, turn_index)
         execution_id = self.turn_executions.execution_id_for(
