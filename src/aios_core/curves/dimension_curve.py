@@ -138,6 +138,7 @@ class DimensionCurveTracker:
         anomaly_description: str | None = None,
         created_by: str = "ai_cognition",
         recorded_at: datetime | None = None,
+        learned_at: datetime | None = None,
         identity_key: str | None = None,
         metadata: Mapping[str, Any] | None = None,
     ) -> DimensionCurvePointReceipt:
@@ -197,24 +198,25 @@ class DimensionCurveTracker:
         if final_anomaly_flag and not (final_anomaly_desc or "").strip():
             final_anomaly_desc = "Cognitive derivative anomaly detected by tracker"
 
-        # Invariant: learned_at >= dimension's learned_at for temporal cutoff check
+        # Keep event/point time separate from the time the system learned the
+        # derivative. This matters when a historical state is repaired after a
+        # restart: the point may belong to an older event but must not be visible
+        # before the recovery snapshot was actually persisted.
         dim_learned_str = str(dim_payload.get("learned_at") or "")
-        learned_dt = pt
-        if dim_learned_str:
-            try:
-                dim_learned = datetime.fromisoformat(dim_learned_str.replace("Z", "+00:00"))
-                if learned_dt < dim_learned:
-                    learned_dt = dim_learned
-            except Exception:
-                pass
-
+        dim_learned = (
+            datetime.fromisoformat(dim_learned_str.replace("Z", "+00:00"))
+            if dim_learned_str
+            else pt
+        )
+        learned_dt = (
+            max(as_utc(learned_at, "learned_at"), as_utc(dim_learned, "dimension.learned_at"))
+            if learned_at is not None
+            else max(pt, as_utc(dim_learned, "dimension.learned_at"))
+        )
         if recorded_at is not None:
-            rec = as_utc(recorded_at, "recorded_at")
-            if rec < learned_dt:
-                rec = learned_dt
+            rec = max(as_utc(recorded_at, "recorded_at"), learned_dt)
         else:
-            now_utc = datetime.now(timezone.utc)
-            rec = max(pt, learned_dt, now_utc)
+            rec = max(datetime.now(timezone.utc), pt, learned_dt)
 
         if identity_key is not None and not identity_key.strip():
             raise ValueError("identity_key must not be blank when supplied")
