@@ -396,7 +396,7 @@ def test_projection_hides_late_observation_until_its_knowledge_time(tmp_path):
     late_observation = Observation(
         object_id="obs_projection_arrived_late",
         subject_id="user_1",
-        occurred=TemporalExtent.point(DAY + timedelta(hours=10)),
+        occurred=TemporalExtent.point(DAY + timedelta(hours=6)),
         learned_at=learned_late_at,
         recorded_at=learned_late_at,
         created_by="late-observation-projection-test",
