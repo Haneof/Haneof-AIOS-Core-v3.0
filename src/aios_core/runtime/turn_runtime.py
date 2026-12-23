@@ -4165,7 +4165,11 @@ class FusedTurnRuntime:
             subject_id=self.subject_id,
             world_revision=int(self.store.current_world_revision()),
             recorded_at=recorded_at,
-            execution_class="background",
+            execution_class=(
+                "user_interaction"
+                if call_kind == "durable_memory_maintenance"
+                else "background"
+            ),
             wake_id=self._active_wake_id,
             session_id=self._active_session_id,
             wake_reason=call_kind,
@@ -4795,6 +4799,33 @@ class FusedTurnRuntime:
                 current_by_ref = {
                     (item["object_id"], item["revision"]): item for item in current_claims
                 }
+                # Preflight the complete model proposal before applying any writes.
+                # A duplicate/conflicting action against one revision must not leave
+                # a partially mutated World if a later action is rejected.
+                seen_targets: set[tuple[str, int]] = set()
+                for proposed in raw_facts:
+                    if not isinstance(proposed, Mapping):
+                        continue
+                    proposed_action = str(proposed.get("action") or "add").strip().lower()
+                    if proposed_action not in {"keep", "revise", "retract"}:
+                        continue
+                    proposed_ref = proposed.get("target_ref")
+                    if not isinstance(proposed_ref, Mapping):
+                        raise ValueError("T2' maintenance action lacks exact target_ref")
+                    proposed_id = str(proposed_ref.get("object_id") or "")
+                    proposed_revision = proposed_ref.get("revision")
+                    if (
+                        not proposed_id
+                        or not isinstance(proposed_revision, int)
+                        or isinstance(proposed_revision, bool)
+                    ):
+                        raise ValueError("T2' target_ref is invalid")
+                    target_key = (proposed_id, proposed_revision)
+                    if target_key in seen_targets:
+                        raise ValueError(
+                            "T2' emitted multiple maintenance actions for one Claim revision"
+                        )
+                    seen_targets.add(target_key)
                 persisted: list[dict[str, Any]] = []
                 for fact in raw_facts:
                     if not isinstance(fact, Mapping):
