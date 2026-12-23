@@ -188,6 +188,22 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
             )
             """
         )
+        conn.execute(
+            """
+            INSERT INTO metering_records(
+                record_id, subject_id, world_revision, recorded_at,
+                execution_class, wake_id, session_id, wake_reason,
+                model_round_index, provider, model, provider_request_id,
+                usage_complete, input_tokens, output_tokens, total_tokens
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "meter_legacy_existing", "user_1", 0, NOW.isoformat(),
+                "background", None, None, "dimension_summary", 0,
+                "legacy-provider", "legacy-model", "legacy-response-001",
+                1, 8, 3, 11,
+            ),
+        )
         conn.commit()
 
     before = int(store.current_world_revision())
@@ -209,6 +225,12 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
     assert "usage_source" in columns
     assert "idx_meter_background_attempt" in indexes
     migrated_ledger = ModelMeteringLedger(store)
+    legacy_records = migrated_ledger.list_model_calls(subject_id="user_1")
+    legacy_record = next(item for item in legacy_records if item.record_id == "meter_legacy_existing")
+    assert legacy_record.usage_complete is True
+    assert legacy_record.usage_source == "legacy_unknown"
+    assert legacy_record.total_tokens == 11
+
     migrated_record = migrated_ledger.record_model_call(
         subject_id="user_1",
         world_revision=before,
