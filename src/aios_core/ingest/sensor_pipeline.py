@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -268,22 +269,55 @@ class WearableSensorPipeline:
         if not samples:
             return SensorIngestSummary(0, 0, 1.0, False, 0), []
 
+        if not isinstance(device, str) or not device.strip():
+            raise ValueError("device must not be blank")
         now = utc_now()
         batch_start = as_utc(started_at, "started_at") if started_at is not None else now
         first_t = samples[0][0]
-        if isinstance(first_t, (int, float)) and not isinstance(first_t, datetime):
-            dt_samples = [
-                (batch_start + timedelta(microseconds=int(ts)), float(val))
-                for ts, val in samples
-            ]
+        if isinstance(first_t, (int, float)) and not isinstance(first_t, bool):
+            normalized_samples: list[tuple[datetime, float]] = []
+            previous_offset: float | None = None
+            for offset, raw_value in samples:
+                if isinstance(offset, bool) or not isinstance(offset, (int, float)):
+                    raise ValueError("IMU batch timestamps must use one consistent numeric or datetime type")
+                if not math.isfinite(float(offset)) or float(offset) < 0:
+                    raise ValueError("IMU relative timestamps must be finite and non-negative")
+                if previous_offset is not None and float(offset) <= previous_offset:
+                    raise ValueError("IMU samples must be strictly ordered by timestamp")
+                value = float(raw_value)
+                if not math.isfinite(value):
+                    raise ValueError("IMU samples must contain finite numeric values")
+                normalized_samples.append(
+                    (batch_start + timedelta(microseconds=int(offset)), value)
+                )
+                previous_offset = float(offset)
+            dt_samples = normalized_samples
+            replay_safe = started_at is not None
+        elif isinstance(first_t, datetime):
+            normalized_samples = []
+            previous_at: datetime | None = None
+            for raw_at, raw_value in samples:
+                if not isinstance(raw_at, datetime):
+                    raise ValueError("IMU batch timestamps must use one consistent numeric or datetime type")
+                at = as_utc(raw_at, "IMU timestamp")
+                if previous_at is not None and at <= previous_at:
+                    raise ValueError("IMU samples must be strictly ordered by timestamp")
+                value = float(raw_value)
+                if not math.isfinite(value):
+                    raise ValueError("IMU samples must contain finite numeric values")
+                normalized_samples.append((at, value))
+                previous_at = at
+            dt_samples = normalized_samples
+            replay_safe = True
         else:
-            dt_samples = samples
+            raise ValueError("IMU timestamps must be numeric offsets or aware datetimes")
 
         result = self._imu_compressor.compress(dt_samples)
         batch_digest = self._sample_batch_digest(device=device, samples=samples)
         batch_metadata = {
             "source_batch_digest": batch_digest,
             "source_batch_sample_count": len(samples),
+            "source_identity_replay_safe": replay_safe,
             "device": device,
         }
         created_obs: list[Observation] = []
@@ -388,11 +422,27 @@ class WearableSensorPipeline:
         if not samples:
             return SensorIngestSummary(0, 0, 1.0, False, 0), []
 
-        result = self._hr_compressor.compress(samples)
-        batch_digest = self._sample_batch_digest(device=device, samples=samples)
+        if not isinstance(device, str) or not device.strip():
+            raise ValueError("device must not be blank")
+        normalized_samples: list[tuple[datetime, float]] = []
+        previous_at: datetime | None = None
+        for raw_at, raw_value in samples:
+            if not isinstance(raw_at, datetime):
+                raise ValueError("PPG timestamps must be datetimes")
+            at = as_utc(raw_at, "PPG timestamp")
+            if previous_at is not None and at <= previous_at:
+                raise ValueError("PPG samples must be strictly ordered by timestamp")
+            value = float(raw_value)
+            if not math.isfinite(value):
+                raise ValueError("PPG samples must contain finite numeric values")
+            normalized_samples.append((at, value))
+            previous_at = at
+        result = self._hr_compressor.compress(normalized_samples)
+        batch_digest = self._sample_batch_digest(device=device, samples=normalized_samples)
         batch_metadata = {
             "source_batch_digest": batch_digest,
             "source_batch_sample_count": len(samples),
+            "source_identity_replay_safe": True,
             "device": device,
         }
         created_obs: list[Observation] = []
@@ -528,18 +578,23 @@ class WearableSensorPipeline:
         voiceprint_id = None
         now = utc_now()
 
-        if audio_feature_128:
-            candidates = self._voiceprint_index.candidate_search(audio_feature_128, k=1)
+        if audio_feature_128 is not None:
+            feature = tuple(float(value) for value in audio_feature_128)
+            if len(feature) != FEATURE_DIM:
+                raise ValueError(f"audio_feature_128 must contain exactly {FEATURE_DIM} values")
+            if any(not math.isfinite(value) for value in feature):
+                raise ValueError("audio_feature_128 must contain finite numeric values")
+            candidates = self._voiceprint_index.candidate_search(feature, k=1)
             if candidates and candidates[0][1] <= 15:
                 voiceprint_id = candidates[0][0]
                 self._voiceprint_registry.note_contact(voiceprint_id, now)
             else:
                 feat_hash = hashlib.sha256(
-                    bytes(int(abs(x) * 1000) & 0xFF for x in audio_feature_128)
+                    bytes(int(abs(x) * 1000) & 0xFF for x in feature)
                 ).hexdigest()[:16]
                 # Stable across process restarts so an identical event replay
                 # does not acquire a new random speaker identity.
-                voiceprint_id = f"vp:{feat_hash[:8]}"
+                voiceprint_id = f"vp:{feat_hash}"
                 profile = VoiceprintProfile(
                     voiceprint_id=voiceprint_id,
                     entity_id=speaker_entity_id,
@@ -619,6 +674,11 @@ class WearableSensorPipeline:
                 raise ValueError("stable camera source_event_id requires occurred_at")
         if not isinstance(device, str) or not device.strip():
             raise ValueError("device must not be blank")
+
+        if isinstance(quality_score, bool) or not isinstance(quality_score, (int, float)):
+            raise ValueError("quality_score must be a finite number between 0 and 1")
+        if not math.isfinite(float(quality_score)) or not 0.0 <= float(quality_score) <= 1.0:
+            raise ValueError("quality_score must be a finite number between 0 and 1")
 
         # Quality Gate (< 0.4 discarded immediately per Constitution)
         if quality_score < 0.4 or not caption.strip():
