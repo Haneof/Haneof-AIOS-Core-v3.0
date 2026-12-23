@@ -90,6 +90,167 @@ def test_fulfill_promise_with_red_line_offset(tmp_path):
     assert all_p[0].red_line_offset_receipt == "CREDIT_RED_LINE_OFFSET"
 
 
+def test_fulfilment_persists_pinned_evidence_in_claim_source_refs(tmp_path):
+    from aios_core.contracts.models import EvidenceSet, Observation
+    from aios_core.contracts.time import KnowledgeWindow
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    known_at = datetime.now(timezone.utc)
+    source = Observation(
+        object_id="obs:fulfilled-evidence-source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(known_at),
+        learned_at=known_at,
+        recorded_at=known_at,
+        created_by="test:fulfilment_evidence",
+        source_kind="conversation",
+        modality="text",
+        value="交付物已提交并得到确认。",
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_fulfilment_evidence_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed pinned fulfillment evidence",
+            idempotency_key="test:fulfilment-evidence-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset:fulfilled-evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(known_at),
+        learned_at=known_at,
+        recorded_at=known_at,
+        created_by="test:fulfilment_evidence",
+        purpose="Ground the fulfilled promise in user-visible delivery evidence.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=known_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.fulfilment_evidence.v1",
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_fulfilment_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist fulfillment evidence",
+            idempotency_key="test:fulfilment-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    promise = tracker.record_promise(
+        description="提交指定交付物并由用户确认。",
+        committed_at=known_at,
+    )
+    result = tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_evidence_ref=ObjectRef(
+            object_id=evidence.object_id,
+            revision=1,
+        ),
+        fulfilment_note="已提交且有证据。",
+        fulfilled_at=known_at + timedelta(minutes=1),
+    )
+
+    assert result.revision == 2
+    persisted = store.get_payload(promise.promise_id, revision=2)
+    refs = {
+        (item["object_id"], item["revision"])
+        for item in persisted["source_refs"]
+    }
+    assert refs == {
+        (promise.promise_id, 1),
+        (evidence.object_id, 1),
+    }
+    assert persisted["metadata"]["fulfilment_evidence_ref"] == {
+        "object_id": evidence.object_id,
+        "revision": 1,
+    }
+
+
+def test_fulfilment_rejects_invalid_evidence_before_claim_revision(tmp_path):
+    from aios_core.contracts.models import EvidenceSet, Observation
+    from aios_core.contracts.time import KnowledgeWindow
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    now = datetime.now(timezone.utc)
+    promise = tracker.record_promise(
+        description="只有有效证据才能兑现这条承诺。",
+        committed_at=now,
+    )
+
+    foreign_source = Observation(
+        object_id="obs:foreign-fulfilment-source",
+        subject_id="user_2",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:foreign_fulfilment_evidence",
+        source_kind="conversation",
+        modality="text",
+        value="其他主体的交付证据。",
+    )
+    store.commit(
+        [foreign_source],
+        OperationRequest(
+            operation_name="test.seed_foreign_fulfilment_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed foreign fulfillment source",
+            idempotency_key="test:foreign-fulfilment-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    foreign_evidence = EvidenceSet(
+        object_id="evset:foreign-fulfilment",
+        subject_id="user_2",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:foreign_fulfilment_evidence",
+        purpose="foreign subject evidence must never support AI promise fulfillment",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=foreign_source.object_id, revision=1)],
+        selection_method="test.foreign_fulfilment.v1",
+    )
+    store.commit(
+        [foreign_evidence],
+        OperationRequest(
+            operation_name="test.seed_foreign_fulfilment_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist foreign fulfillment evidence",
+            idempotency_key="test:foreign-fulfilment-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="crosses AI-self/user subject boundary"):
+        tracker.fulfill_promise(
+            promise_id=promise.promise_id,
+            fulfilment_evidence_ref=ObjectRef(
+                object_id=foreign_evidence.object_id,
+                revision=1,
+            ),
+        )
+    with pytest.raises(ValueError, match="pinned revisions"):
+        tracker.fulfill_promise(
+            promise_id=promise.promise_id,
+            fulfilment_evidence_ref=ObjectRef(
+                object_id=foreign_evidence.object_id,
+            ),
+        )
+    assert store.get_payload(promise.promise_id)["revision"] == 1
+    assert tracker.get_active_promises()[0].status == PromiseStatus.PROMISED
+
+
 def test_cancel_promise_offset(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
