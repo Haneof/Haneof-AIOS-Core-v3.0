@@ -317,6 +317,40 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         assert historical_week.object_id in before_review_ids
         assert noise.object_id in before_review_ids
 
+    # Prove the default first-turn route really recommends the old summaries
+    # before the garbage review. The after-review assertion below is meaningful
+    # only if this same unmodified topic path admitted them before retraction.
+    auto_before_observed = {}
+
+    def auto_before_model(snapshot):
+        card_ids = {card["object_id"] for card in snapshot.cockpit["memory_cards"]}
+        topic_state = snapshot.cockpit["task_context"]["topic_state"]
+        auto_before_observed["card_ids"] = card_ids
+        auto_before_observed["topic_state"] = topic_state
+        assert topic_state["history_may_help"] is True
+        assert historical_day.object_id in card_ids
+        assert historical_week.object_id in card_ids
+        assert noise.object_id in card_ids
+        return ModelDirective(response="synthetic automatic recall admitted prior to review")
+
+    auto_before_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=auto_before_model,
+        subject_id="user_1",
+    )
+    auto_before_result = auto_before_runtime.run_turn(
+        session_id="garbage-summary-auto-recommendation-before-review",
+        turn_index=1,
+        user_input="Before, revisit the synthetic garbage sentinel memory.",
+        occurred_at=DAY + timedelta(days=1, minutes=15),
+    )
+    assert auto_before_result.runtime.response == (
+        "synthetic automatic recall admitted prior to review"
+    )
+    assert "card_ids" in auto_before_observed
+    assert auto_before_observed["topic_state"]["history_may_help"] is True
+
     writeback = CognitionWritebackService(
         store=store,
         index=index,
