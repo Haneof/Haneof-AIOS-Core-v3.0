@@ -3145,24 +3145,138 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
     }
     assert persisted["metadata"]["revision_evidence_set_ref"] == support_refs[0]
 
-    # A separate runtime instance, not the C14 process, must expose the
-    # persisted revision under the correct User or AI-Self cockpit partition.
-    chat_runtime = FusedTurnRuntime(
+    # A subsequent ordinary user interaction contributes fresh evidence and
+    # maintains the same owner-scoped Claim again (revision 2 -> 3).
+    followup_turn = ConversationIngestor(reopened).commit_turn(
+        session_id=f"c14-{domain.value}-maintenance-followup-evidence",
+        turn_index=1,
+        user_text="补充反馈：这次请先逐项核对新增证据，再给出结论。",
+        assistant_text="收到，我会先核对新增证据，再给出结论。",
+        occurred_at=NOW + timedelta(minutes=50),
+    )
+    followup_refs = (
+        ObjectRef(object_id=followup_turn.user_observation_id, revision=1),
+        ObjectRef(object_id=followup_turn.assistant_observation_id, revision=1),
+    )
+    reopened_index.catch_up()
+    second_statement = (
+        "我会先核对新增证据，再给出结论。"
+        if domain is AIWorldDomain.SELF
+        else "用户希望模型先核对新增证据，再给出结论。"
+    )
+
+    def continuation_model(snapshot):
+        if not snapshot.capability_history:
+            current_items = snapshot.cockpit["ai_identity"][domain.value]
+            current = next(item for item in current_items if item["object_id"] == claim_id)
+            assert current["revision"] == 2
+            assert current["subject_id"] == expected_subject
+            assert current["dimension"] == expected_dimension
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="revise_claim",
+                        arguments={
+                            "target_ref": {"object_id": claim_id, "revision": 2},
+                            "reason": "新的会话反馈继续校准同一主体的持续认知。",
+                            "evidence_refs": [ref.model_dump(mode="json") for ref in followup_refs],
+                            "replacement_content": second_statement,
+                            "confidence": 0.97,
+                        },
+                    ),
+                )
+            )
+        revised_again = snapshot.capability_history[-1]
+        assert revised_again.name == "revise_claim"
+        assert revised_again.ok is True
+        assert revised_again.data["previous_revision"] == 2
+        assert revised_again.data["new_revision"] == 3
+        return ModelDirective(response="持续认知已根据新一轮证据再次更新。")
+
+    continuation_runtime = FusedTurnRuntime(
         store=reopened,
         index=reopened_index,
-        model_handler=model,
+        model_handler=continuation_model,
     )
-    chat = chat_runtime.run_turn(
-        session_id=f"c14-{domain.value}-maintenance-new-session",
+    continuation = continuation_runtime.run_turn(
+        session_id=f"c14-{domain.value}-maintenance-followup",
         turn_index=1,
-        user_input="继续处理当前工程任务。",
+        user_input="根据这轮反馈继续维护对应认知。",
+        current_topic="持续认知维护",
+        occurred_at=NOW + timedelta(minutes=55),
+    )
+    assert continuation.runtime.response == "持续认知已根据新一轮证据再次更新。"
+    current_v3 = reopened.get_payload(claim_id)
+    assert current_v3["revision"] == 3
+    assert current_v3["subject_id"] == expected_subject
+    assert current_v3["metadata"]["dimension"] == expected_dimension
+    assert current_v3["content"] == second_statement
+    support_v3_ref = current_v3["support_evidence_set_refs"][0]
+    support_v3 = reopened.get_payload(
+        support_v3_ref["object_id"],
+        revision=support_v3_ref["revision"],
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in support_v3["member_refs"]
+    } == {
+        (followup_refs[0].object_id, 1),
+        (followup_refs[1].object_id, 1),
+    }
+    assert current_v3["metadata"]["revision_evidence_set_ref"] == support_v3_ref
+
+    # A third process restart and a distinct chat session must load revision 3.
+    final_store = SQLiteWorldStore(tmp_path / "world.db")
+    final_index = WorldSearchIndex(tmp_path / "world.db", store=final_store)
+    final_index.rebuild()
+    final_persisted = final_store.get_payload(claim_id)
+    assert final_persisted["revision"] == 3
+    assert final_persisted["subject_id"] == expected_subject
+    assert final_persisted["metadata"]["dimension"] == expected_dimension
+    assert final_persisted["content"] == second_statement
+    final_support_ref = final_persisted["support_evidence_set_refs"][0]
+    final_support = final_store.get_payload(
+        final_support_ref["object_id"],
+        revision=final_support_ref["revision"],
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in final_support["member_refs"]
+    } == {
+        (followup_refs[0].object_id, 1),
+        (followup_refs[1].object_id, 1),
+    }
+
+    def final_chat_model(snapshot):
+        current_items = snapshot.cockpit["ai_identity"][domain.value]
+        current = next(item for item in current_items if item["object_id"] == claim_id)
+        assert current["revision"] == 3
+        assert current["subject_id"] == expected_subject
+        assert current["dimension"] == expected_dimension
+        assert current["statement"] == second_statement
+        response = (
+            "新会话已读取第三版 AI Self 持续认知。"
+            if domain is AIWorldDomain.SELF
+            else "新会话已读取第三版 User Understanding 持续认知。"
+        )
+        return ModelDirective(response=response)
+
+    final_runtime = FusedTurnRuntime(
+        store=final_store,
+        index=final_index,
+        model_handler=final_chat_model,
+    )
+    final_chat = final_runtime.run_turn(
+        session_id=f"c14-{domain.value}-maintenance-revision-three",
+        turn_index=1,
+        user_input="继续执行当前任务。",
         current_topic=None,
-        occurred_at=NOW + timedelta(minutes=45),
+        occurred_at=NOW + timedelta(minutes=60),
     )
     expected_response = (
-        "我会按更新后的自我认知先核验事实与来源。"
+        "新会话已读取第三版 AI Self 持续认知。"
         if domain is AIWorldDomain.SELF
-        else "我会按更新后的用户理解先核验事实与来源。"
+        else "新会话已读取第三版 User Understanding 持续认知。"
     )
-    assert chat.runtime.response == expected_response
+    assert final_chat.runtime.response == expected_response
     assert len(snapshots) == 3
