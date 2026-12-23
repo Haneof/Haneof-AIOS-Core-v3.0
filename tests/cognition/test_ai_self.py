@@ -15,6 +15,31 @@ from aios_core.storage.sqlite_store import SQLiteWorldStore
 NOW = datetime(2026, 10, 19, 10, 0, tzinfo=timezone.utc)
 
 
+def test_promise_event_identity_is_idempotent_but_distinct_events_are_separate(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    event_at = datetime.now(timezone.utc)
+
+    first = tracker.record_promise(
+        description="对同一事件重复调用时保持幂等。",
+        committed_at=event_at,
+    )
+    replay = tracker.record_promise(
+        description="对同一事件重复调用时保持幂等。",
+        committed_at=event_at,
+    )
+    second_event = tracker.record_promise(
+        description="对同一事件重复调用时保持幂等。",
+        committed_at=event_at + timedelta(seconds=1),
+    )
+
+    assert first.promise_id == replay.promise_id
+    assert first.revision == replay.revision == 1
+    assert second_event.promise_id != first.promise_id
+    assert store.get_payload(first.promise_id)["revision"] == 1
+    assert store.get_payload(second_event.promise_id)["revision"] == 1
+
+
 def test_record_promise_and_active_liabilities(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
