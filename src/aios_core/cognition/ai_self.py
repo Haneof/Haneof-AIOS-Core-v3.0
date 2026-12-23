@@ -366,6 +366,12 @@ class AISelfMindTracker:
                 ),
             )
             persisted_evidence = self.store.get_payload(evidence_id, revision=1)
+        persisted_snapshot_time = as_utc(
+            datetime.fromisoformat(
+                str(persisted_evidence["learned_at"]).replace("Z", "+00:00")
+            ),
+            "rapport_evidence.learned_at",
+        )
         evidence_ref = ObjectRef(
             object_id=evidence_id,
             revision=int(persisted_evidence["revision"]),
@@ -385,8 +391,8 @@ class AISelfMindTracker:
             granularity="hour",
             source_evidence_set_ref=evidence_ref,
             created_by="ai_self:rapport_curve",
-            recorded_at=snapshot_recorded_at,
-            learned_at=snapshot_recorded_at,
+            recorded_at=persisted_snapshot_time,
+            learned_at=persisted_snapshot_time,
             identity_key=evidence_id,
             metadata={
                 "dimension": "dim:ai_rapport_depth",
