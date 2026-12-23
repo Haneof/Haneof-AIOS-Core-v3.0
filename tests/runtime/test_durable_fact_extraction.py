@@ -202,3 +202,103 @@ def test_no_extractor_is_backward_compatible(tmp_path: Path) -> None:
     )
     assert result.extracted_durable_facts == ()
     assert result.durable_fact_extraction_error is None
+
+
+def test_t2_runtime_semantic_keep_then_revise_uses_current_claim_and_turn_evidence(tmp_path: Path) -> None:
+    calls = {"count": 0, "candidates": []}
+
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        calls["count"] += 1
+        calls["candidates"].append(tuple(current_claims))
+        if calls["count"] == 1:
+            return [{
+                "action": "add", "domain": "user_understanding",
+                "statement": "用户长期维护 AIOS 核心记忆系统。",
+                "confidence": 0.9, "tags": ["core_context"],
+            }]
+        target = current_claims[0]
+        if calls["count"] == 2:
+            return [{
+                "action": "keep", "domain": "user_understanding",
+                "target_ref": {"object_id": target["object_id"], "revision": target["revision"]},
+                "reason": "本轮只是同一事实的语义改述。",
+            }]
+        return [{
+            "action": "revise", "domain": "user_understanding",
+            "target_ref": {"object_id": target["object_id"], "revision": target["revision"]},
+            "reason": "用户明确补充了事实范围。",
+            "replacement_statement": "用户主要维护 AIOS 多维记忆系统，并负责主线验收。",
+            "confidence": 0.97,
+        }]
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    start = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    first = runtime.run_turn(
+        session_id="semantic-maintenance", turn_index=1,
+        user_input="我长期维护 AIOS 核心记忆系统。",
+        occurred_at=start,
+    )
+    claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+    assert runtime.store.get_payload(claim_id)["revision"] == 1
+
+    kept = runtime.run_turn(
+        session_id="semantic-maintenance", turn_index=2,
+        user_input="我一直负责 AIOS 核心记忆系统的长期维护。",
+        occurred_at=start.replace(minute=1),
+    )
+    assert kept.durable_fact_extraction_error is None
+    assert kept.extracted_durable_facts[0]["action"] == "keep"
+    assert runtime.store.get_payload(claim_id)["revision"] == 1
+
+    revised = runtime.run_turn(
+        session_id="semantic-maintenance", turn_index=3,
+        user_input="补充更正：我主要维护 AIOS 多维记忆系统，并负责主线验收。",
+        occurred_at=start.replace(minute=2),
+    )
+    assert revised.durable_fact_extraction_error is None
+    assert revised.extracted_durable_facts[0]["action"] == "revise"
+    latest = runtime.store.get_payload(claim_id)
+    assert latest["revision"] == 2
+    assert latest["content"] == "用户主要维护 AIOS 多维记忆系统，并负责主线验收。"
+    assert runtime.store.get_payload(claim_id, revision=1)["content"] == (
+        "用户长期维护 AIOS 核心记忆系统。"
+    )
+    assert calls["candidates"][1][0]["object_id"] == claim_id
+    assert calls["candidates"][2][0]["revision"] == 1
+
+    support_ref = latest["metadata"]["revision_evidence_set_ref"]
+    support = runtime.store.get_payload(support_ref["object_id"], revision=support_ref["revision"])
+    assert {
+        (item["object_id"], item["revision"]) for item in support["member_refs"]
+    } == {(revised.conversation_commit.user_observation_id, 1)}
+
+
+def test_t2_runtime_rejects_stale_or_cross_domain_claim_target(tmp_path: Path) -> None:
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        if not current_claims:
+            return [{
+                "action": "add", "domain": "user_understanding",
+                "statement": "用户长期维护 AIOS。",
+            }]
+        target = current_claims[0]
+        return [{
+            "action": "revise", "domain": "self",
+            "target_ref": {"object_id": target["object_id"], "revision": target["revision"]},
+            "reason": "试图跨域修改",
+            "replacement_statement": "助手承担维护责任。",
+        }]
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    start = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    runtime.run_turn(
+        session_id="semantic-guard", turn_index=1,
+        user_input="我长期维护 AIOS。",
+        occurred_at=start,
+    )
+    result = runtime.run_turn(
+        session_id="semantic-guard", turn_index=2,
+        user_input="这次只是在继续同一个项目。",
+        occurred_at=start.replace(minute=1),
+    )
+    assert result.extracted_durable_facts == ()
+    assert "not a supplied current claim in this domain" in result.durable_fact_extraction_error
