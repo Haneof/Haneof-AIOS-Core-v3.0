@@ -4100,20 +4100,14 @@ class FusedTurnRuntime:
         max_jobs: int = 64,
         dimensions: Sequence[str] | None = None,
     ) -> SummaryScheduleResult:
-        previous_meter_time = self._active_meter_time
-        self._active_meter_time = now
-        try:
-        """Run deterministic summary scheduling with model-generated content.
-
-        This is maintenance, not resident cognition. The scheduler chooses only
-        dimensions/windows/sources; the injected dimension_summary_handler writes the
-        descriptive text and cannot alter raw facts.
-        """
-
+        """Run semantic summaries and meter their auxiliary provider invocation."""
         if self.dimension_summary_scheduler is None:
             raise RuntimeError(
                 "dimension_summary_handler is required for semantic dimension summaries"
             )
+        previous_meter_time = self._active_meter_time
+        self._active_meter_time = now
+        try:
             parsed = tuple(SummaryScale(item) for item in scales)
             return self.dimension_summary_scheduler.run_due(
                 now=now,
