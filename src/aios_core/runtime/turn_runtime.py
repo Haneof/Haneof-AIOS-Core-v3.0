@@ -553,11 +553,29 @@ class FusedTurnRuntime:
             except (TypeError, ValueError):
                 self._durable_extractor_accepts_current_claims = False
 
-        # Auxiliary provider passes (e.g. dimension summaries) do not run through
-        # CognitiveRuntime's main model loop. Bind them to the same non-World ledger.
-        recorder_setter = getattr(model_handler, "set_model_call_recorder", None)
-        if callable(recorder_setter):
+        # Auxiliary provider passes (dimension summaries and T2') may be supplied
+        # independently from the main dialogue handler. Bind every explicit adapter
+        # to the same non-World ledger, de-duplicating methods that share one provider.
+        bound_recorder_owners: set[int] = set()
+        for adapter in (
+            model_handler,
+            dimension_summary_handler,
+            durable_fact_extractor,
+        ):
+            if adapter is None:
+                continue
+            recorder_setter = getattr(adapter, "set_model_call_recorder", None)
+            if not callable(recorder_setter):
+                adapter_owner = getattr(adapter, "__self__", None)
+                recorder_setter = getattr(adapter_owner, "set_model_call_recorder", None)
+            if not callable(recorder_setter):
+                continue
+            recorder_owner = getattr(recorder_setter, "__self__", adapter)
+            owner_key = id(recorder_owner)
+            if owner_key in bound_recorder_owners:
+                continue
             recorder_setter(self._record_auxiliary_model_call)
+            bound_recorder_owners.add(owner_key)
 
         registry = CapabilityRegistry()
         registry.register(
