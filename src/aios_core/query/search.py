@@ -140,6 +140,40 @@ def index_texts_for(payload: dict, object_type: str) -> list[str]:
     not a durable write or semantic interpretation; unknown fields are ignored.
     """
     texts: list[str] = []
+    if object_type == "dimension_curve_point":
+        # Numeric trajectories are first-class dimension memory. Project only
+        # the declared dimension/value and a small, contract-owned rapport
+        # metadata allowlist; never dump arbitrary metadata into search.
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        dimension = metadata.get("dimension")
+        if isinstance(dimension, str) and dimension.strip():
+            texts.append(dimension.strip())
+        value = payload.get("value")
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        ):
+            texts.append(f"value {float(value):.6g}")
+        granularity = payload.get("granularity")
+        if isinstance(granularity, str) and granularity.strip():
+            texts.append(f"granularity {granularity.strip()}")
+        for key in (
+            "rapport_tier",
+            "active_promises",
+            "fulfilled_promises",
+            "fulfilment_rate",
+        ):
+            selected = metadata.get(key)
+            if isinstance(selected, str) and selected.strip():
+                texts.append(f"{key} {selected.strip()}")
+            elif (
+                isinstance(selected, (int, float))
+                and not isinstance(selected, bool)
+                and math.isfinite(float(selected))
+            ):
+                texts.append(f"{key} {float(selected):.6g}")
     for name in _TEXT_FIELDS.get(object_type, ()):
         value = payload.get(name)
         if object_type == "observation" and name == "value":
