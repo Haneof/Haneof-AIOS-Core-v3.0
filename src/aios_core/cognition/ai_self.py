@@ -590,7 +590,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([new_claim], op)
-        self.record_rapport_snapshot(known_at=lrn_at)
+        self.record_rapport_snapshot(known_at=lrn_at, knowledge_cutoff=lrn_at)
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
