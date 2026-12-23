@@ -361,8 +361,8 @@ def test_projection_hides_late_observation_until_its_knowledge_time(tmp_path):
     db = tmp_path / "late_observation_projection.db"
     store = SQLiteWorldStore(db)
 
-    known_at = DAY + timedelta(hours=1)
     occurred_at = DAY + timedelta(hours=8)
+    known_at = DAY + timedelta(hours=11)
     baseline = Observation(
         object_id="obs_projection_known_before_cutoff",
         subject_id="user_1",
