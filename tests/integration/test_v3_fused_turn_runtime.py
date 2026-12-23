@@ -2772,3 +2772,339 @@ def test_prompt_card_guard_is_wired_before_the_model_and_subject_scoped(tmp_path
     assert checked
     assert all(item[3]["expected_subject_id"] == "user_1" for item in checked)
     assert all(item[3]["as_of"] == NOW for item in checked)
+
+
+def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_path):
+    """Exercise the memory mainline as one synthetic, restart-safe World flow."""
+    db = tmp_path / "memory-mainline-vertical-slice.sqlite"
+    store = SQLiteWorldStore(db)
+    ingestor = ConversationIngestor(store)
+    noise_at = NOW - timedelta(days=12)
+    durable_at = NOW - timedelta(days=10)
+
+    noise_turn = ingestor.commit_turn(
+        session_id="memory-mainline-synthetic",
+        turn_index=1,
+        user_text="synthetic transient notice: a one-off expired promotion with no lasting relevance",
+        assistant_text="I will retain the original source while reviewing the derived claim.",
+        occurred_at=noise_at,
+    )
+    durable_turn = ingestor.commit_turn(
+        session_id="memory-mainline-synthetic",
+        turn_index=2,
+        user_text=(
+            "synthetic durable memory closure marker: the user is developing a "
+            "multi-dimensional memory system and wants source evidence preserved."
+        ),
+        assistant_text=(
+            "I should ground future memory maintenance in pinned evidence, "
+            "keep User and AI Self separate, and verify recall after restart."
+        ),
+        occurred_at=durable_at,
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    # Clean the transient input before summary generation. The first pass only
+    # records a candidate; the explicit second pass retracts the derived Claim,
+    # never deletes the raw Observation.
+    noise_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic claim: the user received a transient expired promotion.",
+            evidence_refs=(
+                ObjectRef(object_id=noise_turn.user_observation_id, revision=1),
+            ),
+            confidence=0.99,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=noise_at + timedelta(minutes=1),
+    )
+    garbage_review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    candidate_ref = garbage_review.submit_candidate(
+        claim_ref=ObjectRef(object_id=noise_claim.claim_id, revision=1),
+        record_refs=(
+            ObjectRef(object_id=noise_turn.user_observation_id, revision=1),
+        ),
+        candidate_reason="synthetic independent review: one-off expired notification",
+        submitted_at=noise_at + timedelta(minutes=2),
+    )
+    confirmed = garbage_review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms this is non-durable noise",
+        reviewed_at=noise_at + timedelta(minutes=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert store.get_payload(noise_claim.claim_id)[ "status" ] == "retracted"
+    assert store.get_payload(
+        noise_turn.user_observation_id, revision=1
+    )["value"].startswith("synthetic transient notice")
+
+    # The resident model uses the actual capability surface to write both its
+    # User Understanding and AI Self cognition, plus a candidate dimension.
+    turn_at = NOW - timedelta(days=5)
+
+    def proposal_model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="list_dimensions",
+                        arguments={"include_terminal": False},
+                    ),
+                )
+            )
+        if len(history) == 1:
+            assert history[-1].ok is True
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "synthetic durable memory closure marker pinned evidence",
+                            "limit": 20,
+                        },
+                    ),
+                )
+            )
+        if len(history) == 2:
+            search = history[-1]
+            assert search.ok is True
+            source = next(
+                item for item in search.data
+                if item["object_id"] == durable_turn.user_observation_id
+            )
+            user_ref = {
+                "object_id": source["object_id"],
+                "revision": source["revision"],
+            }
+            assistant_ref = {
+                "object_id": durable_turn.assistant_observation_id,
+                "revision": 1,
+            }
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="commit_ai_world_claim",
+                        arguments={
+                            "domain": "user_understanding",
+                            "statement": (
+                                "The user maintains a multi-dimensional memory system "
+                                "and requires durable, evidence-backed continuity."
+                            ),
+                            "evidence_refs": [user_ref],
+                            "confidence": 0.96,
+                            "scope_key": "memory.mainline",
+                            "tags": ["core_context"],
+                        },
+                    ),
+                    CapabilityCall(
+                        name="commit_ai_world_claim",
+                        arguments={
+                            "domain": "self",
+                            "statement": (
+                                "I must preserve provenance, maintain both User and AI Self "
+                                "memory, and verify later-turn recall after restart."
+                            ),
+                            "evidence_refs": [user_ref, assistant_ref],
+                            "confidence": 0.95,
+                            "scope_key": "memory.mainline",
+                            "tags": ["core_context"],
+                        },
+                    ),
+                    CapabilityCall(
+                        name="propose_dimension",
+                        arguments={
+                            "dimension_key": "dim:learning_ability",
+                            "name": "学习能力",
+                            "description": "基于长期、可核验学习结果观察用户学习能力变化。",
+                            "data_shape": "evidence_grounded_cognition_over_time",
+                            "evidence_refs": [user_ref],
+                            "why_existing_dimensions_are_insufficient": (
+                                "单次交互事实轴不能表达跨时间的学习能力变化。"
+                            ),
+                            "continuity_rationale": (
+                                "后续学习事件与结果可以持续补充该观察轴。"
+                            ),
+                            "user_value_rationale": (
+                                "有助于调整长期学习支持和反馈方式。"
+                            ),
+                            "maintenance_cost_rationale": (
+                                "只保存有依据的能力变化与总结，不复制原始来源。"
+                            ),
+                            "confidence": 0.78,
+                        },
+                    ),
+                )
+            )
+        assert len(history) == 5
+        assert all(item.ok for item in history)
+        assert [item.name for item in history] == [
+            "list_dimensions",
+            "search_world",
+            "commit_ai_world_claim",
+            "commit_ai_world_claim",
+            "propose_dimension",
+        ]
+        return ModelDirective(response="Synthetic User and AI Self memory was written with pinned evidence.")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=proposal_model,
+        max_tool_rounds=4,
+    )
+    written = runtime.run_turn(
+        session_id="memory-mainline-write",
+        turn_index=1,
+        user_input="Please maintain the durable memory dimensions from this evidence.",
+        current_topic=None,
+        occurred_at=turn_at,
+    )
+    assert written.runtime.termination_reason == "responded"
+    writes = written.runtime.capability_history
+    user_claim_id = writes[2].data["claim"]["claim_id"]
+    self_claim_id = writes[3].data["claim"]["claim_id"]
+    dimension_receipt = writes[4].data
+    assert store.get_payload(user_claim_id)["subject_id"] == "user_1"
+    assert store.get_payload(self_claim_id)["subject_id"] == AI_SELF_SUBJECT_ID
+    assert dimension_receipt["lifecycle"] == "candidate"
+    assert store.get_payload(dimension_receipt["dimension_id"])["lifecycle"] == "candidate"
+
+    # Summary maintenance discovers both owners independently. The garbage
+    # source is excluded before publication; User and AI Self never cross-fold.
+    index.catch_up()
+    summary_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"synthetic summary for {prepared.subject_id} {prepared.dimension}: "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+        subject_id="user_1",
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+    )
+    dimensions = (
+        "dim:user_ai_interaction",
+        "dim:ai_user_understanding",
+        "dim:ai_self",
+    )
+    scheduled = summary_scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=dimensions,
+        max_jobs=12,
+    )
+    assert scheduled.failed == ()
+    summaries = store.list_payloads(object_type=ObjectType.SUMMARY)
+    summary_by_owner_dimension = {
+        (item["subject_id"], item["metadata"]["dimension"]): item
+        for item in summaries
+        if item.get("metadata", {}).get("dimension") in dimensions
+        and item.get("summary_status") == "current"
+    }
+    interaction_summary = summary_by_owner_dimension[
+        ("user_1", "dim:user_ai_interaction")
+    ]
+    user_summary = summary_by_owner_dimension[
+        ("user_1", "dim:ai_user_understanding")
+    ]
+    self_summary = summary_by_owner_dimension[
+        (AI_SELF_SUBJECT_ID, "dim:ai_self")
+    ]
+    interaction_sources = {
+        item["object_id"] for item in interaction_summary["source_refs"]
+    }
+    assert durable_turn.user_observation_id in interaction_sources
+    assert durable_turn.assistant_observation_id in interaction_sources
+    assert noise_turn.user_observation_id not in interaction_sources
+    assert user_summary["subject_id"] == "user_1"
+    assert self_summary["subject_id"] == AI_SELF_SUBJECT_ID
+    assert user_claim_id in {
+        item["object_id"] for item in user_summary["source_refs"]
+    }
+    assert self_claim_id in {
+        item["object_id"] for item in self_summary["source_refs"]
+    }
+
+    # A clean restart and a new chat must read the candidate dimension, the
+    # summaries, and both AI-world owners from the durable World, not process state.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+
+    def recall_model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="list_dimensions",
+                        arguments={"include_terminal": False},
+                    ),
+                )
+            )
+        if len(history) == 1:
+            assert history[-1].ok is True
+            candidate = next(
+                item for item in history[-1].data
+                if item["object_id"] == dimension_receipt["dimension_id"]
+            )
+            assert candidate["lifecycle"] == "candidate"
+            assert candidate["metadata"]["proposal_evidence_set_ref"]["object_id"] == (
+                dimension_receipt["evidence_set_id"]
+            )
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "synthetic durable memory closure marker",
+                            "limit": 30,
+                        },
+                    ),
+                )
+            )
+        recalled = history[-1]
+        assert recalled.ok is True
+        recalled_ids = {item["object_id"] for item in recalled.data}
+        assert interaction_summary["object_id"] in recalled_ids
+        assert durable_turn.user_observation_id in recalled_ids
+        assert noise_turn.user_observation_id not in recalled_ids
+
+        identity = snapshot.cockpit["ai_identity"]
+        user_identity = identity[AIWorldDomain.USER_UNDERSTANDING.value]
+        self_identity = identity[AIWorldDomain.SELF.value]
+        assert any(item["object_id"] == user_claim_id for item in user_identity)
+        assert any(item["object_id"] == self_claim_id for item in self_identity)
+        assert all(item["subject_id"] == "user_1" for item in user_identity)
+        assert all(item["subject_id"] == AI_SELF_SUBJECT_ID for item in self_identity)
+        return ModelDirective(
+            response="After restart, I can retrieve the summaries and both memory owners."
+        )
+
+    restarted_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=recall_model,
+        max_tool_rounds=3,
+    )
+    later_chat = restarted_runtime.run_turn(
+        session_id="memory-mainline-read-after-restart",
+        turn_index=1,
+        user_input="After restart, retrieve the durable memory and tell me what persisted.",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=1),
+    )
+    assert later_chat.runtime.termination_reason == "responded"
+    assert later_chat.runtime.response.startswith("After restart")
