@@ -107,6 +107,57 @@ def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
             source_class=SourceClass.USER,
         ),
     )
+    counter_source = Observation(
+        object_id="obs:t2-counter-source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:t2_cutoff",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic counter evidence must remain counter evidence",
+        metadata={"dimension": "dim:user_understanding", "role": "counter"},
+    )
+    context_source = Observation(
+        object_id="obs:t2-context-source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:t2_cutoff",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic context evidence must remain context evidence",
+        metadata={"dimension": "dim:user_understanding", "role": "context"},
+    )
+    store.commit(
+        [counter_source, context_source],
+        OperationRequest(
+            operation_name="test.seed_t2_role_sources",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic counter and context sources",
+            idempotency_key="test:t2-role-sources",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence.member_refs.extend([
+        ObjectRef(object_id=counter_source.object_id, revision=1),
+        ObjectRef(object_id=context_source.object_id, revision=1),
+    ])
+    evidence.counter_refs = [ObjectRef(object_id=counter_source.object_id, revision=1)]
+    evidence.context_refs = [ObjectRef(object_id=context_source.object_id, revision=1)]
+    evidence.support_refs = [ObjectRef(object_id=source.object_id, revision=1)]
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.revise_t2_role_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist explicit support counter and context roles",
+            idempotency_key="test:t2-role-evidence-revision",
+            source_class=SourceClass.USER,
+        ),
+    )
     index.rebuild()
     runtime = FusedTurnRuntime(
         store=store,
@@ -125,14 +176,16 @@ def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
 
     runtime._active_turn_time = learned_at - timedelta(seconds=1)
     historical_preview = runtime._t2_claim_evidence_context(claim_payload)
-    assert historical_preview == {"support_evidence": [], "counter_evidence": []}
+    assert historical_preview == {"support_evidence": [], "counter_evidence": [], "context_evidence": []}
 
     runtime._active_turn_time = learned_at + timedelta(seconds=1)
     current_preview = runtime._t2_claim_evidence_context(claim_payload)
-    assert len(current_preview["support_evidence"]) == 1
-    assert current_preview["support_evidence"][0]["object_id"] == source.object_id
-    assert current_preview["support_evidence"][0]["revision"] == 1
+    assert [item["object_id"] for item in current_preview["support_evidence"]] == [source.object_id]
+    assert [item["object_id"] for item in current_preview["counter_evidence"]] == [counter_source.object_id]
+    assert [item["object_id"] for item in current_preview["context_evidence"]] == [context_source.object_id]
     assert "future-only evidence" in current_preview["support_evidence"][0]["excerpt"]
+    assert "counter evidence" in current_preview["counter_evidence"][0]["excerpt"]
+    assert "context evidence" in current_preview["context_evidence"][0]["excerpt"]
 
 
 def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
