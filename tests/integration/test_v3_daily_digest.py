@@ -1023,7 +1023,8 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     chat_observations = []
 
     def next_user_chat(snapshot):
-        if not snapshot.capability_history:
+        history = snapshot.capability_history
+        if not history:
             return ModelDirective(
                 capability_calls=(
                     CapabilityCall(
@@ -1035,20 +1036,82 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
                     ),
                 )
             )
-        search = snapshot.capability_history[-1]
-        assert search.ok is True
-        retrieved = {
-            (item["object_id"], item["revision"])
-            for item in search.data
+        if len(history) == 1:
+            search = history[-1]
+            assert search.name == "search_world"
+            assert search.ok is True
+            retrieved = {
+                (item["object_id"], item["revision"])
+                for item in search.data
+            }
+            assert (ai_summary["object_id"], 3) in retrieved
+            assert (digest["object_id"], 3) in retrieved
+            assert (ai_summary["object_id"], 1) not in retrieved
+            assert (ai_summary["object_id"], 2) not in retrieved
+            assert (digest["object_id"], 1) not in retrieved
+            assert (digest["object_id"], 2) not in retrieved
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="inspect_world_object",
+                        arguments={
+                            "object_id": ai_summary["object_id"],
+                            "revision": 3,
+                        },
+                    ),
+                )
+            )
+        if len(history) == 2:
+            summary_read = history[-1]
+            assert summary_read.name == "inspect_world_object"
+            assert summary_read.ok is True
+            summary_payload = summary_read.data
+            assert summary_payload["object_id"] == ai_summary["object_id"]
+            assert summary_payload["revision"] == 3
+            assert summary_payload["subject_id"] == AI_SELF_SUBJECT_ID
+            assert summary_payload["summary_status"] == "current"
+            assert "AI 主动识别了召回遗漏" in summary_payload["content"]
+            assert "平台随后确认 AI 又修复了一项跨会话记忆恢复遗漏" in summary_payload["content"]
+            assert {
+                (ref["object_id"], ref["revision"])
+                for ref in summary_payload["source_refs"]
+            } == {
+                (ai_source.object_id, 1),
+                (late_ai_source.object_id, 1),
+            }
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="inspect_world_object",
+                        arguments={
+                            "object_id": digest["object_id"],
+                            "revision": 3,
+                        },
+                    ),
+                )
+            )
+        assert len(history) == 3
+        digest_read = history[-1]
+        assert digest_read.name == "inspect_world_object"
+        assert digest_read.ok is True
+        digest_payload = digest_read.data
+        assert digest_payload["object_id"] == digest["object_id"]
+        assert digest_payload["revision"] == 3
+        assert digest_payload["subject_id"] == "user_1"
+        assert digest_payload["summary_status"] == "current"
+        assert "AI 主动识别了召回遗漏" in digest_payload["content"]
+        assert "平台随后确认 AI 又修复了一项跨会话记忆恢复遗漏" in digest_payload["content"]
+        assert (ai_summary["object_id"], 3) in {
+            (ref["object_id"], ref["revision"])
+            for ref in digest_payload["source_refs"]
         }
-        assert (ai_summary["object_id"], 3) in retrieved
-        assert (digest["object_id"], 3) in retrieved
-        assert (ai_summary["object_id"], 1) not in retrieved
-        assert (ai_summary["object_id"], 2) not in retrieved
-        assert (digest["object_id"], 1) not in retrieved
-        assert (digest["object_id"], 2) not in retrieved
-        chat_observations.append(retrieved)
-        return ModelDirective(response="新聊天已读取当前 AI Self 总结和跨维 Digest。")
+        chat_observations.append(
+            {
+                "summary_content": summary_payload["content"],
+                "digest_content": digest_payload["content"],
+            }
+        )
+        return ModelDirective(response="新聊天已核对当前 AI Self Summary 与用户侧 Digest 的实际内容和来源。")
 
     next_chat_runtime = FusedTurnRuntime(
         store=final_store,
@@ -1064,8 +1127,10 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         occurred_at=late_ai_at + timedelta(minutes=20),
     )
     assert next_chat.runtime is not None
-    assert next_chat.runtime.response == "新聊天已读取当前 AI Self 总结和跨维 Digest。"
+    assert next_chat.runtime.response == "新聊天已核对当前 AI Self Summary 与用户侧 Digest 的实际内容和来源。"
     assert len(chat_observations) == 1
+    assert "平台随后确认 AI 又修复了一项跨会话记忆恢复遗漏" in chat_observations[0]["summary_content"]
+    assert "平台随后确认 AI 又修复了一项跨会话记忆恢复遗漏" in chat_observations[0]["digest_content"]
 
 
 def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted(tmp_path):
