@@ -386,6 +386,7 @@ class FusedTurnRuntime:
             index=index,
             subject_id=subject_id,
             source_admission=self._admit_memory_source,
+            allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
         )
         self.evidence_policy = CognitionEvidencePolicy(
             store=store,
@@ -2719,6 +2720,7 @@ class FusedTurnRuntime:
             subject_id=self.subject_id,
             max_items_per_dimension=self.all_dimensions.max_items_per_dimension,
             source_admission=self._admit_memory_source,
+            allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
         )
         projection = projection_reader.project(
             dimensions=dimensions,
