@@ -103,6 +103,31 @@ def _text_from_payload(payload: dict[str, Any]) -> str:
     if object_type == "entity":
         names = [payload.get("canonical_name"), *(payload.get("aliases") or [])]
         return " / ".join(str(x) for x in names if x)
+    if object_type == "dimension_curve_point":
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        dimension = metadata.get("dimension")
+        value = payload.get("value")
+        granularity = payload.get("granularity")
+        parts = []
+        if isinstance(dimension, str) and dimension.strip():
+            parts.append(dimension.strip())
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            parts.append(f"value={float(value):.6g}")
+        if isinstance(granularity, str) and granularity.strip():
+            parts.append(f"granularity={granularity.strip()}")
+        for key in (
+            "rapport_tier",
+            "active_promises",
+            "fulfilled_promises",
+            "fulfilment_rate",
+        ):
+            selected = metadata.get(key)
+            if isinstance(selected, str) and selected.strip():
+                parts.append(f"{key}={selected.strip()}")
+            elif isinstance(selected, (int, float)) and not isinstance(selected, bool):
+                parts.append(f"{key}={float(selected):.6g}")
+        return " | ".join(parts)
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)[:2000]
 
 
