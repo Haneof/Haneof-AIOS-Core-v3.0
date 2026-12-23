@@ -16,6 +16,7 @@ from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
+from aios_core.ingest import RealityIngestService, RealityRecord, SourceAdapterSpec
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -1026,29 +1027,35 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     # This fact belongs to the already summarized day, but is learned after
     # both the day summary and its cross-dimension digest were published.
     learned_late_at = CLOSED + timedelta(minutes=2)
-    late_observation = Observation(
-        object_id="obs_daily_digest_backfilled_late",
+    late_ingest = RealityIngestService(
+        store=store,
+        index=index,
         subject_id="user_1",
-        occurred=TemporalExtent.point(DAY + timedelta(hours=6)),
-        learned_at=learned_late_at,
-        recorded_at=learned_late_at,
-        created_by="daily-digest-late-arrival-test",
-        source_kind="test_external",
-        modality="text",
-        value="补录的历史事实：当天早些时候还发生了另一项重要进展。",
-        metadata={"dimension": INTERACTION_DIMENSION},
     )
-    late_receipt = store.commit(
-        [late_observation],
-        OperationRequest(
-            operation_name="test.daily_digest.backfilled_late_observation",
-            expected_world_revision=store.current_world_revision(),
-            reason="append an old event after its day summary and digest are current",
-            idempotency_key="daily-digest-backfilled-late-observation",
-            source_class=SourceClass.USER,
+    late_source = SourceAdapterSpec(
+        adapter_id="external.backfill.v1",
+        source_kind="external_backfill",
+        dimension=INTERACTION_DIMENSION,
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    late_receipt = late_ingest.ingest_record(
+        late_source,
+        RealityRecord(
+            external_record_id="daily-digest-backfill-001",
+            occurred_at=DAY + timedelta(hours=6),
+            received_at=learned_late_at,
+            value="补录的历史事实：当天早些时候还发生了另一项重要进展。",
+            modality="text",
+            source_locator="external://backfill/daily-digest-001",
+            provenance={"provider": "test-backfill-feed", "backfill": True},
         ),
     )
-    index.catch_up()
+    late_observation = store.get_payload(late_receipt.observation_id)
+    assert late_observation["occurred"]["start"] == (DAY + timedelta(hours=6)).isoformat()
+    assert late_observation["learned_at"] == learned_late_at.isoformat()
+    assert late_observation["metadata"]["adapter_id"] == "external.backfill.v1"
+    assert late_observation["metadata"]["provenance"]["backfill"] is True
 
     rebuilt_run = scheduler.run_due(
         now=learned_late_at + timedelta(minutes=5),
@@ -1068,7 +1075,7 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         (ref["object_id"], ref["revision"])
         for ref in current_day["source_refs"]
     }
-    assert (late_observation.object_id, 1) in current_day_refs
+    assert (late_receipt.observation_id, 1) in current_day_refs
     assert (original_day["object_id"], 3) in {
         (ref["object_id"], ref["revision"])
         for ref in current_digest["source_refs"]
@@ -1140,7 +1147,7 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
             (item["object_id"], item["revision"])
             for item in search.data
         }
-        assert (late_observation.object_id, 1) in retrieved
+        assert (late_receipt.observation_id, 1) in retrieved
         assert (original_day["object_id"], 3) in retrieved
         assert (original_digest["object_id"], 3) in retrieved
         assert (original_day["object_id"], 1) not in retrieved
