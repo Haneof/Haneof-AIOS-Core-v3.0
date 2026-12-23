@@ -118,7 +118,7 @@ def test_ppg_acute_arrhythmia_triggers_anomaly_escalation(pipeline: WearableSens
     assert anomaly_obs[0].value["peak_bpm"] == 185.0
     assert anomaly_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
     assert anomaly_obs[0].occurred.end == anomaly_obs[0].occurred.start + timedelta(
-        seconds=max(0.1, anomaly_obs[0].value.get("duration_s", 0.0))
+        seconds=max(0.1, anomaly_obs[0].value["duration_s"])
     )
     anomaly_payload = store.get_payload(anomaly_obs[0].object_id)
     assert anomaly_payload["metadata"]["dimension"] == "dim:wearable_vitals"
