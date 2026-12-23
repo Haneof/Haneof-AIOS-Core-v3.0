@@ -358,3 +358,69 @@ def test_invalid_wearable_event_identity_still_purges_raw_media(tmp_path):
     assert audio == bytearray(len(audio))
     assert camera == bytearray(len(camera))
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
+
+
+def test_wearable_numeric_samples_reject_nonfinite_and_out_of_order_inputs(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    started_at = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+
+    with pytest.raises(ValueError, match="finite numeric"):
+        pipeline.ingest_imu_stream(
+            [(0, 1.0), (20_000, float("nan"))],
+            started_at=started_at,
+        )
+    with pytest.raises(ValueError, match="strictly ordered"):
+        pipeline.ingest_imu_stream(
+            [(20_000, 1.0), (0, 1.0)],
+            started_at=started_at,
+        )
+    with pytest.raises(ValueError, match="finite numeric"):
+        pipeline.ingest_ppg_stream(
+            [
+                (started_at, 70.0),
+                (started_at + timedelta(seconds=1), float("inf")),
+            ]
+        )
+    with pytest.raises(ValueError, match="strictly ordered"):
+        pipeline.ingest_ppg_stream(
+            [
+                (started_at + timedelta(seconds=1), 70.0),
+                (started_at, 71.0),
+            ]
+        )
+    assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
+
+
+def test_wearable_camera_quality_and_audio_features_fail_closed_after_media_discard(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+
+    bad_quality_bytes = bytearray(b"bad-quality-image")
+    with pytest.raises(ValueError, match="quality_score must be a finite number"):
+        pipeline.ingest_camera_snapshot(
+            caption="quality must be bounded",
+            quality_score=float("nan"),
+            raw_image_bytes=bad_quality_bytes,
+        )
+    assert bad_quality_bytes == bytearray(len(bad_quality_bytes))
+
+    out_of_range_bytes = bytearray(b"out-of-range-image")
+    with pytest.raises(ValueError, match="quality_score must be a finite number"):
+        pipeline.ingest_camera_snapshot(
+            caption="quality must be bounded",
+            quality_score=1.01,
+            raw_image_bytes=out_of_range_bytes,
+        )
+    assert out_of_range_bytes == bytearray(len(out_of_range_bytes))
+
+    audio_bytes = bytearray(b"bad-feature-audio")
+    with pytest.raises(ValueError, match="exactly 128 values"):
+        pipeline.ingest_audio_event(
+            transcript="an event with an invalid feature vector",
+            audio_feature_128=[0.1] * 127,
+            raw_audio_bytes=audio_bytes,
+        )
+    assert audio_bytes == bytearray(len(audio_bytes))
+    assert pipeline.byte_sink.retained_bytes == 0
+    assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
