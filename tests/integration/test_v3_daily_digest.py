@@ -1352,6 +1352,18 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     assert (persisted_user["revision"], persisted_user["subject_id"], persisted_user["content"]) == (
         2, "user_1", user_revision_text
     )
+    for persisted_claim in (persisted_self, persisted_user):
+        support_refs = persisted_claim["support_evidence_set_refs"]
+        assert len(support_refs) == 1
+        revision_evidence = chat_store.get_payload(
+            support_refs[0]["object_id"],
+            revision=support_refs[0]["revision"],
+        )
+        assert {
+            (ref["object_id"], ref["revision"])
+            for ref in revision_evidence["member_refs"]
+        } == {(late_receipt.observation_id, 1)}
+        assert persisted_claim["metadata"]["revision_evidence_set_ref"] == support_refs[0]
     store = chat_store
     index = chat_index
     chat_runtime = FusedTurnRuntime(
