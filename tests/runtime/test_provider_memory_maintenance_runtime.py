@@ -657,3 +657,227 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+
+def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(tmp_path):
+    from aios_core.revision.service import STATUS_RETRACTED
+
+    claim_id_box: dict[str, str] = {}
+    initial_statement = "用户负责当前多维记忆系统的主线建设。"
+    revised_statement = "用户负责当前多维记忆系统的主线建设，并负责验证与验收。"
+    add_json = (
+        '{"call":"commit_ai_world_claim","arguments":{'
+        '"domain":"user_understanding",'
+        f'"statement":"{initial_statement}",'
+        '"confidence":0.92,"tags":["core_context"]}}'
+    )
+    revise_json = (
+        '{"call":"revise_claim","arguments":{'
+        '"domain":"user_understanding",'
+        '"target_ref":{"object_id":"__CLAIM_ID__","revision":1},'
+        '"reason":"用户补充了持续建设之外的验证与验收职责。",'
+        f'"replacement_content":"{revised_statement}",'
+        '"confidence":0.97}}'
+    )
+    retract_json = (
+        '{"call":"retract_claim","arguments":{'
+        '"domain":"user_understanding",'
+        '"target_ref":{"object_id":"__CLAIM_ID__","revision":2},'
+        '"reason":"用户明确撤回这条当前职责概括。"}}'
+    )
+    responses = [
+        _sse_response("lifecycle-main-001", "grok-memory-local-e2e", "收到，我会先记录当前事实。", 22, 7),
+        None,  # T2 add
+        _sse_response("lifecycle-main-002", "grok-memory-local-e2e", "我会采用补充后的理解。", 25, 8),
+        None,  # T2 forward revision
+        _sse_response("lifecycle-main-003", "grok-memory-local-e2e", "收到，我会按你的更正处理。", 26, 8),
+        None,  # T2 retraction
+        _sse_response("lifecycle-main-004", "grok-memory-local-e2e", "我会依据仍然有效的记忆继续。", 24, 8),
+        _sse_response("lifecycle-t2-after-retract-004", "grok-memory-local-e2e", "<AIOS_SILENCE>", 19, 2),
+    ]
+    requests: list[dict[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            request_index = len(requests)
+            requests.append(payload)
+            response = responses[request_index]
+            if request_index == 1:
+                response = _sse_response(
+                    "lifecycle-t2-add-001",
+                    "grok-memory-local-e2e",
+                    add_json,
+                    30,
+                    11,
+                )
+            elif request_index == 3:
+                text = revise_json.replace("__CLAIM_ID__", claim_id_box["claim_id"])
+                response = _sse_response(
+                    "lifecycle-t2-revise-002",
+                    "grok-memory-local-e2e",
+                    text,
+                    34,
+                    13,
+                )
+            elif request_index == 5:
+                text = retract_json.replace("__CLAIM_ID__", claim_id_box["claim_id"])
+                response = _sse_response(
+                    "lifecycle-t2-retract-003",
+                    "grok-memory-local-e2e",
+                    text,
+                    35,
+                    14,
+                )
+            assert response is not None
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for item in response:
+                self.wfile.write(
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\\n\\n"
+                )
+            self.wfile.write(b"data: [DONE]\\n\\n")
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        db = tmp_path / "provider-memory-lifecycle.sqlite"
+        store = SQLiteWorldStore(db)
+        index = WorldSearchIndex(db, store=store)
+        index.rebuild()
+        provider = GrokStreamingProvider(
+            GrokProviderConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                api_key="test-only-local-token",
+                timeout_seconds=3.0,
+            )
+        )
+
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=provider.as_model_handler(),
+            durable_fact_extractor=provider.extract_durable_facts,
+        )
+        first = runtime.run_turn(
+            session_id="provider-memory-lifecycle",
+            turn_index=1,
+            user_input="我负责当前多维记忆系统的主线建设。",
+            occurred_at=START,
+        )
+        assert first.durable_fact_extraction_error is None
+        assert len(first.extracted_durable_facts) == 1
+        assert first.extracted_durable_facts[0]["action"] == "add"
+        claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+        claim_id_box["claim_id"] = claim_id
+        claim_v1 = store.get_payload(claim_id)
+        assert claim_v1["revision"] == 1
+        assert claim_v1["status"] == "active"
+        assert claim_v1["metadata"]["ai_domain"] == "user_understanding"
+
+        second = runtime.run_turn(
+            session_id="provider-memory-lifecycle",
+            turn_index=2,
+            user_input="补充：我还负责这条主线的验证与验收。",
+            occurred_at=START + timedelta(minutes=1),
+        )
+        assert second.durable_fact_extraction_error is None
+        assert len(second.extracted_durable_facts) == 1
+        assert second.extracted_durable_facts[0]["action"] == "revise"
+        claim_v2 = store.get_payload(claim_id)
+        assert claim_v2["revision"] == 2
+        assert claim_v2["status"] == "active"
+        assert claim_v2["content"] == revised_statement
+        assert store.get_payload(claim_id, revision=1)["content"] == initial_statement
+
+        third = runtime.run_turn(
+            session_id="provider-memory-lifecycle",
+            turn_index=3,
+            user_input="更正：我明确撤回这条职责概括，不要继续把它当作当前信息。",
+            occurred_at=START + timedelta(minutes=2),
+        )
+        assert third.durable_fact_extraction_error is None
+        assert len(third.extracted_durable_facts) == 1
+        assert third.extracted_durable_facts[0]["action"] == "retract"
+        claim_v3 = store.get_payload(claim_id)
+        assert claim_v3["revision"] == 3
+        assert claim_v3["status"] == STATUS_RETRACTED
+        assert claim_v3["metadata"]["revision_mode"] == "retract"
+        assert claim_v3["metadata"]["supersedes_revision"] == 2
+        assert store.get_payload(claim_id, revision=2)["status"] == "active"
+        retraction_evidence_ref = claim_v3["metadata"]["revision_evidence_set_ref"]
+        retraction_evidence = store.get_payload(
+            retraction_evidence_ref["object_id"],
+            revision=retraction_evidence_ref["revision"],
+        )
+        assert retraction_evidence["counter_refs"] == [
+            {
+                "object_id": third.conversation_commit.user_observation_id,
+                "revision": 1,
+            }
+        ]
+        assert all(
+            item.object_id != claim_id
+            for item in runtime.ai_world.current(
+                domains=[AIWorldDomain.USER_UNDERSTANDING],
+                limit=20,
+            )
+        )
+
+        # Reopen World and rebuild the projection: the retracted revision must not
+        # return as current memory in a fresh chat session.
+        reopened_store = SQLiteWorldStore(db)
+        reopened_index = WorldSearchIndex(db, store=reopened_store)
+        reopened_index.rebuild()
+        reopened_runtime = FusedTurnRuntime(
+            store=reopened_store,
+            index=reopened_index,
+            model_handler=provider.as_model_handler(),
+            durable_fact_extractor=provider.extract_durable_facts,
+        )
+        assert all(
+            item.object_id != claim_id
+            for item in reopened_runtime.ai_world.current(
+                domains=[AIWorldDomain.USER_UNDERSTANDING],
+                limit=20,
+            )
+        )
+        fourth = reopened_runtime.run_turn(
+            session_id="provider-memory-lifecycle-after-restart",
+            turn_index=1,
+            user_input="继续按当前有效信息推进。",
+            occurred_at=START + timedelta(minutes=3),
+        )
+        assert fourth.durable_fact_extraction_error is None
+        assert fourth.extracted_durable_facts == ()
+        assert len(requests) == 8
+        later_main_prompt = json.dumps(requests[6], ensure_ascii=False)
+        assert initial_statement not in later_main_prompt
+        assert revised_statement not in later_main_prompt
+        assert claim_id not in later_main_prompt
+
+        from aios_core.runtime.metering import ModelMeteringLedger
+
+        persisted_metering = [
+            item
+            for item in ModelMeteringLedger(reopened_store).list_model_calls(subject_id="user_1")
+            if item.wake_reason == "durable_memory_maintenance"
+        ]
+        assert {item.provider_request_id for item in persisted_metering} == {
+            "lifecycle-t2-add-001",
+            "lifecycle-t2-revise-002",
+            "lifecycle-t2-retract-003",
+            "lifecycle-t2-after-retract-004",
+        }
+        assert all(item.usage_source == "provider_reported" for item in persisted_metering)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
