@@ -241,19 +241,56 @@ class AISelfMindTracker:
                     raise
 
     def _reconcile_latest_rapport_snapshot(self) -> None:
-        """Recover the current rapport snapshot if a process stopped after a claim commit."""
-        promises = self.get_all_promises()
-        if not promises:
-            return
-        latest_state_time = max(item.state_changed_at for item in promises)
-        latest_knowledge_time = max(item.state_known_at for item in promises)
-        # Reconstruct the latest durable state using its actual knowledge cut.
-        # The point retains the event time while learned_at records when the
-        # state became available to this World.
-        self.record_rapport_snapshot(
-            known_at=latest_state_time,
-            knowledge_cutoff=latest_knowledge_time,
+        """Replay every durable promise revision to repair interrupted curve writes."""
+        history: list[PromiseEntry] = []
+        current_claims = self.store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id=self.ai_subject_id,
         )
+        for current in current_claims:
+            metadata = current.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("dimension") != "dim:ai_promises_ledger":
+                continue
+            object_id = str(current.get("object_id") or "")
+            if not object_id:
+                continue
+            revision_record = self.store.object_revision_record(
+                object_id,
+                revision=int(current["revision"]),
+            )
+            latest_revision = int(revision_record["latest_revision"])
+            for revision in range(1, latest_revision + 1):
+                try:
+                    payload = self.store.get_payload(object_id, revision=revision)
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        continue
+                    raise
+                payload_metadata = payload.get("metadata")
+                if (
+                    not isinstance(payload_metadata, dict)
+                    or payload_metadata.get("dimension") != "dim:ai_promises_ledger"
+                ):
+                    continue
+                history.append(self._promise_entry_from_payload(payload))
+
+        # Replay each distinct knowable ledger snapshot in knowledge order.
+        # Multiple objects learned in one atomic cut collapse to one aggregate.
+        snapshots: dict[datetime, datetime] = {}
+        for entry in history:
+            current_event_time = snapshots.get(entry.state_known_at)
+            if current_event_time is None:
+                snapshots[entry.state_known_at] = entry.state_changed_at
+            else:
+                snapshots[entry.state_known_at] = max(
+                    current_event_time,
+                    entry.state_changed_at,
+                )
+        for knowledge_cutoff, event_time in sorted(snapshots.items()):
+            self.record_rapport_snapshot(
+                known_at=event_time,
+                knowledge_cutoff=knowledge_cutoff,
+            )
 
     def record_rapport_snapshot(
         self,
@@ -605,6 +642,49 @@ class AISelfMindTracker:
             world_revision=commit_res.world_revision,
         )
 
+    @staticmethod
+    def _promise_entry_from_payload(payload: dict[str, Any]) -> PromiseEntry:
+        metadata = payload.get("metadata") or {}
+        raw_status = metadata.get("promise_status", PromiseStatus.PROMISED.value)
+        due_str = metadata.get("due_time")
+        due_dt = (
+            datetime.fromisoformat(due_str.replace("Z", "+00:00"))
+            if due_str
+            else None
+        )
+        learned_at = as_utc(
+            datetime.fromisoformat(
+                str(payload["learned_at"]).replace("Z", "+00:00")
+            ),
+            "promise.learned_at",
+        )
+        raw_state_time = (
+            metadata.get("fulfilled_at")
+            or metadata.get("cancelled_at")
+            or payload.get("asserted_at")
+            or payload["learned_at"]
+        )
+        state_changed_at = as_utc(
+            datetime.fromisoformat(
+                str(raw_state_time).replace("Z", "+00:00")
+            ),
+            "promise.state_changed_at",
+        )
+        return PromiseEntry(
+            promise_id=payload["object_id"],
+            revision=int(payload["revision"]),
+            description=payload["content"],
+            committed_at=datetime.fromisoformat(
+                payload["asserted_at"].replace("Z", "+00:00")
+            ),
+            due_time=due_dt,
+            status=PromiseStatus(raw_status),
+            fulfilment_note=metadata.get("fulfilment_note"),
+            red_line_offset_receipt=metadata.get("accounting_type"),
+            state_changed_at=state_changed_at,
+            state_known_at=max(learned_at, state_changed_at),
+        )
+
     def get_all_promises(
         self,
         *,
@@ -624,40 +704,7 @@ class AISelfMindTracker:
             if meta.get("dimension") != "dim:ai_promises_ledger":
                 continue
 
-            raw_status = meta.get("promise_status", PromiseStatus.PROMISED.value)
-            due_str = meta.get("due_time")
-            due_dt = datetime.fromisoformat(due_str.replace("Z", "+00:00")) if due_str else None
-
-            learned_at = as_utc(
-                datetime.fromisoformat(str(p["learned_at"]).replace("Z", "+00:00")),
-                "promise.learned_at",
-            )
-            raw_state_time = (
-                meta.get("fulfilled_at")
-                or meta.get("cancelled_at")
-                or p.get("asserted_at")
-                or p["learned_at"]
-            )
-            declared_state_time = as_utc(
-                datetime.fromisoformat(str(raw_state_time).replace("Z", "+00:00")),
-                "promise.state_changed_at",
-            )
-            state_changed_at = declared_state_time
-            state_known_at = max(learned_at, declared_state_time)
-            entries.append(
-                PromiseEntry(
-                    promise_id=p["object_id"],
-                    revision=p["revision"],
-                    description=p["content"],
-                    committed_at=datetime.fromisoformat(p["asserted_at"].replace("Z", "+00:00")),
-                    due_time=due_dt,
-                    status=PromiseStatus(raw_status),
-                    fulfilment_note=meta.get("fulfilment_note"),
-                    red_line_offset_receipt=meta.get("accounting_type"),
-                    state_changed_at=state_changed_at,
-                    state_known_at=state_known_at,
-                )
-            )
+            entries.append(self._promise_entry_from_payload(p))
         return entries
 
     def get_active_promises(
