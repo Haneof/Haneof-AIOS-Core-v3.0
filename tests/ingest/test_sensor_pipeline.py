@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from aios_core.contracts.enums import WakePriority
+from aios_core.contracts.enums import ObjectType, WakePriority
 from aios_core.contracts.time import utc_now
 from aios_core.ingest.sensor_pipeline import WearableSensorPipeline
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -347,5 +347,6 @@ def test_invalid_wearable_event_identity_still_purges_raw_media(tmp_path):
             raw_image_bytes=camera,
             source_event_id="event-without-time",
         )
-    assert pipeline.byte_sink.purged_bytes_count == len(audio) + len(camera)
+    assert pipeline.byte_sink.retained_bytes == 0
+    assert len(pipeline.byte_sink) == 0
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
