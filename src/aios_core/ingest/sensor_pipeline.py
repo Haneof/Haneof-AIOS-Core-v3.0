@@ -109,10 +109,12 @@ class WearableSensorPipeline:
         therefore remains empty after a restart until a matching live feature is
         supplied again; persisted identity and TTL history are still restored.
         """
-        for payload in self._store.list_payloads(
+        for payload in self._store.iter_latest_payloads(
             object_type=ObjectType.OBSERVATION,
             subject_id=self._subject_id,
         ):
+            if payload.get("subject_id") != self._subject_id:
+                continue
             if payload.get("source_kind") != "wearable_mic":
                 continue
             value = payload.get("value")
@@ -126,6 +128,26 @@ class WearableSensorPipeline:
                 continue
             entity_id = value.get("speaker_entity_id")
             if entity_id is not None and not isinstance(entity_id, str):
+                continue
+            try:
+                bytes.fromhex(feature_hash)
+                identity_payload = json.dumps(
+                    {
+                        "subject_id": self._subject_id,
+                        "feature_hash": feature_hash,
+                        "speaker_entity_id": entity_id,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                expected_voiceprint_id = (
+                    f"vp:{hashlib.sha256(identity_payload).hexdigest()}"
+                )
+            except (TypeError, ValueError):
+                continue
+            if voiceprint_id != expected_voiceprint_id:
+                # A malformed/cross-subject identity must not be restored as fact.
                 continue
             first_seen = payload.get("learned_at") or payload.get("recorded_at")
             last_seen = payload.get("recorded_at") or first_seen
