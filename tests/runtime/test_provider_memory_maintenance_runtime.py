@@ -201,3 +201,124 @@ def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+
+def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tmp_path):
+    from aios_core.revision.service import STATUS_RETRACTED
+
+    claim_id_box: dict[str, str] = {}
+    add_json = (
+        '{"call":"commit_ai_world_claim","arguments":{'
+        '"domain":"user_understanding",'
+        '"statement":"用户当前担任某组织的项目负责人。",'
+        '"confidence":0.93,"tags":["core_context"]}}'
+    )
+    retract_json = (
+        '{"call":"retract_claim","arguments":{'
+        '"domain":"user_understanding",'
+        '"target_ref":{"object_id":"__CLAIM_ID__","revision":1},'
+        '"reason":"用户在本轮明确撤回该任职信息。"}}'
+    )
+    responses = [
+        _sse_response("retract-main-001", "grok-local-e2e", "收到，我先记录当前事实。", 22, 7),
+        _sse_response("retract-t2-add-001", "grok-local-e2e", add_json, 30, 11),
+        _sse_response("retract-main-002", "grok-local-e2e", "收到，我会更新当前任职记忆。", 25, 8),
+        None,
+    ]
+    requests: list[dict[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            request_index = len(requests)
+            requests.append(payload)
+            response = responses[request_index]
+            if response is None:
+                text = retract_json.replace("__CLAIM_ID__", claim_id_box["claim_id"])
+                response = _sse_response("retract-t2-action-002", "grok-local-e2e", text, 33, 12)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for item in response:
+                self.wfile.write(
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\n\n"
+                )
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        db = tmp_path / "provider-retract-e2e.sqlite"
+        store = SQLiteWorldStore(db)
+        index = WorldSearchIndex(db, store=store)
+        index.rebuild()
+        provider = GrokStreamingProvider(
+            GrokProviderConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                api_key="test-only-local-token",
+                timeout_seconds=3.0,
+            )
+        )
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=provider.as_model_handler(),
+            durable_fact_extractor=provider.extract_durable_facts,
+        )
+
+        first = runtime.run_turn(
+            session_id="provider-retract-e2e",
+            turn_index=1,
+            user_input="我目前在某组织担任项目负责人。",
+            occurred_at=START,
+        )
+        assert first.durable_fact_extraction_error is None
+        assert first.extracted_durable_facts[0]["action"] == "add"
+        claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+        claim_id_box["claim_id"] = claim_id
+        assert store.get_payload(claim_id)["revision"] == 1
+
+        second = runtime.run_turn(
+            session_id="provider-retract-e2e",
+            turn_index=2,
+            user_input="更正：我明确撤回此前的任职信息，目前不再担任该组织项目负责人。",
+            occurred_at=START + timedelta(minutes=1),
+        )
+        assert second.durable_fact_extraction_error is None
+        assert second.extracted_durable_facts[0]["action"] == "retract"
+        latest = store.get_payload(claim_id)
+        assert latest["revision"] == 2
+        assert latest["status"] == STATUS_RETRACTED
+        assert store.get_payload(claim_id, revision=1)["status"] == "active"
+
+        evidence_ref = latest["metadata"]["revision_evidence_set_ref"]
+        evidence = store.get_payload(evidence_ref["object_id"], revision=evidence_ref["revision"])
+        assert evidence["metadata"]["revision_mode"] == "retract"
+        assert evidence["counter_refs"] == [{
+            "object_id": second.conversation_commit.user_observation_id,
+            "revision": 1,
+        }]
+
+        # The actual T2' request must target the provider-created Claim@1, and the
+        # meter must retain the provider request identity for both maintenance calls.
+        retract_prompt = json.dumps(requests[3], ensure_ascii=False)
+        assert claim_id in retract_prompt
+        assert '"revision": 1' in retract_prompt
+        maintenance = [
+            item for item in runtime.metering.list_model_calls(subject_id="user_1")
+            if item.wake_reason == "durable_memory_maintenance"
+        ]
+        assert {item.provider_request_id for item in maintenance} == {
+            "retract-t2-add-001", "retract-t2-action-002"
+        }
+        assert all(item.usage_source == "provider_reported" for item in maintenance)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
