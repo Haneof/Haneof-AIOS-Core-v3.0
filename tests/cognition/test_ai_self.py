@@ -506,29 +506,48 @@ def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
         description="为后续工程班次补做记忆链路验证。",
         committed_at=NOW + timedelta(hours=2),
     )
+    first_revision = store.get_payload(promise.promise_id, revision=1)
+    promise_known_at = datetime.fromisoformat(
+        first_revision["learned_at"].replace("Z", "+00:00")
+    )
 
-    before_promise = tracker.get_mind_summary(as_of=NOW + timedelta(hours=1))
+    before_promise = tracker.get_mind_summary(
+        as_of=promise_known_at - timedelta(microseconds=1)
+    )
     assert before_promise["outstanding_promises"] == []
     assert before_promise["rapport_score"] == 0.5
 
-    during_promise = tracker.get_mind_summary(as_of=NOW + timedelta(hours=3))
+    during_promise = tracker.get_mind_summary(
+        as_of=promise_known_at + timedelta(microseconds=1)
+    )
     assert [item["promise_id"] for item in during_promise["outstanding_promises"]] == [
         promise.promise_id
     ]
     assert during_promise["rapport_score"] == 0.45
 
-    tracker.fulfill_promise(
+    fulfilled = tracker.fulfill_promise(
         promise_id=promise.promise_id,
         fulfilment_note="验证已经完成。",
         fulfilled_at=NOW + timedelta(hours=4),
     )
+    fulfilled_revision = store.get_payload(
+        promise.promise_id,
+        revision=fulfilled.revision,
+    )
+    fulfilment_known_at = datetime.fromisoformat(
+        fulfilled_revision["learned_at"].replace("Z", "+00:00")
+    )
 
-    before_fulfilment = tracker.get_mind_summary(as_of=NOW + timedelta(hours=3, minutes=30))
+    before_fulfilment = tracker.get_mind_summary(
+        as_of=fulfilment_known_at - timedelta(microseconds=1)
+    )
     assert [item["promise_id"] for item in before_fulfilment["outstanding_promises"]] == [
         promise.promise_id
     ]
     assert before_fulfilment["rapport_score"] == 0.45
 
-    after_fulfilment = tracker.get_mind_summary(as_of=NOW + timedelta(hours=5))
+    after_fulfilment = tracker.get_mind_summary(
+        as_of=fulfilment_known_at + timedelta(microseconds=1)
+    )
     assert after_fulfilment["outstanding_promises"] == []
     assert after_fulfilment["rapport_score"] == 0.6
