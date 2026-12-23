@@ -588,6 +588,20 @@ class AISelfMindTracker:
             due_str = meta.get("due_time")
             due_dt = datetime.fromisoformat(due_str.replace("Z", "+00:00")) if due_str else None
 
+            learned_at = as_utc(
+                datetime.fromisoformat(str(p["learned_at"]).replace("Z", "+00:00")),
+                "promise.learned_at",
+            )
+            raw_state_time = (
+                meta.get("fulfilled_at")
+                or meta.get("cancelled_at")
+                or p["learned_at"]
+            )
+            declared_state_time = as_utc(
+                datetime.fromisoformat(str(raw_state_time).replace("Z", "+00:00")),
+                "promise.state_changed_at",
+            )
+            state_changed_at = max(learned_at, declared_state_time)
             entries.append(
                 PromiseEntry(
                     promise_id=p["object_id"],
@@ -598,16 +612,7 @@ class AISelfMindTracker:
                     status=PromiseStatus(raw_status),
                     fulfilment_note=meta.get("fulfilment_note"),
                     red_line_offset_receipt=meta.get("accounting_type"),
-                    state_changed_at=as_utc(
-                        datetime.fromisoformat(
-                            str(
-                                meta.get("fulfilled_at")
-                                or meta.get("cancelled_at")
-                                or p["learned_at"]
-                            ).replace("Z", "+00:00")
-                        ),
-                        "promise.state_changed_at",
-                    ),
+                    state_changed_at=state_changed_at,
                 )
             )
         return entries
