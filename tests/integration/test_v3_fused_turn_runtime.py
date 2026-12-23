@@ -97,7 +97,7 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
     index.rebuild()
 
     def model(snapshot):
-        if not snapshot.capability_history:
+        if len(snapshot.capability_history) == 0:
             cards = snapshot.cockpit["memory_cards"]
             ai_cards = [
                 card for card in cards
@@ -113,14 +113,40 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
                     ),
                 )
             )
-        search_result = snapshot.capability_history[-1]
-        assert search_result.ok is True
-        assert any(
-            item["object_id"] == ai_memory.object_id
-            and item["dimension"] == "dim:ai_rapport_depth"
-            for item in search_result.data
-        )
-        return ModelDirective(response="预取和深搜都找到了自己的承诺与信任轨迹。")
+        if len(snapshot.capability_history) == 1:
+            search_result = snapshot.capability_history[-1]
+            assert search_result.ok is True
+            assert any(
+                item["object_id"] == ai_memory.object_id
+                and item["dimension"] == "dim:ai_rapport_depth"
+                for item in search_result.data
+            )
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="request_all_dimensions_projection",
+                        arguments={
+                            "dimensions": ["dim:ai_rapport_depth"],
+                            "window_start": (occurred - timedelta(minutes=1)).isoformat(),
+                            "window_end": (learned_now + timedelta(seconds=1)).isoformat(),
+                            "query": "rapport_tier 亲和陪伴",
+                        },
+                    ),
+                )
+            )
+        projection_result = snapshot.capability_history[-1]
+        assert projection_result.ok is True
+        slices = projection_result.data["slices"]
+        projected = [
+            item
+            for slice_ in slices
+            for item in slice_["items"]
+            if item["object_id"] == ai_memory.object_id
+        ]
+        assert len(projected) == 1
+        assert projected[0]["subject_id"] == AI_SELF_SUBJECT_ID
+        assert projected[0]["dimension"] == "dim:ai_rapport_depth"
+        return ModelDirective(response="预取、深搜和多维投影都找到了自己的承诺与信任轨迹。")
 
     runtime = FusedTurnRuntime(
         store=store,
@@ -144,8 +170,8 @@ def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topi
 
     assert result.recommendation.cards
     assert any(card.object_id == ai_memory.object_id for card in result.recommendation.cards)
-    assert len(result.runtime.capability_history) == 1
-    assert result.runtime.response == "预取和深搜都找到了自己的承诺与信任轨迹。"
+    assert len(result.runtime.capability_history) == 2
+    assert result.runtime.response == "预取、深搜和多维投影都找到了自己的承诺与信任轨迹。"
 
 
 def test_assistant_raw_dialogue_stays_available_to_explicit_search(tmp_path):
