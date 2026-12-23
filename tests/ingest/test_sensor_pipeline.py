@@ -492,6 +492,10 @@ def test_voiceprint_lsh_rejects_nonfinite_and_zero_vectors():
         index.candidate_search([float("nan")] + [0.1] * 127)
     with pytest.raises(ValueError, match="zero vector"):
         index.candidate_search([0.0] * 128)
+    with pytest.raises(ValueError, match="entity_id must be None or a non-blank string"):
+        index.add("vp:blank-entity", valid, entity_id=" ")
+    with pytest.raises(ValueError, match="entity_id must be None or a non-blank string"):
+        index.candidate_search(valid, entity_id="")
 
 
 def test_voiceprint_lsh_candidates_never_cross_speaker_entity_bindings():
@@ -514,6 +518,48 @@ def test_voiceprint_lsh_candidates_never_cross_speaker_entity_bindings():
     with pytest.raises(LookupError, match="requested entity binding"):
         index.assign_slice(feature, entity_id="entity:unknown")
     assert index.assign_slice(feature, entity_id="entity:person-a") == "vp:person-a"
+
+
+def test_voiceprint_registry_rehydrates_ttl_and_ignores_late_contact():
+    from aios_core.ingest.multimodal_edge import (
+        VoiceprintProfile,
+        VoiceprintTTLRegistry,
+    )
+
+    first_seen = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    voiceprint_id = "vp:ttl-rehydration-regression"
+    profile = VoiceprintProfile(
+        voiceprint_id=voiceprint_id,
+        entity_id=None,
+        feature_hash="a" * 64,
+        first_detected_at=first_seen,
+        last_contact_at=first_seen,
+    )
+
+    # A fresh runtime restores only durable metadata; a due sweep must recreate
+    # the TTL tombstone rather than silently treating the profile as active.
+    restored = VoiceprintTTLRegistry(ttl_days=180)
+    restored.restore(profile)
+    expiry = first_seen + timedelta(days=180)
+    assert restored.sweep(expiry) == [voiceprint_id]
+    tombstone = restored.get(voiceprint_id)
+    assert tombstone is not None and tombstone.is_tombstone
+
+    # A delayed/duplicate event is not a new contact and cannot revive a tombstone.
+    late = restored.note_contact(
+        voiceprint_id,
+        first_seen + timedelta(days=179),
+    )
+    assert late.is_tombstone is True
+    assert late.last_contact_at == first_seen
+
+    # A genuinely newer observed contact may revive the profile.
+    revived = restored.note_contact(
+        voiceprint_id,
+        first_seen + timedelta(days=181),
+    )
+    assert revived.is_tombstone is False
+    assert revived.last_contact_at == first_seen + timedelta(days=181)
 
 
 def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
