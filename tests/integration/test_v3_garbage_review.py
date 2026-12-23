@@ -632,9 +632,9 @@ def test_runtime_garbage_review_uses_provider_sse_and_records_auxiliary_metering
             self.end_headers()
             for event in events:
                 self.wfile.write(
-                    b"data: " + json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\\n\\n"
+                    b"data: " + json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\n\n"
                 )
-            self.wfile.write(b"data: [DONE]\\n\\n")
+            self.wfile.write(b"data: [DONE]\n\n")
 
         def log_message(self, *args: Any) -> None:
             return
