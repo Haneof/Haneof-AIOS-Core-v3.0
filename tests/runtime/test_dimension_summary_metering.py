@@ -213,3 +213,126 @@ def test_t2_provider_call_is_metered_by_runtime_without_becoming_world_memory(tm
         item.get("object_id") != record.record_id
         for item in store.list_payloads(subject_id="user_1")
     )
+
+
+
+def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tmp_path):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    requests = []
+    request_id = "dimension-summary-raw-sse-001"
+    model = "grok-summary-local-e2e"
+    events = [
+        {
+            "id": request_id,
+            "model": model,
+            "choices": [{"delta": {"content": "本轮对话记录了用户正在验证多维记忆主线。"}}],
+        },
+        {
+            "id": request_id,
+            "model": model,
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+        },
+        {
+            "id": request_id,
+            "model": model,
+            "usage": {
+                "prompt_tokens": 64,
+                "completion_tokens": 18,
+                "total_tokens": 86,
+                "completion_tokens_details": {"reasoning_tokens": 4},
+                "prompt_tokens_details": {"cached_tokens": 20},
+            },
+        },
+    ]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            requests.append(payload)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for item in events:
+                self.wfile.write(
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\n\n"
+                )
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        db = tmp_path / "summary-provider-e2e.sqlite"
+        store = SQLiteWorldStore(db)
+        ConversationIngestor(store).commit_turn(
+            session_id="summary-provider-e2e",
+            turn_index=1,
+            user_text="我正在验证多维记忆主线。",
+            assistant_text="先保留本轮原始证据，再生成单维度总结。",
+            occurred_at=DAY + timedelta(hours=9),
+        )
+        index = WorldSearchIndex(db, store=store)
+        index.rebuild()
+        provider = GrokStreamingProvider(
+            GrokProviderConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                api_key="test-only-local-token",
+                timeout_seconds=3.0,
+            )
+        )
+        handler = provider.as_model_handler()
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=handler,
+            dimension_summary_handler=handler.summarize_dimension,
+        )
+        before = int(store.current_world_revision())
+
+        scheduled = runtime.run_due_dimension_summaries(
+            now=CLOSED,
+            scales=("day",),
+            dimensions=(INTERACTION_DIMENSION,),
+            max_jobs=8,
+        )
+
+        assert scheduled.failed == ()
+        assert len(scheduled.commits) == 1
+        assert len(requests) == 1
+        request_body = json.dumps(requests[0], ensure_ascii=False)
+        assert INTERACTION_DIMENSION in request_body
+        assert "我正在验证多维记忆主线。" in request_body
+        summaries = [
+            item for item in store.list_payloads(subject_id="user_1")
+            if item.get("object_type") == "summary"
+        ]
+        assert summaries
+        assert any("多维记忆主线" in item.get("content", "") for item in summaries)
+
+        records = runtime.metering.list_model_calls(subject_id="user_1")
+        summary_records = [
+            item for item in records if item.wake_reason == "dimension_summary"
+        ]
+        assert len(summary_records) == 1
+        record = summary_records[0]
+        assert record.provider_request_id == request_id
+        assert record.model == model
+        assert record.usage_source == "provider_reported"
+        assert record.input_tokens == 64
+        assert record.output_tokens == 18
+        assert record.reasoning_tokens == 4
+        assert record.cached_input_tokens == 20
+        assert record.total_tokens == 86
+        assert record.world_revision == before
+        assert int(store.current_world_revision()) == before + len(scheduled.commits)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
