@@ -1813,3 +1813,52 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         )
     }
     assert wake_ids_after_retry == wake_ids_before_retry
+
+    # The chat runtime must honor the knowledge cutoff even after the late
+    # Observation and its rebuilt Summary/Digest are already durable in World.
+    # A historical turn before learned_at must not see any of those future-known
+    # objects merely because their occurred_at belongs to this old day.
+    historical_chat_calls = []
+
+    def historical_chat_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "补录的历史事实 当天早些时候 另一项重要进展",
+                            "limit": 50,
+                        },
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.name == "search_world"
+        assert search.ok is True
+        found = {
+            (item["object_id"], item["revision"])
+            for item in search.data
+        }
+        assert (late_receipt.observation_id, 1) not in found
+        assert (original_day["object_id"], 3) not in found
+        assert (original_digest["object_id"], 3) not in found
+        historical_chat_calls.append(found)
+        return ModelDirective(response="该历史时点尚不知道这条晚到事实。")
+
+    historical_runtime = FusedTurnRuntime(
+        store=retry_store,
+        index=retry_index,
+        model_handler=historical_chat_model,
+    )
+    historical_chat = historical_runtime.run_turn(
+        session_id="daily-digest-before-late-knowledge-cutoff",
+        turn_index=1,
+        user_input="回看当时已知的进展，不要使用之后才补录的信息。",
+        current_topic="历史知识截面",
+        occurred_at=learned_late_at - timedelta(microseconds=1),
+    )
+    assert historical_chat.runtime.response == "该历史时点尚不知道这条晚到事实。"
+    assert len(historical_chat.runtime.capability_history) == 1
+    assert len(historical_chat_calls) == 1
+
