@@ -17,7 +17,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.dimensions import DimensionProposalRequest, DimensionRegistryService
 from aios_core.ingest.conversation import ConversationIngestor
-from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex
+from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, tokens_for
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -3500,6 +3500,9 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
     index = WorldSearchIndex(db, store=store)
     index.rebuild()
     annotation_id = "ann_runtime_annotation_projection"
+    annotation_text = "Synthetic reinterpretation: preserve the evidence provenance marker."
+    annotation_time = NOW - timedelta(minutes=1)
+    annotation_us = int(annotation_time.timestamp() * 1_000_000)
     with index._connect() as conn:
         conn.execute(
             "INSERT INTO search_annotations "
@@ -3510,12 +3513,36 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
                 annotation_id,
                 target.object_id,
                 "observation",
-                "Synthetic reinterpretation: preserve the evidence provenance marker.",
+                annotation_text,
                 0,
-                (NOW - timedelta(minutes=1)).isoformat(),
+                annotation_time.isoformat(),
                 "test.runtime_annotation",
                 "dim:user_ai_interaction",
             ),
+        )
+        # Mirror the rebuildable annotation projection consumed by both
+        # recall_candidates/hybrid_recall and search_mind.
+        conn.execute(
+            "INSERT INTO search_doc(object_id, revision, haystack, excerpt) "
+            "VALUES (?, 1, ?, ?)",
+            (annotation_id, annotation_text.lower(), annotation_text[:200]),
+        )
+        conn.execute(
+            "INSERT INTO search_occurred(object_id, revision, subject_id, object_type, "
+            "occurred_start_us, occurred_end_us, dimension) "
+            "VALUES (?, 1, ?, 'reinterpretation', ?, ?, ?)",
+            (
+                annotation_id,
+                "user_1",
+                annotation_us,
+                annotation_us,
+                "dim:user_ai_interaction",
+            ),
+        )
+        conn.executemany(
+            "INSERT OR IGNORE INTO search_postings(token, object_id, revision) "
+            "VALUES (?, ?, 1)",
+            [(token, annotation_id) for token in tokens_for(annotation_text)],
         )
 
     runtime = FusedTurnRuntime(
