@@ -193,6 +193,46 @@ def test_rapport_dimension_persists_evidence_backed_points_after_promise_transit
     )
 
 
+def test_rapport_history_respects_knowledge_cutoff(tmp_path):
+    from datetime import datetime, timezone
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    committed_at = datetime.now(timezone.utc)
+    promise = tracker.record_promise(
+        description="验证 rapport 历史按知识时间读取。",
+        committed_at=committed_at,
+    )
+
+    before = tracker.get_mind_summary(
+        as_of=committed_at - timedelta(microseconds=1)
+    )
+    assert before["outstanding_promises"] == []
+    assert before["rapport_history"] == []
+
+    after_creation = tracker.get_mind_summary(
+        as_of=committed_at + timedelta(seconds=1)
+    )
+    assert [item["promise_id"] for item in after_creation["outstanding_promises"]] == [
+        promise.promise_id
+    ]
+    assert len(after_creation["rapport_history"]) == 1
+    assert after_creation["rapport_history"][0]["score"] == pytest.approx(0.45)
+    assert after_creation["rapport_history"][0]["evidence_set_ref"] is not None
+
+    tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_note="完成历史 cutoff 测试。",
+        fulfilled_at=committed_at + timedelta(seconds=2),
+    )
+    after_fulfilment = tracker.get_mind_summary(
+        as_of=committed_at + timedelta(seconds=3)
+    )
+    assert after_fulfilment["outstanding_promises"] == []
+    assert len(after_fulfilment["rapport_history"]) == 2
+    assert after_fulfilment["rapport_history"][-1]["score"] == pytest.approx(0.6)
+
+
 def test_historical_mind_summary_is_read_only_for_rapport_curve(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
