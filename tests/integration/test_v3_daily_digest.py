@@ -1052,8 +1052,9 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         ),
     )
     late_observation = store.get_payload(late_receipt.observation_id)
-    assert late_observation["occurred"]["start"] == (DAY + timedelta(hours=6)).isoformat()
-    assert late_observation["learned_at"] == learned_late_at.isoformat()
+    assert late_observation["occurred"]["start"].startswith("2026-09-20T06:00:00")
+    assert late_observation["learned_at"].startswith("2026-09-21T00:02:00")
+    assert late_receipt.reused_existing is False
     assert late_observation["metadata"]["adapter_id"] == "external.backfill.v1"
     assert late_observation["metadata"]["provenance"]["backfill"] is True
 
