@@ -101,11 +101,12 @@ def _summary(
     dimension: str = "dim:test",
     truncated: bool = False,
     at: datetime | None = None,
+    subject_id: str = "user_1",
 ) -> ObjectRef:
     moment = at or (NOW + timedelta(minutes=10 + revision))
     summary = Summary(
         object_id=object_id,
-        subject_id="user_1",
+        subject_id=subject_id,
         revision=revision,
         occurred=TemporalExtent(
             start=NOW,
@@ -145,7 +146,7 @@ def _summary(
                 f"dep_c14_{object_id}_{revision}_"
                 f"{ref.object_id}_{ref.revision}"
             ),
-            subject_id="user_1",
+            subject_id=subject_id,
             learned_at=moment,
             recorded_at=moment,
             created_by="test:c14:dependency",
@@ -547,6 +548,56 @@ def test_commit_crash_gap_is_recovered_after_store_and_scheduler_restart_and_ret
     assert len(_derivation_wakes(reopened)) == 1
 
     second_reconcile = recovered_scheduler.reconcile()
+    assert len(second_reconcile.scheduled) == 1
+    assert (
+        second_reconcile.scheduled[0].wake.wake_id
+        == first_reconcile.scheduled[0].wake.wake_id
+    )
+    assert len(_derivation_wakes(reopened)) == 1
+
+
+def test_ai_self_summary_crash_gap_is_recovered_after_multiscale_scheduler_restart(
+    tmp_path,
+) -> None:
+    db, store, index = _world(tmp_path)
+    source = _observation(
+        store,
+        "obs_ai_self_crash_gap",
+        source_class=SourceClass.AI_COGNITION,
+        subject_id="ai_agent_self",
+        dimension="dim:ai_rapport_depth",
+    )
+    committed_summary = _summary(
+        store,
+        "sum_ai_self_crash_gap",
+        (source,),
+        subject_id="ai_agent_self",
+        dimension="dim:ai_rapport_depth",
+    )
+    assert _derivation_wakes(store) == []
+
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    recovered_scheduler = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        summary_handler=lambda _prepared: "unused synthetic handler",
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    assert set(recovered_scheduler._cognitive_derivation_schedulers) == {
+        "user_1",
+        "ai_agent_self",
+    }
+    first_reconcile = recovered_scheduler.reconcile_cognitive_derivation()
+    assert first_reconcile.examined >= 1
+    assert [item.summary_ref for item in first_reconcile.scheduled] == [
+        committed_summary
+    ]
+    assert len(_derivation_wakes(reopened)) == 1
+
+    second_reconcile = recovered_scheduler.reconcile_cognitive_derivation()
     assert len(second_reconcile.scheduled) == 1
     assert (
         second_reconcile.scheduled[0].wake.wake_id
