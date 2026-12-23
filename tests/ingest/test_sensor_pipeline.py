@@ -196,8 +196,14 @@ def test_wearable_pipeline_uses_stable_canonical_source_identity(tmp_path):
         assert metadata["source_digest"]
         assert metadata["source_class"] == "sensor"
         assert metadata["legacy_pipeline"] == "WearableSensorPipeline"
+        assert metadata["source_identity_granularity"] == "compressed_observation_range"
+        source_range = metadata["source_record_range"]
+        assert source_range["sample_count"] == payload["value"]["sample_count"]
+        assert source_range["first_occurred_at"] == payload["occurred"]["start"]
+        assert source_range["last_occurred_at"] == payload["occurred"]["end"]
         assert payload["raw_locator"].startswith("wearable://user_1/wearable_imu/")
         assert metadata["source_family"] == "wearable_sensor"
+        assert metadata["device"] == "band_imu_6axis"
 
 
 def test_wearable_audio_and_camera_keep_logical_source_locators_only(tmp_path):
