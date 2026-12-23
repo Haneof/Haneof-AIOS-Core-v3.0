@@ -931,12 +931,17 @@ class WorldSearchIndex:
         object_id: str,
         *,
         as_of: datetime | None,
+        exclude_annotation_id: str | None = None,
     ) -> tuple[bool, str | None]:
-        rows = conn.execute(
+        sql = (
             "SELECT created_at FROM search_annotations "
-            "WHERE target_object_id=? AND is_invalidating=1",
-            (object_id,),
-        ).fetchall()
+            "WHERE target_object_id=? AND is_invalidating=1"
+        )
+        params: tuple[Any, ...] = (object_id,)
+        if exclude_annotation_id is not None:
+            sql += " AND annotation_id<>?"
+            params = (*params, exclude_annotation_id)
+        rows = conn.execute(sql, params).fetchall()
         for row in rows:
             invalidated, reason = self._annotation_invalidates_at(row["created_at"], as_of)
             if invalidated:
@@ -1068,6 +1073,40 @@ class WorldSearchIndex:
                 return PromptCardCheck(ok=False, reason="annotation_target_type_mismatch")
             if subject_scope is not None and target.get("subject_id") not in subject_scope:
                 return PromptCardCheck(ok=False, reason="subject_mismatch")
+            # A projection-only annotation inherits the target's trust boundary.
+            # It must not survive after its target is retracted, stale, archived,
+            # pruned, tombstoned, or invalidated by a different annotation.
+            if not self._payload_visible(target):
+                return PromptCardCheck(ok=False, reason="inactive_status")
+            try:
+                with self._connect() as conn:
+                    if cutoff is None:
+                        tombstoned = conn.execute(
+                            "SELECT 1 FROM search_tombstones WHERE object_id=?",
+                            (target_id,),
+                        ).fetchone() is not None
+                    else:
+                        tombstoned = False
+                    if tombstoned:
+                        return PromptCardCheck(ok=False, reason="tombstoned")
+                    invalidated, invalidation_reason = self._invalidation_status(
+                        conn,
+                        target_id,
+                        as_of=cutoff,
+                        # An invalidating annotation is itself a valid correction
+                        # marker. Other invalidations still make this target unsafe.
+                        exclude_annotation_id=object_id,
+                    )
+            except Exception:  # noqa: BLE001 - a prompt safety boundary
+                return PromptCardCheck(
+                    ok=False,
+                    reason="guard_error:annotation_target_visibility",
+                )
+            if invalidated:
+                return PromptCardCheck(
+                    ok=False,
+                    reason=invalidation_reason or "invalidated",
+                )
             return PromptCardCheck(ok=True, reason="ok")
 
         if cutoff is None:
