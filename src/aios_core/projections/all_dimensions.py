@@ -13,6 +13,7 @@ from typing import Any, Callable, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.time import as_utc
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
@@ -127,6 +128,30 @@ class AllDimensionsProjectionService:
         self.subject_id = subject_id
         self.max_items_per_dimension = max_items_per_dimension
         self.source_admission = source_admission
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(subject_id,),
+        )
+
+    def _is_admitted(
+        self,
+        *,
+        object_id: str,
+        object_type: str,
+        payload: dict[str, Any],
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        if not self._durable_source_admission.is_admitted(
+            object_id,
+            object_type,
+            payload,
+            knowledge_cutoff=knowledge_cutoff,
+        ):
+            return False
+        return (
+            self.source_admission is None
+            or bool(self.source_admission(object_id, object_type, payload))
+        )
 
     def project(
         self,
@@ -191,13 +216,11 @@ class AllDimensionsProjectionService:
                         "metadata": {},
                         "recorded_at": None,
                     }
-                if (
-                    self.source_admission is not None
-                    and not self.source_admission(
-                        hit.object_id,
-                        hit.object_type,
-                        payload,
-                    )
+                if not self._is_admitted(
+                    object_id=hit.object_id,
+                    object_type=hit.object_type,
+                    payload=payload,
+                    knowledge_cutoff=as_of,
                 ):
                     continue
                 current = latest_by_id.get(hit.object_id)
