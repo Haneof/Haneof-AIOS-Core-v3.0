@@ -682,9 +682,10 @@ class AISelfMindTracker:
         dt = as_utc(fulfilled_at or datetime.now(timezone.utc), "fulfilled_at")
         lrn_at = max(datetime.now(timezone.utc), old_claim.learned_at)
         rec_at = lrn_at
-        new_source_refs = [
+        new_source_refs = list(old_claim.source_refs)
+        new_source_refs.append(
             SourceRef(object_id=old_claim.object_id, revision=old_claim.revision)
-        ]
+        )
         meta = dict(old_claim.metadata)
         meta["promise_status"] = PromiseStatus.FULFILLED.value
         meta["accounting_type"] = "CREDIT_RED_LINE_OFFSET"
@@ -700,6 +701,10 @@ class AISelfMindTracker:
                 mode="python"
             )
             new_source_refs.append(validated_fulfilment_ref)
+        new_source_refs = sorted(
+            set(new_source_refs),
+            key=lambda item: (item.object_id, int(item.revision or 0)),
+        )
 
         new_claim = Claim(
             object_id=old_claim.object_id,
@@ -770,7 +775,13 @@ class AISelfMindTracker:
             learned_at=lrn_at,
             recorded_at=rec_at,
             created_by="ai_self:promise_engine",
-            source_refs=[SourceRef(object_id=old_claim.object_id, revision=old_claim.revision)],
+            source_refs=sorted(
+                {*old_claim.source_refs, SourceRef(
+                    object_id=old_claim.object_id,
+                    revision=old_claim.revision,
+                )},
+                key=lambda item: (item.object_id, int(item.revision or 0)),
+            ),
             claimant_id=old_claim.claimant_id,
             claim_type=ClaimType.PROMISE,
             content=old_claim.content,
