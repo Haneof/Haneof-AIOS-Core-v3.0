@@ -2807,12 +2807,22 @@ def test_prompt_card_guard_allows_only_explicit_user_and_ai_self_owners(tmp_path
         metadata={"dimension": "dim:prompt_guard"},
     )
     store.commit(
-        [user_memory, foreign_memory],
+        [user_memory],
         OperationRequest(
-            operation_name="test.seed_prompt_guard_user_worlds",
+            operation_name="test.seed_prompt_guard_user_world",
             expected_world_revision=store.current_world_revision(),
-            reason="seed synthetic user and unauthorized third-party prompt cards",
-            idempotency_key="test:prompt-guard-user-worlds",
+            reason="seed the current user's synthetic prompt card",
+            idempotency_key="test:prompt-guard-user-world",
+            source_class=SourceClass.USER,
+        ),
+    )
+    store.commit(
+        [foreign_memory],
+        OperationRequest(
+            operation_name="test.seed_prompt_guard_foreign_world",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a separate unauthorized synthetic third-party World",
+            idempotency_key="test:prompt-guard-foreign-world",
             source_class=SourceClass.USER,
         ),
     )
