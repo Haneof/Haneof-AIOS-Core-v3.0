@@ -381,6 +381,16 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
         index=index,
         subject_id="ai_agent_self",
     )
+    recall = index.recall_candidates(
+        "rapport_tier 亲和陪伴",
+        subject="ai_agent_self",
+        dimension="dim:ai_rapport_depth",
+        object_types=[ObjectType.DIMENSION_CURVE_POINT.value],
+        limit=20,
+    )
+    recalled_ids = {hit.object_id for hit in recall.hits}
+    assert authentic.point_id in recalled_ids
+
     prepared = service.prepare(
         dimension="dim:ai_rapport_depth",
         granularity="day",
@@ -388,7 +398,7 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
         window_end=committed_at + timedelta(minutes=3),
     )
     source_refs = {(item.object_id, item.revision) for item in prepared.sources}
-    assert source_refs == {(authentic.object_id, 1)}
+    assert source_refs == {(authentic.point_id, authentic.revision)}
     assert (forged.point_id, forged.revision) not in source_refs
     assert len(prepared.sources) == 1
     assert "rapport_tier" in prepared.sources[0].text
@@ -404,7 +414,7 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     assert {
         (item["object_id"], item["revision"])
         for item in summary["source_refs"]
-    } == {(authentic.object_id, 1)}
+    } == {(authentic.point_id, authentic.revision)}
     assert store.get_payload(promise.promise_id)["revision"] == 1
 
 
