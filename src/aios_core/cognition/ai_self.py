@@ -306,10 +306,17 @@ class AISelfMindTracker:
         )
         promises = self.get_all_promises(as_of=cutoff)
         assessment = self.evaluate_rapport(as_of=cutoff)
-        dimension = self.store.get_payload(
-            "dim:ai_rapport_depth",
-            knowledge_cutoff=cutoff,
-        )
+        try:
+            dimension = self.store.get_payload(
+                "dim:ai_rapport_depth",
+                knowledge_cutoff=cutoff,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                # The rapport dimension did not yet exist at this historical cut.
+                # Do not project a dimension backward before it was introduced.
+                return None
+            raise
         dimension_ref = ObjectRef(
             object_id="dim:ai_rapport_depth",
             revision=int(dimension["revision"]),
@@ -355,7 +362,8 @@ class AISelfMindTracker:
             ).encode("utf-8")
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
-        world_revision = self.store.world_revision_at_knowledge_cutoff(cutoff)
+        knowledge_world_revision = self.store.world_revision_at_knowledge_cutoff(cutoff)
+        expected_world_revision = self.store.current_world_revision()
         evidence = EvidenceSet(
             object_id=evidence_id,
             subject_id=self.ai_subject_id,
@@ -366,7 +374,7 @@ class AISelfMindTracker:
             purpose="Ground deterministic AI-self rapport score in the promise ledger at a pinned cutoff",
             knowledge_window=KnowledgeWindow(
                 knowledge_cutoff=cutoff,
-                world_revision=world_revision,
+                world_revision=knowledge_world_revision,
             ),
             member_refs=member_refs,
             support_refs=support_refs,
@@ -399,7 +407,7 @@ class AISelfMindTracker:
                         "support_count": len(support_refs),
                         "counter_count": len(counter_refs),
                     },
-                    expected_world_revision=world_revision,
+                    expected_world_revision=expected_world_revision,
                     reason="Pin promise-ledger selection behind an AI-self rapport point",
                     idempotency_key=f"ai-self-rapport-evidence:{evidence_id}",
                     source_class=SourceClass.AI_COGNITION,
