@@ -505,6 +505,7 @@ class RealityIngestService:
             record.external_revision,
         )
         metadata = {
+            **dict(record.provenance),
             "dimension": spec.dimension,
             "adapter_id": spec.adapter_id,
             "source_schema_version": spec.schema_version,
