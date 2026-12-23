@@ -16,6 +16,7 @@ from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
+from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.summaries import (
@@ -799,6 +800,32 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
     old_digest = store.get_payload(digest.object_id)
     assert old_digest["summary_status"] == "current"
 
+    # Prove all three objects are searchable before the garbage decision.
+    raw_before = index.recall_candidates(
+        "唯一需要总结",
+        subject="user_1",
+        dimension="dim:daily_digest_stale_test",
+        object_types=("observation",),
+        limit=20,
+    )
+    summary_before = index.recall_candidates(
+        "待复核",
+        subject="user_1",
+        dimension="dim:daily_digest_stale_test",
+        object_types=("summary",),
+        limit=20,
+    )
+    digest_before = index.recall_candidates(
+        "待复核",
+        subject="user_1",
+        dimension=DIGEST_DIMENSION,
+        object_types=("summary",),
+        limit=20,
+    )
+    assert noise.object_id in {hit.object_id for hit in raw_before.hits}
+    assert day_summary.object_id in {hit.object_id for hit in summary_before.hits}
+    assert digest.object_id in {hit.object_id for hit in digest_before.hits}
+
     claim = CognitionWritebackService(
         store=store,
         index=index,
@@ -833,6 +860,20 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
     assert not admission.is_admitted(noise.object_id, ObjectType.OBSERVATION.value, raw_source)
     assert not admission.is_admitted(day_summary.object_id, ObjectType.SUMMARY.value, single_summary)
     assert not admission.is_admitted(digest.object_id, ObjectType.SUMMARY.value, current_digest)
+    projection = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).project(
+        dimensions=[
+            "dim:daily_digest_stale_test",
+            DIGEST_DIMENSION,
+        ],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+        object_types=("observation", "summary"),
+    )
+    assert all(slice_.items == () for slice_ in projection.slices)
 
     def model(snapshot):
         history = snapshot.capability_history
