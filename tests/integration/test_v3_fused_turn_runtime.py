@@ -3012,21 +3012,45 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
     )
     assert scheduled.failed == ()
     summaries = store.list_payloads(object_type=ObjectType.SUMMARY)
-    summary_by_owner_dimension = {
-        (item["subject_id"], item["metadata"]["dimension"]): item
-        for item in summaries
-        if item.get("metadata", {}).get("dimension") in dimensions
+    interaction_summaries = [
+        item for item in summaries
+        if item["subject_id"] == "user_1"
+        and item.get("metadata", {}).get("dimension") == "dim:user_ai_interaction"
         and item.get("summary_status") == "current"
+    ]
+    durable_turn_ids = {
+        durable_turn.user_observation_id,
+        durable_turn.assistant_observation_id,
     }
-    interaction_summary = summary_by_owner_dimension[
-        ("user_1", "dim:user_ai_interaction")
-    ]
-    user_summary = summary_by_owner_dimension[
-        ("user_1", "dim:ai_user_understanding")
-    ]
-    self_summary = summary_by_owner_dimension[
-        (AI_SELF_SUBJECT_ID, "dim:ai_self")
-    ]
+    interaction_summary = next(
+        item for item in interaction_summaries
+        if durable_turn_ids <= {
+            ref["object_id"] for ref in item["source_refs"]
+        }
+    )
+    user_summary = next(
+        item for item in summaries
+        if item["subject_id"] == "user_1"
+        and item.get("metadata", {}).get("dimension") == "dim:ai_user_understanding"
+        and item.get("summary_status") == "current"
+        and user_claim_id in {ref["object_id"] for ref in item["source_refs"]}
+    )
+    self_summary = next(
+        item for item in summaries
+        if item["subject_id"] == AI_SELF_SUBJECT_ID
+        and item.get("metadata", {}).get("dimension") == "dim:ai_self"
+        and item.get("summary_status") == "current"
+        and self_claim_id in {ref["object_id"] for ref in item["source_refs"]}
+    )
+    assert all(
+        noise_turn.user_observation_id not in {
+            ref["object_id"] for ref in item["source_refs"]
+        }
+        and noise_turn.assistant_observation_id not in {
+            ref["object_id"] for ref in item["source_refs"]
+        }
+        for item in interaction_summaries
+    )
     interaction_sources = {
         item["object_id"] for item in interaction_summary["source_refs"]
     }
