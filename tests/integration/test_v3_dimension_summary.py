@@ -398,6 +398,64 @@ def test_ordinary_claim_retraction_keeps_counter_evidence_admissible(tmp_path):
     )
 
 
+def test_claim_revision_invalidates_nested_dimension_summaries_transitively(tmp_path):
+    store, index, _, correction, a, _ = _seed_world(tmp_path)
+    summaries = DimensionSummaryService(store=store, index=index)
+    start = NOW - timedelta(days=10)
+    end = NOW - timedelta(days=7)
+
+    day_input = summaries.prepare(
+        dimension="dim:ai_user_understanding",
+        granularity="day",
+        window_start=start,
+        window_end=end,
+    )
+    day = summaries.commit(
+        day_input,
+        content="synthetic day summary grounded in the original Claim",
+        generated_at=NOW - timedelta(days=7),
+    )
+    week_input = summaries.prepare(
+        dimension="dim:ai_user_understanding",
+        granularity="week",
+        window_start=start,
+        window_end=end,
+        include_summary_sources=True,
+    )
+    assert any(item.object_id == day.object_id for item in week_input.sources)
+    week = summaries.commit(
+        week_input,
+        content="synthetic week summary grounded in the day summary",
+        generated_at=NOW - timedelta(days=6),
+    )
+
+    CognitionRevisionService(store=store, index=index).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=a.claim_id, revision=1),
+            mode="revise",
+            reason="synthetic correction invalidates all dependent summary levels",
+            evidence_refs=(ObjectRef(object_id=correction.object_id, revision=1),),
+            replacement_content="用户当前偏好每天喝咖啡。",
+            confidence=0.9,
+        ),
+        changed_at=NOW,
+    )
+
+    day_latest = store.get_payload(day.object_id)
+    week_latest = store.get_payload(week.object_id)
+    assert day_latest["revision"] == 2
+    assert day_latest["summary_status"] == "stale"
+    assert week_latest["revision"] == 2
+    assert week_latest["summary_status"] == "stale"
+    assert week_latest["status"] == STATUS_REVIEW_REQUIRED
+    assert (day.object_id, 1) in {
+        tuple(item) for item in week_latest["metadata"]["stale_due_to_refs"]
+        if isinstance(item, (list, tuple))
+    } or {
+        "object_id": day.object_id,
+        "revision": 1,
+    } in week_latest["metadata"]["stale_due_to_refs"]
+
 def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     store = SQLiteWorldStore(tmp_path / "ai-self-world.db")
     tracker = AISelfMindTracker(store=store)
