@@ -486,3 +486,34 @@ def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
             occurred_at=datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc),
         )
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
+
+
+def test_wearable_audio_event_replays_across_pipeline_restart(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    event_at = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
+    feature = [0.1 + (index * 0.0001) for index in range(128)]
+
+    first_pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    _, first = first_pipeline.ingest_audio_event(
+        transcript="重启后仍然是同一条语音事件。",
+        audio_feature_128=feature,
+        speaker_entity_id="entity:person-a",
+        occurred_at=event_at,
+        source_event_id="cross-restart-audio-007",
+        device="mic-A",
+    )
+
+    restarted_pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    _, replay = restarted_pipeline.ingest_audio_event(
+        transcript="重启后仍然是同一条语音事件。",
+        audio_feature_128=feature,
+        speaker_entity_id="entity:person-a",
+        occurred_at=event_at,
+        source_event_id="cross-restart-audio-007",
+        device="mic-A",
+    )
+
+    assert first is not None and replay is not None
+    assert first.object_id == replay.object_id
+    assert first.value["voiceprint_id"] == replay.value["voiceprint_id"]
+    assert len(store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1")) == 1
