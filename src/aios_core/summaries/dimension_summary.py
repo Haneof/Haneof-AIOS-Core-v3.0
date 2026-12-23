@@ -302,10 +302,10 @@ class DimensionSummaryService:
                 source.object_id, revision=source.revision,
                 as_of_world_revision=prepared.source_world_revision,
             )
-            if (raw["subject_id"] not in self.source_subject_ids
+            if (raw["subject_id"] != self.subject_id
                     or raw["revision"] != source.revision
                     or raw["object_type"] != source.object_type):
-                raise ValueError("summary source must be current, typed and within scope")
+                raise ValueError("summary source must be current, typed and owned by the summary subject")
             if (raw.get("status", "active") in WorldSearchIndex._INACTIVE_CURRENT_STATUSES
                     or raw.get("summary_status", "current") != "current"
                     or raw.get("event_status") in {"rejected", "merged", "split"}
@@ -403,6 +403,9 @@ class DimensionSummaryService:
             if hit.object_id == target_summary_id:
                 continue
             payload = self.store.get_payload(hit.object_id, revision=hit.revision)
+            if str(payload.get("subject_id") or "") != self.subject_id:
+                admission_filtered = True
+                continue
             if hit.object_type == "summary":
                 if not include_summary_sources:
                     continue
@@ -453,7 +456,8 @@ class DimensionSummaryService:
                     if not summary_id or summary_revision < 1 or identity in indexed_refs:
                         continue
                     if (
-                        payload.get("summary_status") != SummaryStatus.CURRENT
+                        payload.get("subject_id") != self.subject_id
+                        or payload.get("summary_status") != SummaryStatus.CURRENT
                         or payload.get("status", "active") != "active"
                         or derive_dimension(payload, ObjectType.SUMMARY.value) != dimension
                     ):

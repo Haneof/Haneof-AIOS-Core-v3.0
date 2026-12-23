@@ -6,11 +6,11 @@ from aios_core.cleaning import GarbageReviewService
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
 from aios_core.cleaning.admission import GarbageSourceAdmission
-from aios_core.contracts.enums import ObjectType, SourceClass
-from aios_core.contracts.models import Observation
+from aios_core.contracts.enums import MaintenanceClass, ObjectType, SourceClass
+from aios_core.contracts.models import Dependency, Observation, Summary
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
-from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, TimePrecision
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex, derive_dimension
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -1494,3 +1494,183 @@ def test_late_day_backfill_rebuilds_week_summary_after_store_restart_and_is_idem
         hit.object_id == rebuilt_week.object_id and hit.revision == 3
         for hit in week_search.hits
     )
+
+
+def test_single_dimension_summary_owner_is_enforced_during_write_and_chat_recall(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    dimension = "dim:owner_isolation_recall"
+    user_source = _commit_observation(
+        store,
+        object_id="obs_owner_isolation_user",
+        value="user owner isolation source",
+        occurred_at=DAY + timedelta(hours=9),
+        metadata={"dimension": dimension},
+    )
+    ai_source = Observation(
+        object_id="obs_owner_isolation_ai_self",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=10)),
+        learned_at=DAY + timedelta(hours=10),
+        recorded_at=DAY + timedelta(hours=10),
+        created_by="owner-isolation-regression",
+        source_kind="test_external",
+        modality="text",
+        value="AI Self owner isolation source",
+        metadata={"dimension": dimension},
+    )
+    store.commit(
+        [ai_source],
+        OperationRequest(
+            operation_name="test.seed_owner_isolation_ai_self_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed an independently owned AI-Self source",
+            idempotency_key="test:owner-isolation-ai-self-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    # Even an explicitly broad source scan cannot fold AI Self material into a
+    # single-dimension User summary.
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+        admission_subject_ids=("user_1", "ai_agent_self"),
+    )
+    prepared = service.prepare(
+        dimension=dimension,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    assert prepared.admission_filtered is True
+    assert {item.object_id for item in prepared.sources} == {user_source.object_id}
+    assert all(
+        store.get_payload(item.object_id, revision=item.revision)["subject_id"] == "user_1"
+        for item in prepared.sources
+    )
+
+    # Seed a historically mixed-owner Summary with a complete dependency graph.
+    # This models a legacy artifact produced before the owner boundary was fixed.
+    source_world_revision = store.current_world_revision()
+    summary_id = "sum_legacy_cross_owner_recall_fixture"
+    summary_time = TemporalExtent(
+        start=DAY,
+        end=WINDOW_END,
+        precision=TimePrecision.DAY,
+    )
+    generated_at = DAY + timedelta(days=1)
+    mixed_summary = Summary(
+        object_id=summary_id,
+        subject_id="user_1",
+        occurred=summary_time,
+        learned_at=generated_at,
+        recorded_at=generated_at,
+        source_refs=[
+            SourceRef(object_id=user_source.object_id, revision=1),
+            SourceRef(object_id=ai_source.object_id, revision=1),
+        ],
+        created_by="legacy_cross_owner_summary_fixture",
+        summary_time=summary_time,
+        granularity="day",
+        content="legacy cross-owner recall sentinel must never enter the User chat",
+        source_world_revision=source_world_revision,
+        coverage={"dimension": dimension, "source_count": 2, "truncated": False},
+        metadata={
+            "dimension": dimension,
+            "summary_kind": "single_dimension_temporal",
+        },
+    )
+    dependencies = [
+        Dependency(
+            object_id=f"dep_{summary_id}_user",
+            subject_id="user_1",
+            learned_at=generated_at,
+            recorded_at=generated_at,
+            created_by="legacy_cross_owner_summary_fixture",
+            dependent_ref=ObjectRef(object_id=summary_id, revision=1),
+            dependency_ref=ObjectRef(object_id=user_source.object_id, revision=1),
+            dependency_type="summary_uses_source",
+        ),
+        Dependency(
+            object_id=f"dep_{summary_id}_ai_self",
+            subject_id="user_1",
+            learned_at=generated_at,
+            recorded_at=generated_at,
+            created_by="legacy_cross_owner_summary_fixture",
+            dependent_ref=ObjectRef(object_id=summary_id, revision=1),
+            dependency_ref=ObjectRef(object_id=ai_source.object_id, revision=1),
+            dependency_type="summary_uses_source",
+        ),
+    ]
+    store.commit(
+        [mixed_summary, *dependencies],
+        OperationRequest(
+            operation_name="test.seed_legacy_cross_owner_summary",
+            expected_world_revision=source_world_revision,
+            reason="seed a legacy mixed-owner Summary for admission regression",
+            idempotency_key="test:legacy-cross-owner-summary",
+            source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+        ),
+    )
+    index.catch_up()
+
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1", "ai_agent_self"),
+    )
+    summary_payload = store.get_payload(summary_id, revision=1)
+    assert not admission.is_admitted(
+        summary_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    )
+
+    # The chat search path intentionally searches the User and AI-Self Worlds
+    # separately; the shared provenance gate must remove the legacy mixed Summary.
+    indexed = index.hybrid_recall(
+        "legacy cross-owner recall sentinel",
+        subject="user_1",
+        as_of=generated_at + timedelta(days=1),
+        limit=20,
+    )
+    assert summary_id in {hit.object_id for hit in indexed.hits}
+
+    def model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "legacy cross-owner recall sentinel",
+                            "limit": 20,
+                        },
+                    ),
+                )
+            )
+        assert len(history) == 1
+        assert history[0].ok is True
+        assert summary_id not in {
+            item["object_id"] for item in history[0].data
+        }
+        return ModelDirective(response="混合 owner 的历史总结已被聊天召回准入门禁拒绝。")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    recalled = runtime.run_turn(
+        session_id="owner-isolation-chat-recall",
+        turn_index=1,
+        user_input="请读取 legacy cross-owner recall sentinel",
+        current_topic=None,
+        occurred_at=generated_at + timedelta(days=2),
+    )
+    assert recalled.runtime.termination_reason == "responded"
+    assert recalled.runtime.response.startswith("混合 owner 的历史总结")

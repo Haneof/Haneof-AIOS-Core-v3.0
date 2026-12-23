@@ -399,13 +399,19 @@ class GarbageSourceAdmission:
         summary_ref = ObjectRef(object_id=object_id, revision=revision)
         metadata = payload.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
-        # Single-dimension summaries and the cross-dimension daily digest have
-        # distinct edge types for audit queries. Both are Summary provenance,
-        # and both must be recursively checked against their exact pinned refs.
+        # The legacy cross-dimension daily digest is the only summary allowed
+        # to combine different owners. A single-dimension summary is owned by
+        # exactly one subject: every pinned source must belong to that same owner.
+        is_cross_dimension_digest = (
+            metadata.get("summary_kind") == "cross_dimension_daily_digest"
+            or metadata.get("dimension") == "dim:daily_digest"
+        )
+        allowed_source_subjects = (
+            self.summary_subject_ids if is_cross_dimension_digest else (subject_id,)
+        )
         dependency_type = (
             "digest_uses_day_summary"
-            if metadata.get("summary_kind") == "cross_dimension_daily_digest"
-            or metadata.get("dimension") == "dim:daily_digest"
+            if is_cross_dimension_digest
             else "summary_uses_source"
         )
         edges = self._dependencies(
@@ -436,7 +442,7 @@ class GarbageSourceAdmission:
                 except Exception:
                     excluded = True
                     break
-                if str(source.get("subject_id") or "") not in self.summary_subject_ids:
+                if str(source.get("subject_id") or "") not in allowed_source_subjects:
                     excluded = True
                     break
                 if self._summary_is_excluded(
