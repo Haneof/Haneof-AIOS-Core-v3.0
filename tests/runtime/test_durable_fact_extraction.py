@@ -302,3 +302,61 @@ def test_t2_runtime_rejects_stale_or_cross_domain_claim_target(tmp_path: Path) -
     )
     assert result.extracted_durable_facts == ()
     assert "not a supplied current claim in this domain" in result.durable_fact_extraction_error
+
+
+def test_t2_runtime_retracts_with_current_turn_evidence_and_preserves_history(tmp_path: Path) -> None:
+    from aios_core.revision.service import STATUS_RETRACTED
+
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        if not current_claims:
+            return [{
+                "action": "add",
+                "domain": "user_understanding",
+                "statement": "用户目前在某组织担任项目负责人。",
+                "confidence": 0.9,
+                "tags": ["core_context"],
+            }]
+        target = current_claims[0]
+        return [{
+            "action": "retract",
+            "domain": "user_understanding",
+            "target_ref": {
+                "object_id": target["object_id"],
+                "revision": target["revision"],
+            },
+            "reason": "用户明确说明此前的任职信息已经撤销，不能继续作为当前事实。",
+        }]
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    start = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    first = runtime.run_turn(
+        session_id="semantic-retract",
+        turn_index=1,
+        user_input="我目前在某组织担任项目负责人。",
+        occurred_at=start,
+    )
+    claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+    assert runtime.store.get_payload(claim_id)["revision"] == 1
+
+    retracted = runtime.run_turn(
+        session_id="semantic-retract",
+        turn_index=2,
+        user_input="更正：此前任职信息已经撤销，我目前不再担任该组织项目负责人。",
+        occurred_at=start.replace(minute=1),
+    )
+    assert retracted.durable_fact_extraction_error is None
+    assert retracted.extracted_durable_facts[0]["action"] == "retract"
+    latest = runtime.store.get_payload(claim_id)
+    assert latest["revision"] == 2
+    assert latest["status"] == STATUS_RETRACTED
+    assert runtime.store.get_payload(claim_id, revision=1)["status"] == "active"
+
+    evidence_ref = latest["metadata"]["revision_evidence_set_ref"]
+    evidence = runtime.store.get_payload(
+        evidence_ref["object_id"], revision=evidence_ref["revision"]
+    )
+    assert evidence["metadata"]["revision_mode"] == "retract"
+    assert evidence["counter_refs"] == [{
+        "object_id": retracted.conversation_commit.user_observation_id,
+        "revision": 1,
+    }]
