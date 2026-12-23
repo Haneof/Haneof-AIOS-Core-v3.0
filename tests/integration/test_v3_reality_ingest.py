@@ -10,6 +10,7 @@ from aios_core.ingest import (
     NumericSample,
     RealityIngestService,
     RealityRecord,
+    SourceIdentityConflict,
     SourceAdapterSpec,
 )
 from aios_core.query.search import WorldSearchIndex
@@ -834,3 +835,36 @@ def test_large_numeric_segment_keeps_compact_source_provenance(tmp_path):
     assert "source_record_ids" not in metadata
     assert "source_locators" not in metadata
     assert metadata["source_record_ids_digest"]
+
+
+def test_mapping_ingest_surfaces_mutated_source_identity_without_failure_audit(tmp_path):
+    store, _, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="notes.mapping.v1",
+        source_kind="note",
+        dimension="dim:notes",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    original = {
+        "external_record_id": "mapped-note-17",
+        "external_revision": "4",
+        "occurred_at": NOW,
+        "received_at": NOW,
+        "value": "先记下这份原始便笺。",
+        "source_locator": "content://notes/17",
+    }
+    first = service.ingest_mapping(spec, original, failure_time=NOW)
+    assert first.reused_existing is False
+
+    mutated = {**original, "value": "被悄悄替换的另一份便笺。"}
+    with pytest.raises(SourceIdentityConflict, match="source record identity conflict"):
+        service.ingest_mapping(spec, mutated, failure_time=NOW + timedelta(seconds=1))
+
+    payloads = store.list_payloads(subject_id="user_1")
+    assert store.get_payload(first.observation_id)["value"] == "先记下这份原始便笺。"
+    assert not any(
+        item.get("source_kind") == "ingest_audit"
+        and item.get("value", {}).get("external_record_id") == "mapped-note-17"
+        for item in payloads
+    )
