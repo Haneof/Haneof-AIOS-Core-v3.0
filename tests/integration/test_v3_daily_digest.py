@@ -845,3 +845,29 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
         "唯一需要总结、后来被确认垃圾的来源。"
     )
     assert any(job.dimension == DIGEST_DIMENSION for job in result.attempted_jobs)
+
+
+def test_daily_digest_commit_rejects_empty_source_window(tmp_path):
+    store, index, _ = _seed(tmp_path, turns=())
+    digest_service = DailyDigestService(store=store, index=index)
+    prepared = digest_service.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert prepared.sources == ()
+    with pytest.raises(
+        ValueError,
+        match="cannot publish a daily digest without admissible dimension summaries",
+    ):
+        digest_service.commit(
+            prepared,
+            content="空来源不得产生长期跨维记忆。",
+            generated_at=CLOSED,
+        )
+    assert not any(
+        (payload.get("metadata") or {}).get("dimension") == DIGEST_DIMENSION
+        for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+    )
