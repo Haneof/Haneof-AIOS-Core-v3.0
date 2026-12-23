@@ -281,9 +281,18 @@ class GarbageReviewService:
             object_type=ObjectType.GARBAGE_REVIEW_CANDIDATE,
             subject_id=self.subject_id,
         )
-        candidates = tuple(GarbageReviewCandidate.model_validate(row) for row in rows)
         visible: list[GarbageReviewCandidate] = []
-        for candidate in candidates:
+        for row in rows:
+            try:
+                candidate_ref = ObjectRef(
+                    object_id=str(row.get("object_id") or ""),
+                    revision=int(row.get("revision") or 0),
+                )
+                candidate = self.get_candidate(candidate_ref)
+            except (StoreError, ValueError):
+                # A malformed or forged durable candidate must never be offered
+                # to the reviewer merely because it was inserted below this service.
+                continue
             if candidate.review_state not in {
                 GarbageReviewState.PENDING,
                 GarbageReviewState.CONFIRMING,
