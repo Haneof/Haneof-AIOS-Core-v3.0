@@ -87,6 +87,210 @@ def test_cancel_promise_offset(tmp_path):
     assert len(active) == 0
 
 
+def test_record_promise_persists_pinned_context_evidence_and_detects_identity_conflict(tmp_path):
+    from aios_core.contracts.models import EvidenceSet, Observation
+    from aios_core.contracts.refs import SourceRef
+    from aios_core.contracts.time import KnowledgeWindow
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    now = datetime.now(timezone.utc)
+    source = Observation(
+        object_id="obs:promise-context-positive",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:promise_context",
+        source_kind="conversation",
+        modality="text",
+        value="用户明确提出需要跟进的事项。",
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_promise_context_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed pinned promise context evidence source",
+            idempotency_key="test:promise-context-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    source_world_revision = store.current_world_revision()
+    evidence = EvidenceSet(
+        object_id="evset:promise-context-positive",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now + timedelta(seconds=1),
+        recorded_at=now + timedelta(seconds=1),
+        created_by="test:promise_context",
+        purpose="Ground the AI promise in the user's request.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=source_world_revision,
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.pinned_context.v1",
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_promise_context_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist pinned promise context evidence",
+            idempotency_key="test:promise-context-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence_ref = ObjectRef(object_id=evidence.object_id, revision=1)
+    promise = tracker.record_promise(
+        description="根据用户的明确请求进行跟进。",
+        committed_at=now,
+        context_evidence_refs=[evidence_ref],
+    )
+    persisted = store.get_payload(promise.promise_id)
+    assert persisted["source_refs"] == [
+        SourceRef(object_id=evidence.object_id, revision=1).model_dump(mode="json")
+    ]
+
+    alternate_evidence = EvidenceSet(
+        object_id="evset:promise-context-alternate",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now + timedelta(seconds=2),
+        recorded_at=now + timedelta(seconds=2),
+        created_by="test:promise_context",
+        purpose="A different source selection for the same asserted promise event.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now + timedelta(seconds=1),
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.pinned_context.v1",
+    )
+    store.commit(
+        [alternate_evidence],
+        OperationRequest(
+            operation_name="test.seed_alternate_promise_context",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed alternate context for identity conflict",
+            idempotency_key="test:alternate-promise-context",
+            source_class=SourceClass.USER,
+        ),
+    )
+    with pytest.raises(ValueError, match="promise identity conflict"):
+        tracker.record_promise(
+            description="根据用户的明确请求进行跟进。",
+            committed_at=now,
+            context_evidence_refs=[
+                ObjectRef(object_id=alternate_evidence.object_id, revision=1)
+            ],
+        )
+
+
+def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_path):
+    from aios_core.contracts.models import EvidenceSet, Observation
+    from aios_core.contracts.time import KnowledgeWindow
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    now = datetime.now(timezone.utc)
+
+    def seed_evidence(
+        suffix: str,
+        *,
+        subject_id: str = "user_1",
+        source_subject_id: str = "user_1",
+        stale: bool = False,
+        learned_offset: timedelta = timedelta(seconds=1),
+    ) -> EvidenceSet:
+        source = Observation(
+            object_id=f"obs:promise-context:{suffix}",
+            subject_id=source_subject_id,
+            occurred=TemporalExtent.point(now),
+            learned_at=now,
+            recorded_at=now,
+            created_by="test:promise_context_negative",
+            source_kind="conversation",
+            modality="text",
+            value=f"source {suffix}",
+        )
+        store.commit(
+            [source],
+            OperationRequest(
+                operation_name="test.seed_context_source",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed context negative source",
+                idempotency_key=f"test:context-source:{suffix}",
+                source_class=SourceClass.USER,
+            ),
+        )
+        source_world_revision = store.current_world_revision()
+        evidence_learned_at = now + learned_offset
+        evidence = EvidenceSet(
+            object_id=f"evset:promise-context:{suffix}",
+            subject_id=subject_id,
+            occurred=TemporalExtent.point(now),
+            learned_at=evidence_learned_at,
+            recorded_at=evidence_learned_at,
+            created_by="test:promise_context_negative",
+            purpose="negative context evidence fixture",
+            knowledge_window=KnowledgeWindow(
+                knowledge_cutoff=now,
+                world_revision=source_world_revision,
+            ),
+            member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+            selection_method="test.pinned_context.v1",
+            stale=stale,
+        )
+        store.commit(
+            [evidence],
+            OperationRequest(
+                operation_name="test.seed_context_evidence",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed context evidence negative fixture",
+                idempotency_key=f"test:context-evidence:{suffix}",
+                source_class=SourceClass.USER,
+            ),
+        )
+        return evidence
+
+    unpinned = seed_evidence("unpinned")
+    with pytest.raises(ValueError, match="pinned revisions"):
+        tracker.record_promise(
+            description="Reject unpinned context.",
+            context_evidence_refs=[ObjectRef(object_id=unpinned.object_id)],
+        )
+
+    stale = seed_evidence("stale", stale=True)
+    with pytest.raises(ValueError, match="is stale"):
+        tracker.record_promise(
+            description="Reject stale context.",
+            context_evidence_refs=[ObjectRef(object_id=stale.object_id, revision=1)],
+        )
+
+    foreign = seed_evidence(
+        "foreign",
+        subject_id="user_2",
+        source_subject_id="user_2",
+    )
+    with pytest.raises(ValueError, match="crosses AI-self/user subject boundary"):
+        tracker.record_promise(
+            description="Reject foreign subject context.",
+            context_evidence_refs=[ObjectRef(object_id=foreign.object_id, revision=1)],
+        )
+
+    future = seed_evidence(
+        "future",
+        learned_offset=timedelta(days=1),
+    )
+    with pytest.raises(ValueError, match="not yet known"):
+        tracker.record_promise(
+            description="Reject future context.",
+            context_evidence_refs=[ObjectRef(object_id=future.object_id, revision=1)],
+        )
+
+
 def test_promise_transitions_reject_foreign_and_non_promise_claims(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
