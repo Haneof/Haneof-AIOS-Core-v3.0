@@ -973,3 +973,123 @@ def test_daily_digest_commit_rejects_empty_source_window(tmp_path):
             subject_id="user_1",
         )
     )
+
+
+
+def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        summary_handler=_summarize,
+    )
+
+    initial_run = scheduler.run_due(
+        now=CLOSED,
+        scales=(SummaryScale.DAY,),
+        max_jobs=32,
+    )
+    assert any(_is_digest(store, commit.object_id) for commit in initial_run.commits)
+
+    day_summaries = [
+        payload for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+        if (payload.get("metadata") or {}).get("dimension") == INTERACTION_DIMENSION
+        and payload.get("granularity") == "day"
+    ]
+    assert len(day_summaries) == 1
+    original_day = day_summaries[0]
+
+    digests = [
+        payload for payload in store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id="user_1",
+        )
+        if (payload.get("metadata") or {}).get("dimension") == DIGEST_DIMENSION
+    ]
+    assert len(digests) == 1
+    original_digest = digests[0]
+    assert original_digest["summary_status"] == "current"
+    original_digest_refs = {
+        (ref["object_id"], ref["revision"])
+        for ref in original_digest["source_refs"]
+    }
+    assert (original_day["object_id"], original_day["revision"]) in original_digest_refs
+
+    # This fact belongs to the already summarized day, but is learned after
+    # both the day summary and its cross-dimension digest were published.
+    learned_late_at = CLOSED + timedelta(minutes=2)
+    late_observation = Observation(
+        object_id="obs_daily_digest_backfilled_late",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=6)),
+        learned_at=learned_late_at,
+        recorded_at=learned_late_at,
+        created_by="daily-digest-late-arrival-test",
+        source_kind="test_external",
+        modality="text",
+        value="补录的历史事实：当天早些时候还发生了另一项重要进展。",
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    late_receipt = store.commit(
+        [late_observation],
+        OperationRequest(
+            operation_name="test.daily_digest.backfilled_late_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="append an old event after its day summary and digest are current",
+            idempotency_key="daily-digest-backfilled-late-observation",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    rebuilt_run = scheduler.run_due(
+        now=learned_late_at + timedelta(minutes=5),
+        scales=(SummaryScale.DAY,),
+        max_jobs=32,
+    )
+
+    current_day = store.get_payload(original_day["object_id"])
+    current_digest = store.get_payload(original_digest["object_id"])
+    stale_day = store.get_payload(original_day["object_id"], revision=2)
+    stale_digest = store.get_payload(original_digest["object_id"], revision=2)
+
+    assert stale_day["summary_status"] == "stale"
+    assert current_day["revision"] == 3
+    assert current_day["summary_status"] == "current"
+    current_day_refs = {
+        (ref["object_id"], ref["revision"])
+        for ref in current_day["source_refs"]
+    }
+    assert (late_observation.object_id, 1) in current_day_refs
+    assert (original_day["object_id"], 3) in {
+        (ref["object_id"], ref["revision"])
+        for ref in current_digest["source_refs"]
+    }
+
+    assert stale_digest["summary_status"] == "stale"
+    assert current_digest["revision"] == 3
+    assert current_digest["summary_status"] == "current"
+    current_digest_refs = {
+        (ref["object_id"], ref["revision"])
+        for ref in current_digest["source_refs"]
+    }
+    assert (original_day["object_id"], 3) in current_digest_refs
+    assert (original_day["object_id"], 1) not in current_digest_refs
+    assert current_digest["source_world_revision"] >= late_receipt.world_revision
+    assert any(
+        _is_digest(store, commit.object_id) and commit.revision == 3
+        for commit in rebuilt_run.commits
+    )
+
+    # Forward history remains queryable: the old digest still points to the old
+    # day-summary revision, while the CURRENT digest points only to its rebuilt
+    # source revision.
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in stale_digest["source_refs"]
+    } == original_digest_refs
