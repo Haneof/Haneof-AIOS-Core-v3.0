@@ -3802,7 +3802,7 @@ class FusedTurnRuntime:
                 )
                 if (
                     not evidence_set_check.ok
-                    or not self._admit_memory_source_at(
+                    or not self._durable_source_admission.is_admitted(
                         set_ref.object_id,
                         evidence_set_type,
                         evidence_set,
@@ -3837,7 +3837,7 @@ class FusedTurnRuntime:
                     )
                     if (
                         not source_check.ok
-                        or not self._admit_memory_source_at(
+                        or not self._durable_source_admission.is_admitted(
                             member.object_id,
                             source_type,
                             source,
