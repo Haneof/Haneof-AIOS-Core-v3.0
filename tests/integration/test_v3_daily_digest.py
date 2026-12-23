@@ -694,6 +694,8 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
             source_class=SourceClass.PLATFORM,
         ),
     )
+    source_record = store.object_revision_record(ai_source.object_id, revision=1)
+    assert source_record["source_class"] == SourceClass.PLATFORM.value
     index.catch_up()
 
     scheduler = MultiScaleSummaryScheduler(
@@ -764,6 +766,12 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     assert ai_wakes[0]["dedupe_key"] == (
         f"c14:cognitive-derivation:{ai_summary['object_id']}:{ai_summary['revision']}"
     )
+
+    first_lineage = ai_wakes[0]["metadata"]["derived_lineage"]
+    assert first_lineage["classification"] == "REALITY"
+    assert first_lineage["grounding_leaf_refs"] == [
+        ObjectRef(object_id=ai_source.object_id, revision=1).model_dump(mode="json")
+    ]
 
     # A process restart must recover the AI-self owner's C14 opportunity without
     # attaching it to the user's Wake bus or publishing another summary/digest.
@@ -926,6 +934,15 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     assert current_ai_wakes[0]["dedupe_key"] == (
         f"c14:cognitive-derivation:{ai_summary['object_id']}:3"
     )
+    second_lineage = current_ai_wakes[0]["metadata"]["derived_lineage"]
+    assert second_lineage["classification"] == "REALITY"
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in second_lineage["grounding_leaf_refs"]
+    } == {
+        (ai_source.object_id, 1),
+        (late_ai_source.object_id, 1),
+    }
     assert not any(
         ref.get("object_id") == ai_summary["object_id"]
         and int(ref.get("revision") or 0) == 2
