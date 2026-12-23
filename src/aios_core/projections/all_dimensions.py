@@ -120,6 +120,7 @@ class AllDimensionsProjectionService:
         subject_id: str = "user_1",
         max_items_per_dimension: int = 12,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
+        allowed_subject_ids: Sequence[str] | None = None,
     ) -> None:
         if max_items_per_dimension < 1:
             raise ValueError("max_items_per_dimension must be >= 1")
@@ -128,9 +129,14 @@ class AllDimensionsProjectionService:
         self.subject_id = subject_id
         self.max_items_per_dimension = max_items_per_dimension
         self.source_admission = source_admission
+        self.allowed_subject_ids = tuple(dict.fromkeys(
+            (subject_id, *(allowed_subject_ids or ()))
+        ))
+        if any(not item.strip() for item in self.allowed_subject_ids):
+            raise ValueError("allowed_subject_ids must not contain blank values")
         self._durable_source_admission = GarbageSourceAdmission(
             store=store,
-            subject_ids=(subject_id,),
+            subject_ids=self.allowed_subject_ids,
         )
 
     def _is_admitted(
