@@ -391,6 +391,15 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     recalled_ids = {hit.object_id for hit in recall.hits}
     assert authentic.point_id in recalled_ids
 
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda _prepared: "AI-self rapport summary fixture",
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    assert "dim:ai_rapport_depth" in scheduler.active_dimensions()
+
     prepared = service.prepare(
         dimension="dim:ai_rapport_depth",
         granularity="day",
