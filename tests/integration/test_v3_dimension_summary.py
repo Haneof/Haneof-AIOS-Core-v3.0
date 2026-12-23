@@ -414,7 +414,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         historical_week.object_id,
     }
     # Cleaning is cognitive-layer only: the canonical Observation remains intact.
-    assert store.get_payload(noise.object_id, revision=1)["value"] == "广告噪声：无长期价值"
+    assert store.get_payload(noise.object_id, revision=1)["value"] == "广告噪声：无长期价值；synthetic garbage sentinel"
 
 
 def test_ordinary_claim_retraction_keeps_counter_evidence_admissible(tmp_path):
