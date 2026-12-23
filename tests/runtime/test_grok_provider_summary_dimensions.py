@@ -61,3 +61,40 @@ def test_dimension_summary_provider_passes_source_dimension_to_model_prompt():
     summary = provider.summarize_dimension(_prepared(_source("obs_work", "dim:work")))
     assert summary == "只描述该维度内有来源支持的事实。"
     assert '"dimension": "dim:work"' in calls[0][1]["content"]
+
+
+def test_t2_extracts_semantic_keep_and_revision_only_for_exact_current_cards():
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+    usage_records = []
+    provider.set_model_call_recorder(lambda *args: usage_records.append(args))
+    candidate = {
+        "object_id": "claim_user_1",
+        "revision": 3,
+        "domain": "user_understanding",
+        "subject_id": "user_1",
+        "dimension": "dim:ai_user_understanding",
+        "statement": "用户长期维护 AIOS。",
+    }
+    output = (
+        '{"call":"keep_ai_world_claim","arguments":{"domain":"user_understanding",'
+        '"target_ref":{"object_id":"claim_user_1","revision":3},'
+        '"reason":"本轮只是同一事实的改述。"}}\\n'
+        '{"call":"revise_claim","arguments":{"domain":"user_understanding",'
+        '"target_ref":{"object_id":"claim_user_1","revision":3},'
+        '"reason":"用户明确更正范围。","replacement_content":"用户长期维护 AIOS 核心记忆系统。"}}'
+    )
+    calls = []
+    def fake_stream(messages, **kwargs):
+        calls.append(messages)
+        return output, None, None
+    provider.stream_chat = fake_stream
+    actions = provider.extract_durable_facts(
+        "我现在专门维护 AIOS 核心记忆系统。",
+        "收到，我会按此范围推进。",
+        current_claims=(candidate,),
+    )
+    assert [item["action"] for item in actions] == ["keep", "revise"]
+    assert actions[0]["target_ref"] == {"object_id": "claim_user_1", "revision": 3}
+    assert actions[1]["replacement_statement"] == "用户长期维护 AIOS 核心记忆系统。"
+    assert "CURRENT CLAIM CARDS" in calls[0][1]["content"]
+    assert usage_records == [("durable_memory_maintenance", None, None)]
