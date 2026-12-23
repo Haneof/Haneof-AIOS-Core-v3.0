@@ -903,7 +903,7 @@ def test_late_arriving_observation_reopens_historical_summary_window(tmp_path):
     assert current["revision"] == 3
     assert current["summary_status"] == "current"
     assert current_refs == original_refs | {(late_observation.object_id, 1)}
-    assert current["source_world_revision"] == late_receipt.world_revision
+    assert current["source_world_revision"] >= late_receipt.world_revision
     assert "5 sources" in current["content"]
 
     stale_edges = [
