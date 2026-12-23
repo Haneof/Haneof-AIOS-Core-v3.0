@@ -4168,7 +4168,7 @@ class FusedTurnRuntime:
             recorded_at=recorded_at,
             execution_class=(
                 "user_interaction"
-                if call_kind == "durable_memory_maintenance"
+                if call_kind in {"durable_memory_maintenance", "garbage_review"}
                 else "background"
             ),
             wake_id=self._active_wake_id,
