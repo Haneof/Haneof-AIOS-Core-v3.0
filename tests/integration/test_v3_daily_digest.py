@@ -1105,15 +1105,17 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         )
         if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
     ]
-    assert any(
-        {
-            "object_id": original_day["object_id"],
-            "revision": 3,
-        } in {
+    rebuilt_summary_wakes = [
+        wake
+        for wake in derivation_wakes
+        if (original_day["object_id"], 3) in {
             (ref["object_id"], ref["revision"])
             for ref in wake.get("evidence_refs", [])
         }
-        for wake in derivation_wakes
+    ]
+    assert len(rebuilt_summary_wakes) == 1
+    assert rebuilt_summary_wakes[0]["dedupe_key"] == (
+        f"c14:cognitive-derivation:{original_day['object_id']}:3"
     )
 
 
