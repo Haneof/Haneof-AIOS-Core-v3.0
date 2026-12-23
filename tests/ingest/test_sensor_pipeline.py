@@ -475,6 +475,25 @@ def test_voiceprint_similarity_never_transfers_an_explicit_entity_binding(tmp_pa
     assert pipeline.voiceprint_registry.get(second.value["voiceprint_id"]).entity_id == "entity:person-b"
 
 
+def test_voiceprint_lsh_rejects_nonfinite_and_zero_vectors():
+    from aios_core.ingest.multimodal_edge import VoiceprintLSHIndex
+
+    index = VoiceprintLSHIndex(seed=9, lsh_planes=16)
+    with pytest.raises(ValueError, match="finite values"):
+        index.add("vp:nan", [float("nan")] + [0.1] * 127)
+    with pytest.raises(ValueError, match="finite values"):
+        index.add("vp:inf", [float("inf")] + [0.1] * 127)
+    with pytest.raises(ValueError, match="zero vector"):
+        index.add("vp:zero", [0.0] * 128)
+
+    valid = [0.1 + (position * 0.0001) for position in range(128)]
+    index.add("vp:valid", valid, entity_id="entity:valid")
+    with pytest.raises(ValueError, match="finite values"):
+        index.candidate_search([float("nan")] + [0.1] * 127)
+    with pytest.raises(ValueError, match="zero vector"):
+        index.candidate_search([0.0] * 128)
+
+
 def test_voiceprint_lsh_candidates_never_cross_speaker_entity_bindings():
     from aios_core.ingest.multimodal_edge import VoiceprintLSHIndex
 
