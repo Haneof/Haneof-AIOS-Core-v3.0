@@ -867,6 +867,61 @@ def test_tracker_reconciles_interrupted_rapport_snapshot_after_restart(tmp_path)
     assert len(restarted.dimension_curves.query_points("dim:ai_rapport_depth")) == 1
 
 
+def test_tracker_replays_intermediate_promise_revisions_after_multiple_interrupted_snapshots(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    first_tracker = AISelfMindTracker(store=store)
+    # Simulate process interruption after both durable state changes but before
+    # either corresponding rapport EvidenceSet/curve point is written.
+    first_tracker.record_rapport_snapshot = lambda **_kwargs: None
+    event_base = datetime.now(timezone.utc)
+    promise = first_tracker.record_promise(
+        description="离线期间经历创建与兑现两个状态。",
+        committed_at=event_base,
+    )
+    first_claim = store.get_payload(promise.promise_id, revision=1)
+    first_known = datetime.fromisoformat(
+        first_claim["learned_at"].replace("Z", "+00:00")
+    )
+    fulfilled = first_tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_note="离线期间已经完成。",
+        fulfilled_at=event_base + timedelta(minutes=5),
+    )
+    second_claim = store.get_payload(promise.promise_id, revision=fulfilled.revision)
+    second_known = datetime.fromisoformat(
+        second_claim["learned_at"].replace("Z", "+00:00")
+    )
+    assert store.list_payloads(
+        object_type=ObjectType.DIMENSION_CURVE_POINT,
+        subject_id="ai_agent_self",
+    ) == []
+
+    restarted = AISelfMindTracker(store=store)
+    points = restarted.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points) == 2
+    assert [point.value for point in points] == pytest.approx([0.45, 0.6])
+    assert points[0].point_time == event_base
+    assert points[1].point_time == event_base + timedelta(minutes=5)
+    for point in points:
+        assert point.source_evidence_set_ref is not None
+        evidence = store.get_payload(
+            point.source_evidence_set_ref.object_id,
+            revision=point.source_evidence_set_ref.revision,
+        )
+        assert point.learned_at == datetime.fromisoformat(
+            evidence["learned_at"].replace("Z", "+00:00")
+        )
+    assert points[0].learned_at == first_known
+    assert points[1].learned_at == second_known
+
+    # Reconciliation on a second startup is idempotent.
+    AISelfMindTracker(store=store)
+    assert len(restarted.dimension_curves.query_points("dim:ai_rapport_depth")) == 2
+
+
 def test_historical_mind_summary_is_read_only_for_rapport_curve(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
