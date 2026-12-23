@@ -200,6 +200,14 @@ def test_user_claim_conflict_stales_shared_ai_self_calibration_then_rereads_by_s
     } in calibration_v2["metadata"]["stale_due_to_refs"]
     assert (calibration_id, 1) in corrected_user_claim.stale_refs
 
+    # stale_review_required is retained as a review candidate, not supplied as
+    # an active Claim card to the ordinary T2' maintenance pass.
+    active_calibration_cards = service_a.current(
+        domains=[AIWorldDomain.CALIBRATION],
+    )
+    assert all(item.object_id != calibration_id for item in active_calibration_cards)
+    assert store.get_payload(calibration_id)["status"] == "stale_review_required"
+
     # Re-evaluation is an explicit new AI-self revision with pinned current and
     # counter evidence; it is not an in-place rewrite of either historical Claim.
     recalibrated = service_a.revise(
