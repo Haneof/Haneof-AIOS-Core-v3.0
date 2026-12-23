@@ -264,6 +264,10 @@ class VoiceprintLSHIndex:
         self._signatures[voiceprint_id] = lsh_signature(normalized, self._planes)
         self._entity_ids[voiceprint_id] = entity_id
 
+    def contains(self, voiceprint_id: str) -> bool:
+        """Return whether the in-memory candidate index has this exact identity."""
+        return voiceprint_id in self._features
+
     def signature(self, voiceprint_id: str) -> int:
         try:
             return self._signatures[voiceprint_id]
