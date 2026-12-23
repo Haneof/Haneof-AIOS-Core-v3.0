@@ -874,10 +874,16 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     )
     assert any(commit.object_id == ai_summary["object_id"] for commit in second_pass.commits)
     current_ai_summary = reopened.get_payload(ai_summary["object_id"])
-    old_ai_summary = reopened.get_payload(ai_summary["object_id"], revision=1)
-    assert old_ai_summary["summary_status"] == "stale"
+    original_ai_summary = reopened.get_payload(ai_summary["object_id"], revision=1)
+    stale_ai_summary = reopened.get_payload(ai_summary["object_id"], revision=2)
+    assert original_ai_summary["summary_status"] == "current"
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in original_ai_summary["source_refs"]
+    } == {(ai_source.object_id, 1)}
+    assert stale_ai_summary["summary_status"] == "stale"
     assert current_ai_summary["subject_id"] == AI_SELF_SUBJECT_ID
-    assert current_ai_summary["revision"] == 2
+    assert current_ai_summary["revision"] == 3
     assert current_ai_summary["summary_status"] == "current"
     assert {
         (ref["object_id"], ref["revision"])
@@ -888,11 +894,12 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     }
 
     current_digest = reopened.get_payload(digest["object_id"])
-    old_digest = reopened.get_payload(digest["object_id"], revision=1)
-    assert old_digest["summary_status"] == "stale"
-    assert current_digest["revision"] == 2
+    stale_digest = reopened.get_payload(digest["object_id"], revision=2)
+    assert reopened.get_payload(digest["object_id"], revision=1)["summary_status"] == "current"
+    assert stale_digest["summary_status"] == "stale"
+    assert current_digest["revision"] == 3
     assert current_digest["summary_status"] == "current"
-    assert (ai_summary["object_id"], 2) in {
+    assert (ai_summary["object_id"], 3) in {
         (ref["object_id"], ref["revision"])
         for ref in current_digest["source_refs"]
     }
@@ -910,14 +917,24 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
         and any(
             ref.get("object_id") == ai_summary["object_id"]
-            and int(ref.get("revision") or 0) == 2
+            and int(ref.get("revision") or 0) == 3
             for ref in payload.get("evidence_refs", [])
         )
     ]
     assert len(current_ai_wakes) == 1
     assert current_ai_wakes[0]["object_id"] != first_ai_wake_ref
     assert current_ai_wakes[0]["dedupe_key"] == (
-        f"c14:cognitive-derivation:{ai_summary['object_id']}:2"
+        f"c14:cognitive-derivation:{ai_summary['object_id']}:3"
+    )
+    assert not any(
+        ref.get("object_id") == ai_summary["object_id"]
+        and int(ref.get("revision") or 0) == 2
+        for payload in reopened.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+        for ref in payload.get("evidence_refs", [])
     )
     assert not any(
         ref.get("object_id") == ai_summary["object_id"]
@@ -961,8 +978,8 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         max_jobs=64,
     )
     assert final_pass.commits == ()
-    assert final_store.get_payload(ai_summary["object_id"])["revision"] == 2
-    assert final_store.get_payload(digest["object_id"])["revision"] == 2
+    assert final_store.get_payload(ai_summary["object_id"])["revision"] == 3
+    assert final_store.get_payload(digest["object_id"])["revision"] == 3
     wake_states_after_second_restart = {
         (payload["subject_id"], payload["object_id"]): (
             payload["revision"],
