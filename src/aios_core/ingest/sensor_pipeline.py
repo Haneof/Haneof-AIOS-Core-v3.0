@@ -313,7 +313,7 @@ class WearableSensorPipeline:
             raise ValueError("IMU timestamps must be numeric offsets or aware datetimes")
 
         result = self._imu_compressor.compress(dt_samples)
-        batch_digest = self._sample_batch_digest(device=device, samples=samples)
+        batch_digest = self._sample_batch_digest(device=device, samples=dt_samples)
         batch_metadata = {
             "source_batch_digest": batch_digest,
             "source_batch_sample_count": len(samples),
@@ -650,6 +650,7 @@ class WearableSensorPipeline:
                 "dimension": "dim:wearable_audio",
                 "source_family": "wearable_sensor",
                 "device": device.strip(),
+                "source_identity_replay_safe": source_event_id is not None,
                 **(
                     {"source_event_id": source_event_id}
                     if source_event_id is not None
@@ -735,6 +736,7 @@ class WearableSensorPipeline:
                 "dimension": "dim:wearable_camera",
                 "source_family": "wearable_sensor",
                 "device": device.strip(),
+                "source_identity_replay_safe": source_event_id is not None,
                 **(
                     {"source_event_id": source_event_id}
                     if source_event_id is not None
