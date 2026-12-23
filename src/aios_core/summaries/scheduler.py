@@ -347,32 +347,37 @@ class MultiScaleSummaryScheduler:
         return None
 
     def _dimension_owners(self, dimension: str) -> tuple[str, ...]:
-        """Return the subject owners that independently own one active dimension."""
+        """Resolve active owners without merging same-key data across Worlds."""
         owners: set[str] = set()
         terminal = {"merged", "split", "rejected", "archived"}
+        terminal_owners: set[str] = set()
         for payload in self._source_payloads():
             if str(payload.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value:
                 continue
             metadata = payload.get("metadata")
             key = metadata.get("dimension_key") if isinstance(metadata, dict) else None
+            if key != dimension:
+                continue
+            owner = str(payload.get("subject_id") or "")
+            if not owner:
+                continue
             lifecycle = str(payload.get("lifecycle") or "").strip().lower()
-            if key == dimension and lifecycle not in terminal:
-                owner = str(payload.get("subject_id") or "")
-                if owner:
-                    owners.add(owner)
-        if owners:
-            return tuple(sorted(owners))
+            if lifecycle in terminal:
+                terminal_owners.add(owner)
+            else:
+                owners.add(owner)
 
-        # Dimensions without a definition inherit ownership from their actual
-        # sources. Shared keys produce separate owner-scoped summaries.
+        # Include source-only legacy owners too, unless that owner has explicitly
+        # retired this dimension. This avoids both user/AI-self cross-folding and
+        # losing pre-definition World data.
         for payload in self._source_payloads():
             object_type = str(payload.get("object_type") or "")
-            if derive_dimension(payload, object_type) == dimension:
-                owner = str(payload.get("subject_id") or "")
-                if owner:
-                    owners.add(owner)
+            if derive_dimension(payload, object_type) != dimension:
+                continue
+            owner = str(payload.get("subject_id") or "")
+            if owner and owner not in terminal_owners:
+                owners.add(owner)
         return tuple(sorted(owners)) if owners else (self.subject_id,)
-
     def _service_for_owner(self, owner: str) -> DimensionSummaryService:
         service = self._summary_services.get(owner)
         if service is None:
