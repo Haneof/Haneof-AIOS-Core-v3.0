@@ -496,7 +496,7 @@ class WearableSensorPipeline:
         transcript: str,
         audio_feature_128: Sequence[float] | None = None,
         speaker_entity_id: str | None = None,
-        raw_audio_bytes: bytes | None = None,
+        raw_audio_bytes: bytes | bytearray | None = None,
         is_environment_noise: bool = False,
         occurred_at: datetime | None = None,
         source_event_id: str | None = None,
@@ -507,7 +507,7 @@ class WearableSensorPipeline:
         if raw_audio_bytes:
             purged_bytes = len(raw_audio_bytes)
             # Iron Rule 4: Substandard/transient raw audio bytes physically zeroed & discarded
-            self._byte_sink.purge(raw_audio_bytes)
+            self._byte_sink.discard_unretained(raw_audio_bytes)
         if source_event_id is not None:
             source_event_id = str(source_event_id).strip()
             if not source_event_id:
@@ -604,7 +604,7 @@ class WearableSensorPipeline:
         *,
         caption: str,
         quality_score: float,
-        raw_image_bytes: bytes | None = None,
+        raw_image_bytes: bytes | bytearray | None = None,
         occurred_at: datetime | None = None,
         source_event_id: str | None = None,
         device: str = "band_wearable_camera",
@@ -613,7 +613,7 @@ class WearableSensorPipeline:
         purged_bytes = 0
         if raw_image_bytes:
             purged_bytes = len(raw_image_bytes)
-            self._byte_sink.purge(raw_image_bytes)
+            self._byte_sink.discard_unretained(raw_image_bytes)
         if source_event_id is not None:
             source_event_id = str(source_event_id).strip()
             if not source_event_id:
