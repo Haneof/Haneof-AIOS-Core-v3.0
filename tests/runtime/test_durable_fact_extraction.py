@@ -444,3 +444,61 @@ def test_t2_runtime_rechecks_latest_revision_after_model_selects_target(tmp_path
     assert "target revision/owner/domain changed before write" in (
         result.durable_fact_extraction_error or ""
     )
+
+
+def test_t2_rejects_conflicting_same_claim_actions_before_any_write(tmp_path: Path) -> None:
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        if not current_claims:
+            return [{
+                "action": "add",
+                "domain": "user_understanding",
+                "statement": "用户长期负责 AIOS 记忆系统。",
+                "confidence": 0.9,
+                "tags": ["core_context"],
+            }]
+        target = current_claims[0]
+        exact = {
+            "object_id": target["object_id"],
+            "revision": target["revision"],
+        }
+        return [
+            {
+                "action": "keep",
+                "domain": "user_understanding",
+                "target_ref": exact,
+                "reason": "先确认原有理解仍成立。",
+            },
+            {
+                "action": "revise",
+                "domain": "user_understanding",
+                "target_ref": exact,
+                "reason": "又要求把同一 Claim 改成另一结论。",
+                "replacement_statement": "用户已经完成 AIOS 记忆系统全部验收。",
+            },
+        ]
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    start = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    first = runtime.run_turn(
+        session_id="semantic-duplicate-actions",
+        turn_index=1,
+        user_input="我长期负责 AIOS 记忆系统。",
+        occurred_at=start,
+    )
+    claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+    before = runtime.store.get_payload(claim_id)
+    assert before["revision"] == 1
+
+    result = runtime.run_turn(
+        session_id="semantic-duplicate-actions",
+        turn_index=2,
+        user_input="继续维护同一系统。",
+        occurred_at=start.replace(minute=1),
+    )
+    after = runtime.store.get_payload(claim_id)
+    assert result.extracted_durable_facts == ()
+    assert "multiple maintenance actions for one Claim revision" in (
+        result.durable_fact_extraction_error or ""
+    )
+    assert after["revision"] == 1
+    assert after["content"] == before["content"]
