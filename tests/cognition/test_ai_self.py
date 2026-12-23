@@ -143,9 +143,37 @@ def test_fulfilment_persists_pinned_evidence_in_claim_source_refs(tmp_path):
             source_class=SourceClass.USER,
         ),
     )
+    context_evidence = EvidenceSet(
+        object_id="evset:promise-creation-context",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(known_at),
+        learned_at=known_at,
+        recorded_at=known_at,
+        created_by="test:promise_creation_context",
+        purpose="Ground the original AI promise in the user's explicit request.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=known_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.promise_creation_context.v1",
+    )
+    store.commit(
+        [context_evidence],
+        OperationRequest(
+            operation_name="test.seed_promise_creation_context",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist original AI promise context",
+            idempotency_key="test:promise-creation-context",
+            source_class=SourceClass.USER,
+        ),
+    )
     promise = tracker.record_promise(
         description="提交指定交付物并由用户确认。",
         committed_at=known_at,
+        context_evidence_refs=[
+            ObjectRef(object_id=context_evidence.object_id, revision=1)
+        ],
     )
     result = tracker.fulfill_promise(
         promise_id=promise.promise_id,
@@ -165,11 +193,87 @@ def test_fulfilment_persists_pinned_evidence_in_claim_source_refs(tmp_path):
     }
     assert refs == {
         (promise.promise_id, 1),
+        (context_evidence.object_id, 1),
         (evidence.object_id, 1),
     }
     assert persisted["metadata"]["fulfilment_evidence_ref"] == {
         "object_id": evidence.object_id,
         "revision": 1,
+    }
+
+
+def test_cancel_preserves_original_promise_context_source_refs(tmp_path):
+    from aios_core.contracts.models import EvidenceSet, Observation
+    from aios_core.contracts.time import KnowledgeWindow
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    now = datetime.now(timezone.utc)
+    source = Observation(
+        object_id="obs:cancel-context-source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:cancel_context",
+        source_kind="conversation",
+        modality="text",
+        value="用户要求创建后续可取消的安排。",
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_cancel_context_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed original cancellation context",
+            idempotency_key="test:cancel-context-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset:cancel-context",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:cancel_context",
+        purpose="Ground the initial promise in user context.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.cancel_context.v1",
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_cancel_context_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist original cancellation context",
+            idempotency_key="test:cancel-context-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    promise = tracker.record_promise(
+        description="创建一项之后可取消的安排。",
+        committed_at=now,
+        context_evidence_refs=[ObjectRef(object_id=evidence.object_id, revision=1)],
+    )
+    tracker.cancel_promise(
+        promise_id=promise.promise_id,
+        cancellation_reason="安排变化，取消。",
+        cancelled_at=now + timedelta(minutes=2),
+    )
+
+    revision_two = store.get_payload(promise.promise_id, revision=2)
+    refs = {
+        (item["object_id"], item["revision"])
+        for item in revision_two["source_refs"]
+    }
+    assert refs == {
+        (promise.promise_id, 1),
+        (evidence.object_id, 1),
     }
 
 
