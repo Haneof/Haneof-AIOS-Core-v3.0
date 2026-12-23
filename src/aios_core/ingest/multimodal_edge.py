@@ -262,10 +262,6 @@ class VoiceprintLSHIndex:
             not isinstance(entity_id, str) or not entity_id.strip()
         ):
             raise ValueError("entity_id must be None or a non-blank string")
-        if entity_id is not None and (
-            not isinstance(entity_id, str) or not entity_id.strip()
-        ):
-            raise ValueError("entity_id must be None or a non-blank string")
         values = tuple(float(value) for value in feature)
         if len(values) != FEATURE_DIM:
             raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
@@ -308,6 +304,10 @@ class VoiceprintLSHIndex:
         未绑定查询只能看到未绑定候选；显式实体查询只能看到绑定到该实体
         的候选。LSH 是候选召回机制，不得跨实体转移身份。
         """
+        if entity_id is not None and (
+            not isinstance(entity_id, str) or not entity_id.strip()
+        ):
+            raise ValueError("entity_id must be None or a non-blank string")
         values = tuple(float(value) for value in feature)
         if len(values) != FEATURE_DIM:
             raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
@@ -440,6 +440,11 @@ class VoiceprintTTLRegistry:
         """记录一次接触：刷新 last_contact；若已墓碑则复活回热表。"""
         profile = self._get(voiceprint_id)
         contact_time = _as_aware(at, "at")
+        previous_contact = _as_aware(profile.last_contact_at, "last_contact_at")
+        # Idempotent or late-arriving replay is not a new contact. In particular,
+        # an older event must neither move TTL backwards nor resurrect a tombstone.
+        if contact_time <= previous_contact:
+            return profile
         updated = profile.model_copy(
             update={
                 "last_contact_at": contact_time,
