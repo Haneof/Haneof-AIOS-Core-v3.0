@@ -594,3 +594,141 @@ def test_ai_self_candidate_listing_isolated_to_the_evidence_user(tmp_path):
     assert other_user_service.list_pending_candidates() == ()
     with pytest.raises(ValueError, match="evidence subject scope"):
         other_user_service.get_candidate(candidate_ref)
+
+
+def test_runtime_garbage_review_uses_provider_sse_and_records_auxiliary_metering(tmp_path):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from aios_core.runtime.grok_provider import GrokProviderConfig, GrokStreamingProvider
+
+    store, index, _service, claim_ref, record_ref = _scenario(tmp_path)
+    response_id = "garbage-review-provider-001"
+    model_id = "grok-garbage-review-local"
+    usage = {
+        "prompt_tokens": 72,
+        "completion_tokens": 13,
+        "total_tokens": 85,
+        "completion_tokens_details": {"reasoning_tokens": 0},
+        "prompt_tokens_details": {"cached_tokens": 24},
+    }
+    events = [
+        {"id": response_id, "model": model_id, "choices": [{"delta": {"content": (
+            '{"decision":"confirm","reason":"来源是已失效的一次性促销通知；'
+            '仅撤回派生 Claim，保留原始观察。"}'
+        )}}]},
+        {"id": response_id, "model": model_id, "choices": [{"delta": {}, "finish_reason": "stop"}]},
+        {"id": response_id, "model": model_id, "usage": usage},
+    ]
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            requests.append(json.loads(self.rfile.read(length) or b"{}"))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for event in events:
+                self.wfile.write(
+                    b"data: " + json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\\n\\n"
+                )
+            self.wfile.write(b"data: [DONE]\\n\\n")
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        provider = GrokStreamingProvider(
+            GrokProviderConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                api_key="test-only-local-token",
+                timeout_seconds=3.0,
+            )
+        )
+
+        def model(snapshot):
+            history = snapshot.capability_history
+            if not history:
+                return ModelDirective(
+                    capability_calls=(CapabilityCall(
+                        name="submit_garbage_review_candidate",
+                        arguments={
+                            "claim_ref": claim_ref.model_dump(mode="json"),
+                            "record_refs": [record_ref.model_dump(mode="json")],
+                            "candidate_reason": "第一遍模型判断这可能是一次性失效广告。",
+                        },
+                    ),)
+                )
+            if len(history) == 1:
+                submitted = history[-1]
+                assert submitted.ok is True
+                return ModelDirective(
+                    capability_calls=(CapabilityCall(
+                        name="review_garbage_review_candidate",
+                        arguments={"candidate_ref": submitted.data["candidate_ref"]},
+                    ),)
+                )
+            if len(history) == 2:
+                reviewed = history[-1]
+                assert reviewed.ok is True
+                assert reviewed.data["review_state"] == "confirmed"
+                return ModelDirective(response="已完成独立复核与认知清洗。")
+            raise AssertionError("unexpected garbage-review capability round")
+
+        model.review_garbage_candidate = provider.review_garbage_candidate
+        model.set_model_call_recorder = provider.set_model_call_recorder
+
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=model,
+            max_tool_rounds=3,
+        )
+        result = runtime.run_turn(
+            session_id="garbage-review-provider-runtime",
+            turn_index=1,
+            user_input="请对这条疑似垃圾记忆做独立复核。",
+            current_topic=None,
+            occurred_at=NOW + timedelta(minutes=5),
+        )
+
+        assert result.runtime.response == "已完成独立复核与认知清洗。"
+        assert len(requests) == 1
+        assert "pinned" in json.dumps(requests[0], ensure_ascii=False).lower()
+        latest_claim = store.get_payload(claim_ref.object_id)
+        assert latest_claim["revision"] == 2
+        assert latest_claim["status"] == "retracted"
+        original_claim = store.get_payload(claim_ref.object_id, revision=1)
+        assert original_claim["status"] == "active"
+        original_source = store.get_payload(record_ref.object_id, revision=1)
+        assert original_source["value"] == "屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。"
+        assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
+            record_ref.object_id,
+            ObjectType.OBSERVATION.value,
+            original_source,
+        ) is False
+
+        garbage_records = [
+            row for row in runtime.metering.list_model_calls(subject_id="user_1")
+            if row.wake_reason == "garbage_review"
+        ]
+        assert len(garbage_records) == 1
+        meter = garbage_records[0]
+        assert meter.provider_request_id == response_id
+        assert meter.model == model_id
+        assert meter.execution_class == "user_interaction"
+        assert meter.usage_source == "provider_reported"
+        assert meter.input_tokens == 72
+        assert meter.output_tokens == 13
+        assert meter.total_tokens == 85
+        assert meter.cached_input_tokens == 24
+        assert meter.reasoning_tokens == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
