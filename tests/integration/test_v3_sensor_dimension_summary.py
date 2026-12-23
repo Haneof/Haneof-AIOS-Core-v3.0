@@ -170,15 +170,25 @@ def test_sensor_reality_and_conversation_sources_share_dimension_summary_pipelin
     assert {item["metadata"]["dimension"] for item in summaries} == expected
     assert all(item["summary_status"] == "current" and item["source_refs"] for item in summaries)
 
-    # Each modality/source family remains independently recallable by dimension.
-    for dimension in expected:
-        page = index.recall_candidates(
-            "上午确认",
-            subject="user_1",
-            dimension=dimension,
-            object_types=("observation", "summary"),
-            limit=20,
+    summary_by_dimension = {
+        item["metadata"]["dimension"]: item for item in summaries
+    }
+    assert set(summary_by_dimension) == expected
+    motion_source_ids = {item.object_id for item in motion}
+    conversation_source_ids = {
+        turn.user_observation_id,
+        turn.assistant_observation_id,
+    }
+    for source_id in motion_source_ids:
+        assert any(
+            ref["object_id"] == source_id
+            for ref in summary_by_dimension["dim:wearable_motion"]["source_refs"]
         )
-        assert page.hits or any(
-            summary["metadata"]["dimension"] == dimension for summary in summaries
-        )
+    assert any(
+        ref["object_id"] == weather.observation_id
+        for ref in summary_by_dimension["dim:ambient_temperature"]["source_refs"]
+    )
+    assert {
+        ref["object_id"]
+        for ref in summary_by_dimension["dim:user_ai_interaction"]["source_refs"]
+    } == conversation_source_ids
