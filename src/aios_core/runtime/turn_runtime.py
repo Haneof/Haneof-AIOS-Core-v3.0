@@ -3767,11 +3767,17 @@ class FusedTurnRuntime:
         if claim_subject_id not in allowed_subjects:
             raise ValueError("T2' Claim owner is outside the configured subject scope")
 
-        def collect(field_name: str) -> list[dict[str, Any]]:
-            rendered: list[dict[str, Any]] = []
+        def collect(
+            field_name: str,
+            *,
+            default_role: str,
+        ) -> dict[str, list[dict[str, Any]]]:
+            rendered: dict[str, list[dict[str, Any]]] = {
+                "support": [],
+                "counter": [],
+                "context": [],
+            }
             for raw_set_ref in claim_payload.get(field_name) or ():
-                if len(rendered) >= max_sources:
-                    break
                 if not isinstance(raw_set_ref, Mapping):
                     raise ValueError(f"T2' {field_name} contains an invalid EvidenceSet ref")
                 set_ref = ObjectRef.model_validate(raw_set_ref)
@@ -3811,80 +3817,112 @@ class FusedTurnRuntime:
                 ):
                     continue
 
-                source_groups = (
-                    ("member_refs", "support"),
+                # Explicit role fields are authoritative. member_refs is the
+                # membership closure and commonly duplicates support_refs or
+                # counter_refs; treating every member as support would relabel
+                # counter evidence and can hide context provenance.
+                source_roles: dict[tuple[str, int], list[str]] = {}
+                source_refs: dict[tuple[str, int], ObjectRef] = {}
+                for ref_field, evidence_role in (
                     ("support_refs", "support"),
                     ("counter_refs", "counter"),
                     ("context_refs", "context"),
-                )
-                for ref_field, evidence_role in source_groups:
+                ):
                     for raw_member in evidence_set.get(ref_field) or ():
-                        if len(rendered) >= max_sources:
-                            break
                         if not isinstance(raw_member, Mapping):
                             raise ValueError(f"T2' {field_name} contains an invalid source ref")
                         member = ObjectRef.model_validate(raw_member)
                         if member.revision is None:
                             raise ValueError(f"T2' {field_name} source refs must pin revisions")
+                        key = (member.object_id, member.revision)
+                        source_refs[key] = member
+                        roles = source_roles.setdefault(key, [])
+                        if evidence_role not in roles:
+                            roles.append(evidence_role)
+
+                for raw_member in evidence_set.get("member_refs") or ():
+                    if not isinstance(raw_member, Mapping):
+                        raise ValueError(f"T2' {field_name} contains an invalid member ref")
+                    member = ObjectRef.model_validate(raw_member)
+                    if member.revision is None:
+                        raise ValueError(f"T2' {field_name} member refs must pin revisions")
+                    key = (member.object_id, member.revision)
+                    source_refs[key] = member
+                    if key not in source_roles:
+                        source_roles[key] = [default_role]
+
+                for key, roles in source_roles.items():
+                    member = source_refs[key]
+                    try:
                         source = source_store.get_payload(
                             member.object_id,
                             revision=member.revision,
                         )
-                        source_subject = str(source.get("subject_id") or "")
-                        if source_subject not in allowed_subjects:
-                            raise ValueError(f"T2' {field_name} source crosses allowed subjects")
-                        source_type = str(source.get("object_type") or "")
-                        source_check = self.index.check_prompt_card(
+                    except StoreError:
+                        # A pinned source missing at this knowledge cutoff is not
+                        # prompt material. The durable ref remains in the audit graph.
+                        continue
+                    source_subject = str(source.get("subject_id") or "")
+                    if source_subject not in allowed_subjects:
+                        raise ValueError(f"T2' {field_name} source crosses allowed subjects")
+                    source_type = str(source.get("object_type") or "")
+                    source_check = self.index.check_prompt_card(
+                        member.object_id,
+                        member.revision,
+                        source_type,
+                        expected_subject_id=source_subject,
+                        as_of=knowledge_cutoff,
+                    )
+                    if (
+                        not source_check.ok
+                        or not self._admit_memory_source_at(
                             member.object_id,
-                            member.revision,
                             source_type,
-                            expected_subject_id=source_subject,
-                            as_of=knowledge_cutoff,
+                            source,
+                            knowledge_cutoff=knowledge_cutoff,
                         )
-                        if (
-                            not source_check.ok
-                            or not self._admit_memory_source_at(
-                                member.object_id,
-                                source_type,
-                                source,
-                                knowledge_cutoff=knowledge_cutoff,
-                            )
-                        ):
+                    ):
+                        continue
+                    raw_text = (
+                        source.get("value")
+                        if source.get("value") is not None
+                        else source.get("content")
+                        if source.get("content") is not None
+                        else source.get("text")
+                    )
+                    if raw_text is None:
+                        continue
+                    excerpt = (
+                        raw_text
+                        if isinstance(raw_text, str)
+                        else json.dumps(raw_text, ensure_ascii=False, sort_keys=True, default=str)
+                    ).strip()
+                    if not excerpt:
+                        continue
+                    for evidence_role in roles:
+                        if len(rendered[evidence_role]) >= max_sources:
                             continue
-                        source_metadata = source.get("metadata")
-                        source_metadata = source_metadata if isinstance(source_metadata, Mapping) else {}
-                        raw_text = (
-                            source.get("value")
-                            if source.get("value") is not None
-                            else source.get("content")
-                            if source.get("content") is not None
-                            else source.get("text")
-                        )
-                        if raw_text is None:
-                            continue
-                        excerpt = (
-                            raw_text
-                            if isinstance(raw_text, str)
-                            else json.dumps(raw_text, ensure_ascii=False, sort_keys=True, default=str)
-                        ).strip()
-                        if not excerpt:
-                            continue
-                        rendered.append({
+                        rendered[evidence_role].append({
                             "object_id": member.object_id,
                             "revision": member.revision,
-                            "object_type": str(source.get("object_type") or ""),
+                            "object_type": source_type,
                             "subject_id": source_subject,
                             "source_kind": str(source.get("source_kind") or ""),
-                            "dimension": str(source_metadata.get("dimension") or ""),
-                            "role": str(source_metadata.get("role") or evidence_role),
+                            "dimension": str(
+                                (source.get("metadata") or {}).get("dimension") or ""
+                            ) if isinstance(source.get("metadata"), Mapping) else "",
+                            "role": evidence_role,
                             "evidence_role": evidence_role,
                             "excerpt": excerpt[:320],
                         })
             return rendered
 
+        support = collect("support_evidence_set_refs", default_role="support")
+        counter = collect("counter_evidence_set_refs", default_role="counter")
         return {
-            "support_evidence": collect("support_evidence_set_refs"),
-            "counter_evidence": collect("counter_evidence_set_refs"),
+            "support_evidence": support["support"] + counter["support"],
+            "counter_evidence": support["counter"] + counter["counter"],
+            "context_evidence": support["context"] + counter["context"],
         }
 
     def _commit_ai_world_claim(
@@ -4949,7 +4987,7 @@ class FusedTurnRuntime:
                             store=cutoff_store,
                         )
                         if claim_index < 24
-                        else {"support_evidence": [], "counter_evidence": []}
+                        else {"support_evidence": [], "counter_evidence": [], "context_evidence": []}
                     )
                     current_claims.append({
                         "object_id": item.object_id,
