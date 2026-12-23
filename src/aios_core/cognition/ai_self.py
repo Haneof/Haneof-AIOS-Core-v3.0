@@ -73,6 +73,7 @@ class PromiseEntry:
     status: PromiseStatus
     fulfilment_note: str | None
     red_line_offset_receipt: str | None
+    state_changed_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +109,7 @@ class AISelfMindTracker:
         # not a side effect that should wait for the first promise write.
         # This also repairs pre-existing worlds as soon as the tracker is attached.
         self._ensure_ai_dimensions()
+        self._reconcile_latest_rapport_snapshot()
 
     def _ensure_ai_dimensions(self) -> None:
         """Ensure standard AI self cognitive dimensions exist in the store."""
@@ -236,6 +238,16 @@ class AISelfMindTracker:
                     and refreshed_metadata.get("dimension_key") == key
                 ):
                     raise
+
+    def _reconcile_latest_rapport_snapshot(self) -> None:
+        """Recover the current rapport snapshot if a process stopped after a claim commit."""
+        promises = self.get_all_promises()
+        if not promises:
+            return
+        latest_state_time = max(item.state_changed_at for item in promises)
+        # This call is evidence-keyed and idempotent. It writes only when the
+        # latest durable promise-state snapshot has no corresponding curve point.
+        self.record_rapport_snapshot(known_at=latest_state_time)
 
     def record_rapport_snapshot(
         self,
@@ -586,6 +598,16 @@ class AISelfMindTracker:
                     status=PromiseStatus(raw_status),
                     fulfilment_note=meta.get("fulfilment_note"),
                     red_line_offset_receipt=meta.get("accounting_type"),
+                    state_changed_at=as_utc(
+                        datetime.fromisoformat(
+                            str(
+                                meta.get("fulfilled_at")
+                                or meta.get("cancelled_at")
+                                or p["learned_at"]
+                            ).replace("Z", "+00:00")
+                        ),
+                        "promise.state_changed_at",
+                    ),
                 )
             )
         return entries
