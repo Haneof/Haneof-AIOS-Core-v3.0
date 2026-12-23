@@ -386,6 +386,35 @@ class VoiceprintTTLRegistry:
             raise ValueError(f"voiceprint {profile.voiceprint_id!r} already registered")
         self._profiles[profile.voiceprint_id] = profile
 
+    def restore(self, profile: VoiceprintProfile) -> VoiceprintProfile:
+        """Restore a durable profile, merging observations without losing first/last contact."""
+        existing = self._profiles.get(profile.voiceprint_id)
+        if existing is None:
+            self._profiles[profile.voiceprint_id] = profile
+            return profile
+        if (
+            existing.entity_id != profile.entity_id
+            or existing.feature_hash != profile.feature_hash
+        ):
+            raise ValueError("durable voiceprint identity conflicts with restored profile")
+        first = min(
+            _as_aware(existing.first_detected_at, "first_detected_at"),
+            _as_aware(profile.first_detected_at, "first_detected_at"),
+        )
+        last = max(
+            _as_aware(existing.last_contact_at, "last_contact_at"),
+            _as_aware(profile.last_contact_at, "last_contact_at"),
+        )
+        merged = existing.model_copy(
+            update={
+                "first_detected_at": first,
+                "last_contact_at": last,
+                "is_tombstone": existing.is_tombstone and profile.is_tombstone,
+            }
+        )
+        self._profiles[profile.voiceprint_id] = merged
+        return merged
+
     def note_contact(self, voiceprint_id: str, at: datetime) -> VoiceprintProfile:
         """记录一次接触：刷新 last_contact；若已墓碑则复活回热表。"""
         profile = self._get(voiceprint_id)
