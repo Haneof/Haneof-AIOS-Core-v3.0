@@ -16,6 +16,8 @@ on:
       - "src/aios_core/query/search.py"
       - "src/aios_core/runtime/turn_runtime.py"
       - "src/aios_core/summaries/**"
+      - "src/aios_core/storage/**"
+      - "tests/unit/test_store.py"
       - "tests/ingest/test_sensor_pipeline.py"
       - "tests/integration/test_core_headless.py"
       - "tests/integration/test_v3_dimension_summary.py"
@@ -44,6 +46,8 @@ on:
       - "src/aios_core/query/search.py"
       - "src/aios_core/runtime/turn_runtime.py"
       - "src/aios_core/summaries/**"
+      - "src/aios_core/storage/**"
+      - "tests/unit/test_store.py"
       - "tests/ingest/test_sensor_pipeline.py"
       - "tests/integration/test_core_headless.py"
       - "tests/integration/test_v3_dimension_summary.py"
@@ -78,6 +82,7 @@ jobs:
             tests/integration/test_core_headless.py \
             tests/cognition/test_ai_self.py \
             tests/curves/test_dimension_curve.py \
+            tests/unit/test_store.py \
             tests/runtime/test_durable_fact_extraction.py
 
       - name: Execute user and AI-Self semantic garbage-review regressions
