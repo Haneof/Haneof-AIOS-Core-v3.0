@@ -21,18 +21,25 @@ from typing import Any, Sequence
 
 from aios_core.contracts.enums import (
     ClaimType,
+    ErrorCode,
     KnowledgeState,
     MaintenanceClass,
     ObjectType,
     SourceClass,
 )
 from aios_core.contracts.ids import new_object_id
-from aios_core.contracts.models import Claim, DimensionDefinition, EvidenceSet, ObjectRef
+from aios_core.contracts.models import (
+    Claim,
+    DimensionDefinition,
+    EvidenceSelector,
+    EvidenceSet,
+    ObjectRef,
+)
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import SourceRef
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
 from aios_core.curves.dimension_curve import DimensionCurvePointReceipt, DimensionCurveTracker
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 
 class PromiseStatus(StrEnum):
@@ -102,6 +109,11 @@ class AISelfMindTracker:
         # not a side effect that should wait for the first promise write.
         # This also repairs pre-existing worlds as soon as the tracker is attached.
         self._ensure_ai_dimensions()
+        # Reconcile a missing current rapport point once on startup. This is
+        # deterministic for the current promise state and does not add a new
+        # point on every restart when the snapshot already exists.
+        if not self.dimension_curves.query_points("dim:ai_rapport_depth", limit=1):
+            self.record_rapport_snapshot(known_at=datetime.now(timezone.utc))
 
     def _ensure_ai_dimensions(self) -> None:
         """Ensure standard AI self cognitive dimensions exist in the store."""
@@ -205,23 +217,19 @@ class AISelfMindTracker:
         *,
         known_at: datetime,
     ) -> DimensionCurvePointReceipt | None:
-        """Persist one evidence-backed rapport point after a promise-ledger change.
-
-        Ordinary/historical mind reads remain pure. This method is called only after
-        a durable promise state transition, and records the score as a curve point
-        pinned to the exact promise revisions used by the deterministic formula.
-        """
+        """Persist an evidence-backed AI-Self rapport snapshot at a knowledge cut."""
         cutoff = as_utc(known_at, "known_at")
         promises = self.get_all_promises(as_of=cutoff)
         assessment = self.evaluate_rapport(as_of=cutoff)
+        dimension = self.store.get_payload("dim:ai_rapport_depth")
+        dimension_ref = ObjectRef(
+            object_id="dim:ai_rapport_depth",
+            revision=int(dimension["revision"]),
+        )
         member_refs = [
             ObjectRef(object_id=item.promise_id, revision=item.revision)
             for item in promises
         ]
-        if not member_refs:
-            # Rapport with no promise history is the initial baseline, not a
-            # transition. The dimension definition itself is the durable baseline.
-            return None
         support_refs = [
             ObjectRef(object_id=item.promise_id, revision=item.revision)
             for item in promises
@@ -243,6 +251,20 @@ class AISelfMindTracker:
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
         world_revision = self.store.current_world_revision()
+        selector = None
+        if not member_refs:
+            selector = EvidenceSelector(
+                selector_type="ai_self_promise_ledger_snapshot",
+                subject_id=self.ai_subject_id,
+                time_range=TemporalExtent.point(cutoff),
+                dimension_refs=[dimension_ref],
+                filters={
+                    "claim_type": ClaimType.PROMISE.value,
+                    "knowledge_cutoff": cutoff.isoformat(),
+                    "world_revision": world_revision,
+                },
+                algorithm_version="ai_self.promise_ledger.snapshot.v1",
+            )
         evidence = EvidenceSet(
             object_id=evidence_id,
             subject_id=self.ai_subject_id,
@@ -250,7 +272,7 @@ class AISelfMindTracker:
             learned_at=cutoff,
             recorded_at=cutoff,
             created_by="ai_self:rapport_curve",
-            purpose="Ground deterministic AI-self rapport score in promise-ledger revisions",
+            purpose="Ground deterministic AI-self rapport score in the promise ledger at a pinned cutoff",
             knowledge_window=KnowledgeWindow(
                 knowledge_cutoff=cutoff,
                 world_revision=world_revision,
@@ -258,45 +280,51 @@ class AISelfMindTracker:
             member_refs=member_refs,
             support_refs=support_refs,
             counter_refs=counter_refs,
+            selector=selector,
             selection_method="ai_self.promise_ledger.snapshot.v1",
             aggregation_method="bounded_rapport_score",
             aggregation_version="v1",
+            coverage={
+                "expected_count": len(member_refs),
+                "observed_count": len(member_refs),
+                "coverage_ratio": 1.0,
+            },
         )
-        self.store.commit(
-            [evidence],
-            OperationRequest(
-                operation_name="ai_self.record_rapport_evidence",
-                arguments={
-                    "dimension_id": "dim:ai_rapport_depth",
-                    "promise_count": len(member_refs),
-                    "support_count": len(support_refs),
-                    "counter_count": len(counter_refs),
-                },
-                expected_world_revision=world_revision,
-                reason="Pin exact promise revisions behind an AI-self rapport point",
-                idempotency_key=f"ai-self-rapport-evidence:{evidence_id}",
-                source_class=SourceClass.AI_COGNITION,
-            ),
-        )
-        persisted_evidence = self.store.get_payload(evidence_id)
+        # A retry after a successful evidence commit but interrupted curve write
+        # must reuse the exact durable EvidenceSet, not conflict because unrelated
+        # World commits advanced the global revision.
+        try:
+            persisted_evidence = self.store.get_payload(evidence_id, revision=1)
+        except StoreError as exc:
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+            self.store.commit(
+                [evidence],
+                OperationRequest(
+                    operation_name="ai_self.record_rapport_evidence",
+                    arguments={
+                        "dimension_id": "dim:ai_rapport_depth",
+                        "promise_count": len(member_refs),
+                        "support_count": len(support_refs),
+                        "counter_count": len(counter_refs),
+                    },
+                    expected_world_revision=world_revision,
+                    reason="Pin promise-ledger selection behind an AI-self rapport point",
+                    idempotency_key=f"ai-self-rapport-evidence:{evidence_id}",
+                    source_class=SourceClass.AI_COGNITION,
+                ),
+            )
+            persisted_evidence = self.store.get_payload(evidence_id, revision=1)
         evidence_ref = ObjectRef(
             object_id=evidence_id,
             revision=int(persisted_evidence["revision"]),
-        )
-        dimension = self.store.get_payload("dim:ai_rapport_depth")
-        dimension_ref = ObjectRef(
-            object_id="dim:ai_rapport_depth",
-            revision=int(dimension["revision"]),
         )
         for point in self.dimension_curves.query_points(
             "dim:ai_rapport_depth",
             start_time=cutoff,
             end_time=cutoff,
         ):
-            if (
-                point.value == assessment.rapport_score
-                and point.source_evidence_set_ref == evidence_ref
-            ):
+            if point.source_evidence_set_ref == evidence_ref:
                 return None
         return self.dimension_curves.record_point(
             dimension_ref=dimension_ref,
@@ -307,6 +335,15 @@ class AISelfMindTracker:
             source_evidence_set_ref=evidence_ref,
             created_by="ai_self:rapport_curve",
             recorded_at=cutoff,
+            identity_key=evidence_id,
+            metadata={
+                "dimension": "dim:ai_rapport_depth",
+                "rapport_evidence_set_id": evidence_id,
+                "rapport_tier": assessment.rapport_tier,
+                "active_promises": assessment.active_promises_count,
+                "fulfilled_promises": assessment.fulfilled_promises_count,
+                "fulfilment_rate": assessment.fulfilment_rate,
+            },
         )
 
     def record_promise(
