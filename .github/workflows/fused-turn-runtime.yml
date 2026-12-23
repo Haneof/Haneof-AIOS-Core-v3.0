@@ -17,6 +17,7 @@ on:
       - "tests/runtime/test_live_handler.py"
       - "tests/runtime/test_turn_vector_wiring.py"
       - "tests/runtime/test_provider_memory_maintenance_runtime.py"
+      - "tests/runtime/test_metering_ledger.py"
       - ".github/workflows/fused-turn-runtime.yml"
   pull_request:
     paths:
@@ -29,6 +30,7 @@ on:
       - "tests/runtime/test_live_handler.py"
       - "tests/runtime/test_turn_vector_wiring.py"
       - "tests/runtime/test_provider_memory_maintenance_runtime.py"
+      - "tests/runtime/test_metering_ledger.py"
 
 jobs:
   test:
@@ -50,4 +52,5 @@ jobs:
             tests/runtime/test_live_handler.py \
             tests/runtime/test_cognitive_runtime.py \
             tests/runtime/test_turn_vector_wiring.py \
-            tests/runtime/test_provider_memory_maintenance_runtime.py
+            tests/runtime/test_provider_memory_maintenance_runtime.py \
+            tests/runtime/test_metering_ledger.py

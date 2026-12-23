@@ -292,3 +292,55 @@ def test_estimated_provider_fallback_is_persisted_as_estimated_not_exact(tmp_pat
     assert record.usage_source == "estimated"
     assert (record.input_tokens, record.output_tokens, record.total_tokens) == (14, 6, 20)
     assert ledger.list_model_calls(subject_id="user_1") == (record,)
+
+def test_metering_records_survive_sqlite_store_reopen(tmp_path):
+    db = tmp_path / "metering-restart.sqlite"
+    store = SQLiteWorldStore(db)
+    ledger = ModelMeteringLedger(store)
+    world_revision = int(store.current_world_revision())
+    usage = ModelUsage(
+        input_tokens=23,
+        output_tokens=9,
+        reasoning_tokens=4,
+        cached_input_tokens=5,
+        total_tokens=32,
+        provider="synthetic-provider",
+        model="synthetic-memory-maintenance",
+        request_id="synthetic-metering-restart-001",
+    )
+
+    first = ledger.record_model_call(
+        subject_id="synthetic_user_restart",
+        world_revision=world_revision,
+        recorded_at=NOW,
+        execution_class="background",
+        wake_id="synthetic-wake-restart",
+        wake_reason="dimension_summary",
+        model_round_index=0,
+        usage=usage,
+    )
+
+    # A new store/ledger instance models a process restart against the same DB.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_ledger = ModelMeteringLedger(reopened_store)
+    assert int(reopened_store.current_world_revision()) == world_revision
+    assert reopened_ledger.list_model_calls(
+        subject_id="synthetic_user_restart"
+    ) == (first,)
+
+    # The provider response identity remains durable and replay-safe after restart.
+    replay = reopened_ledger.record_model_call(
+        subject_id="synthetic_user_restart",
+        world_revision=world_revision,
+        recorded_at=NOW,
+        execution_class="background",
+        wake_id="synthetic-wake-restart",
+        wake_reason="dimension_summary",
+        model_round_index=0,
+        usage=usage,
+    )
+    assert replay == first
+    assert reopened_ledger.list_model_calls(
+        subject_id="synthetic_user_restart"
+    ) == (first,)
+    assert int(reopened_store.current_world_revision()) == world_revision
