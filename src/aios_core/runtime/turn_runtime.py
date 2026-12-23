@@ -3743,6 +3743,98 @@ class FusedTurnRuntime:
         """
         self.evidence_policy.validate(refs, operation=operation)
 
+    def _t2_claim_evidence_context(
+        self,
+        claim_payload: Mapping[str, Any],
+        *,
+        max_sources: int = 3,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Render a small, pinned evidence preview for T2' semantic maintenance.
+
+        The Claim and EvidenceSet graph remains authoritative. This is only a
+        bounded read-only prompt projection; it never changes evidence or chooses
+        a maintenance action. All referenced subjects are checked before text is
+        exposed to the model.
+        """
+        metadata = claim_payload.get("metadata")
+        metadata = metadata if isinstance(metadata, Mapping) else {}
+        expected_dimension = str(metadata.get("dimension") or "")
+        allowed_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
+
+        def collect(field_name: str) -> list[dict[str, Any]]:
+            rendered: list[dict[str, Any]] = []
+            for raw_set_ref in claim_payload.get(field_name) or ():
+                if len(rendered) >= max_sources:
+                    break
+                if not isinstance(raw_set_ref, Mapping):
+                    raise ValueError(f"T2' {field_name} contains an invalid EvidenceSet ref")
+                set_ref = ObjectRef.model_validate(raw_set_ref)
+                if set_ref.revision is None:
+                    raise ValueError(f"T2' {field_name} must pin EvidenceSet revisions")
+                evidence_set = self.store.get_payload(
+                    set_ref.object_id,
+                    revision=set_ref.revision,
+                )
+                if evidence_set.get("object_type") != ObjectType.EVIDENCE_SET.value:
+                    raise ValueError(f"T2' {field_name} ref is not an EvidenceSet")
+                if str(evidence_set.get("subject_id") or "") not in allowed_subjects:
+                    raise ValueError(f"T2' {field_name} EvidenceSet crosses allowed subjects")
+                evidence_metadata = evidence_set.get("metadata")
+                evidence_metadata = evidence_metadata if isinstance(evidence_metadata, Mapping) else {}
+                if expected_dimension and evidence_metadata.get("dimension") != expected_dimension:
+                    raise ValueError(f"T2' {field_name} EvidenceSet dimension mismatch")
+
+                members = evidence_set.get("member_refs") or ()
+                for raw_member in members:
+                    if len(rendered) >= max_sources:
+                        break
+                    if not isinstance(raw_member, Mapping):
+                        raise ValueError(f"T2' {field_name} contains an invalid source ref")
+                    member = ObjectRef.model_validate(raw_member)
+                    if member.revision is None:
+                        raise ValueError(f"T2' {field_name} source refs must pin revisions")
+                    source = self.store.get_payload(
+                        member.object_id,
+                        revision=member.revision,
+                    )
+                    source_subject = str(source.get("subject_id") or "")
+                    if source_subject not in allowed_subjects:
+                        raise ValueError(f"T2' {field_name} source crosses allowed subjects")
+                    source_metadata = source.get("metadata")
+                    source_metadata = source_metadata if isinstance(source_metadata, Mapping) else {}
+                    raw_text = (
+                        source.get("value")
+                        if source.get("value") is not None
+                        else source.get("content")
+                        if source.get("content") is not None
+                        else source.get("text")
+                    )
+                    if raw_text is None:
+                        continue
+                    excerpt = (
+                        raw_text
+                        if isinstance(raw_text, str)
+                        else json.dumps(raw_text, ensure_ascii=False, sort_keys=True, default=str)
+                    ).strip()
+                    if not excerpt:
+                        continue
+                    rendered.append({
+                        "object_id": member.object_id,
+                        "revision": member.revision,
+                        "object_type": str(source.get("object_type") or ""),
+                        "subject_id": source_subject,
+                        "source_kind": str(source.get("source_kind") or ""),
+                        "dimension": str(source_metadata.get("dimension") or ""),
+                        "role": str(source_metadata.get("role") or ""),
+                        "excerpt": excerpt[:320],
+                    })
+            return rendered
+
+        return {
+            "support_evidence": collect("support_evidence_set_refs"),
+            "counter_evidence": collect("counter_evidence_set_refs"),
+        }
+
     def _commit_ai_world_claim(
         self,
         domain: str,
@@ -4777,20 +4869,37 @@ class FusedTurnRuntime:
             self._active_session_id = session
             try:
                 self.index.catch_up()
-                current_claims = [
-                    {
-                        "object_id": item.object_id, "revision": item.revision,
-                        "domain": item.domain.value, "subject_id": item.subject_id,
-                        "dimension": item.dimension, "statement": item.statement,
-                        "scope_key": item.scope_key, "confidence": item.confidence,
-                        "tags": list(item.tags),
-                    }
-                    for item in self.ai_world.current(
-                        domains=(AIWorldDomain.USER_UNDERSTANDING,
-                                 AIWorldDomain.RELATIONSHIP, AIWorldDomain.SELF),
-                        limit=200,
+                current_claims = []
+                for claim_index, item in enumerate(self.ai_world.current(
+                    domains=(AIWorldDomain.USER_UNDERSTANDING,
+                             AIWorldDomain.RELATIONSHIP, AIWorldDomain.SELF),
+                    limit=200,
+                )):
+                    claim_payload = self.store.get_payload(
+                        item.object_id,
+                        revision=item.revision,
                     )
-                ]
+                    evidence_context = (
+                        self._t2_claim_evidence_context(claim_payload)
+                        if claim_index < 24
+                        else {"support_evidence": [], "counter_evidence": []}
+                    )
+                    current_claims.append({
+                        "object_id": item.object_id,
+                        "revision": item.revision,
+                        "domain": item.domain.value,
+                        "subject_id": item.subject_id,
+                        "dimension": item.dimension,
+                        "statement": item.statement,
+                        "scope_key": item.scope_key,
+                        "confidence": item.confidence,
+                        "tags": list(item.tags),
+                        "knowledge_state": item.knowledge_state.value,
+                        "claim_type": item.claim_type.value,
+                        "valid_time": item.valid_time.model_dump(mode="json"),
+                        "unknown_items": list(item.unknown_items),
+                        **evidence_context,
+                    })
                 if self._durable_extractor_accepts_current_claims:
                     raw_facts = self.durable_fact_extractor(
                         user_input, assistant_text, current_claims=current_claims
