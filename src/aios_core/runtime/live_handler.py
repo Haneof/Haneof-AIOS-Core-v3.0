@@ -218,6 +218,15 @@ def _extract_durable_facts(
 # Preserve the provider capability across this module-level cached wrapper.
 handler.extract_durable_facts = _extract_durable_facts  # type: ignore[attr-defined]
 handler.summarize_dimension = _summarize_dimension  # type: ignore[attr-defined]
+
+
+def _set_model_call_recorder(recorder: Callable[..., None] | None) -> None:
+    setter = getattr(_cached_handler(), "set_model_call_recorder", None)
+    if callable(setter):
+        setter(recorder)
+
+
+handler.set_model_call_recorder = _set_model_call_recorder  # type: ignore[attr-defined]
 handler.review_garbage_candidate = _review_garbage_candidate  # type: ignore[attr-defined]
 
 
