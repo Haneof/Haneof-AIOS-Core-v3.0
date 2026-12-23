@@ -6,7 +6,10 @@ from aios_core.cognition.ai_self import (
     PromiseStatus,
     SymbioticPosture,
 )
-from aios_core.contracts.models import ObjectRef
+from aios_core.contracts.enums import ClaimType, KnowledgeState, SourceClass
+from aios_core.contracts.models import Claim, ObjectRef
+from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.time import TemporalExtent
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 NOW = datetime(2026, 10, 19, 10, 0, tzinfo=timezone.utc)
@@ -82,6 +85,101 @@ def test_cancel_promise_offset(tmp_path):
 
     active = tracker.get_active_promises()
     assert len(active) == 0
+
+
+def test_promise_transitions_reject_foreign_and_non_promise_claims(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+
+    foreign = Claim(
+        object_id="clm_foreign_ai_rapport_promise",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:foreign_promise",
+        claimant_id="user_1",
+        claim_type=ClaimType.PROMISE,
+        content="不是 AI 主体的承诺。",
+        asserted_at=NOW,
+        knowledge_state=KnowledgeState.REPORTED,
+        confidence=1.0,
+        metadata={
+            "dimension": "dim:ai_promises_ledger",
+            "promise_status": PromiseStatus.PROMISED.value,
+        },
+    )
+    non_promise = Claim(
+        object_id="clm_ai_self_not_a_promise",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:non_promise",
+        claimant_id="ai_agent_self",
+        claim_type=ClaimType.FACT,
+        content="这是一条事实，不是承诺。",
+        asserted_at=NOW,
+        knowledge_state=KnowledgeState.REPORTED,
+        confidence=1.0,
+        metadata={"dimension": "dim:ai_promises_ledger"},
+    )
+    store.commit(
+        [foreign, non_promise],
+        OperationRequest(
+            operation_name="test.seed_unowned_ai_promise_entries",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed foreign and non-promise negative fixtures",
+            idempotency_key="test:seed-unowned-ai-promises",
+            source_class=SourceClass.MAINTENANCE,
+        ),
+    )
+
+    for promise_id in (foreign.object_id, non_promise.object_id):
+        with pytest.raises(ValueError):
+            tracker.fulfill_promise(promise_id=promise_id)
+        with pytest.raises(ValueError):
+            tracker.cancel_promise(
+                promise_id=promise_id,
+                cancellation_reason="negative ownership test",
+            )
+
+    assert store.get_payload(foreign.object_id)["revision"] == 1
+    assert store.get_payload(non_promise.object_id)["revision"] == 1
+
+
+def test_fulfil_and_cancel_transitions_cannot_be_repeated(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+
+    fulfilled = tracker.record_promise(
+        description="重复兑现必须拒绝。",
+        committed_at=NOW,
+    )
+    tracker.fulfill_promise(
+        promise_id=fulfilled.promise_id,
+        fulfilled_at=NOW + timedelta(hours=1),
+    )
+    with pytest.raises(ValueError, match="Cannot fulfill promise in status fulfilled"):
+        tracker.fulfill_promise(promise_id=fulfilled.promise_id)
+
+    cancelled = tracker.record_promise(
+        description="重复取消必须拒绝。",
+        committed_at=NOW + timedelta(hours=2),
+    )
+    tracker.cancel_promise(
+        promise_id=cancelled.promise_id,
+        cancellation_reason="用户取消。",
+        cancelled_at=NOW + timedelta(hours=3),
+    )
+    with pytest.raises(ValueError, match="Cannot cancel promise in status cancelled"):
+        tracker.cancel_promise(
+            promise_id=cancelled.promise_id,
+            cancellation_reason="重复取消。",
+        )
+
+    assert store.get_payload(fulfilled.promise_id)["revision"] == 2
+    assert store.get_payload(cancelled.promise_id)["revision"] == 2
 
 
 def test_rapport_and_posture_evaluation(tmp_path):
