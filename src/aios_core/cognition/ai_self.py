@@ -680,6 +680,11 @@ class AISelfMindTracker:
             raise ValueError(f"Cannot fulfill promise in status {cur_status}")
 
         dt = as_utc(fulfilled_at or datetime.now(timezone.utc), "fulfilled_at")
+        lrn_at = max(datetime.now(timezone.utc), old_claim.learned_at)
+        rec_at = lrn_at
+        new_source_refs = [
+            SourceRef(object_id=old_claim.object_id, revision=old_claim.revision)
+        ]
         meta = dict(old_claim.metadata)
         meta["promise_status"] = PromiseStatus.FULFILLED.value
         meta["accounting_type"] = "CREDIT_RED_LINE_OFFSET"
@@ -687,10 +692,14 @@ class AISelfMindTracker:
         meta["fulfilled_at"] = dt.isoformat()
         meta["supersedes_revision"] = old_claim.revision
         if fulfilment_evidence_ref is not None:
-            meta["fulfilment_evidence_ref"] = fulfilment_evidence_ref.model_dump(mode="python")
-
-        lrn_at = max(datetime.now(timezone.utc), old_claim.learned_at)
-        rec_at = lrn_at
+            validated_fulfilment_ref = self._validate_pinned_context_evidence(
+                fulfilment_evidence_ref,
+                known_at=lrn_at,
+            )
+            meta["fulfilment_evidence_ref"] = validated_fulfilment_ref.model_dump(
+                mode="python"
+            )
+            new_source_refs.append(validated_fulfilment_ref)
 
         new_claim = Claim(
             object_id=old_claim.object_id,
@@ -700,7 +709,7 @@ class AISelfMindTracker:
             learned_at=lrn_at,
             recorded_at=rec_at,
             created_by="ai_self:promise_engine",
-            source_refs=[SourceRef(object_id=old_claim.object_id, revision=old_claim.revision)],
+            source_refs=new_source_refs,
             claimant_id=old_claim.claimant_id,
             claim_type=ClaimType.PROMISE,
             content=old_claim.content,
