@@ -3523,3 +3523,11 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
     annotation_hit = next(item for item in hits if item["object_id"] == annotation_id)
     assert annotation_hit["object_type"] == "reinterpretation"
 
+    expanded = runtime._expand_recall(
+        "synthetic annotation recall marker",
+        limit=20,
+    )
+    expanded_ids = {item["object_id"] for item in expanded}
+    assert target.object_id in expanded_ids
+    assert annotation_id in expanded_ids
+
