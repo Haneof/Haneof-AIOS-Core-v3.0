@@ -20,6 +20,9 @@ from aios_core.summaries.dimension_summary import (
     DimensionSummarySource,
 )
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
+from aios_core.runtime.capabilities import CapabilityCall
+from aios_core.runtime.cognitive_runtime import ModelDirective
+from aios_core.runtime.turn_runtime import FusedTurnRuntime
 
 
 DAY = datetime(2026, 9, 20, 0, 0, tzinfo=timezone.utc)
@@ -154,7 +157,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     noise = _commit_observation(
         store,
         object_id="obs_dimension_summary_confirmed_garbage",
-        value="广告噪声：无长期价值",
+        value="广告噪声：无长期价值；synthetic garbage sentinel",
         occurred_at=DAY + timedelta(hours=11),
     )
     index.catch_up()
@@ -165,7 +168,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     before_cleaning = DimensionSummaryService(store=store, index=index)
     historical_day = before_cleaning.commit(
         _summary_window(before_cleaning),
-        content="历史日总结包含了后来被确认的广告噪声。",
+        content="Historical day summary includes the synthetic garbage sentinel.",
         generated_at=DAY + timedelta(hours=23),
     )
     historical_day_payload = store.get_payload(historical_day.object_id)
@@ -247,7 +250,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     )
     historical_week = before_cleaning.commit(
         historical_week_input,
-        content="历史周总结引用了日总结。",
+        content="Historical week summary refers to the day summary and garbage sentinel.",
         generated_at=DAY + timedelta(days=1),
     )
     day_summary_payload = store.get_payload(historical_day.object_id)
@@ -260,6 +263,52 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         ref["object_id"] == historical_day.object_id
         for ref in week_summary_payload["source_refs"]
     )
+
+    def chat_search(*, session_id: str, occurred_at: datetime) -> list[dict]:
+        observed: list[list[dict]] = []
+
+        def model(snapshot):
+            if not snapshot.capability_history:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="search_world",
+                            arguments={"query": "garbage sentinel", "limit": 20},
+                        ),
+                    )
+                )
+            result = snapshot.capability_history[-1]
+            assert result.ok is True
+            observed.append(list(result.data))
+            return ModelDirective(response="synthetic memory search completed")
+
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=model,
+            subject_id="user_1",
+        )
+        outcome = runtime.run_turn(
+            session_id=session_id,
+            turn_index=1,
+            user_input="Search the synthetic garbage sentinel in memory.",
+            current_topic="garbage sentinel",
+            occurred_at=occurred_at,
+        )
+        assert outcome.runtime.response == "synthetic memory search completed"
+        assert len(observed) == 1
+        return observed[0]
+
+    # Before the independent review is known, the normal chat capability must
+    # still retrieve both existing summaries and their raw source observation.
+    before_review_hits = chat_search(
+        session_id="garbage-summary-chat-before-review",
+        occurred_at=DAY + timedelta(days=1, minutes=1),
+    )
+    before_review_ids = {item["object_id"] for item in before_review_hits}
+    assert historical_day.object_id in before_review_ids
+    assert historical_week.object_id in before_review_ids
+    assert noise.object_id in before_review_ids
 
     writeback = CognitionWritebackService(
         store=store,
@@ -284,13 +333,13 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
         record_refs=(ObjectRef(object_id=noise.object_id, revision=1),),
         candidate_reason="synthetic isolated expired advertisement",
-        submitted_at=DAY + timedelta(hours=11, minutes=2),
+        submitted_at=DAY + timedelta(days=1, hours=1, minutes=2),
     )
     confirmed = review.review_candidate(
         candidate_ref=candidate_ref,
         decision="confirm",
         reason="independent synthetic second pass confirms non-durable noise",
-        reviewed_at=DAY + timedelta(hours=12),
+        reviewed_at=DAY + timedelta(days=1, hours=2),
         reviewer_id="synthetic-independent-reviewer",
     )
     assert confirmed.review_state.value == "confirmed"
@@ -299,6 +348,23 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         revision=2,
     )
     index.catch_up()
+
+    # The chat retrieval boundary must enforce the newly confirmed exclusion,
+    # not merely the summary-builder's source filter. Historical World objects
+    # remain intact and CURRENT in storage; only model-facing retrieval omits them.
+    after_review_hits = chat_search(
+        session_id="garbage-summary-chat-after-review",
+        occurred_at=DAY + timedelta(days=1, hours=3),
+    )
+    after_review_ids = {item["object_id"] for item in after_review_hits}
+    assert historical_day.object_id not in after_review_ids
+    assert historical_week.object_id not in after_review_ids
+    assert noise.object_id not in after_review_ids
+    assert store.get_payload(historical_day.object_id)["summary_status"] == "current"
+    assert store.get_payload(historical_week.object_id)["summary_status"] == "current"
+    assert store.get_payload(noise.object_id, revision=1)["value"].endswith(
+        "synthetic garbage sentinel"
+    )
 
     durable_admission = GarbageSourceAdmission(
         store=store,
