@@ -276,22 +276,44 @@ class VoiceprintLSHIndex:
         except KeyError:
             raise KeyError(f"unknown voiceprint_id: {voiceprint_id!r}") from None
 
-    def candidate_search(self, feature: Sequence[float], k: int = 10) -> List[Tuple[str, int]]:
-        """查询特征 → 汉明距离升序的 top-k 候选 (voiceprint_id, distance)。"""
+    def candidate_search(
+        self,
+        feature: Sequence[float],
+        k: int = 10,
+        *,
+        entity_id: Optional[str] = None,
+    ) -> List[Tuple[str, int]]:
+        """按相似度检索候选，但只允许复用同一实体绑定的声纹。
+
+        未绑定查询只能看到未绑定候选；显式实体查询只能看到绑定到该实体
+        的候选。LSH 是候选召回机制，不得跨实体转移身份。
+        """
+        if len(feature) != FEATURE_DIM:
+            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(feature)}")
+        if isinstance(k, bool) or not isinstance(k, int) or k < 0:
+            raise ValueError("k must be a non-negative integer")
         normalized = _normalize(feature)
         query_signature = lsh_signature(normalized, self._planes)
         ranked = sorted(
             (
                 (vp_id, hamming_distance(query_signature, signature))
                 for vp_id, signature in self._signatures.items()
+                if self._entity_ids.get(vp_id) == entity_id
             ),
             key=lambda pair: (pair[1], pair[0]),
         )
         return ranked[:k]
 
-    def assign_slice(self, feature: Sequence[float]) -> str:
-        """将一条音频切片指派给最近的已注册声纹（聚类分配）。"""
-        top = self.candidate_search(feature, k=1)
+    def assign_slice(
+        self,
+        feature: Sequence[float],
+        *,
+        entity_id: Optional[str] = None,
+    ) -> str:
+        """只在相同实体绑定范围内将音频切片指派给最近声纹。"""
+        top = self.candidate_search(feature, k=1, entity_id=entity_id)
+        if not top:
+            raise LookupError("no voiceprint candidate for the requested entity binding")
         return top[0][0]
 
     def __len__(self) -> int:
