@@ -97,8 +97,7 @@ def test_sensor_reality_and_conversation_sources_share_dimension_summary_pipelin
     )
     # Wearable -> canonical Reality adapter -> shared keyword index is immediate.
     assert index.watermark() == store.current_world_revision()
-    wearable_search = index.recall_candidates(
-        "wearable",
+    wearable_search = index.search_mind(
         subject="user_1",
         dimension="dim:wearable_motion",
         object_types=("observation",),
