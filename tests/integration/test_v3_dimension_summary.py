@@ -538,3 +538,26 @@ def test_superseded_observation_stales_old_summary_then_scheduler_rebuilds_curre
     assert [ref["object_id"] for ref in latest["source_refs"]] == [
         "obs_dimension_summary_replacement"
     ]
+
+
+def test_dimension_summary_commit_rejects_empty_source_window(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    index = WorldSearchIndex(store.db_path, store=store)
+    service = DimensionSummaryService(store=store, index=index)
+    prepared = service.prepare(
+        dimension="dim:empty_window",
+        granularity="day",
+        window_start=NOW,
+        window_end=NOW + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert prepared.sources == ()
+    with pytest.raises(
+        ValueError,
+        match="cannot publish a dimension summary without admitted sources",
+    ):
+        service.commit(
+            prepared,
+            content="空来源不能构成有效的时间总结。",
+            generated_at=NOW + timedelta(days=1),
+        )
+    assert not store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1")
