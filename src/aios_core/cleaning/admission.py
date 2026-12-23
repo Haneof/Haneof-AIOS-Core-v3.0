@@ -566,9 +566,22 @@ class GarbageSourceAdmission:
                         ):
                             excluded = True
                             break
-                elif is_cross_dimension_digest or derive_dimension(source, source_type) != dimension:
-                    # Single-dimension summaries only cite sources from their own
-                    # declared axis; the daily digest only cites day Summaries.
+                else:
+                    expected_source_dimension = (
+                        "dim:ai_self"
+                        if dimension == AI_SELF_MAINTENANCE_DIMENSION
+                        else dimension
+                    )
+                    if (
+                        is_cross_dimension_digest
+                        or derive_dimension(source, source_type) != expected_source_dimension
+                    ):
+                        # Single-dimension summaries cite their own axis. The
+                        # AI-Self maintenance summary has one explicit same-owner
+                        # contract: dim:ai_self sources feed dim:ai_self_maintenance.
+                        excluded = True
+                        break
+                if self._summary_is_excluded(
                     excluded = True
                     break
                 # A source must still be the latest revision at this knowledge cut.
