@@ -4212,18 +4212,17 @@ class FusedTurnRuntime:
                 if not self._admit_memory_source(hit.object_id, hit.object_type, payload):
                     continue
                 source_kind = str(payload.get("source_kind") or "").strip().casefold()
-            metadata = payload.get("metadata")
-            if not isinstance(metadata, Mapping):
-                metadata = {}
-            dimension = str(metadata.get("dimension") or "").strip()
-            # ConversationIngestor uses source_kind="user_ai_interaction"; the
-            # canonical interaction dimension is the stronger guard because it
-            # survives compatible ingestors that choose a different source label.
-            if (
-                source_kind in {"conversation", "user_ai_interaction"}
-                or dimension == INTERACTION_DIMENSION
-            ):
-                continue
+                metadata = payload.get("metadata")
+                if not isinstance(metadata, Mapping):
+                    metadata = {}
+                dimension = str(metadata.get("dimension") or "").strip()
+                # Conversation Observations never open the history gate; non-dialogue
+                # facts in either authorized World can.
+                if (
+                    source_kind in {"conversation", "user_ai_interaction"}
+                    or dimension == INTERACTION_DIMENSION
+                ):
+                    continue
                 return True, "indexed_external_observation_anchor"
 
         return False, None
