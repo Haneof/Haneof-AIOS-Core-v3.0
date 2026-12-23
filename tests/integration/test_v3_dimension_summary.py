@@ -363,6 +363,8 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     def auto_model(snapshot):
         card_ids = {card["object_id"] for card in snapshot.cockpit["memory_cards"]}
         auto_observed["card_ids"] = card_ids
+        auto_observed["topic_state"] = snapshot.cockpit["task_context"]["topic_state"]
+        assert auto_observed["topic_state"]["history_may_help"] is True
         assert historical_day.object_id not in card_ids
         assert historical_week.object_id not in card_ids
         assert noise.object_id not in card_ids
@@ -378,11 +380,11 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         session_id="garbage-summary-auto-recommendation-after-review",
         turn_index=1,
         user_input="Before, revisit the synthetic garbage sentinel memory.",
-        current_topic="garbage sentinel",
         occurred_at=DAY + timedelta(days=1, hours=3, minutes=1),
     )
     assert auto_result.runtime.response == "synthetic automatic recall rejected stale summaries"
     assert "card_ids" in auto_observed
+    assert auto_observed["topic_state"]["history_may_help"] is True
 
     # The chat retrieval boundary must enforce the newly confirmed exclusion,
     # not merely the summary-builder's source filter. Historical World objects
