@@ -2931,6 +2931,21 @@ class FusedTurnRuntime:
                 target_payload,
             )
 
+        # World hits and projection-only annotations share the same final
+        # prompt-time trust boundary. Candidate generation is rebuildable and may
+        # race a new revision, retraction, tombstone, or invalidating annotation.
+        guard = self.index.check_prompt_card(
+            hit.object_id,
+            hit.revision,
+            hit.object_type,
+            allowed_subject_ids=(
+                self.subject_id,
+                self.ai_world.ai_subject_id,
+            ),
+            as_of=self._active_turn_time,
+        )
+        if not guard.ok:
+            return False
         payload = self.store.get_payload(
             hit.object_id,
             revision=hit.revision,
