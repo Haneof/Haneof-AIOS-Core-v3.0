@@ -186,7 +186,6 @@ class WearableSensorPipeline:
                     "source_family": str(metadata.get("source_family") or "wearable_sensor"),
                     "legacy_pipeline": "WearableSensorPipeline",
                     "legacy_created_by": observation.created_by,
-                    "ingest_reason": reason,
                     "source_record_range": {
                         "first_occurred_at": occurred_at.isoformat(),
                         "last_occurred_at": (
@@ -484,8 +483,18 @@ class WearableSensorPipeline:
         raw_audio_bytes: bytes | None = None,
         is_environment_noise: bool = False,
         occurred_at: datetime | None = None,
+        source_event_id: str | None = None,
+        device: str = "band_wearable_mic",
     ) -> tuple[SensorIngestSummary, Observation | None]:
         """Ingest mic audio event with Voiceprint LSH, 180d TTL, and Iron Rule 4 byte purging."""
+        if source_event_id is not None:
+            source_event_id = str(source_event_id).strip()
+            if not source_event_id:
+                raise ValueError("source_event_id must not be blank")
+            if occurred_at is None:
+                raise ValueError("stable audio source_event_id requires occurred_at")
+        if not isinstance(device, str) or not device.strip():
+            raise ValueError("device must not be blank")
         purged_bytes = 0
         if raw_audio_bytes:
             purged_bytes = len(raw_audio_bytes)
@@ -538,7 +547,16 @@ class WearableSensorPipeline:
             recorded_at=now,
             created_by="pipeline:wearable_audio",
             source_kind="wearable_mic",
-            metadata={"dimension": "dim:wearable_audio", "source_family": "wearable_sensor"},
+            metadata={
+                "dimension": "dim:wearable_audio",
+                "source_family": "wearable_sensor",
+                "device": device.strip(),
+                **(
+                    {"source_event_id": source_event_id}
+                    if source_event_id is not None
+                    else {}
+                ),
+            },
             modality="audio_transcript",
             value={
                 "transcript": transcript,
@@ -572,8 +590,18 @@ class WearableSensorPipeline:
         quality_score: float,
         raw_image_bytes: bytes | None = None,
         occurred_at: datetime | None = None,
+        source_event_id: str | None = None,
+        device: str = "band_wearable_camera",
     ) -> tuple[SensorIngestSummary, Observation | None]:
         """Ingest wearable camera snapshot with Article 33.5 quality gate and byte purge."""
+        if source_event_id is not None:
+            source_event_id = str(source_event_id).strip()
+            if not source_event_id:
+                raise ValueError("source_event_id must not be blank")
+            if occurred_at is None:
+                raise ValueError("stable camera source_event_id requires occurred_at")
+        if not isinstance(device, str) or not device.strip():
+            raise ValueError("device must not be blank")
         purged_bytes = 0
         if raw_image_bytes:
             purged_bytes = len(raw_image_bytes)
@@ -599,7 +627,16 @@ class WearableSensorPipeline:
             recorded_at=now,
             created_by="pipeline:wearable_camera",
             source_kind="wearable_camera",
-            metadata={"dimension": "dim:wearable_camera", "source_family": "wearable_sensor"},
+            metadata={
+                "dimension": "dim:wearable_camera",
+                "source_family": "wearable_sensor",
+                "device": device.strip(),
+                **(
+                    {"source_event_id": source_event_id}
+                    if source_event_id is not None
+                    else {}
+                ),
+            },
             modality="image_caption",
             value={
                 "caption": caption,
