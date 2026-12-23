@@ -3120,7 +3120,39 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
     assert latest["metadata"]["dimension"] == expected_dimension
     assert latest["content"] == revised_statement
 
-    chat = runtime.run_turn(
+    # Reopen the durable World after the C14 write. The following ordinary
+    # session must load this exact owner-scoped revision and its evidence set.
+    reopened = SQLiteWorldStore(tmp_path / "world.db")
+    reopened_index = WorldSearchIndex(tmp_path / "world.db", store=reopened)
+    reopened_index.rebuild()
+    persisted = reopened.get_payload(claim_id)
+    assert persisted["revision"] == 2
+    assert persisted["subject_id"] == expected_subject
+    assert persisted["metadata"]["dimension"] == expected_dimension
+    assert persisted["content"] == revised_statement
+    support_refs = persisted["support_evidence_set_refs"]
+    assert len(support_refs) == 1
+    support = reopened.get_payload(
+        support_refs[0]["object_id"],
+        revision=support_refs[0]["revision"],
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in support["member_refs"]
+    } == {
+        (user_ref.object_id, 1),
+        (assistant_ref.object_id, 1),
+    }
+    assert persisted["metadata"]["revision_evidence_set_ref"] == support_refs[0]
+
+    # A separate runtime instance, not the C14 process, must expose the
+    # persisted revision under the correct User or AI-Self cockpit partition.
+    chat_runtime = FusedTurnRuntime(
+        store=reopened,
+        index=reopened_index,
+        model_handler=model,
+    )
+    chat = chat_runtime.run_turn(
         session_id=f"c14-{domain.value}-maintenance-new-session",
         turn_index=1,
         user_input="继续处理当前工程任务。",
