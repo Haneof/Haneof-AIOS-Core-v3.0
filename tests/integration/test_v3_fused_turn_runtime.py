@@ -8,7 +8,7 @@ from aios_core.ai_world import (
     AIWorldCognitionService,
     AIWorldDomain,
 )
-from aios_core.cleaning import GarbageRetractionService
+from aios_core.cleaning import GarbageReviewService
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
@@ -139,15 +139,28 @@ def test_ingested_conversation_summary_is_readable_by_a_later_chat_turn(tmp_path
         ),
         learned_at=NOW + timedelta(minutes=1),
     )
-    GarbageRetractionService(
+    garbage_review = GarbageReviewService(
         store=store,
         index=index,
         subject_id="user_1",
-    ).retract(
+    )
+    candidate_ref = garbage_review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
-        record_ref=ObjectRef(object_id=ingested.user_observation_id, revision=1),
-        reason="synthetic confirmed non-durable noise",
-        changed_at=NOW + timedelta(minutes=2),
+        record_refs=(ObjectRef(object_id=ingested.user_observation_id, revision=1),),
+        candidate_reason="synthetic non-durable recall marker noise",
+        submitted_at=NOW + timedelta(minutes=1, seconds=30),
+    )
+    confirmed = garbage_review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms non-durable noise",
+        reviewed_at=NOW + timedelta(minutes=2),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert confirmed.retraction_claim_ref == ObjectRef(
+        object_id=claim.claim_id,
+        revision=2,
     )
     index.catch_up()
 
@@ -2135,15 +2148,28 @@ def test_confirmed_garbage_is_hidden_from_chat_recall_and_projection_but_histori
         ),
         learned_at=NOW + timedelta(minutes=11),
     )
-    GarbageRetractionService(
+    garbage_review = GarbageReviewService(
         store=store,
         index=index,
         subject_id="user_1",
-    ).retract(
+    )
+    candidate_ref = garbage_review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
-        record_ref=ObjectRef(object_id=noise.object_id, revision=1),
-        reason="二次门禁确认：无长期价值广告噪声",
-        changed_at=NOW + timedelta(minutes=20),
+        record_refs=(ObjectRef(object_id=noise.object_id, revision=1),),
+        candidate_reason="synthetic advertisement noise for independent review",
+        submitted_at=NOW + timedelta(minutes=16),
+    )
+    confirmed = garbage_review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms non-durable advertisement noise",
+        reviewed_at=NOW + timedelta(minutes=20),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert confirmed.retraction_claim_ref == ObjectRef(
+        object_id=claim.claim_id,
+        revision=2,
     )
     index.catch_up()
 
