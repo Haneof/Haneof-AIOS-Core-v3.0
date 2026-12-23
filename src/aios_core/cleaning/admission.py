@@ -11,19 +11,25 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Iterable
 
-from aios_core.contracts.enums import ObjectType
-from aios_core.contracts.models import Claim, Dependency, EvidenceSet
+from aios_core.contracts.enums import GarbageReviewState, ObjectType
+from aios_core.contracts.models import (
+    Claim,
+    Dependency,
+    EvidenceSet,
+    GarbageReviewCandidate,
+    Observation,
+)
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import as_utc
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
 class GarbageSourceAdmission:
-    """Exclude exact source revisions cited by any durably retracted Claim.
+    """Exclude source revisions only after a durable two-pass garbage confirmation.
 
-    Retraction is a historical event. Its dependency edge remains authoritative
-    even if a later process adds another Claim revision. The snapshot refreshes
-    whenever the authoritative World revision advances.
+    Ordinary cognition retractions also use ``counter_refs``; those references are
+    valid correction evidence and must remain admissible. Garbage exclusion therefore
+    requires the confirmed-candidate dependency chain plus exact evidence closure.
     """
 
     def __init__(
@@ -64,6 +70,151 @@ class GarbageSourceAdmission:
         )
         return [Dependency.model_validate(row) for row in rows]
 
+    def _confirmed_garbage_records(
+        self,
+        *,
+        subject_id: str,
+        knowledge_cutoff: datetime | None,
+    ) -> dict[tuple[str, int], frozenset[tuple[str, int]]]:
+        """Return exact retraction revisions backed by a complete CONFIRMED audit."""
+        rows = self.store.iter_latest_payloads(
+            object_type=ObjectType.DEPENDENCY,
+            subject_id=subject_id,
+            payload_equals={
+                "dependency_type": "garbage_review_candidate_confirmed_by_retraction",
+            },
+            knowledge_cutoff=knowledge_cutoff,
+        )
+        confirmed: dict[tuple[str, int], frozenset[tuple[str, int]]] = {}
+        for raw_edge in rows:
+            edge = Dependency.model_validate(raw_edge)
+            candidate_ref = edge.dependent_ref
+            retraction_ref = edge.dependency_ref
+            if candidate_ref.revision is None or retraction_ref.revision is None:
+                raise ValueError("garbage confirmation dependency must pin both revisions")
+
+            try:
+                candidate = GarbageReviewCandidate.model_validate(
+                    self.store.get_payload(
+                        candidate_ref.object_id,
+                        revision=candidate_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                )
+                retracted_claim = Claim.model_validate(
+                    self.store.get_payload(
+                        retraction_ref.object_id,
+                        revision=retraction_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                )
+                target_claim = Claim.model_validate(
+                    self.store.get_payload(
+                        candidate.target_claim_ref.object_id,
+                        revision=candidate.target_claim_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                )
+            except Exception as exc:
+                raise ValueError(
+                    "confirmed garbage review dependency chain is incomplete"
+                ) from exc
+
+            if (
+                candidate.subject_id != subject_id
+                or candidate.revision != candidate_ref.revision
+                or candidate.review_state is not GarbageReviewState.CONFIRMED
+                or candidate.retraction_claim_ref != retraction_ref
+                or candidate.target_claim_ref.object_id != retraction_ref.object_id
+                or candidate.target_claim_ref.revision is None
+                or retraction_ref.revision != candidate.target_claim_ref.revision + 1
+                or retracted_claim.subject_id != subject_id
+                or retracted_claim.object_id != retraction_ref.object_id
+                or retracted_claim.revision != retraction_ref.revision
+                or retracted_claim.status != "retracted"
+                or retracted_claim.metadata.get("revision_mode") != "retract"
+                or retracted_claim.metadata.get("supersedes_revision")
+                != candidate.target_claim_ref.revision
+                or target_claim.subject_id != subject_id
+                or target_claim.object_id != candidate.target_claim_ref.object_id
+                or target_claim.revision != candidate.target_claim_ref.revision
+            ):
+                raise ValueError(
+                    "confirmed garbage review dependency chain failed validation"
+                )
+
+            confirmation_edges = self._dependencies(
+                subject_id=subject_id,
+                dependency_type="garbage_review_candidate_confirmed_by_retraction",
+                dependent_ref=candidate_ref,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if (
+                len(confirmation_edges) != 1
+                or confirmation_edges[0].dependency_ref != retraction_ref
+            ):
+                raise ValueError("confirmed garbage retraction edge is not exact")
+
+            target_edges = self._dependencies(
+                subject_id=subject_id,
+                dependency_type="garbage_review_candidate_targets_claim",
+                dependent_ref=candidate_ref,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if (
+                len(target_edges) != 1
+                or target_edges[0].dependency_ref != candidate.target_claim_ref
+            ):
+                raise ValueError("confirmed garbage candidate target edge is incomplete")
+
+            record_edges = self._dependencies(
+                subject_id=subject_id,
+                dependency_type="garbage_review_candidate_targets_record",
+                dependent_ref=candidate_ref,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            candidate_records = {
+                (ref.object_id, int(ref.revision))
+                for ref in candidate.record_refs
+                if ref.revision is not None
+            }
+            durable_records = {
+                (item.dependency_ref.object_id, item.dependency_ref.revision)
+                for item in record_edges
+            }
+            if (
+                len(candidate_records) != len(candidate.record_refs)
+                or len(record_edges) != len(candidate.record_refs)
+                or durable_records != candidate_records
+            ):
+                raise ValueError("confirmed garbage source dependency closure is incomplete")
+
+            for record_ref in candidate.record_refs:
+                try:
+                    observation = Observation.model_validate(
+                        self.store.get_payload(
+                            record_ref.object_id,
+                            revision=record_ref.revision,
+                            knowledge_cutoff=knowledge_cutoff,
+                        )
+                    )
+                except Exception as exc:
+                    raise ValueError(
+                        "confirmed garbage source is not a durable Observation"
+                    ) from exc
+                if observation.subject_id not in self.subject_ids:
+                    raise ValueError(
+                        "confirmed garbage source crosses the configured subject scope"
+                    )
+
+            key = (retraction_ref.object_id, retraction_ref.revision)
+            previous = confirmed.get(key)
+            if previous is not None and previous != frozenset(candidate_records):
+                raise ValueError("conflicting confirmed garbage records for one Claim revision")
+            confirmed[key] = frozenset(candidate_records)
+
+        return confirmed
+
     def _rebuild(
         self,
         world_revision: int,
@@ -71,6 +222,10 @@ class GarbageSourceAdmission:
     ) -> None:
         excluded: set[tuple[str, int]] = set()
         for subject_id in self.subject_ids:
+            confirmed_garbage = self._confirmed_garbage_records(
+                subject_id=subject_id,
+                knowledge_cutoff=knowledge_cutoff,
+            )
             # The immutable retraction Dependency is the event anchor. Do not
             # discover retractions by scanning only current Claims: a later Claim
             # revision must not erase the history of a confirmed garbage decision.
@@ -90,6 +245,14 @@ class GarbageSourceAdmission:
                 evidence_ref = edge.dependency_ref
                 if claim_ref.revision is None or evidence_ref.revision is None:
                     raise ValueError("retraction dependency must pin claim and evidence revisions")
+                # A normal user correction also retracts a Claim using counter
+                # evidence. Only a separate, durable CONFIRMED garbage-review audit
+                # authorizes excluding those exact source revisions.
+                confirmed_records = confirmed_garbage.get(
+                    (claim_ref.object_id, claim_ref.revision)
+                )
+                if confirmed_records is None:
+                    continue
 
                 try:
                     raw_claim = self.store.get_payload(
@@ -153,6 +316,19 @@ class GarbageSourceAdmission:
                     for ref in evidence.counter_refs
                     if ref.revision is not None
                 }
+                declared_member_refs = {
+                    (ref.object_id, ref.revision)
+                    for ref in evidence.member_refs
+                    if ref.revision is not None
+                }
+                if (
+                    declared_refs != declared_member_refs
+                    or declared_refs != set(confirmed_records)
+                    or evidence.support_refs
+                ):
+                    raise ValueError(
+                        "confirmed garbage counter evidence differs from the reviewed source refs"
+                    )
                 if durable_refs != declared_refs:
                     raise ValueError(
                         "durable garbage source evidence dependencies are incomplete"
