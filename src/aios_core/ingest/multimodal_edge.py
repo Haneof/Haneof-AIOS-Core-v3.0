@@ -2,9 +2,9 @@
 
 落实宪法第 33 条第 5 款与用户最高原则（端侧存储铁律）：
 
-1. **画质退化亚毫秒粉碎**：昏暗 + 走动抖动场景下画质 < 0.4 的垃圾图片由
-   ``RawByteSink.purge`` 物理删除（500 张 < 5ms），主存储与内存中原始字节
-   保留量严格为 0 —— 端侧空间全部留给高价值结构化认知；
+1. **原始媒体不进入长期世界**：画质 < 0.4 的图片不写入主存储；可变 ``bytearray``
+   输入在内存中原地覆写。不可变 ``bytes`` 不能由 Python 原地清零，本管线只保证
+   不将其写入持久库或 RawByteSink。已暂存 blob 仅可由 ``RawByteSink.purge`` 按 ID 删除；
 2. **严禁主库持久化原始二进制大图**：达标图像只产出纯文本 Caption 语义摘要
    （``ImageSemanticObservation.raw_image_bytes_retained = False``）；
 3. **128 维声纹局部敏感哈希（LSH）**：``VoiceprintLSHIndex`` 支持 24 人高密
@@ -94,7 +94,8 @@ class RawByteSink:
     """端侧原始字节暂存池（宪法：只暂存、必粉碎，严禁长留主存储）。
 
     - ``sink`` 接收原始字节并计入保留量；
-    - ``purge`` 物理删除（dict.pop，无删除标记、无墓碑残留）；
+    - ``discard_unretained`` 不暂存输入；对 bytearray 原地覆写，不声称可擦写 bytes；
+    - ``purge`` 仅按已暂存 blob ID 物理删除（dict.pop，无删除标记、无墓碑残留）；
     - ``retained_bytes`` 是"主存储与内存原始字节保留量"的唯一审计口径。
     """
 
