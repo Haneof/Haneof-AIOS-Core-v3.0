@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import logging
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
@@ -4806,7 +4807,7 @@ class FusedTurnRuntime:
                 allowed_actions = {"add", "keep", "revise", "retract", "uncertain"}
                 for proposed in raw_facts:
                     if not isinstance(proposed, Mapping):
-                        continue
+                        raise ValueError("T2' action must be a mapping")
                     proposed_domain = str(proposed.get("domain") or "").strip()
                     if proposed_domain not in {
                         AIWorldDomain.USER_UNDERSTANDING.value,
@@ -4820,8 +4821,23 @@ class FusedTurnRuntime:
                     if proposed_action == "add":
                         if not str(proposed.get("statement") or "").strip():
                             raise ValueError("T2' add action requires a non-blank statement")
+                        try:
+                            confidence = float(proposed.get("confidence", 0.9))
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("T2' add confidence must be numeric") from exc
+                        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                            raise ValueError("T2' add confidence must be between 0 and 1")
+                        tags = proposed.get("tags") or ["core_context"]
+                        if (
+                            not isinstance(tags, Sequence)
+                            or isinstance(tags, (str, bytes))
+                            or any(not isinstance(tag, str) or not tag.strip() for tag in tags)
+                        ):
+                            raise ValueError("T2' add tags must be a sequence of non-blank strings")
                         continue
                     if proposed_action == "uncertain":
+                        if not str(proposed.get("reason") or "").strip():
+                            raise ValueError("T2' uncertain action requires a reason")
                         continue
 
                     proposed_ref = proposed.get("target_ref")
@@ -4862,10 +4878,15 @@ class FusedTurnRuntime:
                         )
                     if not str(proposed.get("reason") or "").strip():
                         raise ValueError("T2' maintenance action requires reason")
-                    if proposed_action == "revise" and not str(
-                        proposed.get("replacement_statement") or ""
-                    ).strip():
-                        raise ValueError("T2' revise requires replacement_statement")
+                    if proposed_action == "revise":
+                        if not str(proposed.get("replacement_statement") or "").strip():
+                            raise ValueError("T2' revise requires replacement_statement")
+                        try:
+                            confidence = float(proposed.get("confidence", candidate["confidence"]))
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("T2' revise confidence must be numeric") from exc
+                        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                            raise ValueError("T2' revise confidence must be between 0 and 1")
                 persisted: list[dict[str, Any]] = []
                 for fact in raw_facts:
                     if not isinstance(fact, Mapping):
