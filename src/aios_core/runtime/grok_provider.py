@@ -665,6 +665,29 @@ class GrokStreamingProvider:
     def __init__(self, config: GrokProviderConfig | None = None) -> None:
         self.config = config or GrokProviderConfig()
         self._endpoint = f"{self.config.base_url.rstrip('/')}/chat/completions"
+        self._model_call_recorder: Callable[
+            [str, ModelUsage | None, ModelCallProvenance | None], None
+        ] | None = None
+
+    def set_model_call_recorder(
+        self,
+        recorder: Callable[
+            [str, ModelUsage | None, ModelCallProvenance | None], None
+        ] | None,
+    ) -> None:
+        """Attach the non-World ledger sink for auxiliary provider invocations."""
+        if recorder is not None and not callable(recorder):
+            raise TypeError("model call recorder must be callable")
+        self._model_call_recorder = recorder
+
+    def _record_auxiliary_call(
+        self,
+        call_kind: str,
+        usage: ModelUsage | None,
+        provenance: ModelCallProvenance | None,
+    ) -> None:
+        if self._model_call_recorder is not None:
+            self._model_call_recorder(call_kind, usage, provenance)
 
     def stream_chat(
         self,
@@ -1247,11 +1270,12 @@ class GrokStreamingProvider:
             + json.dumps(request, ensure_ascii=False, sort_keys=True)
         )
         effective_model = model or self.config.default_model
-        text, _usage, _provenance = self.stream_chat(
+        text, usage, provenance = self.stream_chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             model=effective_model,
             temperature=0.2,
         )
+        self._record_auxiliary_call("dimension_summary", usage, provenance)
         summary = text.strip()
         if not summary:
             raise RuntimeError("dimension summary provider returned blank text")
