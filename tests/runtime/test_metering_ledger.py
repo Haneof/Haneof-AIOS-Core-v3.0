@@ -27,6 +27,8 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
             input_tokens=11,
             output_tokens=4,
             total_tokens=15,
+            reasoning_tokens=2,
+            cached_input_tokens=3,
             provider="openai",
             model="test-model",
             request_id="resp_meter_1",
@@ -36,6 +38,8 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
     assert int(store.current_world_revision()) == before
     assert store.list_payloads(subject_id="user_1") == []
     assert record.total_tokens == 15
+    assert record.reasoning_tokens == 2
+    assert record.cached_input_tokens == 3
 
     rows = ledger.list_model_calls(subject_id="user_1")
     assert rows == (record,)
@@ -198,5 +202,7 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
         }
 
     assert "background_attempt_id" in columns
+    assert "reasoning_tokens" in columns
+    assert "cached_input_tokens" in columns
     assert "idx_meter_background_attempt" in indexes
     assert int(store.current_world_revision()) == before
