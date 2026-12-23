@@ -27,10 +27,11 @@ from aios_core.contracts.enums import (
     SourceClass,
 )
 from aios_core.contracts.ids import new_object_id
-from aios_core.contracts.models import Claim, DimensionDefinition, ObjectRef
+from aios_core.contracts.models import Claim, DimensionDefinition, EvidenceSet, ObjectRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import SourceRef
-from aios_core.contracts.time import TemporalExtent, as_utc
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
+from aios_core.curves.dimension_curve import DimensionCurvePointReceipt, DimensionCurveTracker
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
@@ -93,6 +94,10 @@ class AISelfMindTracker:
         self.store = store
         self.ai_subject_id = ai_subject_id
         self.user_subject_id = user_subject_id
+        self.dimension_curves = DimensionCurveTracker(
+            store=store,
+            subject_id=ai_subject_id,
+        )
         # AI-Self dimensions are part of the resident model's baseline WORLD MAP,
         # not a side effect that should wait for the first promise write.
         # This also repairs pre-existing worlds as soon as the tracker is attached.
@@ -195,6 +200,115 @@ class AISelfMindTracker:
             except Exception:
                 pass
 
+    def record_rapport_snapshot(
+        self,
+        *,
+        known_at: datetime,
+    ) -> DimensionCurvePointReceipt | None:
+        """Persist one evidence-backed rapport point after a promise-ledger change.
+
+        Ordinary/historical mind reads remain pure. This method is called only after
+        a durable promise state transition, and records the score as a curve point
+        pinned to the exact promise revisions used by the deterministic formula.
+        """
+        cutoff = as_utc(known_at, "known_at")
+        promises = self.get_all_promises(as_of=cutoff)
+        assessment = self.evaluate_rapport(as_of=cutoff)
+        member_refs = [
+            ObjectRef(object_id=item.promise_id, revision=item.revision)
+            for item in promises
+        ]
+        if not member_refs:
+            # Rapport with no promise history is the initial baseline, not a
+            # transition. The dimension definition itself is the durable baseline.
+            return None
+        support_refs = [
+            ObjectRef(object_id=item.promise_id, revision=item.revision)
+            for item in promises
+            if item.status == PromiseStatus.FULFILLED
+        ]
+        counter_refs = [
+            ObjectRef(object_id=item.promise_id, revision=item.revision)
+            for item in promises
+            if item.status == PromiseStatus.PROMISED
+        ]
+        evidence_material = "|".join(
+            f"{item.promise_id}:{item.revision}:{item.status.value}"
+            for item in promises
+        )
+        evidence_digest = hashlib.sha256(
+            (
+                f"{self.ai_subject_id}|{cutoff.isoformat()}|{evidence_material}"
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        evidence_id = f"evset:ai_rapport:{evidence_digest}"
+        world_revision = self.store.current_world_revision()
+        evidence = EvidenceSet(
+            object_id=evidence_id,
+            subject_id=self.ai_subject_id,
+            occurred=TemporalExtent.point(cutoff),
+            learned_at=cutoff,
+            recorded_at=cutoff,
+            created_by="ai_self:rapport_curve",
+            purpose="Ground deterministic AI-self rapport score in promise-ledger revisions",
+            knowledge_window=KnowledgeWindow(
+                knowledge_cutoff=cutoff,
+                world_revision=world_revision,
+            ),
+            member_refs=member_refs,
+            support_refs=support_refs,
+            counter_refs=counter_refs,
+            selection_method="ai_self.promise_ledger.snapshot.v1",
+            aggregation_method="bounded_rapport_score",
+            aggregation_version="v1",
+        )
+        self.store.commit(
+            [evidence],
+            OperationRequest(
+                operation_name="ai_self.record_rapport_evidence",
+                arguments={
+                    "dimension_id": "dim:ai_rapport_depth",
+                    "promise_count": len(member_refs),
+                    "support_count": len(support_refs),
+                    "counter_count": len(counter_refs),
+                },
+                expected_world_revision=world_revision,
+                reason="Pin exact promise revisions behind an AI-self rapport point",
+                idempotency_key=f"ai-self-rapport-evidence:{evidence_id}",
+                source_class=SourceClass.AI_COGNITION,
+            ),
+        )
+        persisted_evidence = self.store.get_payload(evidence_id)
+        evidence_ref = ObjectRef(
+            object_id=evidence_id,
+            revision=int(persisted_evidence["revision"]),
+        )
+        dimension = self.store.get_payload("dim:ai_rapport_depth")
+        dimension_ref = ObjectRef(
+            object_id="dim:ai_rapport_depth",
+            revision=int(dimension["revision"]),
+        )
+        for point in self.dimension_curves.query_points(
+            "dim:ai_rapport_depth",
+            start_time=cutoff,
+            end_time=cutoff,
+        ):
+            if (
+                point.value == assessment.rapport_score
+                and point.source_evidence_set_ref == evidence_ref
+            ):
+                return None
+        return self.dimension_curves.record_point(
+            dimension_ref=dimension_ref,
+            point_time=cutoff,
+            value=assessment.rapport_score,
+            confidence=0.8,
+            granularity="hour",
+            source_evidence_set_ref=evidence_ref,
+            created_by="ai_self:rapport_curve",
+            recorded_at=cutoff,
+        )
+
     def record_promise(
         self,
         *,
@@ -247,6 +361,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([claim], op)
+        self.record_rapport_snapshot(known_at=dt)
 
         return PromiseReceipt(
             promise_id=promise_id,
@@ -316,6 +431,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([new_claim], op)
+        self.record_rapport_snapshot(known_at=lrn_at)
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
@@ -376,6 +492,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([new_claim], op)
+        self.record_rapport_snapshot(known_at=lrn_at)
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
