@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from aios_core.context.continuity import ConversationContinuityService
-from aios_core.contracts.enums import SourceClass
+from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -174,3 +174,92 @@ def test_external_fact_and_grounded_claim_remain_proactively_recallable(tmp_path
 
     claim_bundle = recommender.recommend(current_topic="提前十分钟到场")
     assert any(card.object_id == receipt.claim_id for card in claim_bundle.cards)
+
+def test_runtime_can_recall_relevant_ai_self_world_without_widening_default_scope(tmp_path):
+    store, index = _system(tmp_path)
+    occurred = NOW - timedelta(days=1)
+    ai_memory = Observation(
+        object_id="obs:ai-self:rapport:recall-only",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(occurred),
+        learned_at=occurred,
+        recorded_at=occurred,
+        created_by="test:ai_self_recall",
+        source_kind="ai_self_mind",
+        modality="text",
+        value="AI-self rapport ledger records fulfilled promises and mutual trust trajectory.",
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "rapport_tier": "亲和陪伴",
+        },
+    )
+    store.commit(
+        [ai_memory],
+        OperationRequest(
+            operation_name="test.seed_ai_self_recall_memory",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic AI-self dimension for scoped recall",
+            idempotency_key="test:ai-self-rapport-recall",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index.rebuild()
+    recommender = ProactiveMemoryRecommender(index=index, store=store)
+    query = "fulfilled promises mutual trust trajectory rapport ledger"
+
+    # Existing callers retain the single-user scope by default.
+    user_only = recommender.recommend(
+        current_topic=query,
+        subject_id="user_1",
+        as_of=NOW,
+    )
+    assert all(card.object_id != ai_memory.object_id for card in user_only.cards)
+
+    # Runtime explicitly opens only the current user's World and AI-self World.
+    multi_world = recommender.recommend(
+        current_topic=query,
+        subject_id="user_1",
+        source_subject_ids=("user_1", "ai_agent_self"),
+        as_of=NOW,
+    )
+    ai_cards = [card for card in multi_world.cards if card.object_id == ai_memory.object_id]
+    assert len(ai_cards) == 1
+    assert ai_cards[0].dimension == "dim:ai_rapport_depth"
+    assert ai_cards[0].object_type == ObjectType.OBSERVATION.value
+
+
+def test_multi_subject_recall_does_not_read_unlisted_worlds(tmp_path):
+    store, index = _system(tmp_path)
+    occurred = NOW - timedelta(days=1)
+    foreign = Observation(
+        object_id="obs:other-subject:private-memory",
+        subject_id="user_2",
+        occurred=TemporalExtent.point(occurred),
+        learned_at=occurred,
+        recorded_at=occurred,
+        created_by="test:other_subject_recall",
+        source_kind="test_private",
+        modality="text",
+        value="private heliotrope archive keyword appears only in another subject world",
+        metadata={"dimension": "dim:private"},
+    )
+    store.commit(
+        [foreign],
+        OperationRequest(
+            operation_name="test.seed_other_subject_recall",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed subject excluded from the runtime authorization set",
+            idempotency_key="test:other-subject-private-recall",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.rebuild()
+    recommender = ProactiveMemoryRecommender(index=index, store=store)
+    bundle = recommender.recommend(
+        current_topic="heliotrope archive keyword",
+        subject_id="user_1",
+        source_subject_ids=("user_1", "ai_agent_self"),
+        as_of=NOW,
+    )
+    assert all(card.object_id != foreign.object_id for card in bundle.cards)
+
