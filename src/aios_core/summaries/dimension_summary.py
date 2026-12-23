@@ -195,6 +195,7 @@ class DimensionSummaryService:
         subject_id: str = "user_1",
         max_source_objects: int = 500,
         source_subject_ids: Sequence[str] | None = None,
+        admission_subject_ids: Sequence[str] | None = None,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
     ) -> None:
         """``source_admission(object_id, object_type, payload) -> bool`` decides
@@ -209,12 +210,22 @@ class DimensionSummaryService:
         self.index = index
         self.subject_id = subject_id
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
+        configured_admission_subjects = (
+            self.source_subject_ids
+            if admission_subject_ids is None
+            else tuple(dict.fromkeys((subject_id, *admission_subject_ids)))
+        )
+        self.admission_subject_ids = configured_admission_subjects
+        if not set(self.source_subject_ids).issubset(self.admission_subject_ids):
+            raise ValueError("summary source owners must be included in the admission audit scope")
         self.max_source_objects = max_source_objects
-        # This durable evidence-chain gate is mandatory at both prepare and
-        # commit; a custom callback may narrow the admitted source set, never widen it.
+        # Summary material is strictly owner-scoped, while its durable garbage
+        # audit may be authored by another explicitly authorized owner whose
+        # candidate cites this owner's Observation as evidence.
         self._durable_source_admission = GarbageSourceAdmission(
             store=store,
-            subject_ids=self.source_subject_ids,
+            subject_ids=self.admission_subject_ids,
+            summary_subject_ids=self.source_subject_ids,
         )
         self.source_admission = source_admission
 

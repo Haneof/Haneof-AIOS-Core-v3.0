@@ -165,7 +165,8 @@ class MultiScaleSummaryScheduler:
             index=index,
             subject_id=subject_id,
             max_source_objects=max_source_objects,
-            source_subject_ids=self.source_subject_ids,
+            source_subject_ids=(subject_id,),
+            admission_subject_ids=self.source_subject_ids,
             source_admission=source_admission,
         )
         self._summary_services: dict[str, DimensionSummaryService] = {
@@ -502,6 +503,7 @@ class MultiScaleSummaryScheduler:
                 subject_id=owner,
                 max_source_objects=self._max_source_objects,
                 source_subject_ids=(owner,),
+                admission_subject_ids=self.source_subject_ids,
                 source_admission=self._summary_source_admission,
             )
             self._summary_services[owner] = service

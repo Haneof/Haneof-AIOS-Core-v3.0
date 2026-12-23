@@ -472,6 +472,38 @@ def test_ai_self_garbage_review_confirmation_retracts_self_claim_not_user_observ
         raw = store.get_payload(ref.object_id, revision=ref.revision)
         assert not admission.is_admitted(ref.object_id, ObjectType.OBSERVATION.value, raw)
 
+    # The User summary must remain User-only, while its durable admission gate
+    # still observes an AI-Self review that cited these User observations.
+    from aios_core.summaries.dimension_summary import DimensionSummaryService
+
+    retained_turn = ConversationIngestor(store).commit_turn(
+        session_id="garbage-review-ai-self-retained-user-source",
+        turn_index=1,
+        user_text="这条后续用户交互没有被 AI Self 垃圾审核引用。",
+        assistant_text="我会继续保留这条独立的后续来源。",
+        occurred_at=NOW + timedelta(minutes=5),
+    )
+    _index.catch_up()
+    summary_service = DimensionSummaryService(
+        store=store,
+        index=_index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        admission_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    window_start = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    window_end = window_start + timedelta(days=1) - timedelta(microseconds=1)
+    prepared = summary_service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=window_start,
+        window_end=window_end,
+    )
+    assert {source.object_id for source in prepared.sources} == {
+        retained_turn.user_observation_id,
+        retained_turn.assistant_observation_id,
+    }
+
 
 def test_runtime_routes_garbage_review_capabilities_to_ai_self_subject(tmp_path):
     store, index, _service, claim_ref, record_refs = _ai_self_scenario(

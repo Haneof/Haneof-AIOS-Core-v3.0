@@ -863,6 +863,13 @@ def test_fused_runtime_continues_summary_maintenance_for_user_and_ai_self_after_
     }
     assert first.failed == ()
     assert first_owners == {"user_1", "ai_agent_self"}
+    for commit in first.commits:
+        summary = store.get_payload(commit.object_id, revision=commit.revision)
+        source_owners = {
+            store.get_payload(ref["object_id"], revision=ref["revision"])["subject_id"]
+            for ref in summary["source_refs"]
+        }
+        assert source_owners == {summary["subject_id"]}
 
     # Simulate a clean process restart, add a new due window for both owners,
     # and prove that the runtime wires both owner schedulers again.
@@ -921,6 +928,13 @@ def test_fused_runtime_continues_summary_maintenance_for_user_and_ai_self_after_
     }
     assert second.failed == ()
     assert second_owners == {"user_1", "ai_agent_self"}
+    for commit in second.commits:
+        summary = reopened_store.get_payload(commit.object_id, revision=commit.revision)
+        source_owners = {
+            reopened_store.get_payload(ref["object_id"], revision=ref["revision"])["subject_id"]
+            for ref in summary["source_refs"]
+        }
+        assert source_owners == {summary["subject_id"]}
     for owner in ("user_1", "ai_agent_self"):
         summaries = reopened_store.list_payloads(
             object_type=ObjectType.SUMMARY,

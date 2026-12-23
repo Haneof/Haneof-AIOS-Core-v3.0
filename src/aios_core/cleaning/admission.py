@@ -37,14 +37,28 @@ class GarbageSourceAdmission:
         *,
         store: SQLiteWorldStore,
         subject_ids: Iterable[str],
+        summary_subject_ids: Iterable[str] | None = None,
     ) -> None:
         subjects = tuple(dict.fromkeys(
             str(value).strip() for value in subject_ids if str(value).strip()
         ))
         if not subjects:
             raise ValueError("source admission requires at least one subject")
+        summary_subjects = tuple(dict.fromkeys(
+            str(value).strip()
+            for value in (subjects if summary_subject_ids is None else summary_subject_ids)
+            if str(value).strip()
+        ))
+        if not summary_subjects:
+            raise ValueError("summary admission requires at least one subject")
+        if not set(summary_subjects).issubset(subjects):
+            raise ValueError("summary subjects must stay within the authorized admission scope")
         self.store = store
+        # subject_ids bounds which owners' garbage-review audit chains can affect
+        # admission; summary_subject_ids separately prevents cross-owner summary
+        # provenance even when those audit chains legitimately cite another owner.
         self.subject_ids = subjects
+        self.summary_subject_ids = summary_subjects
         self._world_revision = -1
         self._knowledge_cutoff: datetime | None = None
         self._excluded: frozenset[tuple[str, int]] = frozenset()
@@ -365,7 +379,7 @@ class GarbageSourceAdmission:
 
         subject_id = str(payload.get("subject_id") or "")
         refs_payload = payload.get("source_refs")
-        if subject_id not in self.subject_ids or not isinstance(refs_payload, list):
+        if subject_id not in self.summary_subject_ids or not isinstance(refs_payload, list):
             self._summary_exclusion_cache[key] = True
             return True
 
@@ -422,7 +436,7 @@ class GarbageSourceAdmission:
                 except Exception:
                     excluded = True
                     break
-                if str(source.get("subject_id") or "") not in self.subject_ids:
+                if str(source.get("subject_id") or "") not in self.summary_subject_ids:
                     excluded = True
                     break
                 if self._summary_is_excluded(
