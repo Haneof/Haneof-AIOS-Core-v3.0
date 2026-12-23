@@ -1338,6 +1338,28 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         2, "user_1", "dim:ai_user_understanding", user_revision_text
     )
 
+    # Reopen the durable World again after both cognition revisions have
+    # committed. The next chat must not depend on the C14 process' in-memory
+    # Store, index, or cached cockpit state.
+    chat_store = SQLiteWorldStore(tmp_path / "world.db")
+    chat_index = WorldSearchIndex(tmp_path / "world.db", store=chat_store)
+    chat_index.rebuild()
+    persisted_self = chat_store.get_payload(self_claim.claim.claim_id)
+    persisted_user = chat_store.get_payload(user_claim.claim.claim_id)
+    assert (persisted_self["revision"], persisted_self["subject_id"], persisted_self["content"]) == (
+        2, AI_SELF_SUBJECT_ID, self_revision_text
+    )
+    assert (persisted_user["revision"], persisted_user["subject_id"], persisted_user["content"]) == (
+        2, "user_1", user_revision_text
+    )
+    store = chat_store
+    index = chat_index
+    chat_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lifecycle_model,
+    )
+
     # A new chat session reads the updated cognition and rebuilt summaries.
     chat_result = chat_runtime.run_turn(
         session_id="daily-digest-late-arrival-followup",
