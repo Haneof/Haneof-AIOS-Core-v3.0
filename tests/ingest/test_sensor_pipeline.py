@@ -332,14 +332,14 @@ def test_wearable_audio_and_camera_event_ids_are_stable_and_conflict_on_mutation
 def test_invalid_wearable_event_identity_still_purges_raw_media(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     pipeline = WearableSensorPipeline(store, subject_id="user_1")
-    audio = b"must-be-purged-before-validation"
+    audio = bytearray(b"must-be-purged-before-validation")
     with pytest.raises(ValueError, match="requires occurred_at"):
         pipeline.ingest_audio_event(
             transcript="一条有效语音文本。",
             raw_audio_bytes=audio,
             source_event_id="event-without-time",
         )
-    camera = b"must-also-be-purged-before-validation"
+    camera = bytearray(b"must-also-be-purged-before-validation")
     with pytest.raises(ValueError, match="requires occurred_at"):
         pipeline.ingest_camera_snapshot(
             caption="一张有效图片描述。",
@@ -349,4 +349,6 @@ def test_invalid_wearable_event_identity_still_purges_raw_media(tmp_path):
         )
     assert pipeline.byte_sink.retained_bytes == 0
     assert len(pipeline.byte_sink) == 0
+    assert audio == bytearray(len(audio))
+    assert camera == bytearray(len(camera))
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
