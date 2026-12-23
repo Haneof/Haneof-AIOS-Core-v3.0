@@ -207,6 +207,28 @@ class GarbageSourceAdmission:
             ):
                 raise ValueError("confirmed garbage source dependency closure is incomplete")
 
+            supported_records: set[tuple[str, int]] = set()
+            for evidence_ref in target_claim.support_evidence_set_refs:
+                if evidence_ref.revision is None:
+                    raise ValueError("target Claim support EvidenceSet must pin an exact revision")
+                evidence = EvidenceSet.model_validate(
+                    self.store.get_payload(
+                        evidence_ref.object_id,
+                        revision=evidence_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                )
+                if evidence.subject_id != subject_id:
+                    raise ValueError("target Claim support EvidenceSet crosses subject scope")
+                for support_ref in evidence.support_refs:
+                    if support_ref.revision is None:
+                        raise ValueError("target Claim support source must pin an exact revision")
+                    supported_records.add((support_ref.object_id, int(support_ref.revision)))
+            if not candidate_records.issubset(supported_records):
+                raise ValueError(
+                    "confirmed garbage source is not pinned support evidence for the target Claim"
+                )
+
             for record_ref in candidate.record_refs:
                 try:
                     observation = Observation.model_validate(

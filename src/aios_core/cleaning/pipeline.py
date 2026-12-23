@@ -107,6 +107,53 @@ class GarbageReviewService:
         if not self.subject_id or not self.evidence_subject_ids:
             raise ValueError("garbage review requires a target subject and evidence subjects")
 
+    def _supported_record_refs(self, claim: Claim) -> frozenset[tuple[str, int]]:
+        supported: set[tuple[str, int]] = set()
+        for evidence_ref in claim.support_evidence_set_refs:
+            if evidence_ref.revision is None:
+                raise ValueError("Claim support evidence must pin exact revisions")
+            evidence = EvidenceSet.model_validate(
+                self.store.get_payload(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                )
+            )
+            if evidence.subject_id != self.subject_id:
+                raise ValueError("Claim evidence set crosses the target Claim subject scope")
+            for source_ref in evidence.support_refs:
+                if source_ref.revision is None:
+                    raise ValueError("Claim support sources must pin exact revisions")
+                supported.add((source_ref.object_id, int(source_ref.revision)))
+        return frozenset(supported)
+
+    def _validate_candidate_support(
+        self,
+        candidate: GarbageReviewCandidate,
+    ) -> Claim:
+        claim = Claim.model_validate(
+            self.store.get_payload(
+                candidate.target_claim_ref.object_id,
+                revision=candidate.target_claim_ref.revision,
+            )
+        )
+        if claim.subject_id != self.subject_id:
+            raise ValueError("garbage review candidate target Claim subject mismatch")
+        supported = self._supported_record_refs(claim)
+        candidate_records = {
+            (ref.object_id, int(ref.revision))
+            for ref in candidate.record_refs
+            if ref.revision is not None
+        }
+        if (
+            len(candidate_records) != len(candidate.record_refs)
+            or not candidate_records
+            or not candidate_records.issubset(supported)
+        ):
+            raise ValueError(
+                "garbage candidate source is not pinned support evidence for the target Claim"
+            )
+        return claim
+
     def submit_candidate(
         self,
         *,
@@ -139,25 +186,7 @@ class GarbageReviewService:
         if claim.status != "active":
             raise ValueError("garbage candidate requires an active Claim")
 
-        supported_records: set[tuple[str, int]] = set()
-        for evidence_ref in claim.support_evidence_set_refs:
-            if evidence_ref.revision is None:
-                raise ValueError("Claim support evidence must pin exact revisions")
-            evidence = EvidenceSet.model_validate(
-                self.store.get_payload(
-                    evidence_ref.object_id, revision=evidence_ref.revision
-                )
-            )
-            if evidence.subject_id != self.subject_id:
-                raise ValueError("Claim evidence set crosses the target Claim subject scope")
-            # member_refs is the EvidenceSet inventory, not an evidence role.
-            # Only explicitly classified support_refs can justify retracting the
-            # Claim as garbage; counter/context members must never be reclassified.
-            supported_records.update(
-                (member.object_id, int(member.revision or 0))
-                for member in evidence.support_refs
-                if member.revision is not None
-            )
+        supported_records = set(self._supported_record_refs(claim))
         for record_ref in pinned_records:
             raw = self.store.get_payload(
                 record_ref.object_id, revision=record_ref.revision
@@ -287,12 +316,17 @@ class GarbageReviewService:
         target_claim = Claim.model_validate(target_payload)
         if target_claim.subject_id != self.subject_id:
             raise ValueError("garbage review candidate target Claim subject mismatch")
+        supported_records = self._supported_record_refs(target_claim)
         for ref in candidate.record_refs:
             raw = self.store.get_payload(ref.object_id, revision=ref.revision)
             Observation.model_validate(raw)
             if str(raw.get("subject_id") or "") not in self.evidence_subject_ids:
                 raise ValueError(
                     "garbage candidate source crosses the configured evidence subject scope"
+                )
+            if (ref.object_id, int(ref.revision)) not in supported_records:
+                raise ValueError(
+                    "garbage candidate source is not pinned support evidence for the target Claim"
                 )
         return candidate
 
@@ -417,6 +451,11 @@ class GarbageReviewService:
         )
         if current.subject_id != self.subject_id:
             raise ValueError("garbage review candidate crosses the configured subject scope")
+        # Direct review_candidate callers must receive the same validation as the
+        # model-mediated path, including resumed CONFIRMING candidates.
+        self.get_candidate(
+            ObjectRef(object_id=current.object_id, revision=current.revision)
+        )
 
         if current.review_state is GarbageReviewState.PENDING and decision == "confirm":
             target_latest = self.store.get_payload(current.target_claim_ref.object_id)

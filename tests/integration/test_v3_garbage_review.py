@@ -14,7 +14,14 @@ from aios_core.contracts.enums import (
     ObjectType,
     SourceClass,
 )
-from aios_core.contracts.models import Claim, EvidenceCoverage, EvidenceSet
+from aios_core.contracts.models import (
+    Claim,
+    Dependency,
+    EvidenceCoverage,
+    EvidenceSet,
+    GarbageReviewCandidate,
+    Observation,
+)
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
@@ -774,6 +781,75 @@ def test_runtime_garbage_review_uses_provider_sse_and_records_auxiliary_metering
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+def test_forged_garbage_candidate_cannot_bypass_support_role_on_read_or_review(tmp_path):
+    store, _index, service, claim_ref, support_ref = _scenario(tmp_path)
+    context_payload = next(
+        item
+        for item in store.list_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+        if item["object_id"] != support_ref.object_id
+    )
+    context_ref = ObjectRef(object_id=context_payload["object_id"], revision=1)
+    created_at = NOW + timedelta(minutes=2)
+    candidate = GarbageReviewCandidate(
+        object_id="grc_forged_context_only",
+        subject_id="user_1",
+        learned_at=created_at,
+        recorded_at=created_at,
+        created_by="test.forged-garbage-candidate",
+        target_claim_ref=claim_ref,
+        record_refs=[context_ref],
+        candidate_reason="low-level storage must not bypass support-role admission",
+        review_state=GarbageReviewState.PENDING,
+    )
+    candidate_ref = ObjectRef(object_id=candidate.object_id, revision=1)
+    edges = [
+        Dependency(
+            object_id=f"dep_forged_garbage_{suffix}",
+            subject_id="user_1",
+            learned_at=created_at,
+            recorded_at=created_at,
+            created_by="test.forged-garbage-candidate",
+            dependent_ref=candidate_ref,
+            dependency_ref=target_ref,
+            dependency_type=kind,
+        )
+        for suffix, kind, target_ref in (
+            ("claim", "garbage_review_candidate_targets_claim", claim_ref),
+            ("context", "garbage_review_candidate_targets_record", context_ref),
+        )
+    ]
+    store.commit(
+        [candidate, *edges],
+        OperationRequest(
+            operation_name="test.seed_forged_garbage_candidate",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a low-level forged candidate whose source is only context",
+            idempotency_key="test:forged-garbage-context-only",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="not pinned support evidence"):
+        service.get_candidate(candidate_ref)
+    with pytest.raises(ValueError, match="not pinned support evidence"):
+        service.review_candidate(
+            candidate_ref=candidate_ref,
+            decision="confirm",
+            reason="must not retract a Claim based on context-only evidence",
+            reviewed_at=NOW + timedelta(minutes=3),
+            reviewer_id="test-direct-reviewer",
+        )
+    assert all(
+        item.object_id != candidate.object_id
+        for item in service.list_pending_candidates()
+    )
+    assert store.get_payload(claim_ref.object_id)["status"] == "active"
+    assert store.get_payload(claim_ref.object_id)["revision"] == 1
 
 
 def test_garbage_candidate_accepts_only_explicit_support_role_not_other_members(tmp_path):
