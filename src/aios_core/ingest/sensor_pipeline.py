@@ -129,8 +129,9 @@ class WearableSensorPipeline:
             entity_id = value.get("speaker_entity_id")
             if entity_id is not None and not isinstance(entity_id, str):
                 continue
+            if any(character not in "0123456789abcdef" for character in feature_hash):
+                continue
             try:
-                bytes.fromhex(feature_hash)
                 identity_payload = json.dumps(
                     {
                         "subject_id": self._subject_id,
