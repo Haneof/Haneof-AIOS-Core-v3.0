@@ -6,6 +6,7 @@ on:
     paths:
       - "src/aios_core/contracts/models.py"
       - "src/aios_core/cognition/ai_self.py"
+      - "src/aios_core/curves/**"
       - "src/aios_core/cleaning/**"
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
@@ -30,6 +31,8 @@ on:
     paths:
       - "src/aios_core/contracts/models.py"
       - "src/aios_core/cognition/ai_self.py"
+      - "src/aios_core/curves/**"
+      - "tests/curves/test_dimension_curve.py"
       - "src/aios_core/cleaning/**"
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
@@ -74,6 +77,7 @@ jobs:
             tests/ingest/test_sensor_pipeline.py \
             tests/integration/test_core_headless.py \
             tests/cognition/test_ai_self.py \
+            tests/curves/test_dimension_curve.py \
             tests/runtime/test_durable_fact_extraction.py
 
       - name: Execute user and AI-Self semantic garbage-review regressions
