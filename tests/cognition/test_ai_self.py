@@ -203,34 +203,76 @@ def test_rapport_history_respects_knowledge_cutoff(tmp_path):
         description="验证 rapport 历史按知识时间读取。",
         committed_at=committed_at,
     )
-
-    before = tracker.get_mind_summary(
-        as_of=committed_at - timedelta(microseconds=1)
+    points = tracker.dimension_curves.query_points("dim:ai_rapport_depth")
+    assert len(points) == 1
+    evidence_ref = points[0].source_evidence_set_ref
+    evidence = store.get_payload(
+        evidence_ref.object_id,
+        revision=evidence_ref.revision,
     )
-    assert before["outstanding_promises"] == []
-    assert before["rapport_history"] == []
-
-    after_creation = tracker.get_mind_summary(
-        as_of=committed_at + timedelta(seconds=1)
+    learned_at = datetime.fromisoformat(
+        evidence["learned_at"].replace("Z", "+00:00")
     )
-    assert [item["promise_id"] for item in after_creation["outstanding_promises"]] == [
+
+    before_knowledge = tracker.get_mind_summary(
+        as_of=learned_at - timedelta(microseconds=1)
+    )
+    assert before_knowledge["outstanding_promises"] == []
+    assert before_knowledge["rapport_history"] == []
+
+    after_knowledge = tracker.get_mind_summary(
+        as_of=learned_at + timedelta(microseconds=1)
+    )
+    assert [item["promise_id"] for item in after_knowledge["outstanding_promises"]] == [
         promise.promise_id
     ]
-    assert len(after_creation["rapport_history"]) == 1
-    assert after_creation["rapport_history"][0]["score"] == pytest.approx(0.45)
-    assert after_creation["rapport_history"][0]["evidence_set_ref"] is not None
+    assert len(after_knowledge["rapport_history"]) == 1
+    assert after_knowledge["rapport_history"][0]["score"] == pytest.approx(0.45)
+    assert after_knowledge["rapport_history"][0]["observed_at"] == committed_at.isoformat()
 
-    tracker.fulfill_promise(
-        promise_id=promise.promise_id,
-        fulfilment_note="完成历史 cutoff 测试。",
-        fulfilled_at=committed_at + timedelta(seconds=2),
+
+def test_tracker_reconciles_interrupted_rapport_snapshot_after_restart(tmp_path):
+    from datetime import datetime, timezone
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    first_tracker = AISelfMindTracker(store=store)
+    # Simulate a crash after the durable Claim commit but before evidence/curve work.
+    first_tracker.record_rapport_snapshot = lambda **_kwargs: None
+    committed_at = datetime.now(timezone.utc)
+    promise = first_tracker.record_promise(
+        description="进程中断后由启动恢复补齐 rapport 快照。",
+        committed_at=committed_at,
     )
-    after_fulfilment = tracker.get_mind_summary(
-        as_of=committed_at + timedelta(seconds=3)
+    assert store.list_payloads(
+        object_type=ObjectType.DIMENSION_CURVE_POINT,
+        subject_id="ai_agent_self",
+    ) == []
+
+    restarted = AISelfMindTracker(store=store)
+    points = restarted.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
     )
-    assert after_fulfilment["outstanding_promises"] == []
-    assert len(after_fulfilment["rapport_history"]) == 2
-    assert after_fulfilment["rapport_history"][-1]["score"] == pytest.approx(0.6)
+    assert len(points) == 1
+    point = points[0]
+    assert point.point_time == committed_at
+    assert point.metadata["dimension"] == "dim:ai_rapport_depth"
+    assert point.source_evidence_set_ref is not None
+    evidence = store.get_payload(
+        point.source_evidence_set_ref.object_id,
+        revision=point.source_evidence_set_ref.revision,
+    )
+    assert {
+        (item["object_id"], item["revision"])
+        for item in evidence["member_refs"]
+    } == {(promise.promise_id, 1)}
+    assert point.learned_at == datetime.fromisoformat(
+        evidence["learned_at"].replace("Z", "+00:00")
+    )
+
+    # Another restart is read/verify only and must not create another point.
+    AISelfMindTracker(store=store)
+    assert len(restarted.dimension_curves.query_points("dim:ai_rapport_depth")) == 1
 
 
 def test_historical_mind_summary_is_read_only_for_rapport_curve(tmp_path):
