@@ -535,6 +535,7 @@ def test_wearable_audio_event_replays_across_pipeline_restart(tmp_path):
     assert first_profile.feature_hash == first.value["voiceprint_feature_hash"]
     assert first_profile.first_detected_at == first.learned_at
     assert first_profile.last_contact_at == first.recorded_at
+    restored_contact_at = first_profile.last_contact_at
     # Raw 128-D vectors are not persisted, so the rebuilt LSH index starts empty.
     assert not restarted_pipeline._voiceprint_index.contains(first.value["voiceprint_id"])
 
@@ -551,6 +552,11 @@ def test_wearable_audio_event_replays_across_pipeline_restart(tmp_path):
     assert first.object_id == replay.object_id
     assert first.value["voiceprint_id"] == replay.value["voiceprint_id"]
     assert restarted_pipeline._voiceprint_index.contains(replay.value["voiceprint_id"])
+    # Replaying the same source event must not manufacture a later contact time.
+    assert (
+        restarted_pipeline.voiceprint_registry.get(replay.value["voiceprint_id"]).last_contact_at
+        == restored_contact_at
+    )
 
     # The immutable identity fingerprint is persisted with the canonical World fact.
     feature_payload = json.dumps(
