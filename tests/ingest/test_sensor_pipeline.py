@@ -233,3 +233,34 @@ def test_wearable_audio_and_camera_keep_logical_source_locators_only(tmp_path):
         assert "binary" not in payload["raw_locator"]
         assert payload["metadata"]["source_digest"]
         assert item.occurred.start == event_at
+
+
+def test_wearable_same_samples_from_different_devices_do_not_collide(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    started_at = datetime(2026, 12, 3, 8, 0, tzinfo=timezone.utc)
+    samples = [(i * 20_000, 1.0 + (i % 3) * 0.05) for i in range(500)]
+
+    _, device_a = pipeline.ingest_imu_stream(
+        samples,
+        started_at=started_at,
+        device="band-imu-A",
+    )
+    _, device_b = pipeline.ingest_imu_stream(
+        samples,
+        started_at=started_at,
+        device="band-imu-B",
+    )
+
+    assert device_a and device_b
+    assert {item.object_id for item in device_a}.isdisjoint(
+        {item.object_id for item in device_b}
+    )
+    assert {
+        store.get_payload(item.object_id)["metadata"]["device"]
+        for item in device_a
+    } == {"band-imu-A"}
+    assert {
+        store.get_payload(item.object_id)["metadata"]["device"]
+        for item in device_b
+    } == {"band-imu-B"}
