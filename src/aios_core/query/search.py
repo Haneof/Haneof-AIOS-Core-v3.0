@@ -978,6 +978,7 @@ class WorldSearchIndex:
         object_type: str,
         *,
         expected_subject_id: str | None = None,
+        allowed_subject_ids: Sequence[str] | None = None,
         as_of: datetime | None = None,
     ) -> PromptCardCheck:
         """Revalidate a recalled card against World immediately before prompting.
@@ -1000,6 +1001,26 @@ class WorldSearchIndex:
             not isinstance(expected_subject_id, str) or not expected_subject_id.strip()
         ):
             return PromptCardCheck(ok=False, reason="invalid_subject")
+        subject_scope: frozenset[str] | None = None
+        if allowed_subject_ids is not None:
+            if isinstance(allowed_subject_ids, (str, bytes)):
+                return PromptCardCheck(ok=False, reason="invalid_subject")
+            try:
+                allowed_subjects = tuple(allowed_subject_ids)
+            except TypeError:
+                return PromptCardCheck(ok=False, reason="invalid_subject")
+            if not allowed_subjects or any(
+                not isinstance(item, str) or not item.strip()
+                for item in allowed_subjects
+            ):
+                return PromptCardCheck(ok=False, reason="invalid_subject")
+            subject_scope = frozenset(allowed_subjects)
+            if expected_subject_id is not None:
+                subject_scope = subject_scope.intersection({expected_subject_id})
+                if not subject_scope:
+                    return PromptCardCheck(ok=False, reason="invalid_subject")
+        elif expected_subject_id is not None:
+            subject_scope = frozenset({expected_subject_id})
         try:
             cutoff = None if as_of is None else as_utc(as_of, "as_of")
         except (TypeError, ValueError):
@@ -1045,7 +1066,7 @@ class WorldSearchIndex:
                 return PromptCardCheck(ok=False, reason="unreadable")
             if target.get("object_type") != str(annotation["target_object_type"] or ""):
                 return PromptCardCheck(ok=False, reason="annotation_target_type_mismatch")
-            if expected_subject_id is not None and target.get("subject_id") != expected_subject_id:
+            if subject_scope is not None and target.get("subject_id") not in subject_scope:
                 return PromptCardCheck(ok=False, reason="subject_mismatch")
             return PromptCardCheck(ok=True, reason="ok")
 
@@ -1073,7 +1094,7 @@ class WorldSearchIndex:
             return PromptCardCheck(ok=False, reason="type_mismatch")
         if int(payload.get("revision", 0)) != revision:
             return PromptCardCheck(ok=False, reason="superseded_revision")
-        if expected_subject_id is not None and payload.get("subject_id") != expected_subject_id:
+        if subject_scope is not None and payload.get("subject_id") not in subject_scope:
             return PromptCardCheck(ok=False, reason="subject_mismatch")
         if not self._payload_visible(payload):
             return PromptCardCheck(ok=False, reason="inactive_status")
