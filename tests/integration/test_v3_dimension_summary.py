@@ -10,7 +10,7 @@ from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
-from aios_core.contracts.time import TemporalExtent
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex, derive_dimension
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -374,6 +374,94 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
         },
     )
 
+    # A stronger forgery includes a plausible EvidenceSet and matching score,
+    # but points to a promise revision that was learned after the ESet cutoff.
+    original_evidence = store.get_payload(
+        authentic.source_evidence_set_ref.object_id,
+        revision=authentic.source_evidence_set_ref.revision,
+    )
+    original_cutoff = datetime.fromisoformat(
+        original_evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+    )
+    original_world_revision = original_evidence["knowledge_window"]["world_revision"]
+    tracker.record_rapport_snapshot = lambda **_kwargs: None
+    later_promise = tracker.record_promise(
+        description="在旧 cutoff 之后创建并兑现的承诺。",
+        committed_at=committed_at + timedelta(minutes=2),
+    )
+    later_fulfilment = tracker.fulfill_promise(
+        promise_id=later_promise.promise_id,
+        fulfilment_note="后续兑现。",
+        fulfilled_at=committed_at + timedelta(minutes=3),
+    )
+    later_claim = store.get_payload(
+        later_promise.promise_id,
+        revision=later_fulfilment.revision,
+    )
+    forged_event_time = committed_at + timedelta(minutes=3)
+    forged_learned_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+    forged_evidence = EvidenceSet(
+        object_id="evset:forged-late-promise-cutoff",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(forged_event_time),
+        learned_at=forged_learned_at,
+        recorded_at=forged_learned_at,
+        created_by="test:forged_rapport_cutoff",
+        purpose="plausible-looking evidence with a post-cutoff claim revision",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=original_cutoff,
+            world_revision=original_world_revision,
+        ),
+        member_refs=[
+            ObjectRef(
+                object_id=later_promise.promise_id,
+                revision=later_fulfilment.revision,
+            )
+        ],
+        support_refs=[
+            ObjectRef(
+                object_id=later_promise.promise_id,
+                revision=later_fulfilment.revision,
+            )
+        ],
+        context_refs=original_evidence["context_refs"],
+        selection_method="ai_self.promise_ledger.snapshot.v1",
+    )
+    store.commit(
+        [forged_evidence],
+        OperationRequest(
+            operation_name="test.seed_forged_late_rapport_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="test summary rejects claim revisions outside evidence cutoff",
+            idempotency_key="test:forged-late-rapport-evidence",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    forged_late = curves.record_point(
+        dimension_ref=ObjectRef(
+            object_id="dim:ai_rapport_depth",
+            revision=int(dimension_payload["revision"]),
+        ),
+        point_time=forged_event_time,
+        value=0.6,
+        granularity="hour",
+        source_evidence_set_ref=ObjectRef(
+            object_id=forged_evidence.object_id,
+            revision=1,
+        ),
+        learned_at=forged_learned_at,
+        recorded_at=forged_learned_at,
+        identity_key=forged_evidence.object_id,
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "rapport_evidence_set_id": forged_evidence.object_id,
+            "rapport_tier": "亲和陪伴 (Old Friend)",
+            "active_promises": 0,
+            "fulfilled_promises": 1,
+            "fulfilment_rate": 1.0,
+        },
+    )
+
     index = WorldSearchIndex(store.db_path, store=store)
     index.rebuild()
     service = DimensionSummaryService(
@@ -409,6 +497,7 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     source_refs = {(item.object_id, item.revision) for item in prepared.sources}
     assert source_refs == {(authentic.point_id, authentic.revision)}
     assert (forged.point_id, forged.revision) not in source_refs
+    assert (forged_late.point_id, forged_late.revision) not in source_refs
     assert len(prepared.sources) == 1
     assert "rapport_tier" in prepared.sources[0].text
 
