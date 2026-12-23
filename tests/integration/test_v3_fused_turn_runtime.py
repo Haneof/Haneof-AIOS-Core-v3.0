@@ -22,6 +22,7 @@ from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 
@@ -68,6 +69,58 @@ def test_vertical_slice_proactively_remembers_then_writes_new_turn(tmp_path):
 
     page = index.recall_candidates("继续这个方案")
     assert any(hit.object_id == result.conversation_commit.user_observation_id for hit in page.hits)
+
+
+def test_ingested_conversation_summary_is_readable_by_a_later_chat_turn(tmp_path):
+    db = tmp_path / "world-summary-chat-e2e.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    ingestor = ConversationIngestor(store)
+    learned_at = NOW - timedelta(days=5)
+    ingested = ingestor.commit_turn(
+        session_id="synthetic-summary-e2e",
+        turn_index=1,
+        user_text="synthetic durable recall marker: memory source and summary must stay connected",
+        assistant_text="synthetic response confirming the memory source was recorded",
+        occurred_at=learned_at,
+    )
+    index.rebuild()
+
+    summary_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            "synthetic durable recall marker summary: "
+            + " ".join(source.content for source in prepared.sources)
+        ),
+        subject_id="user_1",
+    )
+    scheduled = summary_scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:user_ai_interaction",),
+        max_jobs=8,
+    )
+    assert len(scheduled.commits) == 1
+    assert scheduled.failed == ()
+    summary_ref = scheduled.commits[0]
+    summary_payload = store.get_payload(summary_ref.object_id, revision=summary_ref.revision)
+    assert summary_payload["summary_status"] == "current"
+    assert {item["object_id"] for item in summary_payload["source_refs"]} >= {
+        ingested.user_observation_id,
+        ingested.assistant_observation_id,
+    }
+
+    index.catch_up()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic later-turn reply"),
+    )
+    runtime._active_turn_time = NOW
+    recalled = runtime._search_world("synthetic durable recall marker", limit=20)
+    assert summary_ref.object_id in {item["object_id"] for item in recalled}
+    assert ingested.user_observation_id in {item["object_id"] for item in recalled}
 
 
 def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topic(tmp_path):
