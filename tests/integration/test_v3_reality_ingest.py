@@ -192,6 +192,82 @@ def test_invalid_binary_record_creates_auditable_ingest_failure(tmp_path):
     assert audit["metadata"]["mechanical_ingest_failure"] is True
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        " \t\n ",
+        {},
+        [],
+        [None, "  "],
+        {"caption": " ", "metrics": []},
+    ],
+)
+def test_empty_reality_values_are_audited_without_persisting_fact_observations(
+    tmp_path,
+    value,
+):
+    store, _, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="notes.empty.v1",
+        source_kind="note",
+        dimension="dim:notes",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+
+    receipt = service.ingest_mapping(
+        spec,
+        {
+            "external_record_id": "empty-note-1",
+            "occurred_at": NOW,
+            "received_at": NOW,
+            "value": value,
+        },
+        failure_time=NOW,
+    )
+
+    assert hasattr(receipt, "audit_observation_id")
+    audit = store.get_payload(receipt.audit_observation_id)
+    assert audit["source_kind"] == "ingest_audit"
+    assert audit["metadata"]["mechanical_ingest_failure"] is True
+    assert any(
+        item["source_kind"] == "ingest_audit"
+        for item in store.list_payloads(object_type=ObjectType.OBSERVATION)
+    )
+    assert not any(
+        item["source_kind"] == "note"
+        and item["metadata"].get("dimension") == "dim:notes"
+        for item in store.list_payloads(object_type=ObjectType.OBSERVATION)
+    )
+
+
+@pytest.mark.parametrize("value", [0, False])
+def test_zero_and_false_are_valid_reality_fact_values(tmp_path, value):
+    store, _, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="sensor.scalar.v1",
+        source_kind="scalar_sensor",
+        dimension="dim:scalar",
+        source_class=SourceClass.SENSOR,
+        default_modality="structured",
+    )
+
+    receipt = service.ingest_record(
+        spec,
+        RealityRecord(
+            external_record_id=f"scalar-{int(value)}",
+            occurred_at=NOW,
+            received_at=NOW,
+            value=value,
+        ),
+    )
+
+    persisted = store.get_payload(receipt.observation_id)
+    assert persisted["value"] is value
+
+
 def test_numeric_series_is_mechanically_compressed_and_preserves_changes(tmp_path):
     store, _, service = _world(tmp_path)
     hr = SourceAdapterSpec(

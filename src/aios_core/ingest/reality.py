@@ -108,6 +108,73 @@ def _contains_binary(
     return False
 
 
+def _has_meaningful_fact_value(
+    value: Any,
+    *,
+    _active: set[int] | None = None,
+) -> bool:
+    """Reject empty facts without treating valid zero/False values as empty."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+
+    if _active is None:
+        _active = set()
+    marker = id(value)
+    if marker in _active:
+        return False
+
+    if isinstance(value, BaseModel):
+        _active.add(marker)
+        try:
+            return any(
+                _has_meaningful_fact_value(
+                    getattr(value, field_name),
+                    _active=_active,
+                )
+                for field_name in type(value).model_fields
+            )
+        finally:
+            _active.remove(marker)
+
+    if is_dataclass(value) and not isinstance(value, type):
+        _active.add(marker)
+        try:
+            return any(
+                _has_meaningful_fact_value(
+                    getattr(value, field.name),
+                    _active=_active,
+                )
+                for field in dataclass_fields(value)
+            )
+        finally:
+            _active.remove(marker)
+
+    if isinstance(value, Mapping):
+        _active.add(marker)
+        try:
+            return any(
+                _has_meaningful_fact_value(item, _active=_active)
+                for item in value.values()
+            )
+        finally:
+            _active.remove(marker)
+
+    if isinstance(value, (list, tuple, set, frozenset)):
+        _active.add(marker)
+        try:
+            return any(
+                _has_meaningful_fact_value(item, _active=_active)
+                for item in value
+            )
+        finally:
+            _active.remove(marker)
+
+    # Numeric zero and False are meaningful facts, not empty sentinels.
+    return True
+
+
 def _digest_payload(value: Any) -> str:
     return hashlib.sha256(
         canonical_json_dumps(value).encode("utf-8")
@@ -205,6 +272,10 @@ class RealityRecord(BaseModel):
         if _contains_binary(self.value):
             raise ValueError(
                 "raw binary payloads are not valid long-term AIOS reality facts"
+            )
+        if not _has_meaningful_fact_value(self.value):
+            raise ValueError(
+                "reality record value must contain at least one non-empty fact"
             )
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
