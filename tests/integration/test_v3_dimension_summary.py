@@ -264,7 +264,12 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         for ref in week_summary_payload["source_refs"]
     )
 
-    def chat_search(*, session_id: str, occurred_at: datetime) -> list[dict]:
+    def chat_recall(
+        *,
+        capability: str,
+        session_id: str,
+        occurred_at: datetime,
+    ) -> list[dict]:
         observed: list[list[dict]] = []
 
         def model(snapshot):
@@ -272,7 +277,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
                 return ModelDirective(
                     capability_calls=(
                         CapabilityCall(
-                            name="search_world",
+                            name=capability,
                             arguments={"query": "garbage sentinel", "limit": 20},
                         ),
                     )
@@ -299,16 +304,18 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         assert len(observed) == 1
         return observed[0]
 
-    # Before the independent review is known, the normal chat capability must
-    # still retrieve both existing summaries and their raw source observation.
-    before_review_hits = chat_search(
-        session_id="garbage-summary-chat-before-review",
-        occurred_at=DAY + timedelta(days=1, minutes=1),
-    )
-    before_review_ids = {item["object_id"] for item in before_review_hits}
-    assert historical_day.object_id in before_review_ids
-    assert historical_week.object_id in before_review_ids
-    assert noise.object_id in before_review_ids
+    # Both actual model-facing search capabilities must expose the pre-review
+    # historical summaries and their source before the independent review.
+    for capability in ("search_world", "expand_recall"):
+        before_review_hits = chat_recall(
+            capability=capability,
+            session_id=f"garbage-summary-{capability}-before-review",
+            occurred_at=DAY + timedelta(days=1, minutes=1),
+        )
+        before_review_ids = {item["object_id"] for item in before_review_hits}
+        assert historical_day.object_id in before_review_ids
+        assert historical_week.object_id in before_review_ids
+        assert noise.object_id in before_review_ids
 
     writeback = CognitionWritebackService(
         store=store,
@@ -352,14 +359,16 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     # The chat retrieval boundary must enforce the newly confirmed exclusion,
     # not merely the summary-builder's source filter. Historical World objects
     # remain intact and CURRENT in storage; only model-facing retrieval omits them.
-    after_review_hits = chat_search(
-        session_id="garbage-summary-chat-after-review",
-        occurred_at=DAY + timedelta(days=1, hours=3),
-    )
-    after_review_ids = {item["object_id"] for item in after_review_hits}
-    assert historical_day.object_id not in after_review_ids
-    assert historical_week.object_id not in after_review_ids
-    assert noise.object_id not in after_review_ids
+    for capability in ("search_world", "expand_recall"):
+        after_review_hits = chat_recall(
+            capability=capability,
+            session_id=f"garbage-summary-{capability}-after-review",
+            occurred_at=DAY + timedelta(days=1, hours=3),
+        )
+        after_review_ids = {item["object_id"] for item in after_review_hits}
+        assert historical_day.object_id not in after_review_ids
+        assert historical_week.object_id not in after_review_ids
+        assert noise.object_id not in after_review_ids
     assert store.get_payload(historical_day.object_id)["summary_status"] == "current"
     assert store.get_payload(historical_week.object_id)["summary_status"] == "current"
     assert store.get_payload(noise.object_id, revision=1)["value"].endswith(
