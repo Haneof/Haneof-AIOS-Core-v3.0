@@ -264,8 +264,9 @@ class DimensionCurveTracker:
                 and existing_point.dimension_ref == curve_point.dimension_ref
                 and existing_point.point_time == curve_point.point_time
                 and existing_point.value == curve_point.value
-                and existing_point.velocity == curve_point.velocity
-                and existing_point.acceleration == curve_point.acceleration
+                # Derivatives are projections over neighboring points and may
+                # differ after a later rebuild; immutable source identity and
+                # source value remain the idempotency contract.
                 and existing_point.confidence == curve_point.confidence
                 and existing_point.source_summary_ref == curve_point.source_summary_ref
                 and existing_point.source_evidence_set_ref == curve_point.source_evidence_set_ref
