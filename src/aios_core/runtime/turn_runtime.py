@@ -3759,7 +3759,10 @@ class FusedTurnRuntime:
         metadata = claim_payload.get("metadata")
         metadata = metadata if isinstance(metadata, Mapping) else {}
         expected_dimension = str(metadata.get("dimension") or "")
+        claim_subject_id = str(claim_payload.get("subject_id") or "")
         allowed_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
+        if claim_subject_id not in allowed_subjects:
+            raise ValueError("T2' Claim owner is outside the configured subject scope")
 
         def collect(field_name: str) -> list[dict[str, Any]]:
             rendered: list[dict[str, Any]] = []
@@ -3777,8 +3780,11 @@ class FusedTurnRuntime:
                 )
                 if evidence_set.get("object_type") != ObjectType.EVIDENCE_SET.value:
                     raise ValueError(f"T2' {field_name} ref is not an EvidenceSet")
-                if str(evidence_set.get("subject_id") or "") not in allowed_subjects:
-                    raise ValueError(f"T2' {field_name} EvidenceSet crosses allowed subjects")
+                evidence_set_subject = str(evidence_set.get("subject_id") or "")
+                if evidence_set_subject != claim_subject_id:
+                    raise ValueError(
+                        f"T2' {field_name} EvidenceSet owner does not match its Claim owner"
+                    )
                 evidence_metadata = evidence_set.get("metadata")
                 evidence_metadata = evidence_metadata if isinstance(evidence_metadata, Mapping) else {}
                 if expected_dimension and evidence_metadata.get("dimension") != expected_dimension:
