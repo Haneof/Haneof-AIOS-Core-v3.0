@@ -15,6 +15,7 @@ from typing import Any
 
 from aios_core.ai_world import AI_SELF_SUBJECT_ID, AIWorldDomain
 from aios_core.query.search import WorldSearchIndex
+from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.grok_provider import GrokProviderConfig, GrokStreamingProvider
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -110,7 +111,7 @@ def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
-        model_handler=lambda _snapshot: None,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic cutoff fixture"),
         subject_id="user_1",
     )
     claim_payload = {
