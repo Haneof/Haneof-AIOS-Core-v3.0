@@ -293,6 +293,20 @@ class AISelfMindTracker:
                 knowledge_cutoff=knowledge_cutoff,
             )
 
+        # Legacy Worlds can contain a promise ledger older than the rapport
+        # dimension itself. Historical replay correctly skips cuts before the
+        # dimension existed; create one current, evidence-backed anchor only
+        # when there are durable promises but no rapport curve at all.
+        if history and not self.dimension_curves.query_points(
+            "dim:ai_rapport_depth",
+            limit=1,
+        ):
+            latest_state_time = max(item.state_changed_at for item in history)
+            self.record_rapport_snapshot(
+                known_at=latest_state_time,
+                knowledge_cutoff=datetime.now(timezone.utc),
+            )
+
     def record_rapport_snapshot(
         self,
         *,
