@@ -1021,6 +1021,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
     # A genuinely new user chat process must retrieve the rebuilt AI-self
     # dimension through the CURRENT cross-dimension digest, not stale history.
     chat_observations = []
+    inspected_summary_content = {}
 
     def next_user_chat(snapshot):
         history = snapshot.capability_history
@@ -1079,6 +1080,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
                 (ai_source.object_id, 1),
                 (late_ai_source.object_id, 1),
             }
+            inspected_summary_content["content"] = summary_payload["content"]
             return ModelDirective(
                 capability_calls=(
                     CapabilityCall(
@@ -1107,7 +1109,7 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         }
         chat_observations.append(
             {
-                "summary_content": summary_payload["content"],
+                "summary_content": inspected_summary_content["content"],
                 "digest_content": digest_payload["content"],
             }
         )
