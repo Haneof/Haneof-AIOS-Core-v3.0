@@ -6,7 +6,12 @@ import pytest
 
 from aios_core.cleaning import GarbageRetractionService
 from aios_core.cleaning.admission import GarbageSourceAdmission
-from aios_core.ai_world import AI_SELF_SUBJECT_ID
+from aios_core.ai_world import (
+    AI_SELF_SUBJECT_ID,
+    AIWorldClaimRequest,
+    AIWorldCognitionService,
+    AIWorldDomain,
+)
 from aios_core.contracts.enums import ObjectType, SourceClass, WakeSource
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -1093,6 +1098,30 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     assert late_receipt.observation_id in projected_ids
     assert late_projection.world_revision == late_receipt.world_revision
 
+    cognition = AIWorldCognitionService(store=store, index=index)
+    self_claim = cognition.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.SELF,
+            statement="我在处理历史记忆时会先核对来源时点。",
+            evidence_refs=(ObjectRef(object_id=late_receipt.observation_id, revision=1),),
+            confidence=0.82,
+            scope_key="memory.backfill.verification",
+            tags=("core_context",),
+        ),
+        learned_at=learned_late_at + timedelta(minutes=1),
+    )
+    user_claim = cognition.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="用户要求历史补录不得污染过去的知识截面。",
+            evidence_refs=(ObjectRef(object_id=late_receipt.observation_id, revision=1),),
+            confidence=0.86,
+            scope_key="memory.backfill.preference",
+            tags=("core_context",),
+        ),
+        learned_at=learned_late_at + timedelta(minutes=1),
+    )
+
     rebuilt_run = scheduler.run_due(
         now=learned_late_at + timedelta(minutes=5),
         scales=(SummaryScale.DAY,),
@@ -1162,9 +1191,85 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     )
 
 
-    # The immediately following chat turn must retrieve the backfilled fact
-    # and the CURRENT rebuilt Summary/Digest revisions through normal recall.
-    def chat_model(snapshot):
+    # Execute the C14 opportunity created by the real rebuilt Summary revision.
+    # The same Wake maintains both AI Self and User Understanding dimensions.
+    self_revision_text = "我会先校验历史事实的发生时点与获知时点。"
+    user_revision_text = "用户重视历史知识截面的准确性与来源可追溯性。"
+    snapshots = []
+
+    def lifecycle_model(snapshot):
+        snapshots.append(snapshot)
+        if snapshot.wake_reason == WakeSource.COGNITIVE_DERIVATION.value:
+            assert snapshot.cockpit["task_context"]["cognitive_derivation"]["summary_ref"] == {
+                "object_id": original_day["object_id"],
+                "revision": 3,
+            }
+            history = snapshot.capability_history
+            if len(history) == 0:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="revise_claim",
+                            arguments={
+                                "target_ref": {
+                                    "object_id": self_claim.claim.claim_id,
+                                    "revision": 1,
+                                },
+                                "reason": "晚到事实揭示需要持续校准 AI Self 的历史知识边界。",
+                                "evidence_refs": [
+                                    {
+                                        "object_id": late_receipt.observation_id,
+                                        "revision": 1,
+                                    }
+                                ],
+                                "replacement_content": self_revision_text,
+                                "confidence": 0.94,
+                            },
+                        ),
+                    )
+                )
+            if len(history) == 1:
+                assert history[-1].ok is True
+                assert history[-1].data["new_revision"] == 2
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="revise_claim",
+                            arguments={
+                                "target_ref": {
+                                    "object_id": user_claim.claim.claim_id,
+                                    "revision": 1,
+                                },
+                                "reason": "晚到事实强化了用户对历史事实可追溯性的要求。",
+                                "evidence_refs": [
+                                    {
+                                        "object_id": late_receipt.observation_id,
+                                        "revision": 1,
+                                    }
+                                ],
+                                "replacement_content": user_revision_text,
+                                "confidence": 0.95,
+                            },
+                        ),
+                    )
+                )
+            assert len(history) == 2
+            assert history[-1].ok is True
+            assert history[-1].data["new_revision"] == 2
+            return ModelDirective(silence=True)
+
+        # The first ordinary turn after maintenance must read both current
+        # cognition dimensions before it searches the rebuilt memory views.
+        self_items = snapshot.cockpit["ai_identity"][AIWorldDomain.SELF.value]
+        user_items = snapshot.cockpit["ai_identity"][AIWorldDomain.USER_UNDERSTANDING.value]
+        current_self = next(item for item in self_items if item["object_id"] == self_claim.claim.claim_id)
+        current_user = next(item for item in user_items if item["object_id"] == user_claim.claim.claim_id)
+        assert (current_self["revision"], current_self["subject_id"], current_self["dimension"], current_self["statement"]) == (
+            2, AI_SELF_SUBJECT_ID, "dim:ai_self", self_revision_text
+        )
+        assert (current_user["revision"], current_user["subject_id"], current_user["dimension"], current_user["statement"]) == (
+            2, "user_1", "dim:ai_user_understanding", user_revision_text
+        )
         if not snapshot.capability_history:
             return ModelDirective(
                 capability_calls=(
@@ -1188,13 +1293,32 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         assert (original_digest["object_id"], 3) in retrieved
         assert (original_day["object_id"], 1) not in retrieved
         assert (original_digest["object_id"], 1) not in retrieved
-        return ModelDirective(response="已在当前回合读取到补录事实及最新多维总结。")
+        return ModelDirective(response="当前回合已读取补录事实、新总结及更新后的 AI Self/User 认知。")
 
     chat_runtime = FusedTurnRuntime(
         store=store,
         index=index,
-        model_handler=chat_model,
+        model_handler=lifecycle_model,
     )
+    c14_wake = rebuilt_summary_wakes[0]
+    wake_result = chat_runtime.run_wake(
+        wake_ref=ObjectRef(
+            object_id=c14_wake["object_id"],
+            revision=c14_wake["revision"],
+        ),
+        now=learned_late_at + timedelta(minutes=7),
+    )
+    assert wake_result.runtime is not None and wake_result.runtime.silenced is True
+    self_latest = store.get_payload(self_claim.claim.claim_id)
+    user_latest = store.get_payload(user_claim.claim.claim_id)
+    assert (self_latest["revision"], self_latest["subject_id"], self_latest["metadata"]["dimension"], self_latest["content"]) == (
+        2, AI_SELF_SUBJECT_ID, "dim:ai_self", self_revision_text
+    )
+    assert (user_latest["revision"], user_latest["subject_id"], user_latest["metadata"]["dimension"], user_latest["content"]) == (
+        2, "user_1", "dim:ai_user_understanding", user_revision_text
+    )
+
+    # A new chat session reads the updated cognition and rebuilt summaries.
     chat_result = chat_runtime.run_turn(
         session_id="daily-digest-late-arrival-followup",
         turn_index=1,
@@ -1203,4 +1327,5 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         occurred_at=learned_late_at + timedelta(minutes=10),
     )
     assert len(chat_result.runtime.capability_history) == 1
-    assert chat_result.runtime.response == "已在当前回合读取到补录事实及最新多维总结。"
+    assert chat_result.runtime.response == "当前回合已读取补录事实、新总结及更新后的 AI Self/User 认知。"
+    assert len(snapshots) == 4
