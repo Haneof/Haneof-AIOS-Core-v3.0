@@ -3701,6 +3701,14 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
             "This correction marker itself remains readable.",
         ),
     ]
+    annotation_subjects = {
+        active.object_id: "user_1",
+        foreign.object_id: "user_2",
+        retracted_v1.object_id: "user_1",
+        invalidated.object_id: "user_1",
+    }
+    annotation_time = NOW - timedelta(minutes=1)
+    annotation_us = int(annotation_time.timestamp() * 1_000_000)
     with index._connect() as conn:
         conn.executemany(
             "INSERT INTO search_annotations "
@@ -3712,15 +3720,48 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
                     annotation_id,
                     target_id,
                     "observation",
-                    claim,
+                    f"{claim} synthetic annotation boundary marker",
                     is_invalidating,
-                    (NOW - timedelta(minutes=1)).isoformat(),
+                    annotation_time.isoformat(),
                     "test.runtime_annotation_boundaries",
                     "dim:user_ai_interaction",
                 )
                 for annotation_id, target_id, is_invalidating, claim in annotations
             ],
         )
+        for annotation_id, target_id, _is_invalidating, claim in annotations:
+            annotation_text = f"{claim} synthetic annotation boundary marker"
+            owner = annotation_subjects[target_id]
+            conn.execute(
+                "INSERT INTO search_doc(object_id, revision, haystack, excerpt) "
+                "VALUES (?, 1, ?, ?)",
+                (annotation_id, annotation_text.lower(), annotation_text[:200]),
+            )
+            conn.execute(
+                "INSERT INTO search_occurred(object_id, revision, subject_id, object_type, "
+                "occurred_start_us, occurred_end_us, dimension) "
+                "VALUES (?, 1, ?, 'reinterpretation', ?, ?, ?)",
+                (
+                    annotation_id,
+                    owner,
+                    annotation_us,
+                    annotation_us,
+                    "dim:user_ai_interaction",
+                ),
+            )
+            tokens = {
+                *tokens_for(annotation_text),
+                _id_token("sub", owner),
+                _id_token("ref", target_id),
+                _id_token("ent", target_id),
+                _id_token("anno", annotation_id),
+                _id_token("dim", "dim:user_ai_interaction"),
+            }
+            conn.executemany(
+                "INSERT OR IGNORE INTO search_postings(token, object_id, revision) "
+                "VALUES (?, ?, 1)",
+                [(token, annotation_id) for token in sorted(tokens)],
+            )
 
     runtime = FusedTurnRuntime(
         store=store,
@@ -3759,32 +3800,10 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         hit("ann_runtime_annotation_correction", "user_1")
     ) is True
 
-    # Exercise all four runtime retrieval APIs with the same mixed candidate page.
-    # The search projection is the candidate generator; every path must still pass
-    # through the same store-backed target/owner/admission boundary.
-    candidate_hits = [
-        hit(annotation_id, subject_id)
-        for annotation_id, _target_id, _invalidating, _claim in annotations
-        for subject_id in (
-            "user_2" if annotation_id == "ann_runtime_annotation_foreign" else "user_1",
-        )
-    ]
-    monkeypatch.setattr(
-        runtime,
-        "_hybrid_memory_hits",
-        lambda *args, **kwargs: candidate_hits,
-    )
-    monkeypatch.setattr(
-        runtime,
-        "_mind_memory_hits",
-        lambda **kwargs: candidate_hits,
-    )
-    monkeypatch.setattr(
-        runtime,
-        "_entity_memory_hits",
-        lambda *args, **kwargs: candidate_hits,
-    )
-
+    # Exercise all four runtime retrieval APIs against the actual SQLite
+    # annotation projection. The foreign owner is independently absent from the
+    # authorized search pages; the direct guard assertions above still prove that
+    # even a contaminated candidate cannot cross the boundary.
     expected = {
         "ann_runtime_annotation_active",
         "ann_runtime_annotation_correction",
@@ -3806,16 +3825,34 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
             limit=20,
         )
     }
-    focus_ids = {
+    focus_active_ids = {
         item["object_id"]
         for item in runtime._focus_entity(
-            "synthetic-entity",
-            query="synthetic",
+            active.object_id,
+            query="synthetic annotation boundary marker",
+            limit=20,
+        )
+    }
+    focus_invalidated_ids = {
+        item["object_id"]
+        for item in runtime._focus_entity(
+            invalidated.object_id,
+            query="synthetic annotation boundary marker",
+            limit=20,
+        )
+    }
+    focus_foreign_ids = {
+        item["object_id"]
+        for item in runtime._focus_entity(
+            foreign.object_id,
+            query="synthetic annotation boundary marker",
             limit=20,
         )
     }
     assert search_world_ids == expected
     assert expand_ids == expected
     assert timeline_ids == expected
-    assert focus_ids == expected
+    assert focus_active_ids == {"ann_runtime_annotation_active"}
+    assert focus_invalidated_ids == {"ann_runtime_annotation_correction"}
+    assert focus_foreign_ids == set()
 
