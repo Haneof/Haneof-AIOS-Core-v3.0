@@ -3096,44 +3096,41 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
                     ),
                 )
             )
-        recalled = history[-1]
-        assert recalled.ok is True
-        recalled_ids = {item["object_id"] for item in recalled.data}
-        assert interaction_summary["object_id"] in recalled_ids
-        assert durable_turn.user_observation_id in recalled_ids
-        assert noise_turn.user_observation_id not in recalled_ids
+        if len(history) == 2:
+            recalled = history[-1]
+            assert recalled.ok is True
+            recalled_ids = {item["object_id"] for item in recalled.data}
+            assert interaction_summary["object_id"] in recalled_ids
+            assert durable_turn.user_observation_id in recalled_ids
+            assert noise_turn.user_observation_id not in recalled_ids
 
-        identity = snapshot.cockpit["ai_identity"]
-        user_identity = identity[AIWorldDomain.USER_UNDERSTANDING.value]
-        self_identity = identity[AIWorldDomain.SELF.value]
-        assert any(item["object_id"] == user_claim_id for item in user_identity)
-        assert any(item["object_id"] == self_claim_id for item in self_identity)
-        assert all(item["subject_id"] == "user_1" for item in user_identity)
-        assert all(item["subject_id"] == AI_SELF_SUBJECT_ID for item in self_identity)
-        return ModelDirective(
-            capability_calls=(
-                CapabilityCall(
-                    name="search_world",
-                    arguments={
-                        "query": "synthetic transient notice expired promotion",
-                        "limit": 20,
-                    },
-                ),
+            identity = snapshot.cockpit["ai_identity"]
+            user_identity = identity[AIWorldDomain.USER_UNDERSTANDING.value]
+            self_identity = identity[AIWorldDomain.SELF.value]
+            assert any(item["object_id"] == user_claim_id for item in user_identity)
+            assert any(item["object_id"] == self_claim_id for item in self_identity)
+            assert all(item["subject_id"] == "user_1" for item in user_identity)
+            assert all(item["subject_id"] == AI_SELF_SUBJECT_ID for item in self_identity)
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "synthetic transient notice expired promotion",
+                            "limit": 20,
+                        },
+                    ),
+                )
             )
+        assert len(history) == 3
+        noise_recall = history[-1]
+        assert noise_recall.ok is True
+        noise_ids = {item["object_id"] for item in noise_recall.data}
+        assert noise_turn.user_observation_id not in noise_ids
+        assert noise_claim.claim_id not in noise_ids
+        return ModelDirective(
+            response="After restart, durable memory is available and confirmed noise stays excluded."
         )
-
-    # A second query deliberately targets the reviewed noise itself. The
-    # authoritative retrieval gate must exclude both its source Observation
-    # and its retracted Claim even when the query matches their text exactly.
-    # The three-step turn history is: list dimensions, durable recall, noise recall.
-    noise_recall = history[-1]
-    assert noise_recall.ok is True
-    noise_ids = {item["object_id"] for item in noise_recall.data}
-    assert noise_turn.user_observation_id not in noise_ids
-    assert noise_claim.claim_id not in noise_ids
-    return ModelDirective(
-        response="After restart, durable memory is available and confirmed noise stays excluded."
-    )
 
     restarted_runtime = FusedTurnRuntime(
         store=reopened_store,
