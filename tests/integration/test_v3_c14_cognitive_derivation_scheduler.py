@@ -178,7 +178,6 @@ def _derivation_wakes(store: SQLiteWorldStore):
         payload
         for payload in store.list_payloads(
             object_type=ObjectType.WAKE,
-            subject_id="user_1",
         )
         if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
     ]
