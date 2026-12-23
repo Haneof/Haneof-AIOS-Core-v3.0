@@ -543,8 +543,7 @@ class FusedTurnRuntime:
 
         # Auxiliary provider passes (e.g. dimension summaries) do not run through
         # CognitiveRuntime's main model loop. Bind them to the same non-World ledger.
-        summary_provider = getattr(dimension_summary_handler, "__self__", None)
-        recorder_setter = getattr(summary_provider, "set_model_call_recorder", None)
+        recorder_setter = getattr(model_handler, "set_model_call_recorder", None)
         if callable(recorder_setter):
             recorder_setter(self._record_auxiliary_model_call)
 
