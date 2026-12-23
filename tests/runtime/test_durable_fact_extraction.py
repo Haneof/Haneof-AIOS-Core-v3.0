@@ -301,7 +301,7 @@ def test_t2_runtime_rejects_stale_or_cross_domain_claim_target(tmp_path: Path) -
         occurred_at=start.replace(minute=1),
     )
     assert result.extracted_durable_facts == ()
-    assert "not a supplied current claim in this domain" in result.durable_fact_extraction_error
+    assert "not a supplied current claim in the same domain" in result.durable_fact_extraction_error
 
 
 def test_t2_runtime_retracts_with_current_turn_evidence_and_preserves_history(tmp_path: Path) -> None:
