@@ -154,21 +154,39 @@ class AISelfMindTracker:
                 )
             )
         if definitions:
-            missing_ids = ",".join(sorted(item.object_id for item in definitions))
+            missing_ids = tuple(sorted(item.object_id for item in definitions))
             expected_revision = self.store.current_world_revision()
-            self.store.commit(
-                definitions,
-                OperationRequest(
-                    operation_name="ai_self.bootstrap_dimensions",
-                    arguments={"missing_dimensions": missing_ids.split(",")},
-                    expected_world_revision=expected_revision,
-                    reason="Bootstrap missing AI self mind dimensions",
-                    idempotency_key=(
-                        f"bootstrap_ai_self_dims:{missing_ids}:{expected_revision}"
+            try:
+                self.store.commit(
+                    definitions,
+                    OperationRequest(
+                        operation_name="ai_self.bootstrap_dimensions",
+                        arguments={"missing_dimensions": list(missing_ids)},
+                        expected_world_revision=expected_revision,
+                        reason="Bootstrap missing AI self mind dimensions",
+                        idempotency_key=(
+                            f"bootstrap_ai_self_dims:{','.join(missing_ids)}:{expected_revision}"
+                        ),
+                        source_class=SourceClass.AI_COGNITION,
                     ),
-                    source_class=SourceClass.AI_COGNITION,
-                ),
-            )
+                )
+            except StoreError as exc:
+                # A concurrent runtime may have won the same bootstrap race.
+                # Accept the conflict only after rereading every required object.
+                if exc.code not in {
+                    ErrorCode.VERSION_CONFLICT,
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                }:
+                    raise
+                repaired_ids = {
+                    str(payload.get("object_id") or "")
+                    for payload in self.store.iter_latest_payloads(
+                        object_type=ObjectType.DIMENSION_DEFINITION,
+                        subject_id=self.ai_subject_id,
+                    )
+                }
+                if not set(missing_ids).issubset(repaired_ids):
+                    raise
 
         # FIX-DIMENSION-SEED-NOT-VISIBLE backfill: worlds bootstrapped before the
         # metadata fix already hold these definitions with `metadata == {}`, and the
@@ -178,8 +196,10 @@ class AISelfMindTracker:
         for key in ("dim:ai_promises_ledger", "dim:ai_rapport_depth"):
             try:
                 payload = self.store.get_payload(key)
-            except Exception:
-                continue
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    continue
+                raise
             metadata = payload.get("metadata")
             if isinstance(metadata, dict) and metadata.get("dimension_key"):
                 continue
@@ -198,13 +218,24 @@ class AISelfMindTracker:
                         arguments={"dimension_key": key},
                         expected_world_revision=self.store.current_world_revision(),
                         reason="expose seed dimension in the resident WORLD MAP",
-                        idempotency_key=f"backfill-dimension-key:{key}",
+                        idempotency_key=f"backfill-dimension-key:{key}:{payload['revision']}",
                         source_class=SourceClass.MAINTENANCE,
                         maintenance_class=MaintenanceClass.INDEX_META,
                     ),
                 )
-            except Exception:
-                pass
+            except StoreError as exc:
+                if exc.code not in {
+                    ErrorCode.VERSION_CONFLICT,
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                }:
+                    raise
+                refreshed = self.store.get_payload(key)
+                refreshed_metadata = refreshed.get("metadata")
+                if not (
+                    isinstance(refreshed_metadata, dict)
+                    and refreshed_metadata.get("dimension_key") == key
+                ):
+                    raise
 
     def record_rapport_snapshot(
         self,
