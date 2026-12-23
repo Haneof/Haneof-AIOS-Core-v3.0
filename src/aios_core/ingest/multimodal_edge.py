@@ -229,10 +229,11 @@ def hamming_distance(signature_a: int, signature_b: int) -> int:
 
 
 def _normalize(feature: Sequence[float]) -> Tuple[float, ...]:
-    norm = math.sqrt(sum(float(v) * float(v) for v in feature))
+    values = tuple(float(value) for value in feature)
+    norm = math.hypot(*values)
     if norm == 0.0:
-        return tuple(0.0 for _ in feature)
-    return tuple(float(v) / norm for v in feature)
+        return tuple(0.0 for _ in values)
+    return tuple(value / norm for value in values)
 
 
 class VoiceprintLSHIndex:
@@ -255,11 +256,16 @@ class VoiceprintLSHIndex:
         self._entity_ids: Dict[str, Optional[str]] = {}
 
     def add(self, voiceprint_id: str, feature: Sequence[float], entity_id: Optional[str] = None) -> None:
-        if len(feature) != FEATURE_DIM:
-            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(feature)}")
+        values = tuple(float(value) for value in feature)
+        if len(values) != FEATURE_DIM:
+            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("feature must contain finite values")
+        if math.hypot(*values) == 0.0:
+            raise ValueError("feature must not be the zero vector")
         if voiceprint_id in self._features:
             raise ValueError(f"voiceprint {voiceprint_id!r} already registered")
-        normalized = _normalize(feature)
+        normalized = _normalize(values)
         self._features[voiceprint_id] = normalized
         self._signatures[voiceprint_id] = lsh_signature(normalized, self._planes)
         self._entity_ids[voiceprint_id] = entity_id
@@ -292,11 +298,16 @@ class VoiceprintLSHIndex:
         未绑定查询只能看到未绑定候选；显式实体查询只能看到绑定到该实体
         的候选。LSH 是候选召回机制，不得跨实体转移身份。
         """
-        if len(feature) != FEATURE_DIM:
-            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(feature)}")
+        values = tuple(float(value) for value in feature)
+        if len(values) != FEATURE_DIM:
+            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("feature must contain finite values")
+        if math.hypot(*values) == 0.0:
+            raise ValueError("feature must not be the zero vector")
         if isinstance(k, bool) or not isinstance(k, int) or k < 0:
             raise ValueError("k must be a non-negative integer")
-        normalized = _normalize(feature)
+        normalized = _normalize(values)
         query_signature = lsh_signature(normalized, self._planes)
         ranked = sorted(
             (
