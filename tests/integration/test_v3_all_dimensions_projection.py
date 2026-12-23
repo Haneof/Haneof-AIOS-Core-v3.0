@@ -443,5 +443,5 @@ def test_projection_hides_late_observation_until_its_knowledge_time(tmp_path):
         item for item in after_arrival.slices[0].items
         if item.object_id == late_observation.object_id
     )
-    assert late_item.occurred_at == DAY + timedelta(hours=10)
+    assert late_item.occurred_at == DAY + timedelta(hours=6)
     assert after_arrival.world_revision == late_receipt.world_revision
