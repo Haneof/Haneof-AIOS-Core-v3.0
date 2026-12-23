@@ -838,6 +838,145 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         )
     ]
     assert len(reopened_ai_wakes) == 1
+    first_ai_wake_ref = reopened_ai_wakes[0]["object_id"]
+
+    # A second platform-grounded AI-self fact is learned after the daily
+    # summary/digest are already CURRENT, but belongs to the same old day.
+    late_ai_at = CLOSED + timedelta(minutes=10)
+    late_ai_source = Observation(
+        object_id="obs_scheduler_ai_self_dimension_backfilled",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(DAY + timedelta(hours=12)),
+        learned_at=late_ai_at,
+        recorded_at=late_ai_at,
+        created_by="daily-summary-platform-backfill",
+        source_kind="platform_observed_ai_self_maintenance",
+        modality="text",
+        value="平台随后确认 AI 又修复了一项跨会话记忆恢复遗漏。",
+        metadata={"dimension": "dim:ai_self_maintenance", "role": "assistant", "backfill": True},
+    )
+    reopened.commit(
+        [late_ai_source],
+        OperationRequest(
+            operation_name="test.backfill.scheduler_ai_self_dimension",
+            expected_world_revision=reopened.current_world_revision(),
+            reason="append a late platform-grounded AI Self fact to the already summarized day",
+            idempotency_key="scheduler-ai-self-dimension-backfill",
+            source_class=SourceClass.PLATFORM,
+        ),
+    )
+    reopened_index.catch_up()
+
+    second_pass = reopened_scheduler.run_due(
+        now=late_ai_at + timedelta(minutes=5),
+        scales=(SummaryScale.DAY,),
+        max_jobs=64,
+    )
+    assert any(commit.object_id == ai_summary["object_id"] for commit in second_pass.commits)
+    current_ai_summary = reopened.get_payload(ai_summary["object_id"])
+    old_ai_summary = reopened.get_payload(ai_summary["object_id"], revision=1)
+    assert old_ai_summary["summary_status"] == "stale"
+    assert current_ai_summary["subject_id"] == AI_SELF_SUBJECT_ID
+    assert current_ai_summary["revision"] == 2
+    assert current_ai_summary["summary_status"] == "current"
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in current_ai_summary["source_refs"]
+    } == {
+        (ai_source.object_id, 1),
+        (late_ai_source.object_id, 1),
+    }
+
+    current_digest = reopened.get_payload(digest["object_id"])
+    old_digest = reopened.get_payload(digest["object_id"], revision=1)
+    assert old_digest["summary_status"] == "stale"
+    assert current_digest["revision"] == 2
+    assert current_digest["summary_status"] == "current"
+    assert (ai_summary["object_id"], 2) in {
+        (ref["object_id"], ref["revision"])
+        for ref in current_digest["source_refs"]
+    }
+    assert (ai_summary["object_id"], 1) not in {
+        (ref["object_id"], ref["revision"])
+        for ref in current_digest["source_refs"]
+    }
+
+    current_ai_wakes = [
+        payload
+        for payload in reopened.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+        and any(
+            ref.get("object_id") == ai_summary["object_id"]
+            and int(ref.get("revision") or 0) == 2
+            for ref in payload.get("evidence_refs", [])
+        )
+    ]
+    assert len(current_ai_wakes) == 1
+    assert current_ai_wakes[0]["object_id"] != first_ai_wake_ref
+    assert current_ai_wakes[0]["dedupe_key"] == (
+        f"c14:cognitive-derivation:{ai_summary['object_id']}:2"
+    )
+    assert not any(
+        ref.get("object_id") == ai_summary["object_id"]
+        and int(ref.get("revision") or 0) == 2
+        for payload in reopened.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id="user_1",
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+        for ref in payload.get("evidence_refs", [])
+    )
+
+    # Another process restart/reconcile is a no-op for both AI-self summary
+    # revisions: no new digest revision, C14 Wake, merge hit or signal identity.
+    wake_states_before_second_restart = {
+        (payload["subject_id"], payload["object_id"]): (
+            payload["revision"],
+            payload["hit_count"],
+            tuple((payload.get("metadata") or {}).get("signal_ids") or ()),
+        )
+        for owner in ("user_1", AI_SELF_SUBJECT_ID)
+        for payload in reopened.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=owner,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+    }
+    final_store = SQLiteWorldStore(tmp_path / "world.db")
+    final_index = WorldSearchIndex(tmp_path / "world.db", store=final_store)
+    final_index.rebuild()
+    final_scheduler = MultiScaleSummaryScheduler(
+        store=final_store,
+        index=final_index,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        summary_handler=_summarize,
+    )
+    final_pass = final_scheduler.run_due(
+        now=late_ai_at + timedelta(minutes=15),
+        scales=(SummaryScale.DAY,),
+        max_jobs=64,
+    )
+    assert final_pass.commits == ()
+    assert final_store.get_payload(ai_summary["object_id"])["revision"] == 2
+    assert final_store.get_payload(digest["object_id"])["revision"] == 2
+    wake_states_after_second_restart = {
+        (payload["subject_id"], payload["object_id"]): (
+            payload["revision"],
+            payload["hit_count"],
+            tuple((payload.get("metadata") or {}).get("signal_ids") or ()),
+        )
+        for owner in ("user_1", AI_SELF_SUBJECT_ID)
+        for payload in final_store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id=owner,
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+    }
+    assert wake_states_after_second_restart == wake_states_before_second_restart
 
 
 def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted(tmp_path):
