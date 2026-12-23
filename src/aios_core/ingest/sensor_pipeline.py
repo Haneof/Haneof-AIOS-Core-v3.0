@@ -257,7 +257,7 @@ class WearableSensorPipeline:
 
     def ingest_imu_stream(
         self,
-        samples: Sequence[tuple[int, float]],
+        samples: Sequence[tuple[int | float | datetime, float]],
         *,
         device: str = "band_imu_6axis",
         started_at: datetime | None = None,
@@ -603,9 +603,13 @@ class WearableSensorPipeline:
                 voiceprint_id = matched_voiceprint
                 self._voiceprint_registry.note_contact(voiceprint_id, now)
             else:
-                feat_hash = hashlib.sha256(
-                    bytes(int(abs(x) * 1000) & 0xFF for x in feature)
-                ).hexdigest()[:16]
+                feature_payload = json.dumps(
+                    [float(value).hex() for value in feature],
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+                feat_hash = hashlib.sha256(feature_payload).hexdigest()
                 identity = json.dumps(
                     {
                         "subject_id": self._subject_id,
