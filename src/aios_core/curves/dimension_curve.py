@@ -96,11 +96,16 @@ class DimensionCurveTracker:
         end_time: datetime | None = None,
         ascending: bool = True,
         limit: int = 500,
+        knowledge_cutoff: datetime | None = None,
     ) -> list[DimensionCurvePoint]:
         """Query curve points for a given cognitive dimension."""
         payloads = self.store.list_payloads(
             object_type=ObjectType.DIMENSION_CURVE_POINT,
             subject_id=self.subject_id,
+            knowledge_cutoff=(
+                None if knowledge_cutoff is None
+                else as_utc(knowledge_cutoff, "knowledge_cutoff")
+            ),
         )
         points: list[DimensionCurvePoint] = []
         for payload in payloads:
