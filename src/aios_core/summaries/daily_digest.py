@@ -180,45 +180,53 @@ class DailyDigestService:
                 subject_id=source_subject_id,
             ):
                 if str(payload.get("granularity") or "") != "day":
-                continue
+                    continue
                 metadata = payload.get("metadata") or {}
                 dimension = metadata.get("dimension")
-                if not isinstance(dimension, str) or not dimension or dimension == DIGEST_DIMENSION:
-                continue
+                if (
+                    not isinstance(dimension, str)
+                    or not dimension
+                    or dimension == DIGEST_DIMENSION
+                ):
+                    continue
                 if payload.get("status", "active") != "active":
-                continue
+                    continue
                 if payload.get("summary_status") != "current":
-                continue
+                    continue
                 if not self._source_is_admitted(str(payload["object_id"]), payload):
-                continue
+                    continue
                 extent = payload.get("summary_time")
                 if not isinstance(extent, dict):
-                continue
-            try:
-                summary_start = as_utc(
-                    datetime.fromisoformat(str(extent.get("start")).replace("Z", "+00:00")),
-                    "summary_time.start",
-                )
-                summary_end = as_utc(
-                    datetime.fromisoformat(str(extent.get("end")).replace("Z", "+00:00")),
-                    "summary_time.end",
-                )
+                    continue
+                try:
+                    summary_start = as_utc(
+                        datetime.fromisoformat(
+                            str(extent.get("start")).replace("Z", "+00:00")
+                        ),
+                        "summary_time.start",
+                    )
+                    summary_end = as_utc(
+                        datetime.fromisoformat(
+                            str(extent.get("end")).replace("Z", "+00:00")
+                        ),
+                        "summary_time.end",
+                    )
                 except ValueError:
-                continue
+                    continue
                 if summary_start < start or summary_end > end:
-                continue
+                    continue
                 if payload.get("object_id") == target_id:
-                continue
+                    continue
                 sources.append(
-                DimensionSummarySource(
-                    object_id=str(payload["object_id"]),
-                    revision=int(payload["revision"]),
-                    object_type=ObjectType.SUMMARY.value,
-                    occurred_at=summary_start,
-                    text=str(payload.get("content") or ""),
-                    metadata=dict(metadata),
+                    DimensionSummarySource(
+                        object_id=str(payload["object_id"]),
+                        revision=int(payload["revision"]),
+                        object_type=ObjectType.SUMMARY.value,
+                        occurred_at=summary_start,
+                        text=str(payload.get("content") or ""),
+                        metadata=dict(metadata),
+                    )
                 )
-            )
         if len(sources) > self.max_source_objects:
             raise ValueError(
                 "daily digest source count exceeds cap; refusing a truncated digest"
