@@ -306,7 +306,10 @@ class AISelfMindTracker:
         )
         promises = self.get_all_promises(as_of=cutoff)
         assessment = self.evaluate_rapport(as_of=cutoff)
-        dimension = self.store.get_payload("dim:ai_rapport_depth")
+        dimension = self.store.get_payload(
+            "dim:ai_rapport_depth",
+            knowledge_cutoff=cutoff,
+        )
         dimension_ref = ObjectRef(
             object_id="dim:ai_rapport_depth",
             revision=int(dimension["revision"]),
@@ -458,7 +461,17 @@ class AISelfMindTracker:
         dt = as_utc(committed_at or datetime.now(timezone.utc), "committed_at")
         due_dt = as_utc(due_time, "due_time") if due_time is not None else None
 
-        promise_id = f"clm_promise_{hashlib.sha256(clean_desc.encode('utf-8')).hexdigest()[:16]}"
+        identity_material = json.dumps(
+            {
+                "subject_id": self.ai_subject_id,
+                "asserted_at": dt.isoformat(),
+                "content": clean_desc,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        promise_id = f"clm_promise_{hashlib.sha256(identity_material).hexdigest()[:16]}"
 
         meta = {
             "promise_status": PromiseStatus.PROMISED.value,
@@ -467,6 +480,41 @@ class AISelfMindTracker:
             "target_user_id": self.user_subject_id,
             "dimension": "dim:ai_promises_ledger",
         }
+
+        try:
+            existing_payload = self.store.get_payload(promise_id)
+        except StoreError as exc:
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+        else:
+            existing_claim = Claim.model_validate(existing_payload)
+            if (
+                existing_claim.subject_id != self.ai_subject_id
+                or existing_claim.claim_type is not ClaimType.PROMISE
+                or existing_claim.content != clean_desc
+                or existing_claim.asserted_at != dt
+                or existing_claim.metadata.get("dimension") != "dim:ai_promises_ledger"
+                or existing_claim.metadata.get("due_time")
+                != (due_dt.isoformat() if due_dt else None)
+                or existing_claim.metadata.get("target_user_id") != self.user_subject_id
+            ):
+                raise ValueError("promise identity conflict for the same event identity")
+            revision_record = self.store.object_revision_record(
+                promise_id,
+                revision=existing_claim.revision,
+            )
+            return PromiseReceipt(
+                promise_id=promise_id,
+                revision=existing_claim.revision,
+                status=PromiseStatus(
+                    existing_claim.metadata.get(
+                        "promise_status",
+                        PromiseStatus.PROMISED.value,
+                    )
+                ),
+                description=clean_desc,
+                world_revision=int(revision_record["world_revision"]),
+            )
 
         learned_at = datetime.now(timezone.utc)
         claim = Claim(
