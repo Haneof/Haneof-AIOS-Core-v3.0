@@ -14,6 +14,7 @@ from typing import Any, Callable, Sequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.curves.provenance import dimension_curve_point_is_admissible
 from aios_core.contracts.time import as_utc
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
@@ -88,6 +89,27 @@ def _text(payload: dict[str, Any]) -> str:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
     if object_type == "relation":
         return str(payload.get("relation_type") or "")
+    if object_type == "dimension_curve_point":
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        parts: list[str] = []
+        dimension = metadata.get("dimension")
+        if isinstance(dimension, str) and dimension.strip():
+            parts.append(dimension.strip())
+        value = payload.get("value")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            parts.append(f"value={float(value):.6g}")
+        tier = metadata.get("rapport_tier")
+        if isinstance(tier, str) and tier.strip():
+            parts.append(f"rapport_tier={tier.strip()}")
+        for key in ("active_promises", "fulfilled_promises", "fulfilment_rate"):
+            selected = metadata.get(key)
+            if isinstance(selected, (int, float)) and not isinstance(selected, bool):
+                parts.append(f"{key}={float(selected):.6g}")
+        granularity = payload.get("granularity")
+        if isinstance(granularity, str) and granularity.strip():
+            parts.append(f"granularity={granularity.strip()}")
+        return " | ".join(parts)
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)[:2000]
 
 
@@ -167,7 +189,13 @@ class AllDimensionsProjectionService:
         window_start: datetime,
         window_end: datetime,
         query: str | None = None,
-        object_types: Sequence[str] = ("summary", "event", "claim", "observation"),
+        object_types: Sequence[str] = (
+            "summary",
+            "event",
+            "claim",
+            "observation",
+            "dimension_curve_point",
+        ),
         as_of: datetime | None = None,
     ) -> AllDimensionsProjection:
         start = as_utc(window_start, "window_start")
@@ -237,6 +265,15 @@ class AllDimensionsProjectionService:
                         object_type=hit.object_type,
                         payload=payload,
                         knowledge_cutoff=as_of,
+                    ):
+                        continue
+                    if (
+                        hit.object_type == "dimension_curve_point"
+                        and not dimension_curve_point_is_admissible(
+                            self.store,
+                            payload,
+                            expected_dimension=dimension,
+                        )
                     ):
                         continue
                     identity = (source_subject, hit.object_id)
