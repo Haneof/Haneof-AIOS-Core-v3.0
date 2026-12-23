@@ -178,7 +178,7 @@ DEFAULT_MODEL_PRIMARY = os.environ.get("AIOS_GROK_MODEL_PRIMARY", "grok-4.7")
 DEFAULT_MODEL_SECONDARY = os.environ.get("AIOS_GROK_MODEL_SECONDARY", "grok-4.5")
 
 # Cockpit keys that are bookkeeping rather than context; they only waste budget.
-_COCKPIT_SCALAR_SKIP = frozenset({"token_budget", "estimated_tokens", "truncated", "user_input"})
+_COCKPIT_SCALAR_SKIP = frozenset({"token_budget", "estimated_tokens", "truncated", "user_input", "guard_rejections"})
 
 # Injection soft caps. Budgets live in the policy (which also honours
 # ``AIOS_BUDGET_*`` overrides) instead of being re-invented here.

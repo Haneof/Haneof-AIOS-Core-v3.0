@@ -17,7 +17,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.dimensions import DimensionProposalRequest, DimensionRegistryService
 from aios_core.ingest.conversation import ConversationIngestor
-from aios_core.query.search import WorldSearchIndex
+from aios_core.query.search import PromptCardCheck, WorldSearchIndex
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -2458,3 +2458,44 @@ def test_model_initiated_ai_self_inspection_respects_turn_knowledge_cutoff(tmp_p
     assert result.runtime.response == "历史时点没有看到未来才产生的承诺。"
     assert store.get_payload(future_promise.promise_id)["subject_id"] == AI_SELF_SUBJECT_ID
 
+
+def test_prompt_card_guard_is_wired_before_the_model_and_subject_scoped(tmp_path, monkeypatch):
+    db = tmp_path / "prompt_guard_wiring.db"
+    store = SQLiteWorldStore(db)
+    seed = ConversationIngestor(store)
+    seed.commit_turn(
+        session_id="history",
+        turn_index=1,
+        user_text="智能索引和智能推荐一定要分开。",
+        assistant_text="索引是公共能力，推荐机制调用索引。",
+        occurred_at=NOW - timedelta(days=2),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    checked = []
+
+    def refuse_card(object_id, revision, object_type, **kwargs):
+        checked.append((object_id, revision, object_type, kwargs))
+        return PromptCardCheck(ok=False, reason="test_rejected")
+
+    monkeypatch.setattr(index, "check_prompt_card", refuse_card)
+
+    def model(snapshot):
+        assert snapshot.cockpit["memory_cards"] == ()
+        assert snapshot.cockpit["guard_rejections"]
+        assert snapshot.cockpit["guard_rejections"][0]["reason"] == "test_rejected"
+        return ModelDirective(response="已拒绝过期记忆卡，但本轮仍可正常回答。")
+
+    runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
+    result = runtime.run_turn(
+        session_id="current",
+        turn_index=1,
+        user_input="继续这个方案",
+        current_topic="智能索引",
+        occurred_at=NOW,
+    )
+
+    assert result.runtime.response == "已拒绝过期记忆卡，但本轮仍可正常回答。"
+    assert checked
+    assert all(item[3]["expected_subject_id"] == "user_1" for item in checked)
+    assert all(item[3]["as_of"] == NOW for item in checked)
