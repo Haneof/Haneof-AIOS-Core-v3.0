@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aios_core.cleaning import GarbageRetractionService
+from aios_core.cleaning import GarbageReviewService
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
 from aios_core.cleaning.admission import GarbageSourceAdmission
@@ -275,15 +275,28 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         ),
         learned_at=DAY + timedelta(hours=11, minutes=1),
     )
-    GarbageRetractionService(
+    review = GarbageReviewService(
         store=store,
         index=index,
         subject_id="user_1",
-    ).retract(
+    )
+    candidate_ref = review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
-        record_ref=ObjectRef(object_id=noise.object_id, revision=1),
-        reason="二次门禁确认：无价值广告噪声",
-        changed_at=DAY + timedelta(hours=12),
+        record_refs=(ObjectRef(object_id=noise.object_id, revision=1),),
+        candidate_reason="synthetic isolated expired advertisement",
+        submitted_at=DAY + timedelta(hours=11, minutes=2),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms non-durable noise",
+        reviewed_at=DAY + timedelta(hours=12),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert confirmed.retraction_claim_ref == ObjectRef(
+        object_id=claim.claim_id,
+        revision=2,
     )
     index.catch_up()
 
@@ -336,6 +349,53 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     }
     # Cleaning is cognitive-layer only: the canonical Observation remains intact.
     assert store.get_payload(noise.object_id, revision=1)["value"] == "广告噪声：无长期价值"
+
+
+def test_ordinary_claim_retraction_keeps_counter_evidence_admissible(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    correction = _commit_observation(
+        store,
+        object_id="obs_ordinary_correction_is_not_garbage",
+        value="纠正事实：当前偏好已经改变。",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="用户当前偏好一项已经过时的选择。",
+            evidence_refs=(ObjectRef(object_id=correction.object_id, revision=1),),
+            confidence=0.9,
+            dimension=INTERACTION_DIMENSION,
+        ),
+        learned_at=DAY + timedelta(hours=11, minutes=1),
+    )
+    from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
+
+    CognitionRevisionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+            mode="retract",
+            reason="ordinary correction, not garbage review",
+            evidence_refs=(ObjectRef(object_id=correction.object_id, revision=1),),
+        ),
+        changed_at=DAY + timedelta(hours=12),
+    )
+
+    raw = store.get_payload(correction.object_id, revision=1)
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    assert admission.is_admitted(
+        correction.object_id,
+        ObjectType.OBSERVATION.value,
+        raw,
+    )
 
 
 def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
