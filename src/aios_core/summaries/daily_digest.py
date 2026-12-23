@@ -461,6 +461,8 @@ class DailyDigestService:
         content: str,
         generated_at: datetime,
     ) -> DigestCommit:
+        if not prepared.sources:
+            raise ValueError("cannot publish a daily digest without admissible dimension summaries")
         expected_world_revision = int(self.store.current_world_revision())
         self._validate_sources(prepared)
         text = content.strip()
