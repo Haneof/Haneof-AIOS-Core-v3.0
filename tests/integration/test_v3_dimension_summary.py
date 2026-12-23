@@ -794,11 +794,27 @@ def test_fused_runtime_continues_summary_maintenance_for_user_and_ai_self_after_
     store = SQLiteWorldStore(db)
     dimension = "dim:runtime_dual_owner_continuity"
 
-    _commit_observation(
-        store,
+    user_source = Observation(
         object_id="obs_runtime_user_round_one",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=9)),
+        learned_at=DAY + timedelta(hours=9),
+        recorded_at=DAY + timedelta(hours=9),
+        created_by="runtime-dual-owner-summary-test",
+        source_kind="test_external",
+        modality="text",
         value="user world round one summary source",
-        occurred_at=DAY + timedelta(hours=9),
+        metadata={"dimension": dimension},
+    )
+    store.commit(
+        [user_source],
+        OperationRequest(
+            operation_name="test.seed_runtime_user_summary",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic user dimension source",
+            idempotency_key="runtime-dual-owner-user-round-one",
+            source_class=SourceClass.USER,
+        ),
     )
     ai_source = Observation(
         object_id="obs_runtime_ai_round_one",
@@ -822,24 +838,6 @@ def test_fused_runtime_continues_summary_maintenance_for_user_and_ai_self_after_
             source_class=SourceClass.AI_COGNITION,
         ),
     )
-    # Align the user source with the same explicit dimension.
-    user_source = Observation.model_validate(
-        {
-            **store.get_payload("obs_runtime_user_round_one"),
-            "metadata": {"dimension": dimension},
-        }
-    )
-    store.commit(
-        [user_source],
-        OperationRequest(
-            operation_name="test.tag_runtime_user_summary_dimension",
-            expected_world_revision=store.current_world_revision(),
-            reason="assign synthetic shared dimension to user source",
-            idempotency_key="runtime-dual-owner-user-dimension",
-            source_class=SourceClass.USER,
-        ),
-    )
-
     index = WorldSearchIndex(db, store=store)
     index.rebuild()
     runtime = FusedTurnRuntime(
