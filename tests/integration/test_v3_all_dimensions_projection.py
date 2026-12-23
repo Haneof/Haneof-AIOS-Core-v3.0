@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from aios_core.ai_world import AI_SELF_SUBJECT_ID
 from aios_core.cleaning import GarbageRetractionService
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
@@ -147,3 +148,67 @@ def test_projection_mandatorily_excludes_confirmed_garbage_and_its_summary(tmp_p
     # The canonical source is preserved for audit/history; projection excludes it.
     assert store.get_payload("obs_work_1", revision=1)["value"] == "项目连续加班到很晚"
 
+
+
+def test_projection_can_admit_user_owned_summary_grounded_in_ai_self_subject(tmp_path):
+    store, index = _seed(tmp_path)
+    ai_source_time = DAY + timedelta(hours=12)
+    ai_source = Observation(
+        object_id="obs_ai_self_projection_source",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(ai_source_time),
+        learned_at=ai_source_time,
+        recorded_at=ai_source_time,
+        created_by="projection-ai-self-test",
+        source_kind="ai_self_cognition",
+        modality="text",
+        value="模型记录自己修复了混合语义召回的回归边界。",
+        metadata={"dimension": "dim:ai_self_maintenance"},
+    )
+    store.commit(
+        [ai_source],
+        OperationRequest(
+            operation_name="test.seed.ai_self_projection_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed AI Self evidence for an authorized cross-subject projection",
+            idempotency_key="ai-self-projection-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index.catch_up()
+    summary_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    prepared = summary_service.prepare(
+        dimension="dim:ai_self_maintenance",
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    summary = summary_service.commit(
+        prepared,
+        content="AI Self 当天维护了语义召回。",
+        generated_at=DAY + timedelta(days=1),
+    )
+    service = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        allowed_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    projection = service.project(
+        dimensions=["dim:ai_self_maintenance"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+    )
+    assert projection.slices[0].items
+    item = next(
+        item for item in projection.slices[0].items
+        if item.object_id == summary.object_id
+    )
+    assert item.object_type == "summary"
+    assert item.metadata["dimension"] == "dim:ai_self_maintenance"
+    assert any(ref["object_id"] == ai_source.object_id for ref in summary_service.store.get_payload(summary.object_id)["source_refs"])
