@@ -72,6 +72,104 @@ def _build_native_tools(
     return tools
 
 
+def _provider_usage_values(
+    raw_usage: Any,
+    messages: Sequence[Mapping[str, str]],
+    full_text: str,
+) -> tuple[str, int, int, int, int | None, int | None]:
+    """Normalize provider usage without treating partial payloads as exact.
+
+    Prompt/completion counts are the minimum evidence for a provider-reported
+    record. Missing or malformed core counts fall back to explicit estimates.
+    A missing/inconsistent total is derived but keeps the overall source marked
+    estimated because it was not reported by the provider.
+    """
+    def non_negative_int(value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        return value
+
+    def estimated() -> tuple[str, int, int, int, None, None]:
+        input_tokens = max(
+            1,
+            sum(
+                len(str(message.get("content") or ""))
+                for message in messages
+                if isinstance(message, Mapping)
+            ) // 4,
+        )
+        output_tokens = max(1, len(full_text) // 4)
+        return (
+            "estimated",
+            input_tokens,
+            output_tokens,
+            input_tokens + output_tokens,
+            None,
+            None,
+        )
+
+    if not isinstance(raw_usage, Mapping):
+        return estimated()
+
+    input_tokens = non_negative_int(raw_usage.get("prompt_tokens"))
+    output_tokens = non_negative_int(raw_usage.get("completion_tokens"))
+    if input_tokens is None or output_tokens is None:
+        return estimated()
+
+    reported_total = non_negative_int(raw_usage.get("total_tokens"))
+    completion_details = (
+        raw_usage.get("completion_tokens_details")
+        or raw_usage.get("output_tokens_details")
+        or {}
+    )
+    raw_reasoning = (
+        completion_details.get("reasoning_tokens")
+        if isinstance(completion_details, Mapping)
+        else None
+    )
+    reasoning_tokens = non_negative_int(raw_reasoning)
+    if reasoning_tokens is None and reported_total is not None:
+        inferred_reasoning = reported_total - input_tokens - output_tokens
+        if inferred_reasoning >= 0:
+            reasoning_tokens = inferred_reasoning
+
+    prompt_details = raw_usage.get("prompt_tokens_details")
+    raw_cached = (
+        prompt_details.get("cached_tokens")
+        if isinstance(prompt_details, Mapping)
+        else None
+    )
+    cached_tokens = non_negative_int(raw_cached)
+
+    minimum_total = input_tokens + output_tokens + (reasoning_tokens or 0)
+    if reported_total is None:
+        return (
+            "estimated",
+            input_tokens,
+            output_tokens,
+            minimum_total,
+            reasoning_tokens,
+            cached_tokens,
+        )
+    if reported_total < minimum_total:
+        return (
+            "estimated",
+            input_tokens,
+            output_tokens,
+            minimum_total,
+            reasoning_tokens,
+            cached_tokens,
+        )
+    return (
+        "provider_reported",
+        input_tokens,
+        output_tokens,
+        reported_total,
+        reasoning_tokens,
+        cached_tokens,
+    )
+
+
 DEFAULT_BASE_URL = os.environ.get("AIOS_GROK_BASE_URL", "http://127.0.0.1:8080/v1")
 # Credentials MUST come from the environment. A literal default here would be
 # committed to the repository and leak on every clone; fail closed instead.
@@ -813,55 +911,14 @@ class GrokStreamingProvider:
         full_text = "".join(accumulated_chunks).strip()
         request_id = captured_id or f"grok-{int(time.time()*1000)}"
 
-        # Compute usage
-        # reasoning_tokens 语义：None = 上游未报告（fallback 估算分支不得瞎猜）；
-        # 0 = 上游已报告且确无思考消耗；>0 = 显式记录的思考开销。
-        cached_tokens = 0
-        if raw_usage:
-            usage_source = "provider_reported"
-            prompt_tokens = int(raw_usage.get("prompt_tokens", 0))
-            completion_tokens = int(raw_usage.get("completion_tokens", 0))
-            total_tokens = int(raw_usage.get("total_tokens", prompt_tokens + completion_tokens))
-
-            # 思考模型（如 Gemini 3 系列）的 total_tokens 含 reasoning 消耗，而
-            # completion_tokens 只计最终可见输出。优先采用厂商给出的明细字段，
-            # 缺失时用 total - input - output 反推，避免这部分开销被静默吞掉。
-            details = (
-                raw_usage.get("completion_tokens_details")
-                or raw_usage.get("output_tokens_details")
-                or {}
-            )
-            reported_reasoning = (
-                details.get("reasoning_tokens") if isinstance(details, Mapping) else None
-            )
-            if reported_reasoning is not None:
-                reasoning_tokens: int | None = int(reported_reasoning)
-            else:
-                inferred = total_tokens - prompt_tokens - completion_tokens
-                reasoning_tokens = inferred if inferred > 0 else 0
-
-            # 上游自动前缀缓存的命中量（OpenAI 兼容端点标准字段）。
-            # 不解析它，缓存节省的成本在计量表里完全不可见。
-            prompt_details = raw_usage.get("prompt_tokens_details")
-            cached_tokens = (
-                int(prompt_details.get("cached_tokens", 0) or 0)
-                if isinstance(prompt_details, Mapping)
-                else 0
-            )
-
-            billed_floor = prompt_tokens + completion_tokens + reasoning_tokens
-            if total_tokens < billed_floor:
-                total_tokens = billed_floor
-        else:
-            usage_source = "estimated"
-            # Fallback estimation if endpoint omitted usage block
-            est_input = max(1, sum(len(m.get("content", "")) for m in messages) // 4)
-            est_output = max(1, len(full_text) // 4)
-            prompt_tokens = est_input
-            completion_tokens = est_output
-            total_tokens = est_input + est_output
-            # 估算分支无法得知思考开销，显式留空而不是编造数字。
-            reasoning_tokens = None
+        (
+            usage_source,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+            reasoning_tokens,
+            cached_tokens,
+        ) = _provider_usage_values(raw_usage, messages, full_text)
 
         # No server model field anywhere in the stream means the response
         # cannot be attributed to any model. Record that explicitly instead
@@ -1089,44 +1146,15 @@ class GrokStreamingProvider:
             model=server_model,
             request_id=request_id,
         )
-        if raw_usage:
-            usage_source = "provider_reported"
-            prompt_tokens = int(raw_usage.get("prompt_tokens", 0))
-            completion_tokens = int(raw_usage.get("completion_tokens", 0))
-            total_tokens = int(raw_usage.get("total_tokens", prompt_tokens + completion_tokens))
-            details = (
-                raw_usage.get("completion_tokens_details")
-                or raw_usage.get("output_tokens_details")
-                or {}
-            )
-            reported_reasoning = (
-                details.get("reasoning_tokens") if isinstance(details, Mapping) else None
-            )
-            if reported_reasoning is not None:
-                reasoning_tokens: int | None = int(reported_reasoning)
-            else:
-                inferred = total_tokens - prompt_tokens - completion_tokens
-                reasoning_tokens = inferred if inferred > 0 else 0
-            prompt_details = raw_usage.get("prompt_tokens_details")
-            cached_tokens = (
-                int(prompt_details.get("cached_tokens", 0) or 0)
-                if isinstance(prompt_details, Mapping)
-                else 0
-            )
-            billed_floor = prompt_tokens + completion_tokens + (reasoning_tokens or 0)
-            if total_tokens < billed_floor:
-                total_tokens = billed_floor
-        else:
-            usage_source = "estimated"
-            est_input = max(1, sum(len(m.get("content", "")) for m in messages) // 4)
-            est_output = max(1, len(full_text) // 4)
-            prompt_tokens = est_input
-            completion_tokens = est_output
-            total_tokens = est_input + est_output
-            # The estimation branch cannot know reasoning cost; leave it empty
-            # rather than inventing a number.
-            reasoning_tokens = None
-            cached_tokens = 0
+        (
+            usage_source,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+            reasoning_tokens,
+            cached_tokens,
+        ) = _provider_usage_values(raw_usage, messages, full_text)
+
 
         usage = ModelUsage(
             total_tokens=total_tokens,
