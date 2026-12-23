@@ -70,35 +70,28 @@ def test_vertical_slice_proactively_remembers_then_writes_new_turn(tmp_path):
     assert any(hit.object_id == result.conversation_commit.user_observation_id for hit in page.hits)
 
 
-def test_fused_runtime_proactively_recalls_ai_self_world_by_current_topic(tmp_path):
+def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topic(tmp_path):
     db = tmp_path / "runtime-ai-self-recall.db"
     store = SQLiteWorldStore(db)
     occurred = NOW - timedelta(days=1)
-    ai_memory = Observation(
-        object_id="obs:runtime-ai-self:rapport-trajectory",
-        subject_id=AI_SELF_SUBJECT_ID,
-        occurred=TemporalExtent.point(occurred),
-        learned_at=occurred,
-        recorded_at=occurred,
-        created_by="test:runtime_ai_self_recall",
-        source_kind="ai_self_mind",
-        modality="text",
-        value="AI-self rapport trajectory tracks fulfilled promises, mutual trust, and long-term commitments.",
-        metadata={
-            "dimension": "dim:ai_rapport_depth",
-            "rapport_tier": "亲和陪伴",
-        },
+    tracker = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
     )
-    store.commit(
-        [ai_memory],
-        OperationRequest(
-            operation_name="test.seed_runtime_ai_self_recall",
-            expected_world_revision=store.current_world_revision(),
-            reason="seed synthetic AI-self memory for full-turn retrieval",
-            idempotency_key="test:runtime-ai-self-recall",
-            source_class=SourceClass.AI_COGNITION,
-        ),
+    promise = tracker.record_promise(
+        description="AI-self commits to preserve long-term trust and follow through on delivery.",
+        committed_at=occurred,
     )
+    points = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points) == 1
+    ai_memory = points[0]
+    assert ai_memory.source_evidence_set_ref is not None
+    assert store.get_payload(promise.promise_id)["subject_id"] == AI_SELF_SUBJECT_ID
+
     index = WorldSearchIndex(db, store=store)
     index.rebuild()
 
