@@ -205,4 +205,26 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
     assert "reasoning_tokens" in columns
     assert "cached_input_tokens" in columns
     assert "idx_meter_background_attempt" in indexes
+    migrated_ledger = ModelMeteringLedger(store)
+    migrated_record = migrated_ledger.record_model_call(
+        subject_id="user_1",
+        world_revision=before,
+        recorded_at=NOW,
+        execution_class="background",
+        wake_reason="dimension_summary",
+        model_round_index=0,
+        usage=ModelUsage(
+            input_tokens=9,
+            output_tokens=4,
+            reasoning_tokens=2,
+            cached_input_tokens=3,
+            total_tokens=15,
+            provider="xai",
+            model="migrated-schema-test",
+            request_id="migrated-schema-request-001",
+        ),
+    )
+    assert migrated_record.reasoning_tokens == 2
+    assert migrated_record.cached_input_tokens == 3
+    assert migrated_ledger.list_model_calls(subject_id="user_1") == (migrated_record,)
     assert int(store.current_world_revision()) == before
