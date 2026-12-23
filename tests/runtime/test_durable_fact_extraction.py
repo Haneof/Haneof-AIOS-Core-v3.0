@@ -548,3 +548,21 @@ def test_t2_evidence_projection_rejects_evidence_set_owned_by_other_allowed_subj
 
     with pytest.raises(ValueError, match="EvidenceSet owner does not match its Claim owner"):
         runtime._t2_claim_evidence_context(claim)
+
+
+def test_main_chat_prompt_uses_same_revise_vs_retract_semantics_as_t2(tmp_path: Path) -> None:
+    capture = _PromptCapture()
+    runtime = _make_runtime(tmp_path, extractor=lambda *_args, **_kwargs: [])
+    runtime.cognitive_runtime.model_handler = capture.provider.as_model_handler()
+    runtime.run_turn(
+        session_id="maintenance-semantics",
+        turn_index=1,
+        user_input="补充并更正一项长期事实。",
+        occurred_at=datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc),
+    )
+
+    prompt = capture.last
+    assert "call revise_claim on the exact current" in prompt
+    assert "Use retract_claim only when the fact is explicitly withdrawn" in prompt
+    assert "Use commit_ai_world_claim for a genuinely new durable concept" in prompt
+    assert "first call retract_claim on the old claim" not in prompt
