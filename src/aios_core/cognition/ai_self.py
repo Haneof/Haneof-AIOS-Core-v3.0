@@ -651,11 +651,35 @@ class AISelfMindTracker:
         """Export compact AI self status at the supplied knowledge cutoff."""
         rapport = self.evaluate_rapport(as_of=as_of)
         active_promises = self.get_active_promises(as_of=as_of)
+        rapport_points = self.dimension_curves.query_points(
+            "dim:ai_rapport_depth",
+            ascending=False,
+            limit=6,
+            knowledge_cutoff=as_of,
+        )
+        rapport_history = [
+            {
+                "observed_at": point.point_time.isoformat(),
+                "score": point.value,
+                "velocity": point.velocity,
+                "acceleration": point.acceleration,
+                "tier": (point.metadata or {}).get("rapport_tier"),
+                "active_promises": (point.metadata or {}).get("active_promises"),
+                "fulfilled_promises": (point.metadata or {}).get("fulfilled_promises"),
+                "evidence_set_ref": (
+                    point.source_evidence_set_ref.model_dump(mode="json")
+                    if point.source_evidence_set_ref is not None
+                    else None
+                ),
+            }
+            for point in reversed(rapport_points)
+        ]
         return {
             "ai_self_subject": self.ai_subject_id,
             "posture": rapport.current_posture.value,
             "rapport_score": rapport.rapport_score,
             "rapport_tier": rapport.rapport_tier,
+            "rapport_history": rapport_history,
             "outstanding_promises": [
                 {"promise_id": p.promise_id, "desc": p.description, "due": str(p.due_time)}
                 for p in active_promises[:3]
