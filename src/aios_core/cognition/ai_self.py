@@ -352,7 +352,7 @@ class AISelfMindTracker:
             ).encode("utf-8")
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
-        world_revision = self.store.current_world_revision()
+        world_revision = self.store.world_revision_at_knowledge_cutoff(cutoff)
         evidence = EvidenceSet(
             object_id=evidence_id,
             subject_id=self.ai_subject_id,
@@ -682,7 +682,7 @@ class AISelfMindTracker:
             fulfilment_note=metadata.get("fulfilment_note"),
             red_line_offset_receipt=metadata.get("accounting_type"),
             state_changed_at=state_changed_at,
-            state_known_at=max(learned_at, state_changed_at),
+            state_known_at=learned_at,
         )
 
     def get_all_promises(
