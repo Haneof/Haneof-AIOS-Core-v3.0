@@ -136,3 +136,52 @@ def test_stream_chat_missing_raw_usage_is_explicitly_estimated(tmp_path):
     assert record.usage_source == "estimated"
     assert record.usage_complete is True
     assert record.total_tokens == usage.total_tokens
+
+def test_stream_chat_partial_provider_usage_is_not_reported_as_exact(tmp_path):
+    request_id = "ordinary-stream-partial-usage-001"
+    _, usage, provenance = _run_stream([
+        {
+            "id": request_id,
+            "model": "grok-partial-usage-test",
+            "choices": [{"delta": {"content": "部分 usage 不能伪装成精确计量。"}}],
+        },
+        {
+            "id": request_id,
+            "model": "grok-partial-usage-test",
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+        },
+        {
+            "id": request_id,
+            "model": "grok-partial-usage-test",
+            "usage": {
+                "prompt_tokens": 120,
+                "total_tokens": 130,
+                # completion_tokens is intentionally absent.
+            },
+        },
+    ])
+
+    assert provenance.request_id == request_id
+    assert usage.usage_source == "estimated"
+    assert usage.input_tokens is not None and usage.input_tokens > 0
+    assert usage.output_tokens is not None and usage.output_tokens > 0
+    assert usage.total_tokens == usage.input_tokens + usage.output_tokens
+    assert usage.reasoning_tokens is None
+    assert usage.cached_input_tokens is None
+
+    store = SQLiteWorldStore(tmp_path / "partial-usage.sqlite")
+    record = ModelMeteringLedger(store).record_model_call(
+        subject_id="user_1",
+        world_revision=int(store.current_world_revision()),
+        recorded_at=datetime(2026, 10, 26, 12, 2, tzinfo=timezone.utc),
+        execution_class="user_interaction",
+        wake_reason="user_interaction",
+        model_round_index=0,
+        usage=usage,
+        provenance=provenance,
+    )
+    assert record.usage_source == "estimated"
+    assert record.usage_complete is True
+    assert record.input_tokens == usage.input_tokens
+    assert record.output_tokens == usage.output_tokens
+
