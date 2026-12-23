@@ -1536,12 +1536,15 @@ class GrokStreamingProvider:
                     "- Persist once, when it is first stated or first changed. Do not "
                     "re-persist what the anchor already says, and do not promote passing "
                     "remarks into durable facts.",
-                    "- When a durable fact CHANGES (the user corrects it, or new "
-                    "evidence contradicts it), do a FORWARD revision: first call "
-                    "retract_claim on the old claim (reason = what changed and why the "
-                    "old fact is now stale), then call commit_ai_world_claim with the "
-                    "new fact. Never silently keep the stale claim, and never erase "
-                    "history — the old claim stays, the new one supersedes it.",
+                    "- When a durable fact is materially corrected or new evidence "
+                    "changes the same concept, call revise_claim on the exact current "
+                    "Claim revision with pinned current-turn evidence and replacement_content. "
+                    "This creates a forward revision and preserves history; do NOT retract "
+                    "and re-add the same concept.",
+                    "- Use retract_claim only when the fact is explicitly withdrawn or is "
+                    "false with no replacement. Use commit_ai_world_claim for a genuinely "
+                    "new durable concept that has no existing current Claim. Never silently "
+                    "leave a contradicted current Claim active, and never erase its history.",
                     "- The claim is a pointer, not a replacement: drill_down_conversation "
                     "still holds the user's exact words.",
                     "DIMENSION DISCOVERY DISCIPLINE:",
