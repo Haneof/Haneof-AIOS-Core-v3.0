@@ -26,7 +26,7 @@ from typing import Any, Mapping, Sequence
 from aios_core.contracts.enums import SourceClass, WakePriority
 from aios_core.contracts.models import Observation
 from aios_core.ingest.reality import RealityIngestService, RealityRecord, SourceAdapterSpec
-from aios_core.contracts.time import TemporalExtent, utc_now
+from aios_core.contracts.time import TemporalExtent, as_utc, utc_now
 from aios_core.ingest.multimodal_edge import (
     EdgeMultimodalCleaner,
     FEATURE_DIM,
@@ -201,6 +201,7 @@ class WearableSensorPipeline:
         samples: Sequence[tuple[int, float]],
         *,
         device: str = "band_imu_6axis",
+        started_at: datetime | None = None,
     ) -> tuple[SensorIngestSummary, list[Observation]]:
         """Ingest raw 50Hz accelerometry stream without raw DB flooding.
         
@@ -210,10 +211,12 @@ class WearableSensorPipeline:
             return SensorIngestSummary(0, 0, 1.0, False, 0), []
 
         now = utc_now()
+        batch_start = as_utc(started_at, "started_at") if started_at is not None else now
         first_t = samples[0][0]
         if isinstance(first_t, (int, float)) and not isinstance(first_t, datetime):
             dt_samples = [
-                (now + timedelta(microseconds=int(ts)), float(val)) for ts, val in samples
+                (batch_start + timedelta(microseconds=int(ts)), float(val))
+                for ts, val in samples
             ]
         else:
             dt_samples = samples
@@ -232,7 +235,11 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_imu",
                 source_kind="wearable_imu",
-                metadata={"dimension": "dim:wearable_motion", "source_family": "wearable_sensor"},
+                metadata={
+                    "dimension": "dim:wearable_motion",
+                    "source_family": "wearable_sensor",
+                    "device": device,
+                },
                 modality="motion",
                 value={
                     "motion_class": macro.motion_class,
@@ -281,7 +288,10 @@ class WearableSensorPipeline:
                 },
                 occurred=TemporalExtent(
                     start=impact.onset_time,
-                    end=max(now, impact.onset_time + timedelta(seconds=max(0.1, impact.duration_s))),
+                    end=max(
+                        max(at for at, _ in dt_samples),
+                        impact.onset_time + timedelta(seconds=max(0.1, impact.duration_s)),
+                    ),
                 ),
             )
             created_obs.append(obs)
@@ -327,7 +337,11 @@ class WearableSensorPipeline:
                 recorded_at=now,
                 created_by="pipeline:wearable_ppg",
                 source_kind="wearable_ppg",
-                metadata={"dimension": "dim:wearable_vitals", "source_family": "wearable_sensor"},
+                metadata={
+                    "dimension": "dim:wearable_vitals",
+                    "source_family": "wearable_sensor",
+                    "device": device,
+                },
                 modality="vital_hr",
                 value={
                     "mean_bpm": ep.mean_value,
@@ -376,7 +390,10 @@ class WearableSensorPipeline:
                 },
                 occurred=TemporalExtent(
                     start=anomaly.onset_time,
-                    end=max(now, anomaly.onset_time + timedelta(seconds=max(0.1, anomaly.duration_s))),
+                    end=max(
+                        max(at for at, _ in samples),
+                        anomaly.onset_time + timedelta(seconds=max(0.1, anomaly.duration_s)),
+                    ),
                 ),
             )
             created_obs.append(obs)
@@ -402,6 +419,7 @@ class WearableSensorPipeline:
         speaker_entity_id: str | None = None,
         raw_audio_bytes: bytes | None = None,
         is_environment_noise: bool = False,
+        occurred_at: datetime | None = None,
     ) -> tuple[SensorIngestSummary, Observation | None]:
         """Ingest mic audio event with Voiceprint LSH, 180d TTL, and Iron Rule 4 byte purging."""
         purged_bytes = 0
@@ -430,10 +448,12 @@ class WearableSensorPipeline:
                 voiceprint_id = candidates[0][0]
                 self._voiceprint_registry.note_contact(voiceprint_id, now)
             else:
-                voiceprint_id = f"vp:{uuid.uuid4().hex[:8]}"
                 feat_hash = hashlib.sha256(
                     bytes(int(abs(x) * 1000) & 0xFF for x in audio_feature_128)
                 ).hexdigest()[:16]
+                # Stable across process restarts so an identical event replay
+                # does not acquire a new random speaker identity.
+                voiceprint_id = f"vp:{feat_hash[:8]}"
                 profile = VoiceprintProfile(
                     voiceprint_id=voiceprint_id,
                     entity_id=speaker_entity_id,
@@ -446,6 +466,7 @@ class WearableSensorPipeline:
                     voiceprint_id, audio_feature_128, speaker_entity_id
                 )
 
+        event_at = as_utc(occurred_at, "occurred_at") if occurred_at is not None else now
         obs = Observation(
             object_id=f"obs:audio:{uuid.uuid4().hex[:12]}",
             subject_id=self._subject_id,
@@ -466,7 +487,7 @@ class WearableSensorPipeline:
                 "raw_purged": True,
                 "purged_bytes": purged_bytes,
             },
-            occurred=TemporalExtent(start=now, end=now),
+            occurred=TemporalExtent(start=event_at, end=event_at),
         )
         obs = self._commit_observations([obs], "Audio event ingest")[0]
 
@@ -486,6 +507,7 @@ class WearableSensorPipeline:
         caption: str,
         quality_score: float,
         raw_image_bytes: bytes | None = None,
+        occurred_at: datetime | None = None,
     ) -> tuple[SensorIngestSummary, Observation | None]:
         """Ingest wearable camera snapshot with Article 33.5 quality gate and byte purge."""
         purged_bytes = 0
@@ -505,6 +527,7 @@ class WearableSensorPipeline:
             ), None
 
         now = utc_now()
+        event_at = as_utc(occurred_at, "occurred_at") if occurred_at is not None else now
         obs = Observation(
             object_id=f"obs:image:{uuid.uuid4().hex[:12]}",
             subject_id=self._subject_id,
@@ -525,7 +548,7 @@ class WearableSensorPipeline:
                 "raw_image_purged": True,
                 "purged_bytes": purged_bytes,
             },
-            occurred=TemporalExtent(start=now, end=now),
+            occurred=TemporalExtent(start=event_at, end=event_at),
         )
         obs = self._commit_observations([obs], "Camera snapshot ingest")[0]
 
