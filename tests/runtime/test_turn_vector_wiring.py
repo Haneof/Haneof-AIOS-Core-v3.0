@@ -274,24 +274,6 @@ def test_vector_catch_up_discards_stale_concurrent_snapshot(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     object_id = _commit_observation(store, "old revision")
     first_revision = store.get_payload(object_id)
-    newer = {
-        **first_revision,
-        "revision": 2,
-        "value": "new revision",
-        "learned_at": (NOW + timedelta(minutes=1)).isoformat(),
-        "recorded_at": (NOW + timedelta(minutes=1)).isoformat(),
-    }
-    store.commit(
-        [__import__("aios_core.contracts", fromlist=["Observation"]).Observation.model_validate(newer)],
-        OperationRequest(
-            operation_name="turn.vector.wiring.test.revise",
-            expected_world_revision=store.current_world_revision(),
-            reason="advance synthetic observation revision",
-            idempotency_key="vector-race-revision-2",
-            source_class=SourceClass.PLATFORM,
-        ),
-    )
-
     entered = threading.Event()
     release = threading.Event()
 
@@ -325,6 +307,25 @@ def test_vector_catch_up_discards_stale_concurrent_snapshot(tmp_path):
     worker = threading.Thread(target=delayed_worker)
     worker.start()
     assert entered.wait(timeout=5), "first worker did not reach embedding phase"
+
+    newer = {
+        **first_revision,
+        "revision": 2,
+        "value": "new revision",
+        "learned_at": (NOW + timedelta(minutes=1)).isoformat(),
+        "recorded_at": (NOW + timedelta(minutes=1)).isoformat(),
+    }
+    from aios_core.contracts import Observation
+    store.commit(
+        [Observation.model_validate(newer)],
+        OperationRequest(
+            operation_name="turn.vector.wiring.test.revise",
+            expected_world_revision=store.current_world_revision(),
+            reason="advance synthetic observation revision",
+            idempotency_key="vector-race-revision-2",
+            source_class=SourceClass.PLATFORM,
+        ),
+    )
 
     # A second worker observes both revisions and publishes the newer one first.
     assert vector.catch_up() == 2
