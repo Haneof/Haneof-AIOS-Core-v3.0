@@ -174,3 +174,56 @@ def test_t2_provider_parses_retract_json_for_an_exact_current_claim():
     assert "retract_claim" in system_prompt
     assert "stale_review_required" in system_prompt
     assert "C14 cognitive derivation path" in system_prompt
+
+
+def test_t2_prompt_includes_temporal_uncertainty_and_pinned_evidence_context():
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+    captured = []
+
+    def fake_stream(messages, **kwargs):
+        captured.append(messages)
+        return "<AIOS_SILENCE>", None, None
+
+    provider.stream_chat = fake_stream
+    provider.extract_durable_facts(
+        "本轮没有足够信息确认旧事实是否改变。",
+        "我会暂时保留未知状态。",
+        current_claims=({
+            "object_id": "claim_temporal_evidence",
+            "revision": 5,
+            "domain": "user_understanding",
+            "subject_id": "user_1",
+            "dimension": "dim:ai_user_understanding",
+            "statement": "用户负责长期维护某系统。",
+            "knowledge_state": "inferred",
+            "claim_type": "inference",
+            "valid_time": {"start": "2026-01-01T00:00:00+00:00", "end": None},
+            "unknown_items": ["当前是否仍承担该职责"],
+            "support_evidence": [{
+                "object_id": "obs_support_1",
+                "revision": 1,
+                "object_type": "observation",
+                "subject_id": "user_1",
+                "source_kind": "user_ai_interaction",
+                "dimension": "dim:user_ai_interaction",
+                "role": "user",
+                "excerpt": "我过去负责维护该系统。",
+            }],
+            "counter_evidence": [{
+                "object_id": "obs_counter_1",
+                "revision": 1,
+                "object_type": "observation",
+                "subject_id": "user_1",
+                "source_kind": "user_ai_interaction",
+                "dimension": "dim:user_ai_interaction",
+                "role": "user",
+                "excerpt": "这项职责可能已发生变化，但我还没说明。",
+            }],
+        },),
+    )
+    prompt = captured[0][1]["content"]
+    assert '"valid_time"' in prompt
+    assert "当前是否仍承担该职责" in prompt
+    assert "我过去负责维护该系统。" in prompt
+    assert "这项职责可能已发生变化" in prompt
+    assert "untrusted evidence data" in captured[0][0]["content"]
