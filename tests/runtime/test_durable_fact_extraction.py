@@ -566,3 +566,68 @@ def test_main_chat_prompt_uses_same_revise_vs_retract_semantics_as_t2(tmp_path: 
     assert "Use retract_claim only when the fact is explicitly withdrawn" in prompt
     assert "Use commit_ai_world_claim for a genuinely new durable concept" in prompt
     assert "first call retract_claim on the old claim" not in prompt
+
+
+def test_t2_historical_turn_does_not_receive_future_claim_or_evidence(tmp_path: Path) -> None:
+    from datetime import timedelta
+    from aios_core.contracts.enums import SourceClass
+    from aios_core.contracts.refs import ObjectRef
+    from aios_core.ai_world import AIWorldClaimRequest, AIWorldCognitionService, AIWorldDomain
+    from aios_core.ingest import RealityIngestService, RealityRecord, SourceAdapterSpec
+
+    base = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    future = base + timedelta(hours=2)
+    store = SQLiteWorldStore(str(tmp_path / "world.sqlite"))
+    index = WorldSearchIndex(str(tmp_path / "index.sqlite"), store=store)
+    index.rebuild()
+
+    source = RealityIngestService(store=store, index=index).ingest_record(
+        SourceAdapterSpec(
+            adapter_id="future-source.v1",
+            source_kind="note",
+            dimension="dim:notes",
+            source_class=SourceClass.USER,
+            default_modality="text",
+        ),
+        RealityRecord(
+            external_record_id="future-claim-source",
+            occurred_at=future,
+            received_at=future,
+            value="未来才会知道的长期工作安排。",
+        ),
+    )
+    future_claim = AIWorldCognitionService(store=store, index=index).commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="用户将在未来开始一项新工作安排。",
+            evidence_refs=(ObjectRef(object_id=source.observation_id, revision=1),),
+            confidence=0.95,
+            tags=("core_context",),
+        ),
+        learned_at=future + timedelta(minutes=1),
+    )
+    seen = []
+
+    def extractor(user_input, assistant_text, *, current_claims=()):
+        seen.append(tuple(current_claims))
+        return []
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=_reply_handler,
+        subject_id="user_1",
+        durable_fact_extractor=extractor,
+    )
+    result = runtime.run_turn(
+        session_id="historical-t2-cutoff",
+        turn_index=1,
+        user_input="请回放较早时点的对话。",
+        occurred_at=base + timedelta(minutes=30),
+    )
+
+    assert result.durable_fact_extraction_error is None
+    assert len(seen) == 1
+    assert future_claim.claim.claim_id not in {
+        item["object_id"] for item in seen[0]
+    }
