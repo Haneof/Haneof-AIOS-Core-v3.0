@@ -1396,6 +1396,52 @@ def test_resident_model_can_check_existing_dimensions_then_propose_candidate(tmp
         for item in proposal_dependencies
     )
 
+    # Reopen the same World database and start a fresh runtime. The next chat
+    # must be able to retrieve the exact candidate definition that was written
+    # by the previous turn, including its evidence pointer and lifecycle.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+
+    def follow_up_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="list_dimensions",
+                        arguments={"include_terminal": False},
+                    ),
+                )
+            )
+        listed = snapshot.capability_history[-1]
+        assert listed.ok is True
+        restored = next(
+            item for item in listed.data
+            if item.get("object_id") == proposal_receipt["dimension_id"]
+        )
+        assert restored["lifecycle"] == "candidate"
+        assert restored["metadata"]["proposal_evidence_set_ref"] == {
+            "object_id": proposal_receipt["evidence_set_id"],
+            "revision": 1,
+        }
+        return ModelDirective(response="重启后仍能读取到该候选维度及其证据引用。")
+
+    reopened_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=follow_up_model,
+        max_tool_rounds=2,
+    )
+    follow_up = reopened_runtime.run_turn(
+        session_id="current",
+        turn_index=2,
+        user_input="上次登记的学习能力观察轴现在是什么状态？",
+        current_topic=None,
+        occurred_at=NOW + timedelta(minutes=1),
+    )
+    assert follow_up.runtime.capability_history[-1].ok is True
+    assert "候选维度" in follow_up.runtime.response
+
 
 def test_resident_model_can_move_candidate_dimension_into_trial(tmp_path):
     db = tmp_path / "world.db"
