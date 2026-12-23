@@ -194,6 +194,8 @@ def test_wearable_pipeline_uses_stable_canonical_source_identity(tmp_path):
         assert metadata["external_record_id"]
         assert metadata["external_revision"] == "1"
         assert metadata["source_digest"]
+        assert len(metadata["source_batch_digest"]) == 64
+        assert metadata["source_batch_sample_count"] == len(samples)
         assert metadata["source_class"] == "sensor"
         assert metadata["legacy_pipeline"] == "WearableSensorPipeline"
         assert metadata["source_identity_granularity"] == "compressed_observation_range"
