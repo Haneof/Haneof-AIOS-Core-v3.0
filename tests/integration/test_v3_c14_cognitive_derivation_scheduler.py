@@ -605,6 +605,146 @@ def test_ai_self_summary_crash_gap_is_recovered_after_multiscale_scheduler_resta
     assert len(_derivation_wakes(reopened)) == 1
 
 
+
+def test_multiscale_summary_budget_round_robins_continuous_backlogs_across_world_owners(
+    tmp_path,
+) -> None:
+    _db, store, index = _world(tmp_path)
+    dimension = "dim:shared_owner_fairness"
+    for offset in (1, 2, 3):
+        _observation(
+            store,
+            f"obs_fairness_ai_{offset}",
+            subject_id="ai_agent_self",
+            dimension=dimension,
+            at=NOW - timedelta(days=offset),
+        )
+    _observation(
+        store,
+        "obs_fairness_user_1",
+        subject_id="user_1",
+        dimension=dimension,
+        at=NOW - timedelta(days=4),
+    )
+    index.rebuild()
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"fairness:{prepared.subject_id}:{prepared.window_start.isoformat()}"
+        ),
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+
+    first = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=2,
+    )
+    first_owners = {
+        store.get_payload(ref.object_id, revision=ref.revision)["subject_id"]
+        for ref in first.commits
+    }
+    assert first_owners == {"ai_agent_self", "user_1"}
+    assert len(first.commits) == 2
+    assert first.truncated is True
+
+    # Add fresh user work while AI Self still has two older windows queued.
+    _observation(
+        store,
+        "obs_fairness_user_2",
+        subject_id="user_1",
+        dimension=dimension,
+        at=NOW - timedelta(days=5),
+    )
+    second = scheduler.run_due(
+        now=NOW + timedelta(minutes=1),
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=2,
+    )
+    second_owners = {
+        store.get_payload(ref.object_id, revision=ref.revision)["subject_id"]
+        for ref in second.commits
+    }
+    assert second_owners == {"ai_agent_self", "user_1"}
+    assert len(second.commits) == 2
+    assert second.truncated is True
+
+
+def test_multiscale_summary_owner_failure_does_not_block_other_owner_and_recovers_after_restart(
+    tmp_path,
+) -> None:
+    db, store, index = _world(tmp_path)
+    dimension = "dim:shared_owner_failure_recovery"
+    _observation(
+        store,
+        "obs_failure_ai_self",
+        subject_id="ai_agent_self",
+        dimension=dimension,
+        at=NOW - timedelta(days=1),
+    )
+    _observation(
+        store,
+        "obs_failure_user",
+        subject_id="user_1",
+        dimension=dimension,
+        at=NOW - timedelta(days=2),
+    )
+    index.rebuild()
+    ai_attempts = {"count": 0}
+
+    def flaky_handler(prepared):
+        if prepared.subject_id == "ai_agent_self":
+            ai_attempts["count"] += 1
+            raise RuntimeError("synthetic transient AI-self summary failure")
+        return f"recovered:{prepared.subject_id}"
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=flaky_handler,
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    first = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=1,
+    )
+    assert len(first.failed) == 1
+    assert first.failed[0].job.dimension == dimension
+    assert ai_attempts["count"] == 1
+    assert len(first.commits) == 1
+    assert store.get_payload(first.commits[0].object_id)["subject_id"] == "user_1"
+
+    # Simulate process restart: the failed AI-self window remains discoverable
+    # from durable source data, while the already committed user window is skipped.
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    recovered = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        summary_handler=lambda prepared: f"recovered:{prepared.subject_id}",
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    second = recovered.run_due(
+        now=NOW + timedelta(minutes=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=1,
+    )
+    assert second.failed == ()
+    assert len(second.commits) == 1
+    assert reopened.get_payload(second.commits[0].object_id)["subject_id"] == "ai_agent_self"
+    assert second.truncated is False
+
 def test_multiscale_scheduler_auto_schedules_new_summary_and_unchanged_rerun_adds_no_wake(
     tmp_path,
 ) -> None:
