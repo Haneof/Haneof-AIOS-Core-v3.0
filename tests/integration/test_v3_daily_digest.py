@@ -1854,6 +1854,12 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
             ref["object_id"] for ref in original_day["source_refs"]
         }
         assert original_source_ids & {object_id for object_id, _revision in found}
+        # The previously published revisions were already known at this cutoff;
+        # the STALE transition and rebuilt CURRENT revisions were learned later.
+        assert (original_day["object_id"], 1) in found
+        assert (original_digest["object_id"], 1) in found
+        assert (original_day["object_id"], 2) not in found
+        assert (original_digest["object_id"], 2) not in found
         assert (original_day["object_id"], 3) not in found
         assert (original_digest["object_id"], 3) not in found
         historical_chat_calls.append(found)
