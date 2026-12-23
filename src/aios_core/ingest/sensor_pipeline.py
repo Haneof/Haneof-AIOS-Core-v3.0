@@ -136,8 +136,14 @@ class WearableSensorPipeline:
                     voiceprint_id=voiceprint_id,
                     entity_id=entity_id,
                     feature_hash=feature_hash,
-                    first_detected_at=as_utc(first_seen, "first_detected_at"),
-                    last_contact_at=as_utc(last_seen, "last_contact_at"),
+                    first_detected_at=as_utc(
+                        datetime.fromisoformat(first_seen.replace("Z", "+00:00")),
+                        "first_detected_at",
+                    ),
+                    last_contact_at=as_utc(
+                        datetime.fromisoformat(last_seen.replace("Z", "+00:00")),
+                        "last_contact_at",
+                    ),
                 )
             except (TypeError, ValueError):
                 # A malformed historical observation must not poison runtime
