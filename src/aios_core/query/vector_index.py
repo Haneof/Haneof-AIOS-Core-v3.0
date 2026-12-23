@@ -242,11 +242,19 @@ class WorldVectorIndex:
             bound_model = conn.execute(
                 "SELECT value FROM vector_meta WHERE key=?", (_MODEL_ID_KEY,)
             ).fetchone()
+            bound_dim = conn.execute(
+                "SELECT value FROM vector_meta WHERE key=?", (_DIM_KEY,)
+            ).fetchone()
             conn.commit()
         if bound_model is not None and str(bound_model["value"]) != self.provider.model_id:
             raise RuntimeError(
                 f"vector index was built with model {bound_model['value']!r}, "
                 f"provider is {self.provider.model_id!r}; call rebuild() to re-index"
+            )
+        if bound_dim is not None and int(bound_dim["value"]) != int(self.provider.dim):
+            raise RuntimeError(
+                f"vector index was built with dimension {bound_dim['value']!r}, "
+                f"provider dimension is {self.provider.dim!r}; call rebuild() to re-index"
             )
 
         rows = self._store.revisions_after(start, limit=max_rows, complete_commits=True)
@@ -317,56 +325,90 @@ class WorldVectorIndex:
                     values = [value / norm for value in values]
                     vectors[(oid, rev)] = struct.pack("<" + "f" * len(values), *values)
 
-        # Phase 3: write + advance watermark (short transaction).
+        # Phase 3: publish only if the snapshot watermark is still current.
+        # Another catch_up may have published newer revisions while this worker
+        # was embedding outside the lock. Publishing this stale batch would
+        # re-introduce old object revisions alongside the newer vectors and let
+        # stale candidates crowd the semantic Top-K before World verification.
+        retry_after_snapshot = False
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
                 "SELECT value FROM vector_meta WHERE key=?", (_WATERMARK_KEY,)
             ).fetchone()
             current_wm = int(cursor["value"]) if cursor else 0
-            bound_model = conn.execute(
-                "SELECT value FROM vector_meta WHERE key=?", (_MODEL_ID_KEY,)
-            ).fetchone()
-            if bound_model is None:
-                conn.execute(
-                    "INSERT INTO vector_meta(key, value) VALUES(?, ?)",
-                    (_MODEL_ID_KEY, self.provider.model_id),
-                )
-                conn.execute(
-                    "INSERT INTO vector_meta(key, value) VALUES(?, ?)",
-                    (_DIM_KEY, str(self.provider.dim)),
-                )
-            for oid, rev, subject_id, _text, sha, pruned in work:
-                conn.execute(
-                    "DELETE FROM vector_docs WHERE object_id=? AND revision<?",
-                    (oid, rev),
-                )
-                if pruned:
-                    conn.execute("DELETE FROM vector_docs WHERE object_id=?", (oid,))
-                    continue
-                vec = vectors.get((oid, rev))
-                if vec is None:
-                    continue
-                conn.execute(
-                    """INSERT OR REPLACE INTO vector_docs
-                       (object_id, revision, subject_id, model_id, dim, vector, text_sha256)
-                       VALUES(?,?,?,?,?,?,?)""",
-                    (
-                        oid,
-                        rev,
-                        subject_id,
-                        self.provider.model_id,
-                        self.provider.dim,
-                        vec,
-                        sha,
-                    ),
-                )
-            if cut > current_wm:
-                conn.execute(
-                    "INSERT OR REPLACE INTO vector_meta(key, value) VALUES(?, ?)",
-                    (_WATERMARK_KEY, str(cut)),
-                )
-            conn.commit()
+            if current_wm != start:
+                conn.rollback()
+                retry_after_snapshot = True
+            else:
+                bound_model = conn.execute(
+                    "SELECT value FROM vector_meta WHERE key=?", (_MODEL_ID_KEY,)
+                ).fetchone()
+                bound_dim = conn.execute(
+                    "SELECT value FROM vector_meta WHERE key=?", (_DIM_KEY,)
+                ).fetchone()
+                if bound_model is not None and str(bound_model["value"]) != self.provider.model_id:
+                    conn.rollback()
+                    raise RuntimeError(
+                        f"vector index was built with model {bound_model['value']!r}, "
+                        f"provider is {self.provider.model_id!r}; call rebuild() to re-index"
+                    )
+                if bound_dim is not None and int(bound_dim["value"]) != int(self.provider.dim):
+                    conn.rollback()
+                    raise RuntimeError(
+                        f"vector index was built with dimension {bound_dim['value']!r}, "
+                        f"provider dimension is {self.provider.dim!r}; call rebuild() to re-index"
+                    )
+                if (bound_model is None) != (bound_dim is None):
+                    conn.rollback()
+                    raise RuntimeError(
+                        "vector index model metadata is incomplete; call rebuild() to re-index"
+                    )
+                if bound_model is None:
+                    conn.execute(
+                        "INSERT INTO vector_meta(key, value) VALUES(?, ?)",
+                        (_MODEL_ID_KEY, self.provider.model_id),
+                    )
+                    conn.execute(
+                        "INSERT INTO vector_meta(key, value) VALUES(?, ?)",
+                        (_DIM_KEY, str(self.provider.dim)),
+                    )
+                for oid, rev, subject_id, _text, sha, pruned in work:
+                    conn.execute(
+                        "DELETE FROM vector_docs WHERE object_id=? AND revision<?",
+                        (oid, rev),
+                    )
+                    if pruned:
+                        conn.execute("DELETE FROM vector_docs WHERE object_id=?", (oid,))
+                        continue
+                    vec = vectors.get((oid, rev))
+                    if vec is None:
+                        continue
+                    conn.execute(
+                        """INSERT OR REPLACE INTO vector_docs
+                           (object_id, revision, subject_id, model_id, dim, vector, text_sha256)
+                           VALUES(?,?,?,?,?,?,?)""",
+                        (
+                            oid,
+                            rev,
+                            subject_id,
+                            self.provider.model_id,
+                            self.provider.dim,
+                            vec,
+                            sha,
+                        ),
+                    )
+                if cut > current_wm:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO vector_meta(key, value) VALUES(?, ?)",
+                        (_WATERMARK_KEY, str(cut)),
+                    )
+                conn.commit()
+        if retry_after_snapshot:
+            # Discard the stale calculation and take a fresh snapshot from the
+            # winning watermark. The retry is bounded by actual concurrent
+            # publishers: each retry observes an already committed watermark.
+            return self.catch_up(max_rows=max_rows)
         return len(rows)
 
     def rebuild(self) -> int:
@@ -419,9 +461,10 @@ class WorldVectorIndex:
                 # Rebuild legacy rows from the authoritative World revisions.
                 self.rebuild()
 
-        current = int(self._store.current_world_revision())
-        if self.watermark() < current:
-            self.catch_up()
+        # Always validate the sidecar's model binding, even when its watermark
+        # is current. A same-dimension provider swap must never query vectors
+        # produced by a different embedding model.
+        self.catch_up()
 
         raw_query = self.provider.embed([query])
         if len(raw_query) != 1:
