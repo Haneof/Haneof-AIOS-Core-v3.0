@@ -492,19 +492,70 @@ class AISelfMindTracker:
                 revision=context_ref.revision,
             )
             source_evidence = EvidenceSet.model_validate(source_payload)
-            if source_evidence.subject_id not in {
-                self.ai_subject_id,
-                self.user_subject_id,
-            }:
+            allowed_subjects = {self.ai_subject_id, self.user_subject_id}
+            if source_evidence.subject_id not in allowed_subjects:
                 raise ValueError(
                     "context evidence crosses AI-self/user subject boundary"
+                )
+            if (
+                source_evidence.selector is not None
+                and source_evidence.selector.subject_id not in allowed_subjects
+            ):
+                raise ValueError(
+                    "context evidence selector crosses AI-self/user subject boundary"
                 )
             if source_evidence.stale:
                 raise ValueError(
                     f"context evidence {context_ref.object_id}@{context_ref.revision} is stale"
                 )
-            if as_utc(source_evidence.learned_at, "context_evidence.learned_at") > learned_at:
-                raise ValueError("context evidence was not yet known when the promise was recorded")
+            evidence_learned_at = as_utc(
+                source_evidence.learned_at,
+                "context_evidence.learned_at",
+            )
+            evidence_cutoff = as_utc(
+                source_evidence.knowledge_window.knowledge_cutoff,
+                "context_evidence.knowledge_cutoff",
+            )
+            if evidence_learned_at > learned_at or evidence_cutoff > learned_at:
+                raise ValueError(
+                    "context evidence was not yet known when the promise was recorded"
+                )
+            evidence_refs = (
+                *source_evidence.member_refs,
+                *source_evidence.support_refs,
+                *source_evidence.counter_refs,
+                *source_evidence.context_refs,
+                *(source_evidence.selector.dimension_refs if source_evidence.selector else ()),
+            )
+            for evidence_ref in dict.fromkeys(evidence_refs):
+                if evidence_ref.revision is None:
+                    raise ValueError("context evidence contains an unpinned source reference")
+                referenced_payload = self.store.get_payload(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                )
+                if str(referenced_payload.get("subject_id") or "") not in allowed_subjects:
+                    raise ValueError(
+                        "context evidence contains a source outside AI-self/user subjects"
+                    )
+                referenced_learned_at = as_utc(
+                    datetime.fromisoformat(
+                        str(referenced_payload["learned_at"]).replace("Z", "+00:00")
+                    ),
+                    "context_evidence.source.learned_at",
+                )
+                if referenced_learned_at > evidence_cutoff:
+                    raise ValueError(
+                        "context evidence contains a source learned after its knowledge cutoff"
+                    )
+                revision_record = self.store.object_revision_record(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                )
+                if int(revision_record["world_revision"]) > source_evidence.knowledge_window.world_revision:
+                    raise ValueError(
+                        "context evidence contains a source beyond its pinned World revision"
+                    )
             normalized_context_refs.append(context_ref)
         normalized_context_refs = sorted(
             set(normalized_context_refs),
