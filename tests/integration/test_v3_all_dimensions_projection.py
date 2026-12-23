@@ -353,3 +353,95 @@ def test_projection_can_admit_user_owned_summary_grounded_in_ai_self_subject(tmp
     assert item.object_type == "summary"
     assert item.metadata["dimension"] == "dim:ai_self_maintenance"
     assert any(ref["object_id"] == ai_source.object_id for ref in summary_service.store.get_payload(summary.object_id)["source_refs"])
+
+
+
+def test_projection_hides_late_observation_until_its_knowledge_time(tmp_path):
+    """Historical projections must not leak late-arriving facts by event time."""
+    db = tmp_path / "late_observation_projection.db"
+    store = SQLiteWorldStore(db)
+
+    known_at = DAY + timedelta(hours=1)
+    occurred_at = DAY + timedelta(hours=8)
+    baseline = Observation(
+        object_id="obs_projection_known_before_cutoff",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(occurred_at),
+        learned_at=known_at,
+        recorded_at=known_at,
+        created_by="late-observation-projection-test",
+        source_kind="conversation",
+        modality="text",
+        value="查询时点之前已经获知的工作记录。",
+        metadata={"dimension": "dim:work"},
+    )
+    baseline_receipt = store.commit(
+        [baseline],
+        OperationRequest(
+            operation_name="test.projection.late_observation.baseline",
+            expected_world_revision=0,
+            reason="seed a source already known at the historical cutoff",
+            idempotency_key="projection-late-observation-baseline",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    # The event belongs to the same historical window, but it only arrives in
+    # the World after the first as-of cutoff. Event time must not imply
+    # historical knowledge.
+    learned_late_at = DAY + timedelta(days=2, hours=3)
+    late_observation = Observation(
+        object_id="obs_projection_arrived_late",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=10)),
+        learned_at=learned_late_at,
+        recorded_at=learned_late_at,
+        created_by="late-observation-projection-test",
+        source_kind="conversation",
+        modality="text",
+        value="后来才收到的历史工作记录。",
+        metadata={"dimension": "dim:work"},
+    )
+    late_receipt = store.commit(
+        [late_observation],
+        OperationRequest(
+            operation_name="test.projection.late_observation.arrival",
+            expected_world_revision=baseline_receipt.world_revision,
+            reason="append a late-arriving observation for an earlier event window",
+            idempotency_key="projection-late-observation-arrival",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    service = AllDimensionsProjectionService(store=store, index=index)
+    window = {
+        "dimensions": ["dim:work"],
+        "window_start": DAY,
+        "window_end": DAY + timedelta(days=1),
+        "object_types": ("observation",),
+    }
+    before_arrival = service.project(
+        **window,
+        as_of=learned_late_at - timedelta(microseconds=1),
+    )
+    before_ids = {item.object_id for item in before_arrival.slices[0].items}
+
+    assert baseline.object_id in before_ids
+    assert late_observation.object_id not in before_ids
+    assert before_arrival.world_revision == baseline_receipt.world_revision
+
+    after_arrival = service.project(**window, as_of=learned_late_at)
+    after_ids = {item.object_id for item in after_arrival.slices[0].items}
+
+    assert baseline.object_id in after_ids
+    assert late_observation.object_id in after_ids
+    late_item = next(
+        item for item in after_arrival.slices[0].items
+        if item.object_id == late_observation.object_id
+    )
+    assert late_item.occurred_at == DAY + timedelta(hours=10)
+    assert after_arrival.world_revision == late_receipt.world_revision
