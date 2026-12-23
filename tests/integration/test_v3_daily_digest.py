@@ -692,3 +692,112 @@ def test_scheduler_builds_ai_self_dimension_summary_and_includes_it_in_digest(tm
         and ref["revision"] == ai_summary["revision"]
         for ref in digest["source_refs"]
     )
+
+
+def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted(tmp_path):
+    store, index, _ = _seed(tmp_path, turns=())
+    noise_at = DAY + timedelta(hours=12)
+    noise = Observation(
+        object_id="obs_daily_digest_all_sources_retracted",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(noise_at),
+        learned_at=noise_at,
+        recorded_at=noise_at,
+        created_by="daily-digest-stale-test",
+        source_kind="conversation",
+        modality="text",
+        value="唯一需要总结、后来被确认垃圾的来源。",
+        metadata={"dimension": "dim:daily_digest_stale_test", "role": "user"},
+    )
+    store.commit(
+        [noise],
+        OperationRequest(
+            operation_name="test.seed.daily_digest_stale_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed only source for stale digest lifecycle test",
+            idempotency_key="daily-digest-stale-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    dimension_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+    )
+    day_input = dimension_service.prepare(
+        dimension="dim:daily_digest_stale_test",
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    day_summary = dimension_service.commit(
+        day_input,
+        content="旧日摘要：唯一来源仍待复核。",
+        generated_at=CLOSED,
+    )
+    digest_service = DailyDigestService(store=store, index=index)
+    digest_input = digest_service.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert any(item.object_id == day_summary.object_id for item in digest_input.sources)
+    digest = digest_service.commit(
+        digest_input,
+        content="旧跨维摘要：当天存在一项待复核来源。",
+        generated_at=CLOSED + timedelta(minutes=1),
+    )
+    old_digest = store.get_payload(digest.object_id)
+    assert old_digest["summary_status"] == "current"
+
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="唯一来源记录了一项无持久价值的短期内容。",
+            evidence_refs=(ObjectRef(object_id=noise.object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:daily_digest_stale_test",
+        ),
+        learned_at=noise_at + timedelta(minutes=1),
+    )
+    GarbageRetractionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).retract(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_ref=ObjectRef(object_id=noise.object_id, revision=1),
+        reason="独立复核确认唯一来源属于垃圾信息。",
+        changed_at=CLOSED + timedelta(minutes=2),
+    )
+    index.catch_up()
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        summary_handler=_summarize,
+    )
+    result = scheduler.run_due(
+        now=CLOSED + timedelta(minutes=5),
+        scales=(SummaryScale.DAY,),
+        max_jobs=32,
+    )
+
+    latest_digest = store.get_payload(digest.object_id)
+    assert int(latest_digest["revision"]) == digest.revision + 1
+    assert latest_digest["summary_status"] == "stale"
+    assert latest_digest["metadata"]["stale_due_to_incomplete_source_window"] is True
+    assert latest_digest["metadata"]["stale_reason"] == (
+        "daily digest source window has no current admissible summaries"
+    )
+    assert store.get_payload(noise.object_id, revision=1)["value"] == (
+        "唯一需要总结、后来被确认垃圾的来源。"
+    )
+    assert any(job.dimension == DIGEST_DIMENSION for job in result.attempted_jobs)
