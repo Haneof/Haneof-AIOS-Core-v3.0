@@ -434,6 +434,50 @@ def test_daily_digest_honors_external_source_admission_in_prepare_and_commit(tmp
         )
 
 
+def test_daily_digest_rejects_forged_source_dimension_and_time(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=_summarize,
+    )
+    scheduler.run_due(now=CLOSED, scales=(SummaryScale.DAY,), max_jobs=32)
+
+    digest_service = DailyDigestService(store=store, index=index)
+    prepared = digest_service.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert prepared.sources
+    source = prepared.sources[0]
+
+    forged_metadata_source = source.model_copy(update={
+        "metadata": {**source.metadata, "dimension": "dim:forged_dimension"},
+    })
+    forged_metadata = prepared.model_copy(update={
+        "sources": (forged_metadata_source, *prepared.sources[1:]),
+    })
+    with pytest.raises(ValueError, match="digest source does not match its pinned revision"):
+        digest_service.commit(
+            forged_metadata,
+            content="不得把真实来源伪装为其他维度。",
+            generated_at=CLOSED + timedelta(minutes=1),
+        )
+
+    forged_time_source = source.model_copy(update={
+        "occurred_at": source.occurred_at + timedelta(hours=1),
+    })
+    forged_time = prepared.model_copy(update={
+        "sources": (forged_time_source, *prepared.sources[1:]),
+    })
+    with pytest.raises(ValueError, match="digest source time does not match its pinned revision"):
+        digest_service.commit(
+            forged_time,
+            content="不得伪造来源时间。",
+            generated_at=CLOSED + timedelta(minutes=1),
+        )
+
+
 
 def test_daily_digest_rejects_source_window_changed_after_prepare(tmp_path):
     store, index, _ = _seed(tmp_path)
