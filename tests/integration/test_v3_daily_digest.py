@@ -1671,6 +1671,12 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         user_items = snapshot.cockpit["ai_identity"][AIWorldDomain.USER_UNDERSTANDING.value]
         current_self = next(item for item in self_items if item["object_id"] == self_claim.claim.claim_id)
         current_user = next(item for item in user_items if item["object_id"] == user_claim.claim.claim_id)
+        assert self_claim.claim.claim_id not in {
+            item["object_id"] for item in user_items
+        }
+        assert user_claim.claim.claim_id not in {
+            item["object_id"] for item in self_items
+        }
         assert (current_self["revision"], current_self["subject_id"], current_self["dimension"], current_self["statement"]) == (
             2, AI_SELF_SUBJECT_ID, "dim:ai_self", self_revision_text
         )
