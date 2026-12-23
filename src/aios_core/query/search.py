@@ -1920,8 +1920,9 @@ class WorldSearchIndex:
         object_types: Sequence[str] | None,
         time_range: Tuple[datetime, datetime] | None,
         include_inactive: bool,
+        as_of: datetime | None = None,
     ) -> list[dict[str, Any]]:
-        """Verify raw vector candidates against the world (current view only).
+        """Verify raw vector candidates against the World and historical knowledge cut.
 
         Mirrors the verification inside ``recall_candidates`` for the
         no-cutoff path: tombstone exclusion, latest-revision check,
@@ -1948,10 +1949,12 @@ class WorldSearchIndex:
                 f"""
                 SELECT o.object_id, o.revision, o.object_type, o.subject_id,
                        o.dimension, o.occurred_start_us, o.occurred_end_us,
-                       d.excerpt
+                       d.excerpt, a.created_at AS annotation_created_at
                 FROM search_occurred o
                 JOIN search_doc d
                   ON d.object_id=o.object_id AND d.revision=o.revision
+                LEFT JOIN search_annotations a
+                  ON a.annotation_id=o.object_id
                 WHERE o.object_id IN ({placeholders})
                 """,
                 tuple(chunk),
@@ -1973,13 +1976,20 @@ class WorldSearchIndex:
                 }
             )
         )
+        cutoff = None if as_of is None else as_utc(as_of, "as_of")
         if hasattr(self._store, "get_payloads_for_ids"):
-            world_payloads = self._store.get_payloads_for_ids(world_ids)
+            world_payloads = self._store.get_payloads_for_ids(
+                world_ids,
+                knowledge_cutoff=cutoff,
+            )
         else:
             world_payloads = {}
             for object_id in world_ids:
                 try:
-                    world_payloads[object_id] = self._store.get_payload(object_id)
+                    world_payloads[object_id] = self._store.get_payload(
+                        object_id,
+                        knowledge_cutoff=cutoff,
+                    )
                 except StoreError as exc:
                     if exc.code is not ErrorCode.NOT_FOUND:
                         raise
@@ -2003,13 +2013,32 @@ class WorldSearchIndex:
             if latest.get(oid) != rev:
                 continue
             object_type = str(row["object_type"])
-            if object_type != "reinterpretation" and not include_inactive:
+            if object_type == "reinterpretation":
+                # Projection-side annotations are not World revisions. Their own
+                # created_at timestamp is the knowledge-time authority, and World
+                # revision checks cannot detect annotations added after as_of.
+                if cutoff is not None:
+                    raw_created_at = row["annotation_created_at"]
+                    if not isinstance(raw_created_at, str) or not raw_created_at.strip():
+                        continue
+                    try:
+                        created_at = as_utc(
+                            datetime.fromisoformat(raw_created_at),
+                            "annotation_created_at",
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                    if created_at > cutoff:
+                        continue
+            else:
+                # Match the exact revision visible at the requested knowledge cut.
+                # include_inactive relaxes status filtering, never revision identity.
                 current_payload = world_payloads.get(oid)
                 if current_payload is None:
                     continue
                 if int(current_payload.get("revision", 0)) != rev:
                     continue
-                if not self._payload_visible(current_payload):
+                if not include_inactive and not self._payload_visible(current_payload):
                     continue
             if subject is not None and str(row["subject_id"]) != subject:
                 continue
@@ -2125,6 +2154,7 @@ class WorldSearchIndex:
                 object_types=object_types,
                 time_range=time_range,
                 include_inactive=include_inactive,
+                as_of=as_of,
                 limit=limit,
             )
 
@@ -2157,6 +2187,7 @@ class WorldSearchIndex:
                     object_types=object_types,
                     time_range=time_range,
                     include_inactive=include_inactive,
+                    as_of=as_of,
                 )
 
         kw_by_id = {hit.object_id: hit for hit in kw_page.hits}
