@@ -7,8 +7,17 @@ import aios_core.cleaning.pipeline as cleaning_pipeline
 from aios_core.cleaning import GarbageReviewService
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.ai_world import AIWorldClaimRequest, AIWorldCognitionService, AIWorldDomain, AI_SELF_SUBJECT_ID
-from aios_core.contracts.enums import GarbageReviewState, ObjectType
+from aios_core.contracts.enums import (
+    ClaimType,
+    GarbageReviewState,
+    KnowledgeState,
+    ObjectType,
+    SourceClass,
+)
+from aios_core.contracts.models import Claim, EvidenceCoverage, EvidenceSet
+from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -765,3 +774,87 @@ def test_runtime_garbage_review_uses_provider_sse_and_records_auxiliary_metering
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+def test_garbage_candidate_accepts_only_explicit_support_role_not_other_members(tmp_path):
+    store, _index, service, _original_claim_ref, support_ref = _scenario(tmp_path)
+    context_payload = next(
+        item
+        for item in store.list_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+        if item["object_id"] != support_ref.object_id
+    )
+    context_ref = ObjectRef(object_id=context_payload["object_id"], revision=1)
+    learned = NOW + timedelta(minutes=1)
+    evidence_id = "evs_garbage_role_contract"
+
+    # The EvidenceSet inventory intentionally contains both source records, but
+    # only one is explicitly SUPPORT; the other is CONTEXT. Treating member_refs
+    # as support would allow review to retract cognition on the wrong source.
+    evidence = EvidenceSet(
+        object_id=evidence_id,
+        subject_id="user_1",
+        learned_at=learned,
+        recorded_at=learned,
+        created_by="test.role-aware-garbage-evidence",
+        purpose="role-aware garbage candidate regression",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=learned,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[support_ref, context_ref],
+        support_refs=[support_ref],
+        context_refs=[context_ref],
+        selection_method="explicit_test_roles",
+        coverage=EvidenceCoverage(
+            expected_count=2,
+            observed_count=2,
+            coverage_ratio=1.0,
+        ),
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    claim = Claim(
+        object_id="claim_garbage_role_contract",
+        subject_id="user_1",
+        learned_at=learned,
+        recorded_at=learned,
+        created_by="test.role-aware-garbage-evidence",
+        claimant_id="resident_ai",
+        claim_type=ClaimType.INFERENCE,
+        content="synthetic claim supported by one observation with separate context",
+        occurred=TemporalExtent.point(learned),
+        valid_time=TemporalExtent.point(NOW),
+        asserted_at=learned,
+        knowledge_state=KnowledgeState.INFERRED,
+        confidence=0.9,
+        support_evidence_set_refs=[ObjectRef(object_id=evidence_id, revision=1)],
+    )
+    store.commit(
+        [evidence, claim],
+        OperationRequest(
+            operation_name="test.seed_role_aware_garbage_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed support and context members with distinct evidence roles",
+            idempotency_key="test:role-aware-garbage-evidence",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    claim_ref = ObjectRef(object_id=claim.object_id, revision=1)
+
+    with pytest.raises(ValueError, match="not pinned support evidence"):
+        service.submit_candidate(
+            claim_ref=claim_ref,
+            record_refs=(context_ref,),
+            candidate_reason="context-only source must not justify Claim retraction",
+            submitted_at=NOW + timedelta(minutes=2),
+        )
+
+    accepted = service.submit_candidate(
+        claim_ref=claim_ref,
+        record_refs=(support_ref,),
+        candidate_reason="the explicitly marked support source may be reviewed",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    assert service.get_candidate(accepted).record_refs == [support_ref]

@@ -150,9 +150,12 @@ class GarbageReviewService:
             )
             if evidence.subject_id != self.subject_id:
                 raise ValueError("Claim evidence set crosses the target Claim subject scope")
+            # member_refs is the EvidenceSet inventory, not an evidence role.
+            # Only explicitly classified support_refs can justify retracting the
+            # Claim as garbage; counter/context members must never be reclassified.
             supported_records.update(
                 (member.object_id, int(member.revision or 0))
-                for member in evidence.member_refs
+                for member in evidence.support_refs
                 if member.revision is not None
             )
         for record_ref in pinned_records:
