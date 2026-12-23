@@ -1352,7 +1352,7 @@ class GrokStreamingProvider:
             '{"call":"commit_ai_world_claim","arguments":{"domain":"user_understanding","statement":"用户长期维护 AIOS。","confidence":0.95,"tags":["core_context"]}}\n'
             '{"call":"keep_ai_world_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"同一事实的改述。"}}\n'
             '{"call":"revise_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确更正。","replacement_content":"更正后的事实。","confidence":0.96}}\n'
-            '{"call":"retract_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确撤回。"}}\\n'
+            '{"call":"retract_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确撤回。"}}\n'
             '{"call":"defer_ai_world_claim","arguments":{"domain":"user_understanding","reason":"现有证据无法确定是否需要修订。"}}'
         )
         user_content = (
