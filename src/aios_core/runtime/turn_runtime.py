@@ -3763,6 +3763,7 @@ class FusedTurnRuntime:
         claim_subject_id = str(claim_payload.get("subject_id") or "")
         allowed_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
         source_store = self.store if store is None else store
+        knowledge_cutoff = self._active_turn_time
         if claim_subject_id not in allowed_subjects:
             raise ValueError("T2' Claim owner is outside the configured subject scope")
 
@@ -3791,6 +3792,24 @@ class FusedTurnRuntime:
                 evidence_metadata = evidence_metadata if isinstance(evidence_metadata, Mapping) else {}
                 if expected_dimension and evidence_metadata.get("dimension") != expected_dimension:
                     raise ValueError(f"T2' {field_name} EvidenceSet dimension mismatch")
+                evidence_set_type = str(evidence_set.get("object_type") or "")
+                evidence_set_check = self.index.check_prompt_card(
+                    set_ref.object_id,
+                    set_ref.revision,
+                    evidence_set_type,
+                    expected_subject_id=claim_subject_id,
+                    as_of=knowledge_cutoff,
+                )
+                if (
+                    not evidence_set_check.ok
+                    or not self._admit_memory_source_at(
+                        set_ref.object_id,
+                        evidence_set_type,
+                        evidence_set,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                ):
+                    continue
 
                 members = evidence_set.get("member_refs") or ()
                 for raw_member in members:
@@ -3808,6 +3827,24 @@ class FusedTurnRuntime:
                     source_subject = str(source.get("subject_id") or "")
                     if source_subject not in allowed_subjects:
                         raise ValueError(f"T2' {field_name} source crosses allowed subjects")
+                    source_type = str(source.get("object_type") or "")
+                    source_check = self.index.check_prompt_card(
+                        member.object_id,
+                        member.revision,
+                        source_type,
+                        expected_subject_id=source_subject,
+                        as_of=knowledge_cutoff,
+                    )
+                    if (
+                        not source_check.ok
+                        or not self._admit_memory_source_at(
+                            member.object_id,
+                            source_type,
+                            source,
+                            knowledge_cutoff=knowledge_cutoff,
+                        )
+                    ):
+                        continue
                     source_metadata = source.get("metadata")
                     source_metadata = source_metadata if isinstance(source_metadata, Mapping) else {}
                     raw_text = (
