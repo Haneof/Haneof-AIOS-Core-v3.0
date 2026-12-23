@@ -118,6 +118,101 @@ def test_rapport_and_posture_evaluation(tmp_path):
     assert "铁律二" in summary["ethical_invariants"][1]
 
 
+def test_rapport_dimension_persists_evidence_backed_points_after_promise_transitions(tmp_path):
+    from aios_core.contracts.enums import ObjectType
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+
+    # Startup creates the axis but does not invent a relationship event.
+    assert tracker.dimension_curves.query_points("dim:ai_rapport_depth") == []
+
+    promise = tracker.record_promise(
+        description="为 AI-self rapport 维度补充可追溯观测。",
+        committed_at=NOW,
+    )
+    points_after_promise = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points_after_promise) == 1
+    first = points_after_promise[0]
+    assert first.value == pytest.approx(0.45)
+    assert first.metadata["dimension"] == "dim:ai_rapport_depth"
+    assert first.metadata["active_promises"] == 1
+    assert first.source_evidence_set_ref is not None
+
+    first_evidence = store.get_payload(
+        first.source_evidence_set_ref.object_id,
+        revision=first.source_evidence_set_ref.revision,
+    )
+    assert first_evidence["subject_id"] == "ai_agent_self"
+    assert first_evidence["selection_method"] == "ai_self.promise_ledger.snapshot.v1"
+    assert {
+        (item["object_id"], item["revision"])
+        for item in first_evidence["member_refs"]
+    } == {(promise.promise_id, 1)}
+    assert first_evidence["counter_refs"][0]["object_id"] == promise.promise_id
+
+    # Same ledger state and cutoff are idempotent; no extra evidence or point.
+    assert tracker.record_rapport_snapshot(known_at=NOW) is None
+    assert len(tracker.dimension_curves.query_points("dim:ai_rapport_depth")) == 1
+
+    tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_note="已完成。",
+        fulfilled_at=NOW + timedelta(hours=1),
+    )
+    points_after_fulfilment = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points_after_fulfilment) == 2
+    second = points_after_fulfilment[-1]
+    assert second.value == pytest.approx(0.6)
+    assert second.metadata["fulfilled_promises"] == 1
+    assert second.metadata["active_promises"] == 0
+    second_evidence = store.get_payload(
+        second.source_evidence_set_ref.object_id,
+        revision=second.source_evidence_set_ref.revision,
+    )
+    assert {
+        (item["object_id"], item["revision"])
+        for item in second_evidence["member_refs"]
+    } == {(promise.promise_id, 2)}
+    assert second_evidence["support_refs"][0]["revision"] == 2
+
+    # Rapport is an explicit dimension, so the ordinary dimension scheduler
+    # can discover it from the stored curve-point metadata.
+    assert any(
+        payload.get("metadata", {}).get("dimension") == "dim:ai_rapport_depth"
+        for payload in store.list_payloads(
+            object_type=ObjectType.DIMENSION_CURVE_POINT,
+            subject_id="ai_agent_self",
+        )
+    )
+
+
+def test_historical_mind_summary_is_read_only_for_rapport_curve(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    tracker = AISelfMindTracker(store=store)
+    promise = tracker.record_promise(
+        description="历史读取不写新 rapport 曲线。",
+        committed_at=NOW + timedelta(hours=2),
+    )
+    before_count = len(
+        tracker.dimension_curves.query_points("dim:ai_rapport_depth")
+    )
+    before_revision = store.current_world_revision()
+
+    summary = tracker.get_mind_summary(as_of=NOW + timedelta(hours=1))
+
+    assert summary["outstanding_promises"] == []
+    assert len(tracker.dimension_curves.query_points("dim:ai_rapport_depth")) == before_count
+    assert store.current_world_revision() == before_revision
+    assert store.get_payload(promise.promise_id)["revision"] == 1
+
+
 def test_tracker_construction_bootstraps_ai_self_dimensions_without_a_promise(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.db")
 
