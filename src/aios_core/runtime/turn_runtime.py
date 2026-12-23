@@ -4799,16 +4799,31 @@ class FusedTurnRuntime:
                 current_by_ref = {
                     (item["object_id"], item["revision"]): item for item in current_claims
                 }
-                # Preflight the complete model proposal before applying any writes.
-                # A duplicate/conflicting action against one revision must not leave
-                # a partially mutated World if a later action is rejected.
+                # Validate the entire proposal before applying any writes. This
+                # prevents a valid first action being persisted when a malformed or
+                # stale later action would otherwise fail halfway through the batch.
                 seen_targets: set[tuple[str, int]] = set()
+                allowed_actions = {"add", "keep", "revise", "retract", "uncertain"}
                 for proposed in raw_facts:
                     if not isinstance(proposed, Mapping):
                         continue
+                    proposed_domain = str(proposed.get("domain") or "").strip()
+                    if proposed_domain not in {
+                        AIWorldDomain.USER_UNDERSTANDING.value,
+                        AIWorldDomain.RELATIONSHIP.value,
+                        AIWorldDomain.SELF.value,
+                    }:
+                        raise ValueError("T2' action has an unsupported memory domain")
                     proposed_action = str(proposed.get("action") or "add").strip().lower()
-                    if proposed_action not in {"keep", "revise", "retract"}:
+                    if proposed_action not in allowed_actions:
+                        raise ValueError(f"unsupported T2' action {proposed_action!r}")
+                    if proposed_action == "add":
+                        if not str(proposed.get("statement") or "").strip():
+                            raise ValueError("T2' add action requires a non-blank statement")
                         continue
+                    if proposed_action == "uncertain":
+                        continue
+
                     proposed_ref = proposed.get("target_ref")
                     if not isinstance(proposed_ref, Mapping):
                         raise ValueError("T2' maintenance action lacks exact target_ref")
@@ -4818,6 +4833,7 @@ class FusedTurnRuntime:
                         not proposed_id
                         or not isinstance(proposed_revision, int)
                         or isinstance(proposed_revision, bool)
+                        or proposed_revision < 1
                     ):
                         raise ValueError("T2' target_ref is invalid")
                     target_key = (proposed_id, proposed_revision)
@@ -4826,6 +4842,30 @@ class FusedTurnRuntime:
                             "T2' emitted multiple maintenance actions for one Claim revision"
                         )
                     seen_targets.add(target_key)
+
+                    candidate = current_by_ref.get(target_key)
+                    if candidate is None or candidate["domain"] != proposed_domain:
+                        raise ValueError(
+                            "T2' target is not a supplied current claim in this domain"
+                        )
+                    latest = self.store.get_payload(proposed_id)
+                    metadata = latest.get("metadata")
+                    if (
+                        int(latest.get("revision") or 0) != proposed_revision
+                        or not isinstance(metadata, Mapping)
+                        or metadata.get("ai_world") is not True
+                        or metadata.get("ai_domain") != proposed_domain
+                        or latest.get("subject_id") != candidate["subject_id"]
+                    ):
+                        raise ValueError(
+                            "T2' target revision/owner/domain changed before write"
+                        )
+                    if not str(proposed.get("reason") or "").strip():
+                        raise ValueError("T2' maintenance action requires reason")
+                    if proposed_action == "revise" and not str(
+                        proposed.get("replacement_statement") or ""
+                    ).strip():
+                        raise ValueError("T2' revise requires replacement_statement")
                 persisted: list[dict[str, Any]] = []
                 for fact in raw_facts:
                     if not isinstance(fact, Mapping):
