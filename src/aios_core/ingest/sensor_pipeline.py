@@ -26,6 +26,7 @@ from typing import Any, Mapping, Sequence
 from aios_core.contracts.enums import SourceClass, WakePriority
 from aios_core.contracts.models import Observation
 from aios_core.ingest.reality import RealityIngestService, RealityRecord, SourceAdapterSpec
+from aios_core.query.search import WorldSearchIndex
 from aios_core.contracts.time import TemporalExtent, as_utc, utc_now
 from aios_core.ingest.multimodal_edge import (
     EdgeMultimodalCleaner,
@@ -69,11 +70,14 @@ class WearableSensorPipeline:
         imu_epsilon: float = 2.0,
         imu_curvature_budget: float = 4.0,
         voiceprint_ttl_days: int = 180,
+        index: WorldSearchIndex | None = None,
     ) -> None:
         self._store = world_store
         self._subject_id = subject_id
+        self._index = index or WorldSearchIndex(world_store.db_path, store=world_store)
         self._reality_ingest = RealityIngestService(
             store=world_store,
+            index=self._index,
             subject_id=subject_id,
         )
         self._imu_compressor = AdaptiveTemporalCompressor(
