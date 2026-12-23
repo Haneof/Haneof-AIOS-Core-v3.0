@@ -1976,6 +1976,51 @@ class FusedTurnRuntime:
                 break
         return hits
 
+    def _entity_memory_hits(
+        self,
+        entity_id: str,
+        *,
+        keywords: Sequence[str] = (),
+        limit: int,
+    ) -> list[Any]:
+        """Search entity-linked memory independently inside each authorized World."""
+        take = max(1, min(int(limit), 100))
+        pages = [
+            self.index.search_by_entity(
+                str(entity_id),
+                keywords=keywords,
+                subject=subject,
+                as_of=self._active_turn_time,
+                limit=take,
+            )
+            for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id))
+        ]
+        merged = [
+            (rank, hit)
+            for rank, page in enumerate(pages)
+            for hit in page.hits
+        ]
+        merged.sort(
+            key=lambda item: (
+                -int(item[1].score),
+                item[0],
+                item[1].subject_id,
+                item[1].object_id,
+                item[1].revision,
+            )
+        )
+        hits: list[Any] = []
+        seen: set[tuple[str, int]] = set()
+        for _rank, hit in merged:
+            identity = (hit.object_id, hit.revision)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            hits.append(hit)
+            if len(hits) >= take:
+                break
+        return hits
+
     def _search_world(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
         hits = self._hybrid_memory_hits(
             str(query),
@@ -2842,16 +2887,14 @@ class FusedTurnRuntime:
         query: str | None = None,
         limit: int = 12,
     ) -> list[dict[str, Any]]:
-        page = self.index.search_by_entity(
+        hits = self._entity_memory_hits(
             str(entity_id),
             keywords=(() if query is None or not str(query).strip() else (str(query),)),
-            subject=self.subject_id,
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
         )
         return [
             self._search_hit_payload(hit)
-            for hit in page.hits
+            for hit in hits
             if self._admit_memory_source(
                 hit.object_id,
                 hit.object_type,
@@ -4125,30 +4168,50 @@ class FusedTurnRuntime:
             ObjectType.TASK.value,
             ObjectType.ENTITY.value,
             ObjectType.RELATION.value,
+            ObjectType.DIMENSION_CURVE_POINT.value,
         )
-        structured_page = self.index.recall_candidates(
-            current,
-            subject=self.subject_id,
-            object_types=structured_types,
-            limit=8,
-        )
-        if any(hit.score >= 2 for hit in structured_page.hits):
-            return True, "indexed_current_world_anchor"
+        for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)):
+            structured_page = self.index.recall_candidates(
+                current,
+                subject=subject,
+                object_types=structured_types,
+                as_of=self._active_turn_time,
+                limit=8,
+            )
+            for hit in structured_page.hits:
+                if hit.score < 2:
+                    continue
+                payload = self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                )
+                if self._admit_memory_source(hit.object_id, hit.object_type, payload):
+                    return True, "indexed_current_world_anchor"
+
 
         # External factual observations may also carry current state (for example a
         # calendar entry). Old conversation turns are intentionally not eligible here;
         # those remain available through explicit history cues or model deep search.
-        observation_page = self.index.recall_candidates(
-            current,
-            subject=self.subject_id,
-            object_types=(ObjectType.OBSERVATION.value,),
-            limit=16,
-        )
-        for hit in observation_page.hits:
-            if hit.score < 2:
-                continue
-            payload = self.store.get_payload(hit.object_id, revision=hit.revision)
-            source_kind = str(payload.get("source_kind") or "").strip().casefold()
+        for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)):
+            observation_page = self.index.recall_candidates(
+                current,
+                subject=subject,
+                object_types=(ObjectType.OBSERVATION.value,),
+                as_of=self._active_turn_time,
+                limit=16,
+            )
+            for hit in observation_page.hits:
+                if hit.score < 2:
+                    continue
+                payload = self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                )
+                if not self._admit_memory_source(hit.object_id, hit.object_type, payload):
+                    continue
+                source_kind = str(payload.get("source_kind") or "").strip().casefold()
             metadata = payload.get("metadata")
             if not isinstance(metadata, Mapping):
                 metadata = {}
@@ -4161,7 +4224,7 @@ class FusedTurnRuntime:
                 or dimension == INTERACTION_DIMENSION
             ):
                 continue
-            return True, "indexed_external_observation_anchor"
+                return True, "indexed_external_observation_anchor"
 
         return False, None
 
