@@ -637,6 +637,10 @@ class WearableSensorPipeline:
                 raise ValueError("stable audio source_event_id requires occurred_at")
         if not isinstance(device, str) or not device.strip():
             raise ValueError("device must not be blank")
+        if speaker_entity_id is not None and (
+            not isinstance(speaker_entity_id, str) or not speaker_entity_id.strip()
+        ):
+            raise ValueError("speaker_entity_id must be None or a non-blank string")
 
         if is_environment_noise or not transcript.strip():
             # Street noise / chatter without intelligible content -> zero DB bloat
