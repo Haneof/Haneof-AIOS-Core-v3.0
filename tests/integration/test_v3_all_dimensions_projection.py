@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from aios_core.ai_world import AI_SELF_SUBJECT_ID
+from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.cleaning import GarbageRetractionService
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
@@ -179,6 +180,69 @@ def test_projection_reads_authorized_worlds_and_preserves_subject_fairness(tmp_p
     assert owners == {"user_1", AI_SELF_SUBJECT_ID}
     assert ai_source.object_id in {item.object_id for item in items}
     assert all(item.dimension == "dim:work" for item in items)
+
+
+def test_projection_includes_only_evidence_backed_ai_self_rapport_curve(tmp_path):
+    store, index = _seed(tmp_path)
+    tracker = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    event_time = DAY + timedelta(hours=8)
+    promise = tracker.record_promise(
+        description="AI-self 承诺完成工作计划并维护长期信任。",
+        committed_at=event_time,
+    )
+    authentic_points = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(authentic_points) == 1
+    authentic = authentic_points[0]
+    assert authentic.source_evidence_set_ref is not None
+    assert store.get_payload(promise.promise_id)["subject_id"] == AI_SELF_SUBJECT_ID
+
+    dimension = store.get_payload("dim:ai_rapport_depth")
+    forged = tracker.dimension_curves.record_point(
+        dimension_ref=ObjectRef(
+            object_id="dim:ai_rapport_depth",
+            revision=int(dimension["revision"]),
+        ),
+        point_time=event_time + timedelta(minutes=1),
+        value=0.99,
+        granularity="hour",
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "rapport_tier": "深厚共生",
+            "active_promises": 0,
+            "fulfilled_promises": 99,
+            "fulfilment_rate": 1.0,
+        },
+    )
+    index.catch_up()
+
+    service = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        allowed_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    projection = service.project(
+        dimensions=["dim:ai_rapport_depth"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+    )
+    items = projection.slices[0].items
+    assert [(item.object_id, item.revision) for item in items] == [
+        (authentic.object_id, authentic.revision)
+    ]
+    item = items[0]
+    assert item.subject_id == AI_SELF_SUBJECT_ID
+    assert item.dimension == "dim:ai_rapport_depth"
+    assert "rapport_tier" in item.text
+    assert forged.point_id not in {source.object_id for source in items}
+    assert "source_evidence_set_ref" not in item.metadata
 
 
 def test_projection_mandatorily_excludes_confirmed_garbage_and_its_summary(tmp_path):
