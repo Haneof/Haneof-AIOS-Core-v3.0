@@ -1122,7 +1122,21 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         learned_at=learned_late_at + timedelta(minutes=1),
     )
 
-    rebuilt_run = scheduler.run_due(
+    # Simulate a process restart after ingestion: reconstruct the search index
+    # and scheduler solely from durable WorldStore + SQLite index state.
+    restarted_index = WorldSearchIndex(tmp_path / "world.db", store=store)
+    restarted_index.rebuild()
+    restarted_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=restarted_index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        summary_handler=lambda prepared: (
+            " ".join(source.text for source in prepared.sources)
+            + f" {prepared.granularity}:{prepared.dimension}:{len(prepared.sources)} sources"
+        ),
+    )
+    rebuilt_run = restarted_scheduler.run_due(
         now=learned_late_at + timedelta(minutes=5),
         scales=(SummaryScale.DAY,),
         max_jobs=32,
@@ -1329,3 +1343,43 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     assert len(chat_result.runtime.capability_history) == 1
     assert chat_result.runtime.response == "当前回合已读取补录事实、新总结及更新后的 AI Self/User 认知。"
     assert len(snapshots) == 5
+
+    # A second fresh scheduler/index process must recognize the completed
+    # historical window as unchanged, without publishing duplicate revisions
+    # or scheduling another C14 wake for the same Summary revision.
+    wake_ids_before_retry = {
+        payload["object_id"]
+        for payload in store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id="user_1",
+        )
+    }
+    retry_index = WorldSearchIndex(tmp_path / "world.db", store=store)
+    retry_index.rebuild()
+    retry_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=retry_index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        summary_handler=lambda prepared: (
+            " ".join(source.text for source in prepared.sources)
+            + f" {prepared.granularity}:{prepared.dimension}:{len(prepared.sources)} sources"
+        ),
+    )
+    retry_run = retry_scheduler.run_due(
+        now=learned_late_at + timedelta(minutes=15),
+        scales=(SummaryScale.DAY,),
+        max_jobs=32,
+    )
+    assert retry_run.commits == ()
+    assert original_day["revision"] == 1
+    assert store.get_payload(original_day["object_id"])["revision"] == 3
+    assert store.get_payload(original_digest["object_id"])["revision"] == 3
+    wake_ids_after_retry = {
+        payload["object_id"]
+        for payload in store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id="user_1",
+        )
+    }
+    assert wake_ids_after_retry == wake_ids_before_retry
