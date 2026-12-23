@@ -131,8 +131,10 @@ from .capabilities import (
 )
 from .cognitive_runtime import (
     CognitiveRuntime,
+    ModelCallProvenance,
     ModelDirective,
     ModelHandler,
+    ModelUsage,
     RecoveredModelResponse,
     RuntimeSnapshot,
     RuntimeTurnResult,
