@@ -563,3 +563,81 @@ def test_model_initiated_hybrid_recall_honors_historical_cutoff(tmp_path):
     )
     assert result.runtime.response == "historical cutoff held"
 
+
+
+
+def test_hybrid_vector_memory_card_reaches_actual_provider_system_prompt(tmp_path):
+    from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelUsage
+    from aios_core.runtime.grok_provider import (
+        GrokProviderConfig,
+        GrokStreamingProvider,
+        TurnCompletion,
+    )
+
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    target_id = _seed_target(store)
+    vector = WorldVectorIndex(
+        tmp_path / "vectors.db",
+        store=store,
+        provider=StubProvider(
+            {
+                TARGET_TEXT: [1.0, 0.0, 0.0, 0.0],
+                PARAPHRASE_QUERY: [1.0, 0.0, 0.0, 0.0],
+            }
+        ),
+    )
+    assert vector.rebuild() == 1
+    assert not (tokens_for(PARAPHRASE_QUERY) & tokens_for(TARGET_TEXT))
+
+    provider = GrokStreamingProvider(
+        GrokProviderConfig(api_key="test-only-local-token")
+    )
+    captured_messages = []
+    usage = ModelUsage(
+        input_tokens=24,
+        output_tokens=6,
+        total_tokens=30,
+        provider="xai",
+        model="local-prompt-boundary-test",
+        request_id="hybrid-prompt-boundary-001",
+    )
+    provenance = ModelCallProvenance(
+        provider="xai",
+        model="local-prompt-boundary-test",
+        request_id="hybrid-prompt-boundary-001",
+    )
+
+    def fake_stream_chat_with_tools(messages, *, model=None, tools=None, **kwargs):
+        captured_messages.append(messages)
+        return TurnCompletion(
+            text="我找到了相关的家庭日期记忆。",
+            usage=usage,
+            provenance=provenance,
+            tool_calls=(),
+        )
+
+    provider.stream_chat_with_tools = fake_stream_chat_with_tools
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        vector_index=vector,
+        model_handler=provider.as_model_handler(),
+    )
+    result = _query_turn(
+        runtime,
+        session_id="hybrid-prompt-boundary",
+        at=NOW + timedelta(hours=1),
+    )
+
+    assert result.runtime.termination_reason == "responded"
+    card = next(
+        item for item in result.recommendation.cards
+        if item.object_id == target_id
+    )
+    assert card.match_reason in {"vector_semantic_match", "hybrid_keyword_vector"}
+    assert len(captured_messages) == 1
+    system_prompt = captured_messages[0][0]["content"]
+    assert "RELEVANT WORLD MEMORY:" in system_prompt
+    assert TARGET_TEXT in system_prompt
