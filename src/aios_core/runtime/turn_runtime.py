@@ -2992,15 +2992,7 @@ class FusedTurnRuntime:
         return [
             self._search_hit_payload(hit)
             for hit in hits
-            if self._admit_memory_source(
-                hit.object_id,
-                hit.object_type,
-                self.store.get_payload(
-                    hit.object_id,
-                    revision=hit.revision,
-                    knowledge_cutoff=self._active_turn_time,
-                ),
-            )
+            if self._search_hit_is_admitted(hit)
         ]
 
     def _follow_relation(
