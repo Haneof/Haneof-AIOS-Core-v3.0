@@ -1124,10 +1124,11 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
 
     # Simulate a process restart after ingestion: reconstruct the search index
     # and scheduler solely from durable WorldStore + SQLite index state.
-    restarted_index = WorldSearchIndex(tmp_path / "world.db", store=store)
+    restarted_store = SQLiteWorldStore(tmp_path / "world.db")
+    restarted_index = WorldSearchIndex(tmp_path / "world.db", store=restarted_store)
     restarted_index.rebuild()
     restarted_scheduler = MultiScaleSummaryScheduler(
-        store=store,
+        store=restarted_store,
         index=restarted_index,
         subject_id="user_1",
         source_subject_ids=("user_1",),
@@ -1354,10 +1355,11 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
             subject_id="user_1",
         )
     }
-    retry_index = WorldSearchIndex(tmp_path / "world.db", store=store)
+    retry_store = SQLiteWorldStore(tmp_path / "world.db")
+    retry_index = WorldSearchIndex(tmp_path / "world.db", store=retry_store)
     retry_index.rebuild()
     retry_scheduler = MultiScaleSummaryScheduler(
-        store=store,
+        store=retry_store,
         index=retry_index,
         subject_id="user_1",
         source_subject_ids=("user_1",),
