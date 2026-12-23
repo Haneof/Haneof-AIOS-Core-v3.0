@@ -17,7 +17,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.dimensions import DimensionProposalRequest, DimensionRegistryService
 from aios_core.ingest.conversation import ConversationIngestor
-from aios_core.query.search import PromptCardCheck, WorldSearchIndex
+from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -3487,7 +3487,16 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
         value="synthetic annotation recall marker",
         metadata={"dimension": "dim:user_ai_interaction"},
     )
-    _commit(store, target, "runtime-annotation-target")
+    store.commit(
+        [target],
+        OperationRequest(
+            operation_name="test.seed_runtime_annotation_target",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a synthetic target for projection annotation retrieval",
+            idempotency_key="test:runtime-annotation-target",
+            source_class=SourceClass.USER,
+        ),
+    )
     index = WorldSearchIndex(db, store=store)
     index.rebuild()
     annotation_id = "ann_runtime_annotation_projection"
@@ -3547,4 +3556,167 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
         limit=20,
     )
     assert target.object_id in {item["object_id"] for item in focused}
+
+def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_targets(tmp_path):
+    db = tmp_path / "runtime-annotation-boundaries.sqlite"
+    store = SQLiteWorldStore(db)
+
+    def commit(payload, key, source_class=SourceClass.USER):
+        store.commit(
+            [payload],
+            OperationRequest(
+                operation_name=f"test.seed_{key}",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed one synthetic annotation-admission boundary",
+                idempotency_key=f"test:{key}",
+                source_class=source_class,
+            ),
+        )
+
+    def observation(object_id, subject_id, text):
+        return Observation(
+            object_id=object_id,
+            subject_id=subject_id,
+            occurred=TemporalExtent.point(NOW - timedelta(minutes=10)),
+            learned_at=NOW - timedelta(minutes=10),
+            recorded_at=NOW - timedelta(minutes=10),
+            created_by="test.runtime_annotation_boundaries",
+            source_kind="test_external",
+            modality="text",
+            value=text,
+            metadata={"dimension": "dim:user_ai_interaction"},
+        )
+
+    active = observation(
+        "obs_runtime_annotation_active",
+        "user_1",
+        "synthetic active annotation target",
+    )
+    foreign = observation(
+        "obs_runtime_annotation_foreign",
+        "user_2",
+        "synthetic foreign annotation target",
+    )
+    retracted_v1 = observation(
+        "obs_runtime_annotation_retracted",
+        "user_1",
+        "synthetic target later retracted",
+    )
+    invalidated = observation(
+        "obs_runtime_annotation_invalidated",
+        "user_1",
+        "synthetic target invalidated by a correction",
+    )
+    for payload, key in (
+        (active, "runtime-annotation-active"),
+        (foreign, "runtime-annotation-foreign"),
+        (retracted_v1, "runtime-annotation-retracted-v1"),
+        (invalidated, "runtime-annotation-invalidated"),
+    ):
+        commit(
+            payload,
+            key,
+            SourceClass.USER,
+        )
+    retracted_v2 = retracted_v1.model_copy(
+        update={
+            "revision": 2,
+            "status": "retracted",
+            "learned_at": NOW - timedelta(minutes=2),
+            "recorded_at": NOW - timedelta(minutes=2),
+        }
+    )
+    commit(retracted_v2, "runtime-annotation-retracted-v2")
+
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    annotations = [
+        (
+            "ann_runtime_annotation_active",
+            active.object_id,
+            0,
+            "Synthetic active reinterpretation.",
+        ),
+        (
+            "ann_runtime_annotation_foreign",
+            foreign.object_id,
+            0,
+            "Must not cross into a third-party owner.",
+        ),
+        (
+            "ann_runtime_annotation_retracted",
+            retracted_v1.object_id,
+            0,
+            "Must not survive a retracted target.",
+        ),
+        (
+            "ann_runtime_annotation_stale",
+            invalidated.object_id,
+            0,
+            "Must not survive another invalidating annotation.",
+        ),
+        (
+            "ann_runtime_annotation_correction",
+            invalidated.object_id,
+            1,
+            "This correction marker itself remains readable.",
+        ),
+    ]
+    with index._connect() as conn:
+        conn.executemany(
+            "INSERT INTO search_annotations "
+            "(annotation_id, target_object_id, target_object_type, reinterpretation_claim, "
+            "is_invalidating, created_at, created_by, dimension) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    annotation_id,
+                    target_id,
+                    "observation",
+                    claim,
+                    is_invalidating,
+                    (NOW - timedelta(minutes=1)).isoformat(),
+                    "test.runtime_annotation_boundaries",
+                    "dim:user_ai_interaction",
+                )
+                for annotation_id, target_id, is_invalidating, claim in annotations
+            ],
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="ok"),
+    )
+    runtime._active_turn_time = NOW
+
+    def hit(annotation_id, subject_id):
+        return MindSearchHit(
+            object_id=annotation_id,
+            revision=1,
+            object_type="reinterpretation",
+            subject_id=subject_id,
+            score=10,
+            dimension="dim:user_ai_interaction",
+            excerpt="synthetic annotation hit",
+            is_annotation=True,
+        )
+
+    assert runtime._search_hit_is_admitted(
+        hit("ann_runtime_annotation_active", "user_1")
+    ) is True
+    assert runtime._search_hit_is_admitted(
+        hit("ann_runtime_annotation_foreign", "user_2")
+    ) is False
+    assert runtime._search_hit_is_admitted(
+        hit("ann_runtime_annotation_retracted", "user_1")
+    ) is False
+    assert runtime._search_hit_is_admitted(
+        hit("ann_runtime_annotation_stale", "user_1")
+    ) is False
+    # The actual invalidating correction must remain discoverable as a correction,
+    # while ordinary annotations on the same invalidated target are rejected.
+    assert runtime._search_hit_is_admitted(
+        hit("ann_runtime_annotation_correction", "user_1")
+    ) is True
 
