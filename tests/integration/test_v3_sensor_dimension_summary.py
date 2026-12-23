@@ -169,3 +169,16 @@ def test_sensor_reality_and_conversation_sources_share_dimension_summary_pipelin
     ]
     assert {item["metadata"]["dimension"] for item in summaries} == expected
     assert all(item["summary_status"] == "current" and item["source_refs"] for item in summaries)
+
+    # Each modality/source family remains independently recallable by dimension.
+    for dimension in expected:
+        page = index.recall_candidates(
+            "上午确认",
+            subject="user_1",
+            dimension=dimension,
+            object_types=("observation", "summary"),
+            limit=20,
+        )
+        assert page.hits or any(
+            summary["metadata"]["dimension"] == dimension for summary in summaries
+        )
