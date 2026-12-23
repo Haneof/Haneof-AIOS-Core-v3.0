@@ -3805,6 +3805,7 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
     # authorized search pages; the direct guard assertions above still prove that
     # even a contaminated candidate cannot cross the boundary.
     expected = {
+        active.object_id,
         "ann_runtime_annotation_active",
         "ann_runtime_annotation_correction",
     }
