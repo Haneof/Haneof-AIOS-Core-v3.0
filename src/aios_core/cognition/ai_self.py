@@ -565,10 +565,8 @@ class AISelfMindTracker:
         meta["cancelled_at"] = dt.isoformat()
         meta["supersedes_revision"] = old_claim.revision
 
-        rec_at = max(dt, old_claim.recorded_at)
-        lrn_at = max(dt, old_claim.learned_at)
-        if rec_at < lrn_at:
-            rec_at = lrn_at
+        lrn_at = max(datetime.now(timezone.utc), old_claim.learned_at)
+        rec_at = lrn_at
 
         new_claim = Claim(
             object_id=old_claim.object_id,
@@ -637,6 +635,7 @@ class AISelfMindTracker:
             raw_state_time = (
                 meta.get("fulfilled_at")
                 or meta.get("cancelled_at")
+                or p.get("asserted_at")
                 or p["learned_at"]
             )
             declared_state_time = as_utc(
