@@ -919,3 +919,212 @@ def test_late_arriving_observation_reopens_historical_summary_window(tmp_path):
         (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
         for item in stale_edges
     } == original_refs
+
+def test_late_day_backfill_rebuilds_week_summary_after_store_restart_and_is_idempotent(
+    tmp_path,
+):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"{prepared.granularity}:{prepared.dimension}:"
+            f"{len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+    initial_run = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert initial_run.failed == ()
+    assert initial_run.truncated is False
+
+    initial_by_scale = {
+        payload["granularity"]: committed
+        for committed in initial_run.commits
+        for payload in (
+            store.get_payload(committed.object_id, revision=committed.revision),
+        )
+    }
+    assert set(initial_by_scale) == {"day", "week"}
+    initial_day = initial_by_scale["day"]
+    initial_week = initial_by_scale["week"]
+    assert initial_day.revision == 1
+    assert initial_week.revision == 1
+
+    learned_late_at = DAY + timedelta(days=2, minutes=1)
+    late_observation = Observation(
+        object_id="obs_dimension_summary_day_to_week_backfill",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=8)),
+        learned_at=learned_late_at,
+        recorded_at=learned_late_at,
+        created_by="dimension-summary-day-week-backfill-test",
+        source_kind="test_external",
+        modality="text",
+        value="补录的历史事实：该日早些时候还有一项工作进展。",
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    store.commit(
+        [late_observation],
+        OperationRequest(
+            operation_name="test.dimension_summary.day_week_backfilled_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="backfill an observation into a day and week already summarized",
+            idempotency_key="dimension-summary-day-week-backfilled-observation",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    # Simulate a process boundary after the late fact is durable but before
+    # either historical scale is rebuilt.
+    db = tmp_path / "world.db"
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    restarted_scheduler = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        summary_handler=lambda prepared: (
+            f"{prepared.granularity}:{prepared.dimension}:"
+            f"{len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+    rebuilt_run = restarted_scheduler.run_due(
+        now=learned_late_at + timedelta(minutes=5),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert rebuilt_run.failed == ()
+    assert rebuilt_run.truncated is False
+
+    rebuilt_by_scale = {
+        payload["granularity"]: committed
+        for committed in rebuilt_run.commits
+        for payload in (
+            reopened.get_payload(committed.object_id, revision=committed.revision),
+        )
+    }
+    assert set(rebuilt_by_scale) == {"day", "week"}
+    rebuilt_day = rebuilt_by_scale["day"]
+    rebuilt_week = rebuilt_by_scale["week"]
+    assert rebuilt_day.object_id == initial_day.object_id
+    assert rebuilt_week.object_id == initial_week.object_id
+    assert rebuilt_day.revision == 3
+    assert rebuilt_week.revision == 3
+
+    stale_day = reopened.get_payload(initial_day.object_id, revision=2)
+    current_day = reopened.get_payload(rebuilt_day.object_id, revision=rebuilt_day.revision)
+    assert stale_day["summary_status"] == "stale"
+    assert current_day["summary_status"] == "current"
+    assert current_day["revision"] == rebuilt_day.revision
+    day_refs = {
+        (item["object_id"], item["revision"])
+        for item in current_day["source_refs"]
+    }
+    assert (late_observation.object_id, 1) in day_refs
+
+    stale_week = reopened.get_payload(initial_week.object_id, revision=2)
+    current_week = reopened.get_payload(rebuilt_week.object_id, revision=rebuilt_week.revision)
+    assert stale_week["summary_status"] == "stale"
+    assert current_week["summary_status"] == "current"
+    week_stale_refs = {
+        (item["object_id"], item["revision"])
+        for item in stale_week["source_refs"]
+    }
+    assert (initial_day.object_id, initial_day.revision) in week_stale_refs
+    week_refs = {
+        (item["object_id"], item["revision"])
+        for item in current_week["source_refs"]
+    }
+    assert (rebuilt_day.object_id, rebuilt_day.revision) in week_refs
+    assert not any(
+        object_id == rebuilt_day.object_id and revision != rebuilt_day.revision
+        for object_id, revision in week_refs
+    )
+
+    def derivation_wakes(world):
+        return [
+            payload
+            for payload in world.list_payloads(
+                object_type=ObjectType.WAKE,
+                subject_id="user_1",
+            )
+            if payload.get("wake_source") == "cognitive_derivation"
+        ]
+
+    def wakes_for_summary(world, summary_id, revision):
+        expected_ref = {"object_id": summary_id, "revision": revision}
+        return [
+            wake
+            for wake in derivation_wakes(world)
+            if (wake.get("metadata") or {}).get("summary_ref") == expected_ref
+        ]
+
+    for committed in (rebuilt_day, rebuilt_week):
+        matching_wakes = wakes_for_summary(
+            reopened,
+            committed.object_id,
+            committed.revision,
+        )
+        assert len(matching_wakes) == 1
+        wake = matching_wakes[0]
+        summary_ref = {
+            "object_id": committed.object_id,
+            "revision": committed.revision,
+        }
+        assert wake["evidence_refs"] == [summary_ref]
+        lineage = wake["metadata"]["derived_lineage"]
+        assert lineage["classification"] in {"reality", "mixed"}
+        assert lineage["unresolved_refs"] == []
+        assert {
+            (item["object_id"], item["revision"])
+            for item in lineage["grounding_leaf_refs"]
+        } >= {(late_observation.object_id, 1)}
+
+    wake_count_after_rebuild = len(derivation_wakes(reopened))
+
+    # A second process must recover the same latest revisions and C14 dedupe
+    # identities without writing another Summary or Wake.
+    reopened_again = SQLiteWorldStore(db)
+    reopened_index_again = WorldSearchIndex(db, store=reopened_again)
+    reopened_index_again.rebuild()
+    retry_scheduler = MultiScaleSummaryScheduler(
+        store=reopened_again,
+        index=reopened_index_again,
+        summary_handler=lambda prepared: (
+            f"{prepared.granularity}:{prepared.dimension}:"
+            f"{len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+    retry_run = retry_scheduler.run_due(
+        now=learned_late_at + timedelta(minutes=6),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert retry_run.commits == ()
+    assert retry_run.failed == ()
+    assert len(derivation_wakes(reopened_again)) == wake_count_after_rebuild
+    assert len(
+        wakes_for_summary(
+            reopened_again,
+            rebuilt_day.object_id,
+            rebuilt_day.revision,
+        )
+    ) == 1
+    assert len(
+        wakes_for_summary(
+            reopened_again,
+            rebuilt_week.object_id,
+            rebuilt_week.revision,
+        )
+    ) == 1
+    assert reopened_again.get_payload(rebuilt_day.object_id)["revision"] == 3
+    assert reopened_again.get_payload(rebuilt_week.object_id)["revision"] == 3
