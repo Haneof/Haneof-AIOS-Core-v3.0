@@ -76,7 +76,11 @@ def test_imu_dual_condition_impact_triggers_p0_fall_alert(pipeline: WearableSens
     assert len(impact_obs) >= 1
     assert impact_obs[0].value["suspect_fall"] is True
     assert impact_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
-    assert store.get_payload(impact_obs[0].object_id)["metadata"]["dimension"] == "dim:wearable_motion"
+    impact_payload = store.get_payload(impact_obs[0].object_id)
+    assert impact_payload["metadata"]["dimension"] == "dim:wearable_motion"
+    assert impact_payload["metadata"]["source_batch_sample_count"] == len(samples)
+    assert len(impact_payload["metadata"]["source_batch_digest"]) == 64
+    assert impact_payload["metadata"]["source_record_range"]["sample_count"] == impact_obs[0].value["sample_count"]
 
 
 def test_ppg_steady_resting_collapses_to_episode_mean(pipeline: WearableSensorPipeline, store: SQLiteWorldStore):
@@ -110,7 +114,11 @@ def test_ppg_acute_arrhythmia_triggers_anomaly_escalation(pipeline: WearableSens
     assert len(anomaly_obs) >= 1
     assert anomaly_obs[0].value["peak_bpm"] == 185.0
     assert anomaly_obs[0].value["wake_priority"] == WakePriority.P0_CRITICAL_SAFETY.value
-    assert store.get_payload(anomaly_obs[0].object_id)["metadata"]["dimension"] == "dim:wearable_vitals"
+    anomaly_payload = store.get_payload(anomaly_obs[0].object_id)
+    assert anomaly_payload["metadata"]["dimension"] == "dim:wearable_vitals"
+    assert anomaly_payload["metadata"]["source_batch_sample_count"] == len(samples)
+    assert len(anomaly_payload["metadata"]["source_batch_digest"]) == 64
+    assert anomaly_payload["metadata"]["source_record_range"]["sample_count"] == anomaly_obs[0].value["sample_count"]
 
 
 def test_audio_noise_purged_and_voiceprint_registered(pipeline: WearableSensorPipeline, store: SQLiteWorldStore):
