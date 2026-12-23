@@ -164,6 +164,11 @@ class MultiScaleSummaryScheduler:
             source_subject_ids=self.source_subject_ids,
             source_admission=source_admission,
         )
+        self._summary_services: dict[str, DimensionSummaryService] = {
+            subject_id: self.service
+        }
+        self._summary_source_admission = source_admission
+        self._max_source_objects = max_source_objects
         self.digest_service = DailyDigestService(
             store=store,
             index=index,
@@ -254,10 +259,13 @@ class MultiScaleSummaryScheduler:
         now: datetime,
         scale: SummaryScale,
         dimension: str,
+        subject_id: str | None = None,
     ) -> tuple[tuple[datetime, datetime], ...]:
         current_start, _ = window_bounds(now, scale)
         windows: set[tuple[datetime, datetime]] = set()
         for payload in self._source_payloads():
+            if subject_id is not None and payload.get("subject_id") != subject_id:
+                continue
             object_type = str(payload.get("object_type") or "")
             if derive_dimension(payload, object_type) != dimension:
                 continue
@@ -302,9 +310,11 @@ class MultiScaleSummaryScheduler:
         return tuple(sorted(windows, key=lambda item: item[0]))
 
     def _matching_current_summary(self, prepared: DimensionSummaryInput) -> dict | None:
+        # Summary ownership follows the prepared source subject, never the
+        # scheduler's default user subject when a job is AI-self scoped.
         for payload in self.store.list_payloads(
             object_type=ObjectType.SUMMARY,
-            subject_id=self.subject_id,
+            subject_id=prepared.subject_id,
         ):
             metadata = payload.get("metadata")
             if not isinstance(metadata, dict) or metadata.get("dimension") != prepared.dimension:
@@ -335,6 +345,47 @@ class MultiScaleSummaryScheduler:
                 continue
             return payload
         return None
+
+    def _dimension_owners(self, dimension: str) -> tuple[str, ...]:
+        """Return the subject owners that independently own one active dimension."""
+        owners: set[str] = set()
+        terminal = {"merged", "split", "rejected", "archived"}
+        for payload in self._source_payloads():
+            if str(payload.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value:
+                continue
+            metadata = payload.get("metadata")
+            key = metadata.get("dimension_key") if isinstance(metadata, dict) else None
+            lifecycle = str(payload.get("lifecycle") or "").strip().lower()
+            if key == dimension and lifecycle not in terminal:
+                owner = str(payload.get("subject_id") or "")
+                if owner:
+                    owners.add(owner)
+        if owners:
+            return tuple(sorted(owners))
+
+        # Dimensions without a definition inherit ownership from their actual
+        # sources. Shared keys produce separate owner-scoped summaries.
+        for payload in self._source_payloads():
+            object_type = str(payload.get("object_type") or "")
+            if derive_dimension(payload, object_type) == dimension:
+                owner = str(payload.get("subject_id") or "")
+                if owner:
+                    owners.add(owner)
+        return tuple(sorted(owners)) if owners else (self.subject_id,)
+
+    def _service_for_owner(self, owner: str) -> DimensionSummaryService:
+        service = self._summary_services.get(owner)
+        if service is None:
+            service = DimensionSummaryService(
+                store=self.store,
+                index=self.index,
+                subject_id=owner,
+                max_source_objects=self._max_source_objects,
+                source_subject_ids=(owner,),
+                source_admission=self._summary_source_admission,
+            )
+            self._summary_services[owner] = service
+        return service
 
     def _unchanged(self, prepared: DimensionSummaryInput) -> bool:
         latest = self._matching_current_summary(prepared)
@@ -385,12 +436,15 @@ class MultiScaleSummaryScheduler:
         for scale_value in scales:
             scale = SummaryScale(scale_value)
             for dimension in dims:
-                for start, end in self._candidate_windows(
-                    now=current,
-                    scale=scale,
-                    dimension=dimension,
-                ):
-                    prepared = self.service.prepare(
+                for owner in self._dimension_owners(dimension):
+                    service = self._service_for_owner(owner)
+                    for start, end in self._candidate_windows(
+                        now=current,
+                        scale=scale,
+                        dimension=dimension,
+                        subject_id=owner,
+                    ):
+                        prepared = service.prepare(
                         dimension=dimension,
                         granularity=scale.value,
                         window_start=start,
@@ -412,7 +466,7 @@ class MultiScaleSummaryScheduler:
                         # after a source is superseded/retracted or admission changes.
                         # Preserve the old dependency lineage in a forward STALE
                         # revision instead of leaving an obsolete CURRENT summary.
-                        self.service.mark_stale_if_present(
+                            service.mark_stale_if_present(
                             prepared,
                             changed_at=current,
                             reason="summary source window has no current admissible sources",
@@ -423,7 +477,7 @@ class MultiScaleSummaryScheduler:
                         # Never publish an incomplete Summary as CURRENT. If this
                         # window had an older CURRENT summary, forward-mark it STALE
                         # because the durable source set is now known to be incomplete.
-                        self.service.mark_stale_if_present(
+                            service.mark_stale_if_present(
                             prepared,
                             changed_at=current,
                             reason="summary source window exceeds completeness cap",
@@ -436,7 +490,7 @@ class MultiScaleSummaryScheduler:
                     # A source-window identity change invalidates the previous
                     # CURRENT summary before model work; this stale transition is
                     # observable even when the replacement generation later fails.
-                    self.service.mark_stale_if_present(
+                        service.mark_stale_if_present(
                         prepared,
                         changed_at=current,
                         reason="summary source window changed; rebuilding from current sources",
@@ -459,7 +513,7 @@ class MultiScaleSummaryScheduler:
                         )
                         continue
                     try:
-                        committed = self.service.commit(
+                            committed = service.commit(
                             prepared,
                             content=content,
                             generated_at=current,
