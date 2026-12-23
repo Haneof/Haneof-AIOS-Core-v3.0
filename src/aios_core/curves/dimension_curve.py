@@ -133,6 +133,7 @@ class DimensionCurveTracker:
         anomaly_description: str | None = None,
         created_by: str = "ai_cognition",
         recorded_at: datetime | None = None,
+        identity_key: str | None = None,
     ) -> DimensionCurvePointReceipt:
         """Atomically record a cognitive curve point and calculate its velocity and acceleration."""
         pt = as_utc(point_time, "point_time")
@@ -209,7 +210,15 @@ class DimensionCurveTracker:
             now_utc = datetime.now(timezone.utc)
             rec = max(pt, learned_dt, now_utc)
 
-        point_id = _stable_id("dcp", dimension_ref.object_id, pt.isoformat(), granularity)
+        if identity_key is not None and not identity_key.strip():
+            raise ValueError("identity_key must not be blank when supplied")
+        point_id = _stable_id(
+            "dcp",
+            dimension_ref.object_id,
+            pt.isoformat(),
+            granularity,
+            identity_key or "",
+        )
 
         curve_point = DimensionCurvePoint(
             object_id=point_id,
