@@ -424,3 +424,43 @@ def test_wearable_camera_quality_and_audio_features_fail_closed_after_media_disc
     assert audio_bytes == bytearray(len(audio_bytes))
     assert pipeline.byte_sink.retained_bytes == 0
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
+
+
+def test_voiceprint_similarity_never_transfers_an_explicit_entity_binding(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    feature = [0.1] * 128
+    event_at = datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc)
+
+    _, first = pipeline.ingest_audio_event(
+        transcript="第一位说话人的语音。",
+        audio_feature_128=feature,
+        speaker_entity_id="entity:person-a",
+        occurred_at=event_at,
+        source_event_id="audio-person-a",
+    )
+    _, second = pipeline.ingest_audio_event(
+        transcript="第二位说话人的语音。",
+        audio_feature_128=feature,
+        speaker_entity_id="entity:person-b",
+        occurred_at=event_at,
+        source_event_id="audio-person-b",
+    )
+
+    assert first is not None and second is not None
+    assert first.value["voiceprint_id"] != second.value["voiceprint_id"]
+    assert pipeline.voiceprint_registry.get(first.value["voiceprint_id"]).entity_id == "entity:person-a"
+    assert pipeline.voiceprint_registry.get(second.value["voiceprint_id"]).entity_id == "entity:person-b"
+
+
+def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    with pytest.raises(ValueError, match="must not be the zero vector"):
+        pipeline.ingest_audio_event(
+            transcript="无法形成有效声纹向量。",
+            audio_feature_128=[0.0] * 128,
+            source_event_id="zero-voice-vector",
+            occurred_at=datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc),
+        )
+    assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
