@@ -796,3 +796,151 @@ def test_headless_explicit_dimension_summary_handler_overrides_discovered_handle
         assert discovered_calls == []
     finally:
         core.stop()
+
+
+
+def test_headless_external_reality_memory_is_recalled_cleaned_and_stays_excluded_after_restart(
+    tmp_path,
+):
+    """Exercise the production external-fact entry, chat recall, garbage gate and restart."""
+    from aios_core.cleaning import GarbageReviewService
+    from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
+
+    cfg = config(tmp_path)
+    learned_at = T0 + timedelta(days=1)
+    adapter = SourceAdapterSpec(
+        adapter_id="headless-orders.synthetic.v1",
+        source_kind="order",
+        dimension="dim:orders",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    record = RealityRecord(
+        external_record_id="synthetic-order-84721",
+        external_revision="1",
+        occurred_at=learned_at,
+        received_at=learned_at,
+        value=(
+            "Synthetic order 84721: a blue ceramic desk lamp is scheduled "
+            "for delivery on Friday."
+        ),
+        source_locator="synthetic://orders/84721",
+        provenance={"provider": "test-only-headless-adapter"},
+    )
+    search_query = "synthetic order 84721 blue ceramic desk lamp Friday"
+    receipt_holder = {}
+    expected = {"source_visible": True}
+    observed = []
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": search_query, "limit": 12},
+                    ),
+                )
+            )
+        call = snapshot.capability_history[-1]
+        assert call.name == "search_world"
+        assert call.ok is True
+        source_id = receipt_holder["observation_id"]
+        matches = [
+            item for item in call.data
+            if item["object_id"] == source_id and item["revision"] == 1
+        ]
+        if expected["source_visible"]:
+            assert len(matches) == 1
+            assert matches[0]["dimension"] == "dim:orders"
+            assert "84721" in matches[0]["excerpt"]
+            observed.append("visible")
+        else:
+            assert matches == []
+            observed.append("excluded")
+        return ModelDirective(
+            response=(
+                "synthetic external fact recalled"
+                if expected["source_visible"]
+                else "confirmed garbage remains excluded"
+            )
+        )
+
+    with HeadlessCore(config=cfg, model_handler=model) as first:
+        receipt = first.ingest_external_fact(adapter=adapter, record=record)
+        receipt_holder["observation_id"] = receipt.observation_id
+        source_ref = ObjectRef(object_id=receipt.observation_id, revision=1)
+        assert first.status()["index_lag"] == 0
+
+        recalled = first.submit_user_turn(
+            session_id="headless-external-memory-before-cleaning",
+            turn_index=1,
+            user_input="请查一下合成订单的送达安排。",
+            occurred_at=learned_at + timedelta(minutes=2),
+        )
+        assert recalled.runtime.response == "synthetic external fact recalled"
+
+        assert first.store is not None and first.index is not None
+        claim = CognitionWritebackService(
+            store=first.store,
+            index=first.index,
+            subject_id=cfg.subject_id,
+        ).commit_claim(
+            ClaimWriteRequest(
+                content="Synthetic inference: order 84721 has a Friday delivery reminder.",
+                evidence_refs=(source_ref,),
+                confidence=0.91,
+                dimension="dim:orders",
+            ),
+            learned_at=learned_at + timedelta(minutes=3),
+        )
+        review = GarbageReviewService(
+            store=first.store,
+            index=first.index,
+            subject_id=cfg.subject_id,
+        )
+        candidate_ref = review.submit_candidate(
+            claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+            record_refs=(source_ref,),
+            candidate_reason="synthetic one-off order reminder is not durable memory",
+            submitted_at=learned_at + timedelta(minutes=4),
+        )
+        confirmed = review.review_candidate_with_model(
+            candidate_ref=candidate_ref,
+            reviewer=lambda _candidate: {
+                "decision": "confirm",
+                "reason": "synthetic independent review confirms transient order noise",
+            },
+            reviewed_at=learned_at + timedelta(minutes=5),
+            reviewer_id="test-only-independent-reviewer",
+        )
+        assert confirmed.review_state.value == "confirmed"
+        assert first.store.get_payload(claim.claim_id)["status"] == "retracted"
+        # Cleaning retracts the derived Claim; the canonical external Observation remains.
+        assert first.store.get_payload(receipt.observation_id, revision=1)["value"] == record.value
+
+        expected["source_visible"] = False
+        cleaned = first.submit_user_turn(
+            session_id="headless-external-memory-after-cleaning",
+            turn_index=1,
+            user_input="再次核实合成订单的历史记忆。",
+            occurred_at=learned_at + timedelta(minutes=6),
+        )
+        assert cleaned.runtime.response == "confirmed garbage remains excluded"
+
+    # A fresh HeadlessCore process rebuilds the search projection and the durable
+    # garbage-admission audit; a new chat must still fail closed on that source.
+    with HeadlessCore(config=cfg, model_handler=model) as restarted:
+        assert restarted.status()["index_lag"] == 0
+        assert restarted.store is not None
+        preserved = restarted.store.get_payload(receipt_holder["observation_id"], revision=1)
+        assert preserved["value"] == record.value
+        after_restart = restarted.submit_user_turn(
+            session_id="headless-external-memory-after-restart",
+            turn_index=1,
+            user_input="重启后再次核实合成订单的历史记忆。",
+            occurred_at=learned_at + timedelta(minutes=8),
+        )
+        assert after_restart.runtime.response == "confirmed garbage remains excluded"
+
+    assert observed == ["visible", "excluded", "excluded"]
