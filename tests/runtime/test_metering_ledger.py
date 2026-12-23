@@ -26,7 +26,7 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
         usage=ModelUsage(
             input_tokens=11,
             output_tokens=4,
-            total_tokens=15,
+            total_tokens=17,
             reasoning_tokens=2,
             cached_input_tokens=3,
             provider="openai",
@@ -37,7 +37,7 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
 
     assert int(store.current_world_revision()) == before
     assert store.list_payloads(subject_id="user_1") == []
-    assert record.total_tokens == 15
+    assert record.total_tokens == 17
     assert record.reasoning_tokens == 2
     assert record.cached_input_tokens == 3
 
