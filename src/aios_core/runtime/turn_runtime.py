@@ -4916,7 +4916,7 @@ class FusedTurnRuntime:
                 card.object_id,
                 card.revision,
                 card.object_type,
-                expected_subject_id=self.subject_id,
+                allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
                 as_of=occurred_at,
             )
 
