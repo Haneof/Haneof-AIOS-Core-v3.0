@@ -557,6 +557,14 @@ class MultiScaleSummaryScheduler:
         # Close the commit -> crash -> missing-Wake gap before doing new work.
         self.reconcile_cognitive_derivation()
 
+        # Prepare every owner's eligible work before consuming the shared budget.
+        # Execution then advances one candidate per owner per round, preventing a
+        # lexically earlier owner's backlog from monopolizing every scheduler tick.
+        pending_by_owner: dict[
+            str,
+            list[tuple[DimensionSummaryService, DimensionSummaryInput, ScheduledSummaryJob]],
+        ] = {}
+
         for scale_value in scales:
             scale = SummaryScale(scale_value)
             for dimension in dims:
@@ -609,35 +617,56 @@ class MultiScaleSummaryScheduler:
                             changed_at=current,
                             reason="summary source window changed; rebuilding from current sources",
                         )
-                        if semantic_jobs >= max_jobs:
-                            truncated = True
-                            continue
-
-                        try:
-                            content = self.summary_handler(prepared)
-                        except Exception as exc:  # noqa: BLE001
-                            failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
-                            continue
-                        if not isinstance(content, str) or not content.strip():
-                            failed.append(FailedSummaryJob(job=job, error="handler returned blank text"))
-                            continue
-                        try:
-                            committed = service.commit(
-                                prepared,
-                                content=content,
-                                generated_at=current,
-                            )
-                        except Exception as exc:  # noqa: BLE001
-                            failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
-                            continue
-                        commits.append(committed)
-                        self._derivation_scheduler_for_owner(owner).ensure(
-                            ObjectRef(
-                                object_id=committed.object_id,
-                                revision=committed.revision,
-                            )
+                        pending_by_owner.setdefault(owner, []).append(
+                            (service, prepared, job)
                         )
-                        semantic_jobs += 1
+
+        owner_order = tuple(sorted(pending_by_owner))
+        while owner_order and any(pending_by_owner.values()):
+            for owner in owner_order:
+                owner_queue = pending_by_owner[owner]
+                if not owner_queue:
+                    continue
+                if semantic_jobs >= max_jobs:
+                    truncated = True
+                    break
+
+                service, prepared, job = owner_queue.pop(0)
+                try:
+                    content = self.summary_handler(prepared)
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(
+                        FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}")
+                    )
+                    continue
+                if not isinstance(content, str) or not content.strip():
+                    failed.append(
+                        FailedSummaryJob(job=job, error="handler returned blank text")
+                    )
+                    continue
+                try:
+                    committed = service.commit(
+                        prepared,
+                        content=content,
+                        generated_at=current,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(
+                        FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}")
+                    )
+                    continue
+                commits.append(committed)
+                self._derivation_scheduler_for_owner(owner).ensure(
+                    ObjectRef(
+                        object_id=committed.object_id,
+                        revision=committed.revision,
+                    )
+                )
+                semantic_jobs += 1
+            if semantic_jobs >= max_jobs:
+                if any(pending_by_owner.values()):
+                    truncated = True
+                break
 
         return SummaryScheduleResult(
             attempted_jobs=tuple(jobs),
