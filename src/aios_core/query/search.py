@@ -1935,10 +1935,16 @@ class WorldSearchIndex:
         if not candidates:
             return []
         object_ids = tuple(sorted({oid for oid, _rev, _cos in candidates}))
-        tombstones = {
-            str(r[0])
-            for r in conn.execute("SELECT object_id FROM search_tombstones").fetchall()
-        }
+        # Tombstones are current-view invalidations. A tombstone created
+        # after the requested knowledge cut must not erase what was knowable then.
+        tombstones = (
+            {
+                str(r[0])
+                for r in conn.execute("SELECT object_id FROM search_tombstones").fetchall()
+            }
+            if as_of is None
+            else set()
+        )
         latest: dict[str, int] = {}
         rows: dict[tuple[str, int], sqlite3.Row] = {}
         chunk_size = 400
