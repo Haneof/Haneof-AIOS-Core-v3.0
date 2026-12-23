@@ -49,6 +49,91 @@ def _sse_response(request_id: str, model: str, text: str, prompt_tokens: int, co
     ]
 
 
+def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
+    from aios_core.contracts.enums import SourceClass
+    from aios_core.contracts.models import EvidenceSet, Observation, ObjectRef
+    from aios_core.contracts.operations import OperationRequest
+    from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
+
+    store = SQLiteWorldStore(tmp_path / "t2-evidence-cutoff.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    learned_at = START + timedelta(hours=2)
+    source = Observation(
+        object_id="obs:t2-cutoff-source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:t2_cutoff",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic future-only evidence must not enter an earlier T2 prompt",
+        metadata={"dimension": "dim:user_understanding", "role": "support"},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_t2_cutoff_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic source after historical chat cutoff",
+            idempotency_key="test:t2-cutoff-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset:t2-cutoff",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:t2_cutoff",
+        purpose="synthetic pinned evidence for T2 cutoff boundary",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=learned_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.t2_cutoff.v1",
+        metadata={"dimension": "dim:user_understanding"},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_t2_cutoff_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist synthetic pinned evidence",
+            idempotency_key="test:t2-cutoff-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.rebuild()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: None,
+        subject_id="user_1",
+    )
+    claim_payload = {
+        "subject_id": "user_1",
+        "metadata": {"dimension": "dim:user_understanding"},
+        "support_evidence_set_refs": [
+            {"object_id": evidence.object_id, "revision": 1}
+        ],
+        "counter_evidence_set_refs": [],
+    }
+
+    runtime._active_turn_time = learned_at - timedelta(seconds=1)
+    historical_preview = runtime._t2_claim_evidence_context(claim_payload)
+    assert historical_preview == {"support_evidence": [], "counter_evidence": []}
+
+    runtime._active_turn_time = learned_at + timedelta(seconds=1)
+    current_preview = runtime._t2_claim_evidence_context(claim_payload)
+    assert len(current_preview["support_evidence"]) == 1
+    assert current_preview["support_evidence"][0]["object_id"] == source.object_id
+    assert current_preview["support_evidence"][0]["revision"] == 1
+    assert "future-only evidence" in current_preview["support_evidence"][0]["excerpt"]
+
+
 def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
     claim_id_box: dict[str, str] = {}
     add_json = (
