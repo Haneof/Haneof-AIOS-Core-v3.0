@@ -169,7 +169,7 @@ def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
         "subject_id": "user_1",
         "metadata": {"dimension": "dim:user_understanding"},
         "support_evidence_set_refs": [
-            {"object_id": evidence.object_id, "revision": 1}
+            {"object_id": evidence.object_id, "revision": 2}
         ],
         "counter_evidence_set_refs": [],
     }
