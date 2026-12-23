@@ -562,7 +562,7 @@ def test_ai_self_summary_crash_gap_is_recovered_after_multiscale_scheduler_resta
     source = _observation(
         store,
         "obs_ai_self_crash_gap",
-        source_class=SourceClass.AI_COGNITION,
+        source_class=SourceClass.SENSOR,
         subject_id="ai_agent_self",
         dimension="dim:ai_rapport_depth",
     )
