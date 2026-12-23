@@ -1058,6 +1058,25 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     assert late_observation["metadata"]["adapter_id"] == "external.backfill.v1"
     assert late_observation["metadata"]["provenance"]["backfill"] is True
 
+    late_projection = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).project(
+        dimensions=[INTERACTION_DIMENSION],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+        object_types=("observation",),
+        as_of=learned_late_at,
+    )
+    projected_ids = {
+        item.object_id
+        for slice_ in late_projection.slices
+        for item in slice_.items
+    }
+    assert late_receipt.observation_id in projected_ids
+    assert late_projection.world_revision == late_receipt.world_revision
+
     rebuilt_run = scheduler.run_due(
         now=learned_late_at + timedelta(minutes=5),
         scales=(SummaryScale.DAY,),
