@@ -250,7 +250,7 @@ class AISelfMindTracker:
         # remains the actual recovery time.
         self.record_rapport_snapshot(
             known_at=latest_state_time,
-            knowledge_cutoff=datetime.now(timezone.utc),
+            knowledge_cutoff=latest_state_time,
         )
 
     def record_rapport_snapshot(
@@ -262,7 +262,7 @@ class AISelfMindTracker:
         """Persist an evidence-backed snapshot with separate event and knowledge times."""
         point_time = as_utc(known_at, "known_at")
         cutoff = as_utc(
-            knowledge_cutoff or datetime.now(timezone.utc),
+            knowledge_cutoff or point_time,
             "knowledge_cutoff",
         )
         promises = self.get_all_promises(as_of=cutoff)
@@ -448,7 +448,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([claim], op)
-        self.record_rapport_snapshot(known_at=dt)
+        self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=dt)
 
         return PromiseReceipt(
             promise_id=promise_id,
@@ -518,7 +518,7 @@ class AISelfMindTracker:
             source_class=SourceClass.AI_COGNITION,
         )
         commit_res = self.store.commit([new_claim], op)
-        self.record_rapport_snapshot(known_at=lrn_at)
+        self.record_rapport_snapshot(known_at=lrn_at, knowledge_cutoff=lrn_at)
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
