@@ -110,6 +110,20 @@ class RawByteSink:
         self._blobs[image_id] = bytes(raw_bytes)
         self._retained += len(self._blobs[image_id])
 
+    def discard_unretained(self, raw_bytes: bytes | bytearray) -> int:
+        """Discard a transient media buffer without inserting it into the sink.
+
+        A mutable bytearray is overwritten in place. Immutable bytes cannot be
+        zeroed in Python; callers must treat them as transient and never persist
+        or retain another reference after this call.
+        """
+        if not isinstance(raw_bytes, (bytes, bytearray)):
+            raise TypeError("raw media must be bytes or bytearray")
+        size = len(raw_bytes)
+        if isinstance(raw_bytes, bytearray):
+            raw_bytes[:] = b"\x00" * size
+        return size
+
     def purge(self, image_ids: Sequence[str]) -> int:
         """物理删除指定原始字节，返回释放字节数（无标记删除）。"""
         freed = 0
