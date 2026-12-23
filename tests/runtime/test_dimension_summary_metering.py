@@ -333,6 +333,31 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
         assert record.total_tokens == 86
         assert record.world_revision == before
         assert int(store.current_world_revision()) == before + len(scheduled.commits)
+
+        # The auxiliary ledger is durable across a process/store restart. Reopen
+        # the same SQLite database and recover exact provider provenance and usage.
+        from aios_core.runtime.metering import ModelMeteringLedger
+
+        reopened_store = SQLiteWorldStore(db)
+        reopened_ledger = ModelMeteringLedger(reopened_store)
+        persisted = [
+            item
+            for item in reopened_ledger.list_model_calls(subject_id="user_1")
+            if item.wake_reason == "dimension_summary"
+        ]
+        assert len(persisted) == 1
+        recovered = persisted[0]
+        assert recovered.provider == "xai"
+        assert recovered.model == model
+        assert recovered.provider_request_id == request_id
+        assert recovered.usage_source == "provider_reported"
+        assert recovered.input_tokens == 64
+        assert recovered.output_tokens == 18
+        assert recovered.reasoning_tokens == 4
+        assert recovered.cached_input_tokens == 20
+        assert recovered.total_tokens == 86
+        assert recovered.world_revision == before
+        assert int(reopened_store.current_world_revision()) == before + len(scheduled.commits)
     finally:
         server.shutdown()
         server.server_close()
