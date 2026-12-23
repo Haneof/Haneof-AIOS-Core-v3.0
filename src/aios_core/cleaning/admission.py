@@ -24,6 +24,10 @@ from aios_core.contracts.time import as_utc
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
+AI_SELF_SUBJECT_ID = "ai_agent_self"
+AI_SELF_MAINTENANCE_DIMENSION = "dim:ai_self_maintenance"
+
+
 class GarbageSourceAdmission:
     """Exclude source revisions only after a durable two-pass garbage confirmation.
 
@@ -399,16 +403,25 @@ class GarbageSourceAdmission:
         summary_ref = ObjectRef(object_id=object_id, revision=revision)
         metadata = payload.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
-        # The legacy cross-dimension daily digest is the only summary allowed
-        # to combine different owners. A single-dimension summary is owned by
-        # exactly one subject: every pinned source must belong to that same owner.
+        # The legacy cross-dimension daily digest is allowed to combine authorized
+        # owners. The explicitly registered AI-self maintenance dimension also has
+        # one narrow cross-owner contract: its User-readable summary may cite only
+        # AI_SELF-owned sources. Every other single-dimension summary is same-owner.
+        dimension = metadata.get("dimension")
         is_cross_dimension_digest = (
             metadata.get("summary_kind") == "cross_dimension_daily_digest"
-            or metadata.get("dimension") == "dim:daily_digest"
+            or dimension == "dim:daily_digest"
         )
-        allowed_source_subjects = (
-            self.summary_subject_ids if is_cross_dimension_digest else (subject_id,)
-        )
+        if is_cross_dimension_digest:
+            allowed_source_subjects = self.summary_subject_ids
+        elif dimension == AI_SELF_MAINTENANCE_DIMENSION:
+            allowed_source_subjects = (
+                (AI_SELF_SUBJECT_ID,)
+                if AI_SELF_SUBJECT_ID in self.summary_subject_ids
+                else ()
+            )
+        else:
+            allowed_source_subjects = (subject_id,)
         dependency_type = (
             "digest_uses_day_summary"
             if is_cross_dimension_digest

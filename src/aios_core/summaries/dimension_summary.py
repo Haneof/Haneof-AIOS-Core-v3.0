@@ -29,7 +29,11 @@ from aios_core.curves.provenance import dimension_curve_point_is_admissible
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import MindSearchHit, WorldSearchIndex, derive_dimension
-from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.cleaning.admission import (
+    AI_SELF_MAINTENANCE_DIMENSION,
+    AI_SELF_SUBJECT_ID,
+    GarbageSourceAdmission,
+)
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -259,6 +263,16 @@ class DimensionSummaryService:
         if prepared.subject_id != self.subject_id:
             raise ValueError("summary input must be bound to this subject; prepare again")
 
+    def _allowed_source_subjects(self, dimension: str) -> tuple[str, ...]:
+        # The one registered AI-self maintenance dimension is intentionally
+        # readable through a User-owned summary, but only from AI_SELF sources.
+        if (
+            dimension == AI_SELF_MAINTENANCE_DIMENSION
+            and AI_SELF_SUBJECT_ID in self.source_subject_ids
+        ):
+            return (AI_SELF_SUBJECT_ID,)
+        return (self.subject_id,)
+
     def _source_is_admitted(
         self,
         object_id: str,
@@ -302,10 +316,10 @@ class DimensionSummaryService:
                 source.object_id, revision=source.revision,
                 as_of_world_revision=prepared.source_world_revision,
             )
-            if (raw["subject_id"] != self.subject_id
+            if (raw["subject_id"] not in self._allowed_source_subjects(prepared.dimension)
                     or raw["revision"] != source.revision
                     or raw["object_type"] != source.object_type):
-                raise ValueError("summary source must be current, typed and owned by the summary subject")
+                raise ValueError("summary source must be current, typed and within its dimension owner policy")
             if (raw.get("status", "active") in WorldSearchIndex._INACTIVE_CURRENT_STATUSES
                     or raw.get("summary_status", "current") != "current"
                     or raw.get("event_status") in {"rejected", "merged", "split"}
@@ -379,6 +393,7 @@ class DimensionSummaryService:
             end,
         )
         target_rank = _SUMMARY_SCALE_RANK.get(granularity)
+        allowed_source_subjects = self._allowed_source_subjects(dimension)
 
         # Fetch a bounded superset because same/higher-level Summary objects are
         # intentionally excluded below. Computing truncation before this filter can
@@ -403,7 +418,7 @@ class DimensionSummaryService:
             if hit.object_id == target_summary_id:
                 continue
             payload = self.store.get_payload(hit.object_id, revision=hit.revision)
-            if str(payload.get("subject_id") or "") != self.subject_id:
+            if str(payload.get("subject_id") or "") not in allowed_source_subjects:
                 admission_filtered = True
                 continue
             if hit.object_type == "summary":
@@ -456,7 +471,7 @@ class DimensionSummaryService:
                     if not summary_id or summary_revision < 1 or identity in indexed_refs:
                         continue
                     if (
-                        payload.get("subject_id") != self.subject_id
+                        payload.get("subject_id") not in allowed_source_subjects
                         or payload.get("summary_status") != SummaryStatus.CURRENT
                         or payload.get("status", "active") != "active"
                         or derive_dimension(payload, ObjectType.SUMMARY.value) != dimension
