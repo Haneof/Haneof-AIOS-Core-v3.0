@@ -87,7 +87,7 @@ from aios_core.review import (
     ReviewSchedulePolicy,
     ReviewWakeReceipt,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 from aios_core.summaries import (
     CognitiveDerivationScheduler,
     DimensionSummaryInput,
