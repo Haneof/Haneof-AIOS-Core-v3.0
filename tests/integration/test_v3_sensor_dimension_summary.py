@@ -1,6 +1,9 @@
 from datetime import timedelta
 
+from aios_core.contracts.enums import SourceClass
 from aios_core.contracts.time import utc_now
+from aios_core.ingest.conversation import ConversationIngestor
+from aios_core.ingest.reality import RealityIngestService, RealityRecord, SourceAdapterSpec
 from aios_core.ingest.sensor_pipeline import WearableSensorPipeline
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -77,3 +80,92 @@ def test_wearable_observations_keep_dimensions_and_reach_scheduler_summaries(tmp
         assert summary["summary_status"] == "current"
         assert summary["metadata"]["dimension"] in expected
         assert summary["source_refs"]
+
+
+def test_sensor_reality_and_conversation_sources_share_dimension_summary_pipeline(tmp_path):
+    db = tmp_path / "unified-source-world.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    now = utc_now()
+
+    _, motion = pipeline.ingest_imu_stream(
+        [(i * 20_000, 1.0 + (i % 3) * 0.05) for i in range(2_000)],
+        started_at=now,
+        device="band-imu-A",
+    )
+
+    reality = RealityIngestService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    weather = reality.ingest_record(
+        SourceAdapterSpec(
+            adapter_id="weather.station.v1",
+            source_kind="temperature_sensor",
+            dimension="dim:ambient_temperature",
+            source_class=SourceClass.SENSOR,
+            default_modality="numeric",
+        ),
+        RealityRecord(
+            external_record_id="station-A-2026-12-23T09:00",
+            occurred_at=now,
+            received_at=now,
+            value={"celsius": 21.5},
+            unit="C",
+            source_locator="sensor://station-A/temperature/2026-12-23T09:00",
+            provenance={"station_id": "station-A"},
+        ),
+    )
+    conversation = ConversationIngestor(store, subject_id="user_1")
+    turn = conversation.commit_turn(
+        session_id="unified-source-summary",
+        turn_index=1,
+        user_text="上午确认了环境温度和运动状态数据都需要进入各自独立维度。",
+        assistant_text="我会保留两类来源及其时间和来源身份，再分别总结。",
+        occurred_at=now,
+    )
+    index.catch_up()
+
+    expected = {
+        "dim:wearable_motion",
+        "dim:ambient_temperature",
+        "dim:user_ai_interaction",
+    }
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"{prepared.dimension} has {len(prepared.sources)} admitted sources"
+        ),
+        subject_id="user_1",
+        enable_daily_digest=False,
+    )
+    discovered = set(scheduler.active_dimensions())
+    assert expected.issubset(discovered)
+
+    for item in motion:
+        payload = store.get_payload(item.object_id)
+        assert payload["metadata"]["adapter_id"] == "wearable.wearable_imu.v1"
+        assert payload["metadata"]["source_digest"]
+        assert payload["raw_locator"].startswith("wearable://user_1/")
+    weather_payload = store.get_payload(weather.observation_id)
+    assert weather_payload["metadata"]["adapter_id"] == "weather.station.v1"
+    assert weather_payload["metadata"]["provenance"]["station_id"] == "station-A"
+    assert weather_payload["raw_locator"].startswith("sensor://station-A/")
+    for observation_id in (turn.user_observation_id, turn.assistant_observation_id):
+        assert store.get_payload(observation_id)["metadata"]["dimension"] == "dim:user_ai_interaction"
+
+    scheduled = scheduler.run_due(
+        now=now + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=tuple(sorted(expected)),
+        max_jobs=16,
+    )
+    summaries = [
+        store.get_payload(commit.object_id, revision=commit.revision)
+        for commit in scheduled.commits
+    ]
+    assert {item["metadata"]["dimension"] for item in summaries} == expected
+    assert all(item["summary_status"] == "current" and item["source_refs"] for item in summaries)
