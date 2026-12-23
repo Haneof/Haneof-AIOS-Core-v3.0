@@ -17,14 +17,15 @@ Constitutional Mandates:
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
-from aios_core.contracts.enums import ObjectType, WakePriority
+from aios_core.contracts.enums import SourceClass, WakePriority
 from aios_core.contracts.models import Observation
-from aios_core.contracts.operations import OperationRequest
+from aios_core.ingest.reality import RealityIngestService, RealityRecord, SourceAdapterSpec
 from aios_core.contracts.time import TemporalExtent, utc_now
 from aios_core.ingest.multimodal_edge import (
     EdgeMultimodalCleaner,
@@ -71,6 +72,10 @@ class WearableSensorPipeline:
     ) -> None:
         self._store = world_store
         self._subject_id = subject_id
+        self._reality_ingest = RealityIngestService(
+            store=world_store,
+            subject_id=subject_id,
+        )
         self._imu_compressor = AdaptiveTemporalCompressor(
             epsilon=imu_epsilon,
             curvature_budget=imu_curvature_budget,
@@ -90,20 +95,98 @@ class WearableSensorPipeline:
             quality_gate=QualityGate(),
         )
 
-    def _commit_observations(self, obs_list: Sequence[Observation], reason: str) -> None:
-        if not obs_list:
-            return
-        rev = self._store.current_world_revision()
-        op = OperationRequest(
-            operation_id=f"op:sensor:{uuid.uuid4().hex[:12]}",
-            operation_name="ingest_sensor_observations",
-            arguments={"count": len(obs_list)},
-            expected_world_revision=rev,
-            reason=reason,
-            idempotency_key=str(uuid.uuid4()),
-            source_class="sensor",
-        )
-        self._store.commit(obs_list, op)
+    def _commit_observations(
+        self,
+        obs_list: Sequence[Observation],
+        reason: str,
+    ) -> list[Observation]:
+        """Persist legacy wearable output through the canonical Reality adapter.
+
+        The wearable compressors remain mechanical and keep their existing output
+        contract. Their compact observations gain the same immutable source
+        identity, schema, digest, locator and provenance envelope as other Reality
+        inputs before entering WorldStore.
+        """
+        canonical: list[Observation] = []
+        for observation in obs_list:
+            metadata = dict(observation.metadata or {})
+            dimension = str(metadata.get("dimension") or "").strip()
+            source_kind = str(observation.source_kind or "").strip()
+            if not dimension.startswith("dim:") or not source_kind:
+                raise ValueError(
+                    "wearable observation requires an explicit dimension and source_kind"
+                )
+            occurred_at = observation.occurred.start
+            if occurred_at is None:
+                raise ValueError("wearable observation requires a source start time")
+            occurred_end_at = observation.occurred.end
+            identity = {
+                "subject_id": self._subject_id,
+                "source_kind": source_kind,
+                "dimension": dimension,
+                "modality": observation.modality,
+                "occurred_at": occurred_at.isoformat(),
+                "occurred_end_at": (
+                    occurred_end_at.isoformat() if occurred_end_at is not None else None
+                ),
+                "value": observation.value,
+                "unit": observation.unit,
+                "data_quality": dict(observation.data_quality or {}),
+                "metadata": metadata,
+            }
+            identity_bytes = json.dumps(
+                identity,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+                allow_nan=False,
+            ).encode("utf-8")
+            external_record_id = hashlib.sha256(identity_bytes).hexdigest()
+            adapter_id = f"wearable.{source_kind}.v1"
+            spec = SourceAdapterSpec(
+                adapter_id=adapter_id,
+                source_kind=source_kind,
+                dimension=dimension,
+                source_class=SourceClass.SENSOR,
+                schema_version="1",
+                default_modality=observation.modality,
+            )
+            source_locator = (
+                str(observation.raw_locator).strip()
+                if observation.raw_locator is not None
+                and str(observation.raw_locator).strip()
+                else (
+                    f"wearable://{self._subject_id}/{source_kind}/"
+                    f"{external_record_id}"
+                )
+            )
+            record = RealityRecord(
+                external_record_id=external_record_id,
+                external_revision="1",
+                occurred_at=occurred_at,
+                occurred_end_at=occurred_end_at,
+                received_at=observation.recorded_at,
+                value=observation.value,
+                modality=observation.modality,
+                unit=observation.unit,
+                source_locator=source_locator,
+                data_quality=dict(observation.data_quality or {}),
+                provenance={
+                    **metadata,
+                    "source_family": str(metadata.get("source_family") or "wearable_sensor"),
+                    "legacy_pipeline": "WearableSensorPipeline",
+                    "legacy_created_by": observation.created_by,
+                    "ingest_reason": reason,
+                },
+            )
+            receipt = self._reality_ingest.ingest_record(spec, record)
+            canonical.append(
+                Observation.model_validate(
+                    self._store.get_payload(receipt.observation_id)
+                )
+            )
+        return canonical
 
     @property
     def byte_sink(self) -> RawByteSink:
@@ -203,7 +286,7 @@ class WearableSensorPipeline:
             )
             created_obs.append(obs)
 
-        self._commit_observations(created_obs, "IMU stream ingest")
+        created_obs = self._commit_observations(created_obs, "IMU stream ingest")
 
         ratio = (len(samples) / len(created_obs)) if created_obs else 1.0
         summary = SensorIngestSummary(
@@ -298,7 +381,7 @@ class WearableSensorPipeline:
             )
             created_obs.append(obs)
 
-        self._commit_observations(created_obs, "PPG stream ingest")
+        created_obs = self._commit_observations(created_obs, "PPG stream ingest")
 
         ratio = (len(samples) / len(created_obs)) if created_obs else 1.0
         summary = SensorIngestSummary(
@@ -385,7 +468,7 @@ class WearableSensorPipeline:
             },
             occurred=TemporalExtent(start=now, end=now),
         )
-        self._commit_observations([obs], "Audio event ingest")
+        obs = self._commit_observations([obs], "Audio event ingest")[0]
 
         summary = SensorIngestSummary(
             raw_samples_count=1,
@@ -444,7 +527,7 @@ class WearableSensorPipeline:
             },
             occurred=TemporalExtent(start=now, end=now),
         )
-        self._commit_observations([obs], "Camera snapshot ingest")
+        obs = self._commit_observations([obs], "Camera snapshot ingest")[0]
 
         summary = SensorIngestSummary(
             raw_samples_count=1,
