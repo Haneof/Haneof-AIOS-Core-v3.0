@@ -894,6 +894,10 @@ def test_headless_external_reality_memory_is_recalled_cleaned_and_stays_excluded
             ),
             learned_at=learned_at + timedelta(minutes=3),
         )
+        persisted_claim = first.store.get_payload(claim.claim_id, revision=1)
+        assert persisted_claim["subject_id"] == cfg.subject_id
+        assert persisted_claim["metadata"]["dimension"] == "dim:orders"
+
         review = GarbageReviewService(
             store=first.store,
             index=first.index,
