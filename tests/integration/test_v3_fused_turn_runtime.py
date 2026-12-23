@@ -1331,7 +1331,9 @@ def test_resident_model_can_check_existing_dimensions_then_propose_candidate(tmp
     assert proposal_receipt["lifecycle"] == "candidate"
     assert proposal_receipt["dimension_id"] == dynamic[0]["object_id"]
     assert proposal_receipt["dimension_key"] == "dim:learning_ability"
-    assert proposal_receipt["world_revision"] == store.current_world_revision()
+    # The proposal is committed before the assistant output observation, so
+    # its receipt revision must be durable and precede the completed turn revision.
+    assert 0 < proposal_receipt["world_revision"] < result.conversation_commit.world_revision
 
     evidence_set = store.get_payload(proposal_receipt["evidence_set_id"])
     assert evidence_set["object_type"] == ObjectType.EVIDENCE_SET.value
