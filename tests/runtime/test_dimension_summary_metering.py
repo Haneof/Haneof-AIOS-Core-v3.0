@@ -1,6 +1,7 @@
 """Runtime-level metering contract for provider-generated dimension summaries."""
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
