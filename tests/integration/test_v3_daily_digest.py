@@ -12,6 +12,9 @@ from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
+from aios_core.runtime.capabilities import CapabilityCall
+from aios_core.runtime.cognitive_runtime import ModelDirective
+from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -821,6 +824,43 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
     )
     index.catch_up()
 
+    # Before the summary scheduler catches up, durable admission must already
+    # hide both the raw source and every derived Summary/Digest from chat reads.
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    raw_source = store.get_payload(noise.object_id, revision=1)
+    single_summary = store.get_payload(day_summary.object_id)
+    current_digest = store.get_payload(digest.object_id)
+    assert not admission.is_admitted(noise.object_id, ObjectType.OBSERVATION.value, raw_source)
+    assert not admission.is_admitted(day_summary.object_id, ObjectType.SUMMARY.value, single_summary)
+    assert not admission.is_admitted(digest.object_id, ObjectType.SUMMARY.value, current_digest)
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": "唯一需要总结", "limit": 20},
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.ok is True
+        assert noise.object_id not in {item["object_id"] for item in search.data}
+        assert day_summary.object_id not in {item["object_id"] for item in search.data}
+        assert digest.object_id not in {item["object_id"] for item in search.data}
+        return ModelDirective(response="撤回后的当前搜索视图未返回垃圾来源或其派生摘要。")
+
+    runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
+    chat = runtime.run_turn(
+        session_id="daily-digest-garbage-invalidation-search",
+        turn_index=1,
+        user_input="查找刚才那条短期信息。",
+        current_topic=None,
+        occurred_at=CLOSED + timedelta(minutes=3),
+    )
+    assert chat.runtime.response == "撤回后的当前搜索视图未返回垃圾来源或其派生摘要。"
+
     scheduler = MultiScaleSummaryScheduler(
         store=store,
         index=index,
@@ -834,7 +874,10 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
         max_jobs=32,
     )
 
+    latest_summary = store.get_payload(day_summary.object_id)
     latest_digest = store.get_payload(digest.object_id)
+    assert int(latest_summary["revision"]) == day_summary.revision + 1
+    assert latest_summary["summary_status"] == "stale"
     assert int(latest_digest["revision"]) == digest.revision + 1
     assert latest_digest["summary_status"] == "stale"
     assert latest_digest["metadata"]["stale_due_to_incomplete_source_window"] is True
