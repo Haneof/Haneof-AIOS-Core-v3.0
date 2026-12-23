@@ -3531,3 +3531,20 @@ def test_search_world_returns_guarded_projection_annotation_without_world_payloa
     assert target.object_id in expanded_ids
     assert annotation_id in expanded_ids
 
+    timeline = runtime._search_timeline(
+        (NOW - timedelta(hours=1)).isoformat(),
+        NOW.isoformat(),
+        query="synthetic annotation recall marker",
+        limit=20,
+    )
+    timeline_ids = {item["object_id"] for item in timeline}
+    assert target.object_id in timeline_ids
+    assert annotation_id in timeline_ids
+
+    focused = runtime._focus_entity(
+        target.object_id,
+        query="synthetic annotation recall marker",
+        limit=20,
+    )
+    assert target.object_id in {item["object_id"] for item in focused}
+
