@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import math
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import DimensionCurvePoint, ObjectRef
@@ -134,6 +134,7 @@ class DimensionCurveTracker:
         created_by: str = "ai_cognition",
         recorded_at: datetime | None = None,
         identity_key: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
     ) -> DimensionCurvePointReceipt:
         """Atomically record a cognitive curve point and calculate its velocity and acceleration."""
         pt = as_utc(point_time, "point_time")
@@ -238,6 +239,7 @@ class DimensionCurveTracker:
             anomaly_flag=final_anomaly_flag,
             anomaly_description=final_anomaly_desc,
             granularity=granularity,
+            metadata=dict(metadata or {}),
         )
 
         expected_rev = self.store.current_world_revision()
