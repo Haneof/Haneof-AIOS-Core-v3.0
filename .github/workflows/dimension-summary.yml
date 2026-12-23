@@ -33,6 +33,10 @@ on:
       - "src/aios_core/cleaning/**"
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
+      - "src/aios_core/ingest/reality.py"
+      - "src/aios_core/ingest/multimodal_edge.py"
+      - "tests/integration/test_v3_reality_ingest.py"
+      - "tests/integration/test_v3_conversation_world_ingest.py"
       - "src/aios_core/ingest/sensor_pipeline.py"
       - "src/aios_core/query/search.py"
       - "src/aios_core/runtime/turn_runtime.py"
@@ -45,6 +49,7 @@ on:
       - "tests/integration/test_v3_daily_digest.py"
       - "tests/cognition/test_ai_self.py"
       - "tests/runtime/test_durable_fact_extraction.py"
+
 
 jobs:
   test:
