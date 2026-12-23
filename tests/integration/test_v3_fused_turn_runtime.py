@@ -2785,7 +2785,10 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
     noise_turn = ingestor.commit_turn(
         session_id="memory-mainline-synthetic",
         turn_index=1,
-        user_text="synthetic transient notice: a one-off expired promotion with no lasting relevance",
+        user_text=(
+            "synthetic transient notice: a one-off expired promotion "
+            "with no lasting relevance"
+        ),
         assistant_text="I will retain the original source while reviewing the derived claim.",
         occurred_at=noise_at,
     )
@@ -2956,7 +2959,11 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
             "commit_ai_world_claim",
             "propose_dimension",
         ]
-        return ModelDirective(response="Synthetic User and AI Self memory was written with pinned evidence.")
+        return ModelDirective(
+            response=(
+                "Synthetic User and AI Self memory was written with pinned evidence."
+            )
+        )
 
     runtime = FusedTurnRuntime(
         store=store,
@@ -3129,7 +3136,9 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
         assert noise_turn.user_observation_id not in noise_ids
         assert noise_claim.claim_id not in noise_ids
         return ModelDirective(
-            response="After restart, durable memory is available and confirmed noise stays excluded."
+            response=(
+                "After restart, durable memory is available and confirmed noise stays excluded."
+            ),
         )
 
     restarted_runtime = FusedTurnRuntime(
