@@ -2067,6 +2067,48 @@ class FusedTurnRuntime:
         )
         results: list[dict[str, Any]] = []
         for hit in hits:
+            if hit.object_type == "reinterpretation":
+                # Retrospective annotations are projection-only: they have no
+                # WorldStore payload. Resolve and validate their target instead of
+                # treating the annotation id as a durable World object.
+                guard = self.index.check_prompt_card(
+                    hit.object_id,
+                    hit.revision,
+                    hit.object_type,
+                    allowed_subject_ids=(
+                        self.subject_id,
+                        self.ai_world.ai_subject_id,
+                    ),
+                    as_of=self._active_turn_time,
+                )
+                if not guard.ok:
+                    continue
+                target = self.index.get_annotation_target_payload(
+                    hit.object_id,
+                    as_of=self._active_turn_time,
+                )
+                if target is None:
+                    continue
+                target_id, target_type, target_payload = target
+                if not self._admit_memory_source(
+                    target_id,
+                    target_type,
+                    target_payload,
+                ):
+                    continue
+                results.append(
+                    {
+                        "object_id": hit.object_id,
+                        "revision": hit.revision,
+                        "object_type": hit.object_type,
+                        "dimension": hit.dimension,
+                        "excerpt": hit.excerpt,
+                        "retrieval_score": hit.score,
+                        "retrieval_source": hit.retrieval_source,
+                    }
+                )
+                continue
+
             payload = self.store.get_payload(
                 hit.object_id,
                 revision=hit.revision,
