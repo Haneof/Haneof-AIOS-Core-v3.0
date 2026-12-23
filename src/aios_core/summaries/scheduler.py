@@ -495,11 +495,21 @@ class MultiScaleSummaryScheduler:
                 )
                 jobs.append(job)
                 if not prepared.sources:
+                    self.digest_service.mark_stale_if_present(
+                        prepared,
+                        changed_at=current,
+                        reason="daily digest source window has no current admissible summaries",
+                    )
                     skipped_empty.append(job)
                     continue
                 if self._unchanged(prepared):
                     skipped_unchanged.append(job)
                     continue
+                self.digest_service.mark_stale_if_present(
+                    prepared,
+                    changed_at=current,
+                    reason="daily digest source window changed; rebuilding from current summaries",
+                )
                 if semantic_jobs >= max_jobs:
                     truncated = True
                     continue
