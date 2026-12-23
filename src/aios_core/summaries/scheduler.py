@@ -188,6 +188,17 @@ class MultiScaleSummaryScheduler:
         self._cognitive_derivation_schedulers: dict[
             str, CognitiveDerivationScheduler
         ] = {subject_id: self.cognitive_derivation_scheduler}
+        # Restart reconciliation must cover every summary owner, including
+        # AI-self Worlds, not only the default user subject.
+        for owner in self.source_subject_ids:
+            if owner == subject_id:
+                continue
+            self._cognitive_derivation_schedulers[owner] = CognitiveDerivationScheduler(
+                store=store,
+                index=index,
+                subject_id=owner,
+                allowed_subject_ids=(owner,),
+            )
 
     def _derivation_scheduler_for_owner(
         self,
