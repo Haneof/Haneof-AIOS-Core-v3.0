@@ -122,6 +122,51 @@ def test_ingested_conversation_summary_is_readable_by_a_later_chat_turn(tmp_path
     assert summary_ref.object_id in {item["object_id"] for item in recalled}
     assert ingested.user_observation_id in {item["object_id"] for item in recalled}
 
+    # Confirm one source as garbage after the Summary is durable. The summary
+    # must immediately disappear from both chat retrieval entrances, while
+    # the historical knowledge cut before retraction remains reproducible.
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic claim derived from the recall marker.",
+            evidence_refs=(ObjectRef(object_id=ingested.user_observation_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=NOW + timedelta(minutes=1),
+    )
+    GarbageRetractionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).retract(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_ref=ObjectRef(object_id=ingested.user_observation_id, revision=1),
+        reason="synthetic confirmed non-durable noise",
+        changed_at=NOW + timedelta(minutes=2),
+    )
+    index.catch_up()
+
+    runtime._active_turn_time = NOW + timedelta(minutes=1)
+    historical_search = runtime._search_world("synthetic durable recall marker", limit=20)
+    assert summary_ref.object_id in {item["object_id"] for item in historical_search}
+
+    runtime._active_turn_time = NOW + timedelta(minutes=3)
+    current_search = runtime._search_world("synthetic durable recall marker", limit=20)
+    current_expand = runtime._expand_recall("synthetic durable recall marker", limit=20)
+    for hits in (current_search, current_expand):
+        current_ids = {item["object_id"] for item in hits}
+        assert summary_ref.object_id not in current_ids
+        assert ingested.user_observation_id not in current_ids
+    assert store.get_payload(summary_ref.object_id, revision=summary_ref.revision)["summary_status"] == "current"
+    assert store.get_payload(ingested.user_observation_id, revision=1)["value"].startswith(
+        "synthetic durable recall marker"
+    )
+
 
 def test_fused_runtime_proactively_recalls_durable_ai_self_rapport_curve_by_topic(tmp_path):
     db = tmp_path / "runtime-ai-self-recall.db"
