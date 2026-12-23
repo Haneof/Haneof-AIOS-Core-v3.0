@@ -786,6 +786,154 @@ def test_scheduler_keeps_same_dimension_summaries_scoped_to_each_world_owner(tmp
     }
 
 
+
+def test_fused_runtime_continues_summary_maintenance_for_user_and_ai_self_after_restart(
+    tmp_path,
+):
+    db = tmp_path / "runtime-dual-owner-summary.sqlite"
+    store = SQLiteWorldStore(db)
+    dimension = "dim:runtime_dual_owner_continuity"
+
+    _commit_observation(
+        store,
+        object_id="obs_runtime_user_round_one",
+        value="user world round one summary source",
+        occurred_at=DAY + timedelta(hours=9),
+    )
+    ai_source = Observation(
+        object_id="obs_runtime_ai_round_one",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=10)),
+        learned_at=DAY + timedelta(hours=10),
+        recorded_at=DAY + timedelta(hours=10),
+        created_by="runtime-dual-owner-summary-test",
+        source_kind="test_external",
+        modality="text",
+        value="AI self world round one summary source",
+        metadata={"dimension": dimension},
+    )
+    store.commit(
+        [ai_source],
+        OperationRequest(
+            operation_name="test.seed_runtime_ai_self_summary",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic AI-self dimension source",
+            idempotency_key="runtime-dual-owner-ai-round-one",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    # Align the user source with the same explicit dimension.
+    user_source = Observation.model_validate(
+        {
+            **store.get_payload("obs_runtime_user_round_one"),
+            "metadata": {"dimension": dimension},
+        }
+    )
+    store.commit(
+        [user_source],
+        OperationRequest(
+            operation_name="test.tag_runtime_user_summary_dimension",
+            expected_world_revision=store.current_world_revision(),
+            reason="assign synthetic shared dimension to user source",
+            idempotency_key="runtime-dual-owner-user-dimension",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic dual-owner runtime summary"
+        ),
+        dimension_summary_handler=lambda prepared: (
+            f"runtime summary for {prepared.subject_id}: "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+    )
+    first = runtime.run_due_dimension_summaries(
+        now=DAY + timedelta(days=2),
+        scales=("day",),
+        dimensions=(dimension,),
+        max_jobs=2,
+    )
+    first_owners = {
+        store.get_payload(ref.object_id, revision=ref.revision)["subject_id"]
+        for ref in first.commits
+    }
+    assert first.failed == ()
+    assert first_owners == {"user_1", "ai_agent_self"}
+
+    # Simulate a clean process restart, add a new due window for both owners,
+    # and prove that the runtime wires both owner schedulers again.
+    reopened_store = SQLiteWorldStore(db)
+    _commit_observation(
+        reopened_store,
+        object_id="obs_runtime_user_round_two",
+        value="user world round two summary source",
+        occurred_at=DAY + timedelta(days=2, hours=9),
+        metadata={"dimension": dimension},
+    )
+    reopened_ai_source = Observation(
+        object_id="obs_runtime_ai_round_two",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(DAY + timedelta(days=2, hours=10)),
+        learned_at=DAY + timedelta(days=2, hours=10),
+        recorded_at=DAY + timedelta(days=2, hours=10),
+        created_by="runtime-dual-owner-summary-test",
+        source_kind="test_external",
+        modality="text",
+        value="AI self world round two summary source",
+        metadata={"dimension": dimension},
+    )
+    reopened_store.commit(
+        [reopened_ai_source],
+        OperationRequest(
+            operation_name="test.seed_runtime_ai_self_summary_round_two",
+            expected_world_revision=reopened_store.current_world_revision(),
+            reason="seed next AI-self maintenance window",
+            idempotency_key="runtime-dual-owner-ai-round-two",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    restarted_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic post-restart dual-owner summary"
+        ),
+        dimension_summary_handler=lambda prepared: (
+            f"post-restart summary for {prepared.subject_id}: "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+    )
+    second = restarted_runtime.run_due_dimension_summaries(
+        now=DAY + timedelta(days=5),
+        scales=("day",),
+        dimensions=(dimension,),
+        max_jobs=2,
+    )
+    second_owners = {
+        reopened_store.get_payload(ref.object_id, revision=ref.revision)["subject_id"]
+        for ref in second.commits
+    }
+    assert second.failed == ()
+    assert second_owners == {"user_1", "ai_agent_self"}
+    for owner in ("user_1", "ai_agent_self"):
+        summaries = reopened_store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id=owner,
+        )
+        assert any(
+            item.get("metadata", {}).get("dimension") == dimension
+            and "round two" in item.get("content", "")
+            for item in summaries
+        )
+
 def test_source_window_change_rejects_old_prepared_summary_without_publishing(tmp_path):
     store, index, _ = _seed(tmp_path)
     service = DimensionSummaryService(store=store, index=index)
