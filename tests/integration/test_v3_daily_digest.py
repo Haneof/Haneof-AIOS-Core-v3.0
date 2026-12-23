@@ -848,12 +848,14 @@ def test_scheduler_marks_daily_digest_stale_when_all_source_lineage_is_retracted
         if len(history) == 1:
             raw_search = history[-1]
             assert raw_search.ok is True
-            assert noise.object_id not in {item["object_id"] for item in raw_search.data}
+            assert noise.object_id not in {
+                item["object_id"] for item in raw_search.data
+            }
             return ModelDirective(
                 capability_calls=(
                     CapabilityCall(
                         name="search_world",
-                        arguments={"query": "复核", "limit": 20},
+                        arguments={"query": "待复核", "limit": 20},
                     ),
                 )
             )
