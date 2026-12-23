@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
-from aios_core.contracts.enums import SourceClass, WakePriority
+from aios_core.contracts.enums import ObjectType, SourceClass, WakePriority
 from aios_core.contracts.models import Observation
 from aios_core.ingest.reality import RealityIngestService, RealityRecord, SourceAdapterSpec
 from aios_core.query.search import WorldSearchIndex
@@ -96,9 +96,54 @@ class WearableSensorPipeline:
         self._byte_sink = RawByteSink()
         self._voiceprint_registry = VoiceprintTTLRegistry(ttl_days=voiceprint_ttl_days)
         self._voiceprint_index = VoiceprintLSHIndex(seed=20260918, lsh_planes=96)
+        self._restore_voiceprint_registry()
+        self._voiceprint_registry.sweep(utc_now())
         self._multimodal_cleaner = EdgeMultimodalCleaner(
             quality_gate=QualityGate(),
         )
+
+    def _restore_voiceprint_registry(self) -> None:
+        """Rebuild privacy-safe voiceprint identity/TTL metadata from World facts.
+
+        Raw 128-D features are intentionally not stored in World. The LSH index
+        therefore remains empty after a restart until a matching live feature is
+        supplied again; persisted identity and TTL history are still restored.
+        """
+        for payload in self._store.list_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id=self._subject_id,
+        ):
+            if payload.get("source_kind") != "wearable_mic":
+                continue
+            value = payload.get("value")
+            if not isinstance(value, Mapping):
+                continue
+            voiceprint_id = value.get("voiceprint_id")
+            feature_hash = value.get("voiceprint_feature_hash")
+            if not isinstance(voiceprint_id, str) or not voiceprint_id.startswith("vp:"):
+                continue
+            if not isinstance(feature_hash, str) or len(feature_hash) != 64:
+                continue
+            entity_id = value.get("speaker_entity_id")
+            if entity_id is not None and not isinstance(entity_id, str):
+                continue
+            first_seen = payload.get("learned_at") or payload.get("recorded_at")
+            last_seen = payload.get("recorded_at") or first_seen
+            if not isinstance(first_seen, str) or not isinstance(last_seen, str):
+                continue
+            try:
+                profile = VoiceprintProfile(
+                    voiceprint_id=voiceprint_id,
+                    entity_id=entity_id,
+                    feature_hash=feature_hash,
+                    first_detected_at=as_utc(first_seen, "first_detected_at"),
+                    last_contact_at=as_utc(last_seen, "last_contact_at"),
+                )
+            except (TypeError, ValueError):
+                # A malformed historical observation must not poison runtime
+                # initialization or create an identity from untrusted metadata.
+                continue
+            self._voiceprint_registry.restore(profile)
 
     def _commit_observations(
         self,
@@ -623,9 +668,18 @@ class WearableSensorPipeline:
             else:
                 # Exact deterministic identity survives process restart. LSH
                 # similarity never replaces this persisted source identity.
-                if existing_profile.entity_id != speaker_entity_id:
+                if (
+                    existing_profile.entity_id != speaker_entity_id
+                    or existing_profile.feature_hash != feat_hash
+                ):
                     raise ValueError("voiceprint identity conflicts with speaker entity binding")
                 self._voiceprint_registry.note_contact(voiceprint_id, now)
+                # The privacy-safe restart restored metadata but not raw features.
+                # Rebuild only this candidate entry when the live feature is present.
+                if not self._voiceprint_index.contains(voiceprint_id):
+                    self._voiceprint_index.add(
+                        voiceprint_id, feature, speaker_entity_id
+                    )
 
         event_at = as_utc(occurred_at, "occurred_at") if occurred_at is not None else now
         obs = Observation(
