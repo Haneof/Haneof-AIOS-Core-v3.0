@@ -2817,6 +2817,7 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
             content="Synthetic claim: the user received a transient expired promotion.",
             evidence_refs=(
                 ObjectRef(object_id=noise_turn.user_observation_id, revision=1),
+                ObjectRef(object_id=noise_turn.assistant_observation_id, revision=1),
             ),
             confidence=0.99,
             dimension="dim:user_ai_interaction",
@@ -2832,6 +2833,7 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
         claim_ref=ObjectRef(object_id=noise_claim.claim_id, revision=1),
         record_refs=(
             ObjectRef(object_id=noise_turn.user_observation_id, revision=1),
+            ObjectRef(object_id=noise_turn.assistant_observation_id, revision=1),
         ),
         candidate_reason="synthetic independent review: one-off expired notification",
         submitted_at=noise_at + timedelta(minutes=2),
@@ -2848,6 +2850,9 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
     assert store.get_payload(
         noise_turn.user_observation_id, revision=1
     )["value"].startswith("synthetic transient notice")
+    assert store.get_payload(
+        noise_turn.assistant_observation_id, revision=1
+    )["value"].startswith("I will retain the original source")
 
     # The resident model uses the actual capability surface to write both its
     # User Understanding and AI Self cognition, plus a candidate dimension.
@@ -3028,6 +3033,7 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
     assert durable_turn.user_observation_id in interaction_sources
     assert durable_turn.assistant_observation_id in interaction_sources
     assert noise_turn.user_observation_id not in interaction_sources
+    assert noise_turn.assistant_observation_id not in interaction_sources
     assert user_summary["subject_id"] == "user_1"
     assert self_summary["subject_id"] == AI_SELF_SUBJECT_ID
     assert user_claim_id in {
@@ -3081,6 +3087,7 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
         assert interaction_summary["object_id"] in recalled_ids
         assert durable_turn.user_observation_id in recalled_ids
         assert noise_turn.user_observation_id not in recalled_ids
+        assert noise_turn.assistant_observation_id not in recalled_ids
 
         identity = snapshot.cockpit["ai_identity"]
         user_identity = identity[AIWorldDomain.USER_UNDERSTANDING.value]
