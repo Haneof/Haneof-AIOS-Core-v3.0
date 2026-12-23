@@ -85,7 +85,7 @@ jobs:
             tests/cognition/test_ai_self.py \
             tests/curves/test_dimension_curve.py \
             tests/unit/test_store.py \
-            tests/runtime/test_durable_fact_extraction.py
+            tests/runtime/test_durable_fact_extraction.py \
             tests/runtime/test_dimension_summary_metering.py
 
       - name: Execute user and AI-Self semantic garbage-review regressions
