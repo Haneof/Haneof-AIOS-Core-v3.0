@@ -458,6 +458,19 @@ class AISelfMindTracker:
             world_revision=commit_res.world_revision,
         )
 
+    def _load_promise_claim(self, promise_id: str) -> Claim:
+        """Load only a current AI-owned promise-ledger Claim for state transitions."""
+        payload = self.store.get_payload(promise_id)
+        if str(payload.get("subject_id") or "") != self.ai_subject_id:
+            raise ValueError(f"{promise_id} crosses runtime subject scope")
+        claim = Claim.model_validate(payload)
+        if (
+            claim.claim_type is not ClaimType.PROMISE
+            or claim.metadata.get("dimension") != "dim:ai_promises_ledger"
+        ):
+            raise ValueError(f"{promise_id} is not an AI-self promise-ledger entry")
+        return claim
+
     def fulfill_promise(
         self,
         *,
@@ -467,11 +480,7 @@ class AISelfMindTracker:
         fulfilled_at: datetime | None = None,
     ) -> PromiseReceipt:
         """Record credit red-line offset (贷方红字冲销): Marks promise as FULFILLED."""
-        payload = self.store.get_payload(promise_id)
-        if str(payload.get("subject_id") or "") != self.ai_subject_id:
-            raise ValueError(f"{promise_id} crosses runtime subject scope")
-
-        old_claim = Claim.model_validate(payload)
+        old_claim = self._load_promise_claim(promise_id)
         cur_status = old_claim.metadata.get("promise_status")
         if cur_status != PromiseStatus.PROMISED.value:
             raise ValueError(f"Cannot fulfill promise in status {cur_status}")
@@ -536,8 +545,10 @@ class AISelfMindTracker:
         cancelled_at: datetime | None = None,
     ) -> PromiseReceipt:
         """Cancel promise due to user instruction or environmental change (credit offset)."""
-        payload = self.store.get_payload(promise_id)
-        old_claim = Claim.model_validate(payload)
+        old_claim = self._load_promise_claim(promise_id)
+        cur_status = old_claim.metadata.get("promise_status")
+        if cur_status != PromiseStatus.PROMISED.value:
+            raise ValueError(f"Cannot cancel promise in status {cur_status}")
 
         dt = as_utc(cancelled_at or datetime.now(timezone.utc), "cancelled_at")
         meta = dict(old_claim.metadata)
