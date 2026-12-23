@@ -3811,68 +3811,75 @@ class FusedTurnRuntime:
                 ):
                     continue
 
-                members = evidence_set.get("member_refs") or ()
-                for raw_member in members:
-                    if len(rendered) >= max_sources:
-                        break
-                    if not isinstance(raw_member, Mapping):
-                        raise ValueError(f"T2' {field_name} contains an invalid source ref")
-                    member = ObjectRef.model_validate(raw_member)
-                    if member.revision is None:
-                        raise ValueError(f"T2' {field_name} source refs must pin revisions")
-                    source = source_store.get_payload(
-                        member.object_id,
-                        revision=member.revision,
-                    )
-                    source_subject = str(source.get("subject_id") or "")
-                    if source_subject not in allowed_subjects:
-                        raise ValueError(f"T2' {field_name} source crosses allowed subjects")
-                    source_type = str(source.get("object_type") or "")
-                    source_check = self.index.check_prompt_card(
-                        member.object_id,
-                        member.revision,
-                        source_type,
-                        expected_subject_id=source_subject,
-                        as_of=knowledge_cutoff,
-                    )
-                    if (
-                        not source_check.ok
-                        or not self._admit_memory_source_at(
+                source_groups = (
+                    ("member_refs", "support"),
+                    ("support_refs", "support"),
+                    ("counter_refs", "counter"),
+                    ("context_refs", "context"),
+                )
+                for ref_field, evidence_role in source_groups:
+                    for raw_member in evidence_set.get(ref_field) or ():
+                        if len(rendered) >= max_sources:
+                            break
+                        if not isinstance(raw_member, Mapping):
+                            raise ValueError(f"T2' {field_name} contains an invalid source ref")
+                        member = ObjectRef.model_validate(raw_member)
+                        if member.revision is None:
+                            raise ValueError(f"T2' {field_name} source refs must pin revisions")
+                        source = source_store.get_payload(
                             member.object_id,
-                            source_type,
-                            source,
-                            knowledge_cutoff=knowledge_cutoff,
+                            revision=member.revision,
                         )
-                    ):
-                        continue
-                    source_metadata = source.get("metadata")
-                    source_metadata = source_metadata if isinstance(source_metadata, Mapping) else {}
-                    raw_text = (
-                        source.get("value")
-                        if source.get("value") is not None
-                        else source.get("content")
-                        if source.get("content") is not None
-                        else source.get("text")
-                    )
-                    if raw_text is None:
-                        continue
-                    excerpt = (
-                        raw_text
-                        if isinstance(raw_text, str)
-                        else json.dumps(raw_text, ensure_ascii=False, sort_keys=True, default=str)
-                    ).strip()
-                    if not excerpt:
-                        continue
-                    rendered.append({
-                        "object_id": member.object_id,
-                        "revision": member.revision,
-                        "object_type": str(source.get("object_type") or ""),
-                        "subject_id": source_subject,
-                        "source_kind": str(source.get("source_kind") or ""),
-                        "dimension": str(source_metadata.get("dimension") or ""),
-                        "role": str(source_metadata.get("role") or ""),
-                        "excerpt": excerpt[:320],
-                    })
+                        source_subject = str(source.get("subject_id") or "")
+                        if source_subject not in allowed_subjects:
+                            raise ValueError(f"T2' {field_name} source crosses allowed subjects")
+                        source_type = str(source.get("object_type") or "")
+                        source_check = self.index.check_prompt_card(
+                            member.object_id,
+                            member.revision,
+                            source_type,
+                            expected_subject_id=source_subject,
+                            as_of=knowledge_cutoff,
+                        )
+                        if (
+                            not source_check.ok
+                            or not self._admit_memory_source_at(
+                                member.object_id,
+                                source_type,
+                                source,
+                                knowledge_cutoff=knowledge_cutoff,
+                            )
+                        ):
+                            continue
+                        source_metadata = source.get("metadata")
+                        source_metadata = source_metadata if isinstance(source_metadata, Mapping) else {}
+                        raw_text = (
+                            source.get("value")
+                            if source.get("value") is not None
+                            else source.get("content")
+                            if source.get("content") is not None
+                            else source.get("text")
+                        )
+                        if raw_text is None:
+                            continue
+                        excerpt = (
+                            raw_text
+                            if isinstance(raw_text, str)
+                            else json.dumps(raw_text, ensure_ascii=False, sort_keys=True, default=str)
+                        ).strip()
+                        if not excerpt:
+                            continue
+                        rendered.append({
+                            "object_id": member.object_id,
+                            "revision": member.revision,
+                            "object_type": str(source.get("object_type") or ""),
+                            "subject_id": source_subject,
+                            "source_kind": str(source.get("source_kind") or ""),
+                            "dimension": str(source_metadata.get("dimension") or ""),
+                            "role": str(source_metadata.get("role") or evidence_role),
+                            "evidence_role": evidence_role,
+                            "excerpt": excerpt[:320],
+                        })
             return rendered
 
         return {
