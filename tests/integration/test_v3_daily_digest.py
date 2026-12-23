@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from aios_core.cleaning import GarbageRetractionService
 from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.ai_world import AI_SELF_SUBJECT_ID
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -507,3 +508,86 @@ def test_daily_digest_rejects_source_window_changed_after_prepare(tmp_path):
             subject_id="user_1",
         )
     )
+
+
+def test_daily_digest_includes_ai_self_dimension_summaries_without_changing_owner(tmp_path):
+    store, index, _ = _seed(tmp_path)
+
+    # Publish an independent DAY summary owned by the AI Self subject.
+    ai_source_at = DAY + timedelta(hours=13)
+    ai_source = Observation(
+        object_id="obs_daily_digest_ai_self",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(ai_source_at),
+        learned_at=ai_source_at,
+        recorded_at=ai_source_at,
+        created_by="daily-digest-ai-self-test",
+        source_kind="ai_self_cognition",
+        modality="text",
+        value="AI 在当天识别并修正了自己的记忆维护策略。",
+        metadata={"dimension": "dim:ai_self_test", "role": "assistant"},
+    )
+    store.commit(
+        [ai_source],
+        OperationRequest(
+            operation_name="test.seed.daily_digest_ai_self",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed an AI Self dimension source for cross-subject digest",
+            idempotency_key="daily-digest-ai-self-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index.catch_up()
+
+    ai_summary_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+    )
+    ai_prepared = ai_summary_service.prepare(
+        dimension="dim:ai_self_test",
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    assert [item.object_id for item in ai_prepared.sources] == [ai_source.object_id]
+    ai_summary = ai_summary_service.commit(
+        ai_prepared,
+        content="AI Self 当天形成了一项记忆维护改进。",
+        generated_at=CLOSED,
+    )
+    ai_payload = store.get_payload(ai_summary.object_id)
+    assert ai_payload["subject_id"] == AI_SELF_SUBJECT_ID
+
+    digest_service = DailyDigestService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    prepared = digest_service.prepare(
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    source_subjects = {
+        store.get_payload(source.object_id, revision=source.revision)["subject_id"]
+        for source in prepared.sources
+    }
+    assert "user_1" in source_subjects
+    assert AI_SELF_SUBJECT_ID in source_subjects
+    assert any(item.object_id == ai_summary.object_id for item in prepared.sources)
+
+    committed = digest_service.commit(
+        prepared,
+        content="跨维摘要同时覆盖用户事实与 AI Self 维护进展。",
+        generated_at=CLOSED + timedelta(minutes=1),
+    )
+    digest_payload = store.get_payload(committed.object_id)
+    assert digest_payload["subject_id"] == "user_1"
+    assert any(
+        ref["object_id"] == ai_summary.object_id
+        and ref["revision"] == ai_summary.revision
+        for ref in digest_payload["source_refs"]
+    )
+
