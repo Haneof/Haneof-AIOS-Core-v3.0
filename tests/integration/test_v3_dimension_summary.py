@@ -516,6 +516,83 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     assert store.get_payload(promise.promise_id)["revision"] == 1
 
 
+def test_scheduler_keeps_same_dimension_summaries_scoped_to_each_world_owner(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "multi-owner-summary.db")
+    dimension = "dim:shared_owner_isolation"
+    source_ids = {
+        "user_1": "obs:user-owned-shared-dimension",
+        "ai_agent_self": "obs:ai-owned-shared-dimension",
+    }
+    for owner, object_id in source_ids.items():
+        source = Observation(
+            object_id=object_id,
+            subject_id=owner,
+            occurred=TemporalExtent.point(DAY + timedelta(hours=9)),
+            learned_at=DAY + timedelta(hours=9),
+            recorded_at=DAY + timedelta(hours=9),
+            created_by="multi-owner-summary-test",
+            source_kind="test_external",
+            modality="text",
+            value=f"private source material for {owner}",
+            metadata={"dimension": dimension},
+        )
+        store.commit(
+            [source],
+            OperationRequest(
+                operation_name="test.seed_multi_owner_dimension_source",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed same dimension independently in two Worlds",
+                idempotency_key=f"multi-owner-summary:{owner}",
+                source_class=(
+                    SourceClass.USER if owner == "user_1" else SourceClass.AI_COGNITION
+                ),
+            ),
+        )
+
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: f"summary owned by {prepared.subject_id}",
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+        enable_daily_digest=False,
+    )
+    assert "dim:shared_owner_isolation" in scheduler.active_dimensions()
+    result = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        max_jobs=8,
+        dimensions=(dimension,),
+    )
+
+    assert len(result.commits) == 2
+    summaries_by_owner = {
+        owner: store.list_payloads(
+            object_type=ObjectType.SUMMARY,
+            subject_id=owner,
+        )
+        for owner in source_ids
+    }
+    for owner, object_id in source_ids.items():
+        assert len(summaries_by_owner[owner]) == 1
+        summary = summaries_by_owner[owner][0]
+        assert summary["subject_id"] == owner
+        assert summary["content"] == f"summary owned by {owner}"
+        refs = {
+            item["object_id"]
+            for item in summary["source_refs"]
+        }
+        assert refs == {object_id}
+        assert summary["metadata"]["dimension"] == dimension
+
+    assert set(scheduler._cognitive_derivation_schedulers) == {
+        "user_1",
+        "ai_agent_self",
+    }
+
+
 def test_source_window_change_rejects_old_prepared_summary_without_publishing(tmp_path):
     store, index, _ = _seed(tmp_path)
     service = DimensionSummaryService(store=store, index=index)
