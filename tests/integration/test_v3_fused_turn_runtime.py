@@ -3111,14 +3111,35 @@ def test_memory_mainline_ingest_clean_write_summary_restart_chat_dual_owner(tmp_
         assert all(item["subject_id"] == "user_1" for item in user_identity)
         assert all(item["subject_id"] == AI_SELF_SUBJECT_ID for item in self_identity)
         return ModelDirective(
-            response="After restart, I can retrieve the summaries and both memory owners."
+            capability_calls=(
+                CapabilityCall(
+                    name="search_world",
+                    arguments={
+                        "query": "synthetic transient notice expired promotion",
+                        "limit": 20,
+                    },
+                ),
+            )
         )
+
+    # A second query deliberately targets the reviewed noise itself. The
+    # authoritative retrieval gate must exclude both its source Observation
+    # and its retracted Claim even when the query matches their text exactly.
+    # The three-step turn history is: list dimensions, durable recall, noise recall.
+    noise_recall = history[-1]
+    assert noise_recall.ok is True
+    noise_ids = {item["object_id"] for item in noise_recall.data}
+    assert noise_turn.user_observation_id not in noise_ids
+    assert noise_claim.claim_id not in noise_ids
+    return ModelDirective(
+        response="After restart, durable memory is available and confirmed noise stays excluded."
+    )
 
     restarted_runtime = FusedTurnRuntime(
         store=reopened_store,
         index=reopened_index,
         model_handler=recall_model,
-        max_tool_rounds=3,
+        max_tool_rounds=4,
     )
     later_chat = restarted_runtime.run_turn(
         session_id="memory-mainline-read-after-restart",
