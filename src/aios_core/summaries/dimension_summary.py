@@ -300,18 +300,43 @@ class DimensionSummaryService:
                     revision=evidence_ref.revision,
                 )
             )
+            evidence_cutoff = as_utc(
+                evidence.knowledge_window.knowledge_cutoff,
+                "rapport_evidence.knowledge_cutoff",
+            )
+            evidence_world_revision = int(evidence.knowledge_window.world_revision)
+            context_refs = {
+                (ref.object_id, ref.revision)
+                for ref in evidence.context_refs
+                if ref.revision is not None
+            }
             if (
                 evidence.subject_id != point.subject_id
                 or evidence.selection_method != "ai_self.promise_ledger.snapshot.v1"
                 or evidence.stale
-                or not any(
-                    ref.object_id == dimension_ref.object_id
-                    and ref.revision == dimension_ref.revision
-                    for ref in evidence.context_refs
-                )
+                or len(context_refs) != len(evidence.context_refs)
+                or (dimension_ref.object_id, dimension_ref.revision) not in context_refs
                 or evidence.occurred.start != point.point_time
                 or evidence.learned_at != point.learned_at
                 or metadata.get("rapport_evidence_set_id") != evidence.object_id
+            ):
+                return False
+
+            # The dimension revision itself must have been visible at this
+            # evidence cut, not merely exist in today's World.
+            dimension_learned_at = as_utc(
+                datetime.fromisoformat(
+                    str(raw_dimension["learned_at"]).replace("Z", "+00:00")
+                ),
+                "rapport_dimension.learned_at",
+            )
+            dimension_revision_record = self.store.object_revision_record(
+                dimension_ref.object_id,
+                revision=dimension_ref.revision,
+            )
+            if (
+                dimension_learned_at > evidence_cutoff
+                or int(dimension_revision_record["world_revision"]) > evidence_world_revision
             ):
                 return False
 
@@ -332,19 +357,41 @@ class DimensionSummaryService:
                     or claim.metadata.get("dimension") != "dim:ai_promises_ledger"
                 ):
                     return False
+                claim_learned_at = as_utc(
+                    datetime.fromisoformat(
+                        str(raw_claim["learned_at"]).replace("Z", "+00:00")
+                    ),
+                    "rapport_promise.learned_at",
+                )
+                claim_revision_record = self.store.object_revision_record(
+                    object_id,
+                    revision=revision,
+                )
+                if (
+                    claim_learned_at > evidence_cutoff
+                    or int(claim_revision_record["world_revision"]) > evidence_world_revision
+                ):
+                    return False
                 status = str(claim.metadata.get("promise_status") or "promised")
                 if status not in {"promised", "fulfilled", "cancelled"}:
                     return False
                 statuses[(object_id, revision)] = status
 
-            support_refs = {
+            support_pairs = [
                 (ref.object_id, ref.revision)
                 for ref in evidence.support_refs
-            }
-            counter_refs = {
+            ]
+            counter_pairs = [
                 (ref.object_id, ref.revision)
                 for ref in evidence.counter_refs
-            }
+            ]
+            support_refs = set(support_pairs)
+            counter_refs = set(counter_pairs)
+            if (
+                len(support_refs) != len(support_pairs)
+                or len(counter_refs) != len(counter_pairs)
+            ):
+                return False
             expected_support = {
                 ref for ref, status in statuses.items() if status == "fulfilled"
             }
