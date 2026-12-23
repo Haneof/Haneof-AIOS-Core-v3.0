@@ -1324,6 +1324,78 @@ def test_resident_model_can_check_existing_dimensions_then_propose_candidate(tmp
     assert len(dynamic) == 1
     assert dynamic[0]["lifecycle"] == "candidate"
 
+    # The capability result is the user-facing write receipt; prove that the
+    # receipt resolves to a complete durable evidence/derivation graph rather
+    # than merely acknowledging a successful tool call.
+    proposal_receipt = result.runtime.capability_history[-1].data
+    assert proposal_receipt["lifecycle"] == "candidate"
+    assert proposal_receipt["dimension_id"] == dynamic[0]["object_id"]
+    assert proposal_receipt["dimension_key"] == "dim:learning_ability"
+    assert proposal_receipt["world_revision"] == store.current_world_revision()
+
+    evidence_set = store.get_payload(proposal_receipt["evidence_set_id"])
+    assert evidence_set["object_type"] == ObjectType.EVIDENCE_SET.value
+    assert evidence_set["purpose"] == "support dimension proposal dim:learning_ability"
+    assert evidence_set["member_refs"] == [
+        {"object_id": evidence.object_id, "revision": 1}
+    ]
+    assert evidence_set["support_refs"] == [
+        {"object_id": evidence.object_id, "revision": 1}
+    ]
+
+    derivation = store.get_payload(proposal_receipt["derivation_id"])
+    assert derivation["object_type"] == ObjectType.DIMENSION_DERIVATION.value
+    assert derivation["output_dimension_ref"] == {
+        "object_id": proposal_receipt["dimension_id"],
+        "revision": 1,
+    }
+    assert derivation["input_refs"] == [
+        {"object_id": evidence.object_id, "revision": 1}
+    ]
+    assert derivation["evidence_set_refs"] == [
+        {"object_id": proposal_receipt["evidence_set_id"], "revision": 1}
+    ]
+    assert dynamic[0]["metadata"]["proposal_evidence_set_ref"] == {
+        "object_id": proposal_receipt["evidence_set_id"],
+        "revision": 1,
+    }
+
+    dependencies = store.list_payloads(
+        object_type=ObjectType.DEPENDENCY,
+        subject_id="user_1",
+    )
+    proposal_dependencies = [
+        item for item in dependencies
+        if item.get("dependency_type") in {
+            "dimension_definition_uses_evidence_set",
+            "dimension_derivation_uses_evidence_set",
+            "dimension_evidence_set_contains_source",
+        }
+    ]
+    assert {
+        item["dependency_type"] for item in proposal_dependencies
+    } == {
+        "dimension_definition_uses_evidence_set",
+        "dimension_derivation_uses_evidence_set",
+        "dimension_evidence_set_contains_source",
+    }
+    assert any(
+        item["dependent_ref"]["object_id"] == proposal_receipt["dimension_id"]
+        and item["dependency_ref"]["object_id"] == proposal_receipt["evidence_set_id"]
+        for item in proposal_dependencies
+    )
+    assert any(
+        item["dependent_ref"]["object_id"] == proposal_receipt["derivation_id"]
+        and item["dependency_ref"]["object_id"] == proposal_receipt["evidence_set_id"]
+        for item in proposal_dependencies
+    )
+    assert any(
+        item["dependent_ref"]["object_id"] == proposal_receipt["evidence_set_id"]
+        and item["dependency_ref"]["object_id"] == evidence.object_id
+        and item["dependency_ref"]["revision"] == 1
+        for item in proposal_dependencies
+    )
+
 
 def test_resident_model_can_move_candidate_dimension_into_trial(tmp_path):
     db = tmp_path / "world.db"
