@@ -356,6 +356,34 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     )
     index.catch_up()
 
+    # The automatic first-turn recommendation path must revalidate already-built
+    # summaries against the newly confirmed source exclusion before prompt entry.
+    auto_observed = {}
+
+    def auto_model(snapshot):
+        card_ids = {card["object_id"] for card in snapshot.cockpit["memory_cards"]}
+        auto_observed["card_ids"] = card_ids
+        assert historical_day.object_id not in card_ids
+        assert historical_week.object_id not in card_ids
+        assert noise.object_id not in card_ids
+        return ModelDirective(response="synthetic automatic recall rejected stale summaries")
+
+    auto_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=auto_model,
+        subject_id="user_1",
+    )
+    auto_result = auto_runtime.run_turn(
+        session_id="garbage-summary-auto-recommendation-after-review",
+        turn_index=1,
+        user_input="Before, revisit the synthetic garbage sentinel memory.",
+        current_topic="garbage sentinel",
+        occurred_at=DAY + timedelta(days=1, hours=3, minutes=1),
+    )
+    assert auto_result.runtime.response == "synthetic automatic recall rejected stale summaries"
+    assert "card_ids" in auto_observed
+
     # The chat retrieval boundary must enforce the newly confirmed exclusion,
     # not merely the summary-builder's source filter. Historical World objects
     # remain intact and CURRENT in storage; only model-facing retrieval omits them.
