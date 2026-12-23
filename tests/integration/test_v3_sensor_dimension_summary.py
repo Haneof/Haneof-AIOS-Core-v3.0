@@ -14,7 +14,7 @@ def test_wearable_observations_keep_dimensions_and_reach_scheduler_summaries(tmp
     db = tmp_path / "sensor-world.sqlite"
     store = SQLiteWorldStore(db)
     index = WorldSearchIndex(db, store=store)
-    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1", index=index)
     now = utc_now()
 
     _, motion = pipeline.ingest_imu_stream(
@@ -35,6 +35,7 @@ def test_wearable_observations_keep_dimensions_and_reach_scheduler_summaries(tmp
     )
 
     assert motion and vitals and audio is not None and camera is not None
+    assert index.watermark() == store.current_world_revision()
     expected = {
         "dim:wearable_motion",
         "dim:wearable_vitals",
