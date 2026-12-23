@@ -481,6 +481,29 @@ class AISelfMindTracker:
         ).encode("utf-8")
         promise_id = f"clm_promise_{hashlib.sha256(identity_material).hexdigest()[:16]}"
 
+        normalized_context_refs: list[ObjectRef] = []
+        for context_ref in context_evidence_refs:
+            if context_ref.revision is None:
+                raise ValueError("context_evidence_refs requires pinned revisions")
+            source_payload = self.store.get_payload(
+                context_ref.object_id,
+                revision=context_ref.revision,
+            )
+            source_evidence = EvidenceSet.model_validate(source_payload)
+            if source_evidence.stale:
+                raise ValueError(
+                    f"context evidence {context_ref.object_id}@{context_ref.revision} is stale"
+                )
+            normalized_context_refs.append(context_ref)
+        normalized_context_refs = sorted(
+            set(normalized_context_refs),
+            key=lambda item: (item.object_id, int(item.revision or 0)),
+        )
+        source_refs = [
+            SourceRef(object_id=item.object_id, revision=item.revision)
+            for item in normalized_context_refs
+        ]
+
         meta = {
             "promise_status": PromiseStatus.PROMISED.value,
             "accounting_type": "DEBIT_LIABILITY",
@@ -505,6 +528,7 @@ class AISelfMindTracker:
                 or existing_claim.metadata.get("due_time")
                 != (due_dt.isoformat() if due_dt else None)
                 or existing_claim.metadata.get("target_user_id") != self.user_subject_id
+                or existing_claim.source_refs != source_refs
             ):
                 raise ValueError("promise identity conflict for the same event identity")
             revision_record = self.store.object_revision_record(
@@ -532,6 +556,7 @@ class AISelfMindTracker:
             learned_at=learned_at,
             recorded_at=learned_at,
             created_by="ai_self:promise_engine",
+            source_refs=source_refs,
             claimant_id=self.ai_subject_id,
             claim_type=ClaimType.PROMISE,
             content=clean_desc,
