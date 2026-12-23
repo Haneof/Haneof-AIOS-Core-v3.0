@@ -539,6 +539,13 @@ class FusedTurnRuntime:
         self._active_review_request: PeriodicReviewRequest | None = None
         self._active_user_turn_execution_id: str | None = None
 
+        # Auxiliary provider passes (e.g. dimension summaries) do not run through
+        # CognitiveRuntime's main model loop. Bind them to the same non-World ledger.
+        summary_provider = getattr(dimension_summary_handler, "__self__", None)
+        recorder_setter = getattr(summary_provider, "set_model_call_recorder", None)
+        if callable(recorder_setter):
+            recorder_setter(self._record_auxiliary_model_call)
+
         registry = CapabilityRegistry()
         registry.register(
             CapabilitySpec(
@@ -4091,6 +4098,9 @@ class FusedTurnRuntime:
         max_jobs: int = 64,
         dimensions: Sequence[str] | None = None,
     ) -> SummaryScheduleResult:
+        previous_meter_time = self._active_meter_time
+        self._active_meter_time = now
+        try:
         """Run deterministic summary scheduling with model-generated content.
 
         This is maintenance, not resident cognition. The scheduler chooses only
@@ -4102,12 +4112,42 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 "dimension_summary_handler is required for semantic dimension summaries"
             )
-        parsed = tuple(SummaryScale(item) for item in scales)
-        return self.dimension_summary_scheduler.run_due(
-            now=now,
-            scales=parsed,
-            max_jobs=max_jobs,
-            dimensions=dimensions,
+            parsed = tuple(SummaryScale(item) for item in scales)
+            return self.dimension_summary_scheduler.run_due(
+                now=now,
+                scales=parsed,
+                max_jobs=max_jobs,
+                dimensions=dimensions,
+            )
+        finally:
+            self._active_meter_time = previous_meter_time
+
+    def _record_auxiliary_model_call(
+        self,
+        call_kind: str,
+        usage: ModelUsage | None,
+        provenance: ModelCallProvenance | None,
+    ) -> None:
+        """Record non-turn provider calls without writing provenance into World."""
+        if usage is None and provenance is None:
+            return
+        recorded_at = self._active_meter_time or self._active_turn_time
+        if recorded_at is None:
+            raise RuntimeError(
+                f"auxiliary model call {call_kind!r} has no active metering timestamp"
+            )
+        self.metering.record_model_call(
+            subject_id=self.subject_id,
+            world_revision=int(self.store.current_world_revision()),
+            recorded_at=recorded_at,
+            execution_class="background",
+            wake_id=self._active_wake_id,
+            session_id=self._active_session_id,
+            wake_reason=call_kind,
+            model_round_index=0,
+            usage=usage,
+            provenance=provenance,
+            background_attempt_id=None,
         )
 
     def _structured_topic_history_signal(
