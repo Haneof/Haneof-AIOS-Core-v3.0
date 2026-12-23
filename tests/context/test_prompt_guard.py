@@ -183,6 +183,73 @@ def test_prompt_guard_rejects_invalidated_facts_and_honors_historical_cutoff(tmp
     assert historical == PromptCardCheck(ok=True, reason="ok")
 
 
+
+def test_all_recall_paths_share_invalidation_knowledge_cutoff(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "shared-invalidation.db")
+    index = WorldSearchIndex(store.db_path, store=store)
+    _commit(
+        store,
+        _observation("obs_shared_invalidation", 1, "错误偏好应被隐藏", NOW),
+        "shared-invalidation-seed",
+    )
+    index.rebuild()
+    invalidated_at = NOW + timedelta(minutes=5)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "INSERT INTO search_annotations "
+            "(annotation_id, target_object_id, target_object_type, reinterpretation_claim, "
+            "is_invalidating, created_at, created_by, dimension) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "ann_shared_invalidation",
+                "obs_shared_invalidation",
+                "observation",
+                "该记忆已被纠正",
+                1,
+                invalidated_at.isoformat(),
+                "test.prompt_guard",
+                "dim:user_ai_interaction",
+            ),
+        )
+
+    current_search = index.search_mind(("错误偏好",), subject="user_1")
+    historical_search = index.search_mind(
+        ("错误偏好",), subject="user_1", as_of=NOW + timedelta(minutes=1)
+    )
+    current_recall = index.recall_candidates("错误偏好", subject="user_1")
+    historical_recall = index.recall_candidates(
+        "错误偏好", subject="user_1", as_of=NOW + timedelta(minutes=1)
+    )
+    with index._connect() as conn:
+        current_vector = index._verify_vector_candidates(
+            conn,
+            [("obs_shared_invalidation", 1, 0.99)],
+            subject="user_1",
+            dimension=None,
+            object_types=None,
+            time_range=None,
+            include_inactive=False,
+        )
+        historical_vector = index._verify_vector_candidates(
+            conn,
+            [("obs_shared_invalidation", 1, 0.99)],
+            subject="user_1",
+            dimension=None,
+            object_types=None,
+            time_range=None,
+            include_inactive=False,
+            as_of=NOW + timedelta(minutes=1),
+        )
+
+    assert "obs_shared_invalidation" not in {hit.object_id for hit in current_search.hits}
+    assert "obs_shared_invalidation" in {hit.object_id for hit in historical_search.hits}
+    assert "obs_shared_invalidation" not in {hit.object_id for hit in current_recall.hits}
+    assert "obs_shared_invalidation" in {hit.object_id for hit in historical_recall.hits}
+    assert current_vector == []
+    assert [item["revision"] for item in historical_vector] == [1]
+
+
+
 def test_context_controller_fails_closed_per_card_without_losing_other_context(tmp_path):
     good = _card("obs_good", 1, "保留的记忆")
     bad = _card("obs_bad", 1, "不应泄漏的失效记忆")
