@@ -10,7 +10,7 @@ truth and never injects history when the current conversation has no valid topic
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -177,6 +177,7 @@ class ProactiveMemoryRecommender:
         *,
         current_topic: str | None,
         subject_id: str | None = None,
+        source_subject_ids: Sequence[str] | None = None,
         exclude_session_id: str | None = None,
         limit: int | None = None,
         history_needed: bool | None = None,
@@ -209,12 +210,51 @@ class ProactiveMemoryRecommender:
 
 
         take = self.default_limit if limit is None else max(1, int(limit))
-        page = self.index.hybrid_recall(
-            topic,
-            vector_index=self.vector_index,
-            subject=subject_id,
-            as_of=as_of,
-            limit=max(take * 4, take),
+        if source_subject_ids is None:
+            query_subjects: tuple[str | None, ...] = (subject_id,)
+        else:
+            query_subjects = tuple(dict.fromkeys(
+                str(item).strip()
+                for item in source_subject_ids
+                if str(item).strip()
+            ))
+            if not query_subjects:
+                query_subjects = (subject_id,)
+
+        # Query each authorized World independently. The index applies the
+        # subject filter before keyword/vector candidate selection; merging only
+        # the bounded result pages prevents cross-subject Top-K starvation.
+        pages = [
+            self.index.hybrid_recall(
+                topic,
+                vector_index=self.vector_index,
+                subject=query_subject,
+                as_of=as_of,
+                limit=max(take * 4, take),
+            )
+            for query_subject in query_subjects
+        ]
+        merged_hits = [
+            (subject_rank, hit)
+            for subject_rank, page in enumerate(pages)
+            for hit in page.hits
+        ]
+        merged_hits.sort(
+            key=lambda item: (
+                -int(item[1].score),
+                item[0],
+                item[1].subject_id,
+                item[1].object_id,
+                item[1].revision,
+            )
+        )
+        page_world_revision = max(
+            (page.world_revision for page in pages),
+            default=current_world_revision,
+        )
+        page_index_watermark = min(
+            (page.index_watermark for page in pages),
+            default=self.index.watermark(),
         )
 
         cards: list[MemoryCard] = []
@@ -239,7 +279,7 @@ class ProactiveMemoryRecommender:
                 if len(cards) >= take:
                     break
 
-        for hit in page.hits:
+        for _subject_rank, hit in merged_hits:
             if len(cards) >= take:
                 break
             ref = (hit.object_id, hit.revision)
@@ -418,8 +458,8 @@ class ProactiveMemoryRecommender:
         return RecommendationBundle(
             current_topic=topic,
             topic_gate_open=True,
-            world_revision=page.world_revision,
-            index_watermark=page.index_watermark,
+            world_revision=page_world_revision,
+            index_watermark=page_index_watermark,
             cards=tuple(cards),
             reason=reason,
         )
