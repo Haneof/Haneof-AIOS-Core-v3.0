@@ -70,6 +70,67 @@ def test_vertical_slice_proactively_remembers_then_writes_new_turn(tmp_path):
     assert any(hit.object_id == result.conversation_commit.user_observation_id for hit in page.hits)
 
 
+def test_fused_runtime_proactively_recalls_ai_self_world_by_current_topic(tmp_path):
+    db = tmp_path / "runtime-ai-self-recall.db"
+    store = SQLiteWorldStore(db)
+    occurred = NOW - timedelta(days=1)
+    ai_memory = Observation(
+        object_id="obs:runtime-ai-self:rapport-trajectory",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(occurred),
+        learned_at=occurred,
+        recorded_at=occurred,
+        created_by="test:runtime_ai_self_recall",
+        source_kind="ai_self_mind",
+        modality="text",
+        value="AI-self rapport trajectory tracks fulfilled promises, mutual trust, and long-term commitments.",
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "rapport_tier": "亲和陪伴",
+        },
+    )
+    store.commit(
+        [ai_memory],
+        OperationRequest(
+            operation_name="test.seed_runtime_ai_self_recall",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic AI-self memory for full-turn retrieval",
+            idempotency_key="test:runtime-ai-self-recall",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    def model(snapshot):
+        cards = snapshot.cockpit["memory_cards"]
+        ai_cards = [
+            card for card in cards
+            if card["object_id"] == ai_memory.object_id
+        ]
+        assert len(ai_cards) == 1
+        assert ai_cards[0]["dimension"] == "dim:ai_rapport_depth"
+        return ModelDirective(response="我找到了自己的承诺与信任轨迹。")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    result = runtime.run_turn(
+        session_id="ai-self-recall-current-turn",
+        turn_index=1,
+        user_input="请回顾你自己的 fulfilled promises mutual trust rapport trajectory。",
+        current_topic="fulfilled promises mutual trust rapport trajectory",
+        occurred_at=NOW,
+    )
+
+    assert result.recommendation.cards
+    assert any(card.object_id == ai_memory.object_id for card in result.recommendation.cards)
+    assert result.runtime.response == "我找到了自己的承诺与信任轨迹。"
+
+
 def test_assistant_raw_dialogue_stays_available_to_explicit_search(tmp_path):
     db = tmp_path / "world.db"
     store = SQLiteWorldStore(db)
