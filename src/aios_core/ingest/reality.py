@@ -308,6 +308,10 @@ class MechanicalSeriesPolicy(BaseModel):
     max_gap_seconds: FiniteFloat = Field(default=300.0, gt=0.0)
 
 
+class SourceIdentityConflict(ValueError):
+    """An existing source identity was replayed with changed canonical content."""
+
+
 @dataclass(frozen=True, slots=True)
 class IngestReceipt:
     observation_id: str
@@ -551,7 +555,7 @@ class RealityIngestService:
             ).get("source_digest")
             new_digest = observation.metadata["source_digest"]
             if existing_digest != new_digest:
-                raise ValueError(
+                raise SourceIdentityConflict(
                     "source record identity conflict: same subject/adapter/external "
                     "id/revision arrived with different fact or adapter semantics"
                 )
@@ -608,8 +612,13 @@ class RealityIngestService:
         try:
             record = RealityRecord.model_validate(dict(payload))
             return self.ingest_record(spec, record)
+        except SourceIdentityConflict:
+            # A replay under the same external identity is not a malformed
+            # input record. Surface it to the adapter caller; do not disguise
+            # a data-integrity conflict as an ordinary ingest-failure audit.
+            raise
         except (ValidationError, ValueError) as exc:
-            errors: list[dict[str, str]] = []
+            errors: list[dict[str, str]] =
             if isinstance(exc, ValidationError):
                 for error in exc.errors(include_input=False):
                     errors.append(
