@@ -303,9 +303,18 @@ class WorldVectorIndex:
                     values = [float(value) for value in vector]
                     if len(values) != int(self.provider.dim):
                         raise RuntimeError("embedding provider returned wrong vector dimension")
-                    norm = math.sqrt(sum(value * value for value in values))
-                    if norm:
-                        values = [value / norm for value in values]
+                    if any(not math.isfinite(value) for value in values):
+                        raise RuntimeError(
+                            "embedding provider returned non-finite vector values"
+                        )
+                    norm = math.hypot(*values)
+                    if not math.isfinite(norm):
+                        raise RuntimeError("embedding provider returned an invalid vector norm")
+                    if norm == 0.0:
+                        # A zero document embedding cannot contribute semantic recall.
+                        # Omit it rather than materializing a useless zero vector row.
+                        continue
+                    values = [value / norm for value in values]
                     vectors[(oid, rev)] = struct.pack("<" + "f" * len(values), *values)
 
         # Phase 3: write + advance watermark (short transaction).
@@ -421,7 +430,11 @@ class WorldVectorIndex:
         expected_dim = int(self.provider.dim)
         if len(qvec) != expected_dim:
             raise RuntimeError("embedding provider returned wrong query dimension")
-        norm = math.sqrt(sum(value * value for value in qvec))
+        if any(not math.isfinite(value) for value in qvec):
+            raise RuntimeError("embedding provider returned non-finite query vector values")
+        norm = math.hypot(*qvec)
+        if not math.isfinite(norm):
+            raise RuntimeError("embedding provider returned an invalid query vector norm")
         if norm == 0.0:
             return []
         qvec = [value / norm for value in qvec]
