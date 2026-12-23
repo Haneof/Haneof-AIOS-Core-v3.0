@@ -2010,7 +2010,10 @@ class WorldSearchIndex:
             row = rows.get((oid, rev))
             if row is None:
                 continue
-            if latest.get(oid) != rev:
+            # The projection's latest revision is authoritative only for the
+            # current view. Historical reads may legitimately select an older
+            # World revision, which is verified against the payload at as_of below.
+            if cutoff is None and latest.get(oid) != rev:
                 continue
             object_type = str(row["object_type"])
             if object_type == "reinterpretation":
