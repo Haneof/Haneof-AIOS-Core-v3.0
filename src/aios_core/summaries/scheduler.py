@@ -185,11 +185,40 @@ class MultiScaleSummaryScheduler:
                 allowed_subject_ids=self.source_subject_ids,
             )
         )
+        self._cognitive_derivation_schedulers: dict[
+            str, CognitiveDerivationScheduler
+        ] = {subject_id: self.cognitive_derivation_scheduler}
+
+    def _derivation_scheduler_for_owner(
+        self,
+        owner: str,
+    ) -> CognitiveDerivationScheduler:
+        scheduler = self._cognitive_derivation_schedulers.get(owner)
+        if scheduler is None:
+            scheduler = CognitiveDerivationScheduler(
+                store=self.store,
+                index=self.index,
+                subject_id=owner,
+                allowed_subject_ids=(owner,),
+            )
+            self._cognitive_derivation_schedulers[owner] = scheduler
+        return scheduler
 
     def reconcile_cognitive_derivation(self) -> CognitiveDerivationReconcileResult:
-        """Re-ensure durable C14 opportunities after process restart."""
+        """Re-ensure durable C14 opportunities independently for each owner."""
 
-        return self.cognitive_derivation_scheduler.reconcile()
+        results = [
+            scheduler.reconcile()
+            for _owner, scheduler in sorted(self._cognitive_derivation_schedulers.items())
+        ]
+        return CognitiveDerivationReconcileResult(
+            examined=sum(result.examined for result in results),
+            scheduled=tuple(
+                receipt
+                for result in results
+                for receipt in result.scheduled
+            ),
+        )
 
     def _source_payloads(self) -> list[dict]:
         return [payload for subject in self.source_subject_ids
@@ -198,8 +227,8 @@ class MultiScaleSummaryScheduler:
     def active_dimensions(self) -> tuple[str, ...]:
         payloads = self._source_payloads()
         terminal = {"merged", "split", "rejected", "archived"}
-        terminal_keys: set[str] = set()
-        active_definition_keys: set[str] = set()
+        terminal_owners: set[tuple[str, str]] = set()
+        dimensions: set[str] = set()
 
         for payload in payloads:
             if str(payload.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value:
@@ -208,23 +237,26 @@ class MultiScaleSummaryScheduler:
             key = metadata.get("dimension_key") if isinstance(metadata, dict) else None
             if not isinstance(key, str) or not key.strip():
                 continue
+            owner = str(payload.get("subject_id") or "")
+            if not owner:
+                continue
             lifecycle = str(payload.get("lifecycle") or "").strip().lower()
             if lifecycle in terminal:
-                terminal_keys.add(key.strip())
+                terminal_owners.add((owner, key.strip()))
             else:
-                active_definition_keys.add(key.strip())
+                dimensions.add(key.strip())
 
-        dimensions: set[str] = set(active_definition_keys)
         for payload in payloads:
             object_type = str(payload.get("object_type") or "")
             if object_type == ObjectType.DIMENSION_DEFINITION.value:
                 continue
             dimension = derive_dimension(payload, object_type)
+            owner = str(payload.get("subject_id") or "")
             if (
                 dimension
                 and dimension != "dim_unclassified"
-                and dimension != DIGEST_DIMENSION  # digest is scheduled below, never re-discovered
-                and dimension not in terminal_keys
+                and dimension != DIGEST_DIMENSION
+                and (owner, dimension) not in terminal_owners
             ):
                 dimensions.add(dimension)
         return tuple(sorted(dimensions))
@@ -512,7 +544,7 @@ class MultiScaleSummaryScheduler:
                             failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
                             continue
                         commits.append(committed)
-                        self.cognitive_derivation_scheduler.ensure(
+                        self._derivation_scheduler_for_owner(owner).ensure(
                             ObjectRef(
                                 object_id=committed.object_id,
                                 revision=committed.revision,
