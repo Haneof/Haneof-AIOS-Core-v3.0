@@ -1335,11 +1335,15 @@ class GrokStreamingProvider:
             "from CURRENT CLAIM CARDS and domain must match. Never invent evidence refs, "
             "owner IDs or dimensions: runtime binds exact current-turn evidence. "
             "Every maintenance action requires a concise reason. Be conservative; "
-            "uncertainty means silence. Keep statements concise in the user's language.\n"
+            "When evidence is insufficient but a current claim is relevant, emit "
+            "defer_ai_world_claim with its domain and a reason; this records an "
+            "UNCERTAIN decision only and must not change the Claim.\n"
+            "Keep statements concise in the user's language.\n"
             '{"call":"commit_ai_world_claim","arguments":{"domain":"user_understanding","statement":"用户长期维护 AIOS。","confidence":0.95,"tags":["core_context"]}}\n'
             '{"call":"keep_ai_world_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"同一事实的改述。"}}\n'
             '{"call":"revise_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确更正。","replacement_content":"更正后的事实。","confidence":0.96}}\n'
             '{"call":"retract_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确撤回。"}}'
+            '{"call":"defer_ai_world_claim","arguments":{"domain":"user_understanding","reason":"现有证据无法确定是否需要修订。"}}'
         )
         user_content = (
             f"USER MESSAGE:\\n{user_input}\\n\\nASSISTANT REPLY:\\n{assistant_text}"
@@ -1359,6 +1363,7 @@ class GrokStreamingProvider:
             {"name": "keep_ai_world_claim"},
             {"name": "revise_claim"},
             {"name": "retract_claim"},
+            {"name": "defer_ai_world_claim"},
         ]
         calls = self._extract_capability_calls(text, catalog)
         by_ref = {(item["object_id"], item["revision"]): item for item in candidates}
@@ -1403,6 +1408,8 @@ class GrokStreamingProvider:
                     })
             elif call.name == "retract_claim":
                 actions.append({"action": "retract", "domain": domain, "target_ref": exact_ref, "reason": reason})
+            elif call.name == "defer_ai_world_claim":
+                actions.append({"action": "uncertain", "domain": domain, "reason": reason})
         return actions
 
     def as_executor(self, model: str | None = None) -> Callable[[str, dict[str, Any]], str]:
