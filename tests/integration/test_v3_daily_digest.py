@@ -1312,7 +1312,9 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         assert (original_day["object_id"], 3) in retrieved
         assert (original_digest["object_id"], 3) in retrieved
         assert (original_day["object_id"], 1) not in retrieved
+        assert (original_day["object_id"], 2) not in retrieved
         assert (original_digest["object_id"], 1) not in retrieved
+        assert (original_digest["object_id"], 2) not in retrieved
         return ModelDirective(response="当前回合已读取补录事实、新总结及更新后的 AI Self/User 认知。")
 
     chat_runtime = FusedTurnRuntime(
