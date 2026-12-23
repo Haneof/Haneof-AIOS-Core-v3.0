@@ -245,17 +245,26 @@ class AISelfMindTracker:
         if not promises:
             return
         latest_state_time = max(item.state_changed_at for item in promises)
-        # This call is evidence-keyed and idempotent. It writes only when the
-        # latest durable promise-state snapshot has no corresponding curve point.
-        self.record_rapport_snapshot(known_at=latest_state_time)
+        # Reconstruct the latest durable state using what is known now. The
+        # point retains its historical event time while its knowledge timestamp
+        # remains the actual recovery time.
+        self.record_rapport_snapshot(
+            known_at=latest_state_time,
+            knowledge_cutoff=datetime.now(timezone.utc),
+        )
 
     def record_rapport_snapshot(
         self,
         *,
         known_at: datetime,
+        knowledge_cutoff: datetime | None = None,
     ) -> DimensionCurvePointReceipt | None:
-        """Persist an evidence-backed AI-Self rapport snapshot at a knowledge cut."""
-        cutoff = as_utc(known_at, "known_at")
+        """Persist an evidence-backed snapshot with separate event and knowledge times."""
+        point_time = as_utc(known_at, "known_at")
+        cutoff = as_utc(
+            knowledge_cutoff or datetime.now(timezone.utc),
+            "knowledge_cutoff",
+        )
         promises = self.get_all_promises(as_of=cutoff)
         assessment = self.evaluate_rapport(as_of=cutoff)
         dimension = self.store.get_payload("dim:ai_rapport_depth")
@@ -300,7 +309,7 @@ class AISelfMindTracker:
         )
         evidence_digest = hashlib.sha256(
             (
-                f"{self.ai_subject_id}|{cutoff.isoformat()}|{evidence_material}"
+                f"{self.ai_subject_id}|{point_time.isoformat()}|{evidence_material}"
             ).encode("utf-8")
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
@@ -308,7 +317,7 @@ class AISelfMindTracker:
         evidence = EvidenceSet(
             object_id=evidence_id,
             subject_id=self.ai_subject_id,
-            occurred=TemporalExtent.point(cutoff),
+            occurred=TemporalExtent.point(point_time),
             learned_at=snapshot_recorded_at,
             recorded_at=snapshot_recorded_at,
             created_by="ai_self:rapport_curve",
@@ -368,13 +377,14 @@ class AISelfMindTracker:
                 return None
         return self.dimension_curves.record_point(
             dimension_ref=dimension_ref,
-            point_time=cutoff,
+            point_time=point_time,
             value=assessment.rapport_score,
             confidence=0.8,
             granularity="hour",
             source_evidence_set_ref=evidence_ref,
             created_by="ai_self:rapport_curve",
             recorded_at=snapshot_recorded_at,
+            learned_at=snapshot_recorded_at,
             identity_key=evidence_id,
             metadata={
                 "dimension": "dim:ai_rapport_depth",
