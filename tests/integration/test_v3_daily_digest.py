@@ -1057,8 +1057,10 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         ),
     )
     late_observation = store.get_payload(late_receipt.observation_id)
-    assert late_observation["occurred"]["start"].startswith("2026-09-20T06:00:00")
-    assert late_observation["learned_at"].startswith("2026-09-21T00:02:00")
+    assert datetime.fromisoformat(late_observation["occurred"]["start"]) == (
+        DAY + timedelta(hours=6)
+    )
+    assert datetime.fromisoformat(late_observation["learned_at"]) == learned_late_at
     assert late_receipt.reused_existing is False
     assert late_observation["metadata"]["adapter_id"] == "external.backfill.v1"
     assert late_observation["metadata"]["provenance"]["backfill"] is True
@@ -1142,6 +1144,9 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
         scales=(SummaryScale.DAY,),
         max_jobs=32,
     )
+    # Continue the lifecycle against the freshly reopened durable instances.
+    store = restarted_store
+    index = restarted_index
 
     current_day = store.get_payload(original_day["object_id"])
     current_digest = store.get_payload(original_digest["object_id"])
