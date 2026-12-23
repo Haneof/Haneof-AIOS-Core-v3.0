@@ -11,6 +11,7 @@ vertical slice stays green.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -288,7 +289,7 @@ class FusedTurnRuntime:
         round_summary_handler: Callable[[RoundSummaryRequest], str] | None = None,
         dimension_summary_handler: Callable[[DimensionSummaryInput], str] | None = None,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
-        durable_fact_extractor: Callable[[str, str], Sequence[Mapping[str, Any]]] | None = None,
+        durable_fact_extractor: Callable[..., Sequence[Mapping[str, Any]]] | None = None,
         recent_turn_limit: int = 8,
         summary_chunk_turns: int = 12,
         max_round_summaries_per_turn: int = 1,
@@ -540,6 +541,17 @@ class FusedTurnRuntime:
         self._active_wake_source: WakeSource | None = None
         self._active_review_request: PeriodicReviewRequest | None = None
         self._active_user_turn_execution_id: str | None = None
+        self._durable_extractor_accepts_current_claims = False
+        if durable_fact_extractor is not None:
+            try:
+                params = inspect.signature(durable_fact_extractor).parameters.values()
+                self._durable_extractor_accepts_current_claims = any(
+                    item.name == "current_claims"
+                    or item.kind is inspect.Parameter.VAR_KEYWORD
+                    for item in params
+                )
+            except (TypeError, ValueError):
+                self._durable_extractor_accepts_current_claims = False
 
         # Auxiliary provider passes (e.g. dimension summaries) do not run through
         # CognitiveRuntime's main model loop. Bind them to the same non-World ledger.
@@ -4734,57 +4746,119 @@ class FusedTurnRuntime:
             occurred_at=occurred_at,
         )
 
-        # T2' extraction runs only after BOTH source observations are durable.
-        # User-understanding facts pin the user's words. Relationship and AI-Self
-        # commitments pin both the user's initiating reality and the assistant's
-        # exact output; assistant prose alone is AI cognition, not a grounding leaf.
+        # T2' receives current claim cards for semantic maintenance. Core binds
+        # evidence to this turn and validates exact target revision/domain/owner.
         if self.durable_fact_extractor is not None and assistant_text.strip():
             self._active_turn_time = occurred_at
+            self._active_meter_time = occurred_at
+            self._active_session_id = session
             try:
                 self.index.catch_up()
-                raw_facts = self.durable_fact_extractor(user_input, assistant_text)
+                current_claims = [
+                    {
+                        "object_id": item.object_id, "revision": item.revision,
+                        "domain": item.domain.value, "subject_id": item.subject_id,
+                        "dimension": item.dimension, "statement": item.statement,
+                        "scope_key": item.scope_key, "confidence": item.confidence,
+                        "tags": list(item.tags),
+                    }
+                    for item in self.ai_world.current(
+                        domains=(AIWorldDomain.USER_UNDERSTANDING,
+                                 AIWorldDomain.RELATIONSHIP, AIWorldDomain.SELF),
+                        limit=200,
+                    )
+                ]
+                if self._durable_extractor_accepts_current_claims:
+                    raw_facts = self.durable_fact_extractor(
+                        user_input, assistant_text, current_claims=current_claims
+                    )
+                else:
+                    raw_facts = self.durable_fact_extractor(user_input, assistant_text)
+                current_by_ref = {
+                    (item["object_id"], item["revision"]): item for item in current_claims
+                }
                 persisted: list[dict[str, Any]] = []
                 for fact in raw_facts:
                     if not isinstance(fact, Mapping):
                         continue
-                    domain = str(fact.get("domain", "")).strip()
+                    domain = str(fact.get("domain") or "").strip()
                     if domain not in {
                         AIWorldDomain.USER_UNDERSTANDING.value,
-                        AIWorldDomain.RELATIONSHIP.value,
-                        AIWorldDomain.SELF.value,
+                        AIWorldDomain.RELATIONSHIP.value, AIWorldDomain.SELF.value,
                     }:
                         continue
-                    evidence_refs = [
-                        {
-                            "object_id": user_commit.observation_id,
-                            "revision": 1,
-                        }
-                    ]
-                    if domain in {
-                        AIWorldDomain.RELATIONSHIP.value,
-                        AIWorldDomain.SELF.value,
-                    }:
-                        evidence_refs.append(
-                            {
-                                "object_id": assistant_commit.observation_id,
-                                "revision": 1,
-                            }
-                        )
-                    persisted.append(
-                        self._commit_ai_world_claim(
-                            domain=domain,
-                            statement=str(fact.get("statement", "")),
+                    action = str(fact.get("action") or "add").strip().lower()
+                    evidence_refs = [{"object_id": user_commit.observation_id, "revision": 1}]
+                    if domain in {AIWorldDomain.RELATIONSHIP.value, AIWorldDomain.SELF.value}:
+                        evidence_refs.append({
+                            "object_id": assistant_commit.observation_id, "revision": 1
+                        })
+                    if action == "add":
+                        persisted.append(self._commit_ai_world_claim(
+                            domain=domain, statement=str(fact.get("statement") or ""),
                             evidence_refs=evidence_refs,
                             confidence=float(fact.get("confidence", 0.9)),
-                            tags=tuple(fact.get("tags") or ["core_context"]),
-                            dedupe=True,
-                        )
-                    )
+                            tags=tuple(fact.get("tags") or ["core_context"]), dedupe=True,
+                        ))
+                        continue
+                    if action in {"keep", "revise", "retract"}:
+                        target_ref = fact.get("target_ref")
+                        if not isinstance(target_ref, Mapping):
+                            raise ValueError("T2' action lacks exact target_ref")
+                        target_id = str(target_ref.get("object_id") or "")
+                        target_revision = target_ref.get("revision")
+                        if (not target_id or not isinstance(target_revision, int)
+                                or isinstance(target_revision, bool)):
+                            raise ValueError("T2' target_ref is invalid")
+                        candidate = current_by_ref.get((target_id, target_revision))
+                        if candidate is None or candidate["domain"] != domain:
+                            raise ValueError("T2' target is not a supplied current claim in this domain")
+                        latest = self.store.get_payload(target_id)
+                        metadata = latest.get("metadata")
+                        if (int(latest.get("revision") or 0) != target_revision
+                                or not isinstance(metadata, Mapping)
+                                or metadata.get("ai_world") is not True
+                                or metadata.get("ai_domain") != domain
+                                or latest.get("subject_id") != candidate["subject_id"]):
+                            raise ValueError("T2' target revision/owner/domain changed before write")
+                        reason = str(fact.get("reason") or "").strip()
+                        if not reason:
+                            raise ValueError("T2' action requires reason")
+                        exact = {"object_id": target_id, "revision": target_revision}
+                        if action == "keep":
+                            persisted.append({"action": "keep", "domain": domain,
+                                              "target_ref": exact, "duplicate": True,
+                                              "reason": reason})
+                        elif action == "revise":
+                            replacement = str(fact.get("replacement_statement") or "").strip()
+                            if not replacement:
+                                raise ValueError("T2' revise requires replacement_statement")
+                            persisted.append({"action": "revise", "domain": domain,
+                                "target_ref": exact, "duplicate": False,
+                                "revision": self._revise_claim(
+                                    target_ref=exact, reason=reason, evidence_refs=evidence_refs,
+                                    replacement_content=replacement,
+                                    confidence=float(fact.get("confidence", candidate["confidence"])),
+                                )})
+                        else:
+                            persisted.append({"action": "retract", "domain": domain,
+                                "target_ref": exact, "duplicate": False,
+                                "revision": self._retract_claim(
+                                    target_ref=exact, reason=reason, evidence_refs=evidence_refs
+                                )})
+                        continue
+                    if action == "uncertain":
+                        persisted.append({"action": "uncertain", "domain": domain,
+                                          "reason": str(fact.get("reason") or "insufficient evidence")})
+                        continue
+                    raise ValueError(f"unsupported T2' action {action!r}")
                 extracted_facts = tuple(persisted)
             except Exception as exc:  # noqa: BLE001
                 extraction_error = f"{type(exc).__name__}: {exc}"
             finally:
                 self._active_turn_time = None
+                self._active_meter_time = None
+                self._active_session_id = None
 
         commit = ConversationCommit(
             world_revision=assistant_commit.world_revision,
