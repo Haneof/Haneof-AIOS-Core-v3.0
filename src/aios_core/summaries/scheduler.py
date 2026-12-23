@@ -445,92 +445,75 @@ class MultiScaleSummaryScheduler:
                         subject_id=owner,
                     ):
                         prepared = service.prepare(
-                        dimension=dimension,
-                        granularity=scale.value,
-                        window_start=start,
-                        window_end=end,
-                        include_summary_sources=(scale is not SummaryScale.DAY),
-                        max_source_objects=self.dimension_source_caps.get(dimension),
-                    )
-                    job = ScheduledSummaryJob(
-                        dimension=dimension,
-                        scale=scale,
-                        window_start=start,
-                        window_end=end,
-                        source_count=len(prepared.sources),
-                    )
-                    jobs.append(job)
+                            dimension=dimension,
+                            granularity=scale.value,
+                            window_start=start,
+                            window_end=end,
+                            include_summary_sources=(scale is not SummaryScale.DAY),
+                            max_source_objects=self.dimension_source_caps.get(dimension),
+                        )
+                        job = ScheduledSummaryJob(
+                            dimension=dimension,
+                            scale=scale,
+                            window_start=start,
+                            window_end=end,
+                            source_count=len(prepared.sources),
+                        )
+                        jobs.append(job)
 
-                    if not prepared.sources:
-                        # A window that was previously summarized may become empty
-                        # after a source is superseded/retracted or admission changes.
-                        # Preserve the old dependency lineage in a forward STALE
-                        # revision instead of leaving an obsolete CURRENT summary.
+                        if not prepared.sources:
                             service.mark_stale_if_present(
-                            prepared,
-                            changed_at=current,
-                            reason="summary source window has no current admissible sources",
-                        )
-                        skipped_empty.append(job)
-                        continue
-                    if prepared.truncated:
-                        # Never publish an incomplete Summary as CURRENT. If this
-                        # window had an older CURRENT summary, forward-mark it STALE
-                        # because the durable source set is now known to be incomplete.
+                                prepared,
+                                changed_at=current,
+                                reason="summary source window has no current admissible sources",
+                            )
+                            skipped_empty.append(job)
+                            continue
+                        if prepared.truncated:
                             service.mark_stale_if_present(
-                            prepared,
-                            changed_at=current,
-                            reason="summary source window exceeds completeness cap",
-                        )
-                        truncated = True
-                        continue
-                    if self._unchanged(prepared):
-                        skipped_unchanged.append(job)
-                        continue
-                    # A source-window identity change invalidates the previous
-                    # CURRENT summary before model work; this stale transition is
-                    # observable even when the replacement generation later fails.
+                                prepared,
+                                changed_at=current,
+                                reason="summary source window exceeds completeness cap",
+                            )
+                            truncated = True
+                            continue
+                        if self._unchanged(prepared):
+                            skipped_unchanged.append(job)
+                            continue
                         service.mark_stale_if_present(
-                        prepared,
-                        changed_at=current,
-                        reason="summary source window changed; rebuilding from current sources",
-                    )
-                    if semantic_jobs >= max_jobs:
-                        truncated = True
-                        continue
-
-                    # Fail-soft: a model outage (timeout/504) on one window must
-                    # not abort the whole sweep. Record it, leave the world
-                    # untouched for that window, and let the next tick retry.
-                    try:
-                        content = self.summary_handler(prepared)
-                    except Exception as exc:  # noqa: BLE001
-                        failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
-                        continue
-                    if not isinstance(content, str) or not content.strip():
-                        failed.append(
-                            FailedSummaryJob(job=job, error="handler returned blank text")
-                        )
-                        continue
-                    try:
-                            committed = service.commit(
                             prepared,
-                            content=content,
-                            generated_at=current,
+                            changed_at=current,
+                            reason="summary source window changed; rebuilding from current sources",
                         )
-                    except Exception as exc:  # noqa: BLE001
-                        # Source-window races / CAS failures are expected under
-                        # concurrency: retry next tick instead of crashing.
-                        failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
-                        continue
-                    commits.append(committed)
-                    self.cognitive_derivation_scheduler.ensure(
-                        ObjectRef(
-                            object_id=committed.object_id,
-                            revision=committed.revision,
+                        if semantic_jobs >= max_jobs:
+                            truncated = True
+                            continue
+
+                        try:
+                            content = self.summary_handler(prepared)
+                        except Exception as exc:  # noqa: BLE001
+                            failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
+                            continue
+                        if not isinstance(content, str) or not content.strip():
+                            failed.append(FailedSummaryJob(job=job, error="handler returned blank text"))
+                            continue
+                        try:
+                            committed = service.commit(
+                                prepared,
+                                content=content,
+                                generated_at=current,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
+                            continue
+                        commits.append(committed)
+                        self.cognitive_derivation_scheduler.ensure(
+                            ObjectRef(
+                                object_id=committed.object_id,
+                                revision=committed.revision,
+                            )
                         )
-                    )
-                    semantic_jobs += 1
+                        semantic_jobs += 1
 
         # Cross-dimension daily digest: runs after every dimension's DAY
         # summaries so the digest always sees the freshest closed window.
