@@ -1328,4 +1328,4 @@ def test_late_arriving_observation_rebuilds_day_summary_and_daily_digest(tmp_pat
     )
     assert len(chat_result.runtime.capability_history) == 1
     assert chat_result.runtime.response == "当前回合已读取补录事实、新总结及更新后的 AI Self/User 认知。"
-    assert len(snapshots) == 4
+    assert len(snapshots) == 5
