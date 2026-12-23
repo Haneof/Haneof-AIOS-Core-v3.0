@@ -100,52 +100,64 @@ class AISelfMindTracker:
 
     def _ensure_ai_dimensions(self) -> None:
         """Ensure standard AI self cognitive dimensions exist in the store."""
-        # Check if dim:ai_promises_ledger exists
-        try:
-            self.store.get_payload("dim:ai_promises_ledger")
-        except Exception:
-            # Create standard self dimensions
-            now = datetime.now(timezone.utc)
-            d1 = DimensionDefinition(
-                object_id="dim:ai_promises_ledger",
+        # Discover each seed independently. A partially bootstrapped World must
+        # repair whichever axis is missing; checking only the promises ledger can
+        # leave the rapport axis absent indefinitely.
+        existing_ids = {
+            str(payload.get("object_id") or "")
+            for payload in self.store.iter_latest_payloads(
+                object_type=ObjectType.DIMENSION_DEFINITION,
                 subject_id=self.ai_subject_id,
-                occurred=TemporalExtent.point(now),
-                learned_at=now,
-                recorded_at=now,
-                created_by="system",
-                name="AI承诺负债与兑现账本",
-                description="复式记账法记录AI向用户做出的承诺与红字冲销记录",
-                data_shape="text",
-                # FIX-DIMENSION-SEED-NOT-VISIBLE: `_world_map_context` keys
-                # definitions by `metadata["dimension_key"]` and skips those without
-                # one, so a seed dimension written with empty metadata never appears
-                # in the WORLD MAP the resident model reads. The AI then cannot see
-                # an axis it is expected to feed.
-                metadata={"dimension_key": "dim:ai_promises_ledger"},
             )
-            d2 = DimensionDefinition(
-                object_id="dim:ai_rapport_depth",
-                subject_id=self.ai_subject_id,
-                occurred=TemporalExtent.point(now),
-                learned_at=now,
-                recorded_at=now,
-                created_by="system",
-                name="共生羁绊深度与默契历程",
-                description="AI与用户的互信、履约率与共生默契度量",
-                data_shape="scalar",
-                metadata={"dimension_key": "dim:ai_rapport_depth"},
-            )
-            try:
-                op = OperationRequest(
-                    operation_name="ai_self.bootstrap_dimensions",
-                    expected_world_revision=self.store.current_world_revision(),
-                    reason="Bootstrap AI self mind dimensions",
-                    idempotency_key="bootstrap_ai_self_dims",
-                    source_class=SourceClass.AI_COGNITION,
+        }
+        now = datetime.now(timezone.utc)
+        definitions: list[DimensionDefinition] = []
+        if "dim:ai_promises_ledger" not in existing_ids:
+            definitions.append(
+                DimensionDefinition(
+                    object_id="dim:ai_promises_ledger",
+                    subject_id=self.ai_subject_id,
+                    occurred=TemporalExtent.point(now),
+                    learned_at=now,
+                    recorded_at=now,
+                    created_by="system",
+                    name="AI承诺负债与兑现账本",
+                    description="复式记账法记录AI向用户做出的承诺与红字冲销记录",
+                    data_shape="text",
+                    metadata={"dimension_key": "dim:ai_promises_ledger"},
                 )
-                self.store.commit([d1, d2], op)
-            except Exception:
-                pass
+            )
+        if "dim:ai_rapport_depth" not in existing_ids:
+            definitions.append(
+                DimensionDefinition(
+                    object_id="dim:ai_rapport_depth",
+                    subject_id=self.ai_subject_id,
+                    occurred=TemporalExtent.point(now),
+                    learned_at=now,
+                    recorded_at=now,
+                    created_by="system",
+                    name="共生羁绊深度与默契历程",
+                    description="AI与用户的互信、履约率与共生默契度量",
+                    data_shape="scalar",
+                    metadata={"dimension_key": "dim:ai_rapport_depth"},
+                )
+            )
+        if definitions:
+            missing_ids = ",".join(sorted(item.object_id for item in definitions))
+            expected_revision = self.store.current_world_revision()
+            self.store.commit(
+                definitions,
+                OperationRequest(
+                    operation_name="ai_self.bootstrap_dimensions",
+                    arguments={"missing_dimensions": missing_ids.split(",")},
+                    expected_world_revision=expected_revision,
+                    reason="Bootstrap missing AI self mind dimensions",
+                    idempotency_key=(
+                        f"bootstrap_ai_self_dims:{missing_ids}:{expected_revision}"
+                    ),
+                    source_class=SourceClass.AI_COGNITION,
+                ),
+            )
 
         # FIX-DIMENSION-SEED-NOT-VISIBLE backfill: worlds bootstrapped before the
         # metadata fix already hold these definitions with `metadata == {}`, and the
