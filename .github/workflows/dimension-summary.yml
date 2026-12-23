@@ -10,6 +10,7 @@ on:
       - "src/aios_core/revision/**"
       - "src/aios_core/headless/core.py"
       - "src/aios_core/ingest/reality.py"
+      - "src/aios_core/ingest/multimodal_edge.py"
       - "src/aios_core/ingest/sensor_pipeline.py"
       - "src/aios_core/query/search.py"
       - "src/aios_core/runtime/turn_runtime.py"
