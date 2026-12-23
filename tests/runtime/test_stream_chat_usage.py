@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 from aios_core.runtime.grok_provider import GrokProviderConfig, GrokStreamingProvider
+from aios_core.runtime.metering import ModelMeteringLedger
+from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
 def _run_stream(lines: list[dict[str, Any]]):
@@ -42,7 +45,7 @@ def _run_stream(lines: list[dict[str, Any]]):
         server.server_close()
 
 
-def test_stream_chat_raw_sse_records_reasoning_and_cached_input_tokens():
+def test_stream_chat_raw_sse_records_reasoning_and_cached_input_tokens(tmp_path):
     request_id = "ordinary-stream-usage-001"
     model = "grok-raw-sse-test"
     text, usage, provenance = _run_stream([
@@ -79,8 +82,26 @@ def test_stream_chat_raw_sse_records_reasoning_and_cached_input_tokens():
     assert provenance.request_id == request_id
     assert provenance.model == model
 
+    # Close the real provider-parser -> usage object -> durable ledger path.
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    ledger = ModelMeteringLedger(store)
+    record = ledger.record_model_call(
+        subject_id="user_1",
+        world_revision=int(store.current_world_revision()),
+        recorded_at=datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc),
+        execution_class="user_interaction",
+        wake_reason="user_interaction",
+        model_round_index=0,
+        usage=usage,
+        provenance=provenance,
+    )
+    assert record.usage_source == "provider_reported"
+    assert record.reasoning_tokens == 7
+    assert record.cached_input_tokens == 96
+    assert record.total_tokens == 137
 
-def test_stream_chat_missing_raw_usage_is_explicitly_estimated():
+
+def test_stream_chat_missing_raw_usage_is_explicitly_estimated(tmp_path):
     _, usage, provenance = _run_stream([
         {
             "id": "ordinary-stream-no-usage-001",
@@ -99,3 +120,19 @@ def test_stream_chat_missing_raw_usage_is_explicitly_estimated():
     assert usage.total_tokens == usage.input_tokens + usage.output_tokens
     assert usage.reasoning_tokens is None
     assert usage.cached_input_tokens is None
+
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    ledger = ModelMeteringLedger(store)
+    record = ledger.record_model_call(
+        subject_id="user_1",
+        world_revision=int(store.current_world_revision()),
+        recorded_at=datetime(2026, 10, 26, 12, 1, tzinfo=timezone.utc),
+        execution_class="user_interaction",
+        wake_reason="user_interaction",
+        model_round_index=0,
+        usage=usage,
+        provenance=provenance,
+    )
+    assert record.usage_source == "estimated"
+    assert record.usage_complete is True
+    assert record.total_tokens == usage.total_tokens
