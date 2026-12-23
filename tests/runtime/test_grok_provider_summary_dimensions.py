@@ -98,3 +98,36 @@ def test_t2_extracts_semantic_keep_and_revision_only_for_exact_current_cards():
     assert actions[1]["replacement_statement"] == "用户长期维护 AIOS 核心记忆系统。"
     assert "CURRENT CLAIM CARDS" in calls[0][1]["content"]
     assert usage_records == [("durable_memory_maintenance", None, None)]
+
+
+def test_t2_can_defer_uncertain_claim_without_inventing_a_target():
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+    calls = []
+    def fake_stream(messages, **kwargs):
+        calls.append(messages)
+        return (
+            '{"call":"defer_ai_world_claim","arguments":{'
+            '"domain":"user_understanding",'
+            '"reason":"本轮证据不足，无法判断当前事实是否已经改变。"}}',
+            None,
+            None,
+        )
+    provider.stream_chat = fake_stream
+    actions = provider.extract_durable_facts(
+        "最近情况有变化，但我还没说清。",
+        "我暂时不推断当前状态。",
+        current_claims=({
+            "object_id":"claim_existing",
+            "revision":2,
+            "domain":"user_understanding",
+            "subject_id":"user_1",
+            "dimension":"dim:ai_user_understanding",
+            "statement":"用户长期维护 AIOS。",
+        },),
+    )
+    assert actions == [{
+        "action":"uncertain",
+        "domain":"user_understanding",
+        "reason":"本轮证据不足，无法判断当前事实是否已经改变。",
+    }]
+    assert "defer_ai_world_claim" in calls[0][0]["content"]
