@@ -11,6 +11,8 @@ Validates:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -159,6 +161,8 @@ def test_audio_noise_purged_and_voiceprint_registered(pipeline: WearableSensorPi
     profile = pipeline.voiceprint_registry.get(vp_id)
     assert profile is not None
     assert profile.entity_id == "entity:chief_architect"
+    assert len(profile.feature_hash) == 64
+    assert vp_id == f"vp:{hashlib.sha256(json.dumps([float(x).hex() for x in vp_vec], separators=(',', ':')).encode('utf-8')).hexdigest()}"
 
 
 def test_camera_substandard_photo_purged_and_good_photo_captioned_only(
