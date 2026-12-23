@@ -3186,3 +3186,131 @@ def test_run_turn_rejects_blank_user_input_before_persisting_or_calling_model(tm
     assert model_calls == []
     assert store.current_world_revision() == 0
     assert store.list_payloads(object_type=ObjectType.OBSERVATION) == []
+
+
+
+def test_restart_auto_chat_recommends_ai_self_summary_without_manual_search(tmp_path):
+    """A fresh runtime must inject an authorized durable summary before model inference."""
+    db = tmp_path / "restart-auto-ai-self-summary.sqlite"
+    store = SQLiteWorldStore(db)
+    memory_at = NOW - timedelta(days=5)
+    ai_memory = Observation(
+        object_id="obs:ai-self:restart-auto-summary-anchor",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(memory_at),
+        learned_at=memory_at,
+        recorded_at=memory_at,
+        created_by="test:restart_auto_ai_self_summary",
+        source_kind="ai_self_mind",
+        modality="text",
+        value=(
+            "Synthetic AI Self evidence provenance calibration principle: "
+            "preserve source anchors while revising reasoning after mistakes."
+        ),
+        metadata={"dimension": "dim:ai_self"},
+    )
+    store.commit(
+        [ai_memory],
+        OperationRequest(
+            operation_name="test.seed_restart_auto_ai_self_summary",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic AI Self source for automatic post-restart recall",
+            idempotency_key="restart-auto-ai-self-summary-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    foreign_memory = Observation(
+        object_id="obs:user-two:restart-auto-summary-private",
+        subject_id="user_2",
+        occurred=TemporalExtent.point(memory_at),
+        learned_at=memory_at,
+        recorded_at=memory_at,
+        created_by="test:restart_auto_ai_self_summary_foreign",
+        source_kind="test_private",
+        modality="text",
+        value=(
+            "Synthetic private evidence provenance calibration principle "
+            "from an unlisted user World."
+        ),
+        metadata={"dimension": "dim:private"},
+    )
+    store.commit(
+        [foreign_memory],
+        OperationRequest(
+            operation_name="test.seed_restart_auto_ai_self_summary_foreign",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed an explicitly unauthorized World for isolation regression",
+            idempotency_key="restart-auto-ai-self-summary-foreign",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            "Synthetic AI Self evidence provenance calibration summary: "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+        subject_id="user_1",
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+        enable_daily_digest=False,
+    )
+    scheduled = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_self",),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    ai_self_summaries = store.list_payloads(
+        object_type=ObjectType.SUMMARY,
+        subject_id=AI_SELF_SUBJECT_ID,
+    )
+    summary = next(
+        item for item in ai_self_summaries
+        if item.get("metadata", {}).get("dimension") == "dim:ai_self"
+        and item.get("summary_status") == "current"
+    )
+    assert ai_memory.object_id in {
+        ref["object_id"] for ref in summary["source_refs"]
+    }
+
+    # Reopen both durable World and derived index, exactly as a fresh runtime would.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    observed = {}
+
+    def model(snapshot):
+        cards = snapshot.cockpit["memory_cards"]
+        card_ids = {card["object_id"] for card in cards}
+        observed["card_ids"] = card_ids
+        observed["topic_state"] = snapshot.cockpit["task_context"]["topic_state"]
+        assert summary["object_id"] in card_ids
+        assert foreign_memory.object_id not in card_ids
+        assert observed["topic_state"]["history_may_help"] is True
+        return ModelDirective(response="The durable AI Self summary was automatically recalled.")
+
+    runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=model,
+    )
+    result = runtime.run_turn(
+        session_id="restart-auto-ai-self-summary-chat",
+        turn_index=1,
+        user_input=(
+            "Before, we discussed the AI Self evidence provenance calibration "
+            "principle. Let's revisit it."
+        ),
+        occurred_at=NOW,
+    )
+
+    assert result.runtime.termination_reason == "responded"
+    assert result.runtime.response == "The durable AI Self summary was automatically recalled."
+    assert summary["object_id"] in observed["card_ids"]
+    assert foreign_memory.object_id not in observed["card_ids"]
