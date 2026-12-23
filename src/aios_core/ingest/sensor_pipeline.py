@@ -458,6 +458,7 @@ class WearableSensorPipeline:
                     "delta_bpm": delta_bpm,
                     "baseline_bpm": base_bpm,
                     "sample_count": int(anomaly.sample_count or len(anomaly.samples)),
+                    "duration_s": anomaly.duration_s,
                     "suspect_arrhythmia": True,
                     "wake_priority": WakePriority.P0_CRITICAL_SAFETY.value if is_p0 else WakePriority.P1_TIME_CRITICAL.value,
                 },
