@@ -3470,3 +3470,56 @@ def test_restart_auto_chat_recommends_ai_self_summary_without_manual_search(tmp_
     assert result.runtime.response == "The durable AI Self summary was automatically recalled."
     assert summary["object_id"] in observed["card_ids"]
     assert foreign_memory.object_id not in observed["card_ids"]
+
+def test_search_world_returns_guarded_projection_annotation_without_world_payload(tmp_path):
+    db = tmp_path / "runtime-annotation-recall.sqlite"
+    store = SQLiteWorldStore(db)
+    occurred = NOW - timedelta(minutes=5)
+    target = Observation(
+        object_id="obs_runtime_annotation_target",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(occurred),
+        learned_at=occurred,
+        recorded_at=occurred,
+        created_by="test.runtime_annotation",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic annotation recall marker",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    _commit(store, target, "runtime-annotation-target")
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    annotation_id = "ann_runtime_annotation_projection"
+    with index._connect() as conn:
+        conn.execute(
+            "INSERT INTO search_annotations "
+            "(annotation_id, target_object_id, target_object_type, reinterpretation_claim, "
+            "is_invalidating, created_at, created_by, dimension) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                annotation_id,
+                target.object_id,
+                "observation",
+                "Synthetic reinterpretation: preserve the evidence provenance marker.",
+                0,
+                (NOW - timedelta(minutes=1)).isoformat(),
+                "test.runtime_annotation",
+                "dim:user_ai_interaction",
+            ),
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="ok"),
+    )
+    runtime._active_turn_time = NOW
+    hits = runtime._search_world("synthetic annotation recall marker", limit=20)
+    hit_ids = {item["object_id"] for item in hits}
+
+    assert target.object_id in hit_ids
+    assert annotation_id in hit_ids
+    annotation_hit = next(item for item in hits if item["object_id"] == annotation_id)
+    assert annotation_hit["object_type"] == "reinterpretation"
+
