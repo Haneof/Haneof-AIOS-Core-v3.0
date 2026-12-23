@@ -259,15 +259,23 @@ class DailyDigestService:
             raise ValueError("digest source count exceeds cap")
         seen = set()
         for source in prepared.sources:
-            raw = self.store.get_payload(
+            snapshot = self.store.get_payload(
                 source.object_id,
                 revision=source.revision,
                 as_of_world_revision=prepared.source_world_revision,
             )
             current = self.store.get_payload(source.object_id)
-            if (current["subject_id"] not in self.source_subject_ids
-                    or int(current["revision"]) != source.revision
-                    or current.get("object_type") != ObjectType.SUMMARY.value):
+            if (
+                snapshot.get("subject_id") not in self.source_subject_ids
+                or snapshot.get("object_type") != ObjectType.SUMMARY.value
+                or int(snapshot.get("revision") or 0) != source.revision
+            ):
+                raise ValueError("digest source was not visible as a pinned summary in the prepared World cut")
+            if (
+                current["subject_id"] not in self.source_subject_ids
+                or int(current["revision"]) != source.revision
+                or current.get("object_type") != ObjectType.SUMMARY.value
+            ):
                 raise ValueError("digest source must be a current summary within configured source subjects")
             metadata = current.get("metadata") or {}
             if (metadata.get("dimension") == DIGEST_DIMENSION
@@ -290,8 +298,21 @@ class DailyDigestService:
                     raise ValueError("digest source has malformed summary_time")
                 if s != prepared.window_start or e != prepared.window_end:
                     raise ValueError("digest source window mismatch")
-            if source.text != str(current.get("content") or ""):
+            expected_metadata = current.get("metadata") or {}
+            if (
+                source.object_type != ObjectType.SUMMARY.value
+                or source.text != str(current.get("content") or "")
+                or source.metadata != expected_metadata
+            ):
                 raise ValueError("digest source does not match its pinned revision")
+            expected_occurred_at = as_utc(
+                datetime.fromisoformat(
+                    str(extent.get("start")).replace("Z", "+00:00")
+                ),
+                "summary_time.start",
+            )
+            if source.occurred_at != expected_occurred_at:
+                raise ValueError("digest source time does not match its pinned revision")
             key = (source.object_id, source.revision)
             if key in seen:
                 raise ValueError("duplicate digest source")
