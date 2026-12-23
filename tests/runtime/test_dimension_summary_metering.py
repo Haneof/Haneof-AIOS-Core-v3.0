@@ -100,6 +100,84 @@ def test_dimension_summary_runtime_records_usage_outside_world_revision(tmp_path
     ]
 
 
+
+def test_dimension_summary_call_without_usage_or_provenance_is_persisted_unavailable(tmp_path):
+    """A real summary call with no provider metadata must not vanish from the ledger."""
+    from aios_core.runtime.metering import ModelMeteringLedger
+
+    db = tmp_path / "summary-no-usage-no-provenance.sqlite"
+    store = SQLiteWorldStore(db)
+    ConversationIngestor(store).commit_turn(
+        session_id="summary-no-provider-metadata",
+        turn_index=1,
+        user_text="合成测试：这条记录用于验证无 usage/provenance 的摘要调用。",
+        assistant_text="合成测试：摘要仍应写入，但调用计量必须标记 unavailable。",
+        occurred_at=DAY + timedelta(hours=9),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+
+    def fake_stream_chat(messages, **kwargs):
+        assert messages[0]["role"] == "system"
+        assert messages[1]["role"] == "user"
+        return "合成摘要：原始来源保留，调用 token usage 与 request provenance 未由 provider 提供。", None, None
+
+    # No network request is made; the fake adapter is explicitly test-only.
+    provider.stream_chat = fake_stream_chat
+    handler = provider.as_model_handler()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=handler,
+        dimension_summary_handler=handler.summarize_dimension,
+    )
+    before = int(store.current_world_revision())
+
+    scheduled = runtime.run_due_dimension_summaries(
+        now=CLOSED,
+        scales=("day",),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    assert len(scheduled.commits) == 1
+
+    records = [
+        item
+        for item in runtime.metering.list_model_calls(subject_id="user_1")
+        if item.wake_reason == "dimension_summary"
+    ]
+    assert len(records) == 1
+    record = records[0]
+    assert record.provider is None
+    assert record.model is None
+    assert record.provider_request_id is None
+    assert record.usage_complete is False
+    assert record.usage_source == "unavailable"
+    assert record.input_tokens is None
+    assert record.output_tokens is None
+    assert record.total_tokens is None
+    assert record.reasoning_tokens is None
+    assert record.cached_input_tokens is None
+    assert record.world_revision == before
+    assert int(store.current_world_revision()) == before + len(scheduled.commits)
+
+    # Unavailable usage and absent provenance remain explicit after a process restart.
+    reopened = SQLiteWorldStore(db)
+    persisted = [
+        item
+        for item in ModelMeteringLedger(reopened).list_model_calls(subject_id="user_1")
+        if item.wake_reason == "dimension_summary"
+    ]
+    assert len(persisted) == 1
+    assert persisted[0].record_id == record.record_id
+    assert persisted[0].usage_source == "unavailable"
+    assert persisted[0].usage_complete is False
+    assert persisted[0].provider_request_id is None
+    assert persisted[0].total_tokens is None
+
 def test_auxiliary_usage_with_missing_usage_is_not_faked_as_zero(tmp_path):
     from aios_core.runtime.metering import ModelMeteringLedger
 

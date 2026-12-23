@@ -28,6 +28,7 @@ on:
       - "tests/integration/test_v3_daily_digest.py"
       - "tests/cognition/test_ai_self.py"
       - "tests/runtime/test_durable_fact_extraction.py"
+      - "tests/runtime/test_dimension_summary_metering.py"
       - ".github/workflows/dimension-summary.yml"
   pull_request:
     paths:
@@ -56,6 +57,7 @@ on:
       - "tests/integration/test_v3_daily_digest.py"
       - "tests/cognition/test_ai_self.py"
       - "tests/runtime/test_durable_fact_extraction.py"
+      - "tests/runtime/test_dimension_summary_metering.py"
 
 
 jobs:
@@ -84,6 +86,7 @@ jobs:
             tests/curves/test_dimension_curve.py \
             tests/unit/test_store.py \
             tests/runtime/test_durable_fact_extraction.py
+            tests/runtime/test_dimension_summary_metering.py
 
       - name: Execute user and AI-Self semantic garbage-review regressions
         run: |

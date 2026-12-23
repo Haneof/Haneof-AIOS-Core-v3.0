@@ -4362,8 +4362,9 @@ class FusedTurnRuntime:
         provenance: ModelCallProvenance | None,
     ) -> None:
         """Record non-turn provider calls without writing provenance into World."""
-        if usage is None and provenance is None:
-            return
+        # A provider call remains an auditable call even when it reports neither
+        # token usage nor request provenance. Persist it as unavailable with null
+        # token fields rather than silently losing the invocation.
         recorded_at = self._active_meter_time or self._active_turn_time
         if recorded_at is None:
             raise RuntimeError(
