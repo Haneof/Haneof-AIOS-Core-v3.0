@@ -3249,6 +3249,13 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
 
     def final_chat_model(snapshot):
         current_items = snapshot.cockpit["ai_identity"][domain.value]
+        other_domain = (
+            AIWorldDomain.USER_UNDERSTANDING
+            if domain is AIWorldDomain.SELF
+            else AIWorldDomain.SELF
+        )
+        other_items = snapshot.cockpit["ai_identity"][other_domain.value]
+        assert claim_id not in {item["object_id"] for item in other_items}
         current = next(item for item in current_items if item["object_id"] == claim_id)
         assert current["revision"] == 3
         assert current["subject_id"] == expected_subject
