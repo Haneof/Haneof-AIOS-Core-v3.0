@@ -1128,3 +1128,16 @@ def test_late_day_backfill_rebuilds_week_summary_after_store_restart_and_is_idem
     ) == 1
     assert reopened_again.get_payload(rebuilt_day.object_id)["revision"] == 3
     assert reopened_again.get_payload(rebuilt_week.object_id)["revision"] == 3
+
+    # After the second process restart, retrieval must resolve the exact current WEEK@3.
+    week_search = reopened_index_again.search_mind(
+        subject="user_1",
+        dimension=INTERACTION_DIMENSION,
+        object_types=("summary",),
+        time_range=(DAY - timedelta(days=7), DAY + timedelta(days=7)),
+        limit=20,
+    )
+    assert any(
+        hit.object_id == rebuilt_week.object_id and hit.revision == 3
+        for hit in week_search.hits
+    )

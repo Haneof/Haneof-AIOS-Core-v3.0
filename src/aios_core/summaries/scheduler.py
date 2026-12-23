@@ -141,21 +141,25 @@ class MultiScaleSummaryScheduler:
         cognitive_derivation_scheduler: CognitiveDerivationScheduler | None = None,
         source_admission: Callable[[str, str, dict], bool] | None = None,
         dimension_source_caps: Mapping[str, int] | None = None,
-        enable_daily_digest: bool = True,
+        enable_daily_digest: bool = False,
     ) -> None:
-        """``source_admission`` is forwarded to the summary service (identical
-        policy in prepare and commit). ``dimension_source_caps`` overrides
-        ``max_source_objects`` per dimension, e.g. high-cardinality numeric
-        streams. When ``enable_daily_digest`` is set, every closed DAY window
-        that already carries single-dimension DAY summaries also gets a
-        cross-dimension ``dim:daily_digest`` summary."""
+        """Schedule single-dimension summaries and retire legacy cross-dimension digests.
+
+        ``enable_daily_digest`` remains as a compatibility argument, but enabling
+        it is rejected: cross-dimension memory is now a transient ALL_DIMENSIONS
+        projection, never a persisted Summary.
+        """
         self.store = store
         self.index = index
         self.summary_handler = summary_handler
         self.subject_id = subject_id
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
         self.dimension_source_caps = dict(dimension_source_caps or {})
-        self.enable_daily_digest = enable_daily_digest
+        if enable_daily_digest:
+            raise ValueError(
+                "cross-dimension daily digest is retired; use the read-only ALL_DIMENSIONS projection"
+            )
+        self.enable_daily_digest = False
         self.service = DimensionSummaryService(
             store=store,
             index=index,
@@ -176,6 +180,9 @@ class MultiScaleSummaryScheduler:
             source_subject_ids=self.source_subject_ids,
             source_admission=source_admission,
         )
+        self._digest_services: dict[str, DailyDigestService] = {
+            subject_id: self.digest_service
+        }
         self.cognitive_derivation_scheduler = (
             cognitive_derivation_scheduler
             or CognitiveDerivationScheduler(
@@ -199,6 +206,99 @@ class MultiScaleSummaryScheduler:
                 subject_id=owner,
                 allowed_subject_ids=(owner,),
             )
+
+    def _digest_service_for_owner(self, owner: str) -> DailyDigestService:
+        service = self._digest_services.get(owner)
+        if service is None:
+            service = DailyDigestService(
+                store=self.store,
+                index=self.index,
+                subject_id=owner,
+                source_subject_ids=(owner,),
+                source_admission=self._summary_source_admission,
+            )
+            self._digest_services[owner] = service
+        return service
+
+    def _retire_legacy_daily_digests(
+        self,
+        *,
+        changed_at: datetime,
+    ) -> tuple[SummaryCommit, ...]:
+        """Retire every latest legacy Digest across all World owners, idempotently."""
+        retired: list[SummaryCommit] = []
+        for payload in self.store.list_payloads(object_type=ObjectType.SUMMARY):
+            metadata = payload.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("dimension") != DIGEST_DIMENSION:
+                continue
+            summary_status = str(payload.get("summary_status") or "").strip().lower()
+            if summary_status not in {"current", "stale"}:
+                continue
+            owner = str(payload.get("subject_id") or "").strip()
+            extent = payload.get("summary_time")
+            raw_start = extent.get("start") if isinstance(extent, dict) else None
+            raw_end = extent.get("end") if isinstance(extent, dict) else None
+            if not owner or str(payload.get("granularity") or "") != "day":
+                if summary_status == "current":
+                    raise ValueError(
+                        f"cannot safely retire malformed current daily digest {payload.get('object_id')!r}"
+                    )
+                continue
+            if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+                if summary_status == "current":
+                    raise ValueError(
+                        f"daily digest {payload.get('object_id')!r} has no parseable summary_time"
+                    )
+                continue
+            try:
+                window_start = as_utc(
+                    datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+                    "daily_digest.summary_time.start",
+                )
+                window_end = as_utc(
+                    datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+                    "daily_digest.summary_time.end",
+                )
+            except (TypeError, ValueError) as exc:
+                if summary_status == "current":
+                    raise ValueError(
+                        f"daily digest {payload.get('object_id')!r} has an invalid summary_time"
+                    ) from exc
+                continue
+
+            prepared = DimensionSummaryInput(
+                subject_id=owner,
+                dimension=DIGEST_DIMENSION,
+                granularity="day",
+                window_start=window_start,
+                window_end=window_end,
+                source_world_revision=int(self.store.current_world_revision()),
+                sources=(),
+                truncated=False,
+                max_source_objects=max(1, self._max_source_objects),
+            )
+            result = self._digest_service_for_owner(owner).mark_stale_if_present(
+                prepared,
+                changed_at=changed_at,
+                reason=(
+                    "cross-dimension daily digest retired; use the read-only "
+                    "ALL_DIMENSIONS projection"
+                ),
+            )
+            if result is None or result.object_id != str(payload.get("object_id") or ""):
+                raise RuntimeError(
+                    f"legacy daily digest {payload.get('object_id')!r} could not be retired"
+                )
+            if not result.reused_existing:
+                retired.append(
+                    SummaryCommit(
+                        object_id=result.object_id,
+                        revision=result.revision,
+                        world_revision=result.world_revision,
+                        reused_existing=False,
+                    )
+                )
+        return tuple(retired)
 
     def _derivation_scheduler_for_owner(
         self,
@@ -324,34 +424,6 @@ class MultiScaleSummaryScheduler:
     def _source_identity(prepared: DimensionSummaryInput) -> tuple[tuple[str, int], ...]:
         return tuple((item.object_id, item.revision) for item in prepared.sources)
 
-    def _digest_candidate_windows(self, *, now: datetime) -> tuple[tuple[datetime, datetime], ...]:
-        """Closed DAY windows that already hold at least one current
-        single-dimension DAY summary — the digest's own source material."""
-        current_start, _ = window_bounds(now, SummaryScale.DAY)
-        windows: set[tuple[datetime, datetime]] = set()
-        for payload in self._source_payloads():
-            if str(payload.get("object_type") or "") != ObjectType.SUMMARY.value:
-                continue
-            if str(payload.get("granularity") or "") != "day":
-                continue
-            metadata = payload.get("metadata")
-            if isinstance(metadata, dict) and metadata.get("dimension") == DIGEST_DIMENSION:
-                continue
-            extent = payload.get("summary_time")
-            if not isinstance(extent, dict) or not isinstance(extent.get("start"), str):
-                continue
-            try:
-                summary_start = as_utc(
-                    datetime.fromisoformat(extent["start"].replace("Z", "+00:00")),
-                    "summary_time.start",
-                )
-            except ValueError:
-                continue
-            start, end = window_bounds(summary_start, SummaryScale.DAY)
-            if end < current_start:
-                windows.add((start, end))
-        return tuple(sorted(windows, key=lambda item: item[0]))
-
     def _matching_current_summary(self, prepared: DimensionSummaryInput) -> dict | None:
         # Summary ownership follows the prepared source subject, never the
         # scheduler's default user subject when a job is AI-self scoped.
@@ -465,13 +537,17 @@ class MultiScaleSummaryScheduler:
         if max_jobs < 1:
             raise ValueError("max_jobs must be >= 1")
         current = as_utc(now, "now")
+        jobs: list[ScheduledSummaryJob] = []
+        # Migration precedes C14 reconciliation so a legacy digest cannot trigger
+        # a fresh cognitive derivation while it is being retired.
+        commits: list[SummaryCommit] = list(
+            self._retire_legacy_daily_digests(changed_at=current)
+        )
         dims = tuple(dict.fromkeys(
             str(item).strip()
             for item in (dimensions or self.active_dimensions())
             if str(item).strip()
         ))
-        jobs: list[ScheduledSummaryJob] = []
-        commits: list[SummaryCommit] = []
         skipped_unchanged: list[ScheduledSummaryJob] = []
         skipped_empty: list[ScheduledSummaryJob] = []
         failed: list[FailedSummaryJob] = []
@@ -562,76 +638,6 @@ class MultiScaleSummaryScheduler:
                             )
                         )
                         semantic_jobs += 1
-
-        # Cross-dimension daily digest: runs after every dimension's DAY
-        # summaries so the digest always sees the freshest closed window.
-        # It is a global artifact, so it is only scheduled on full sweeps —
-        # explicitly scoped runs (dimensions=...) never write a cross-dimension
-        # digest as a side effect.
-        if self.enable_daily_digest and dimensions is None:
-            for start, end in self._digest_candidate_windows(now=current):
-                prepared = self.digest_service.prepare(window_start=start, window_end=end)
-                job = ScheduledSummaryJob(
-                    dimension=DIGEST_DIMENSION,
-                    scale=SummaryScale.DAY,
-                    window_start=start,
-                    window_end=end,
-                    source_count=len(prepared.sources),
-                )
-                jobs.append(job)
-                if not prepared.sources:
-                    self.digest_service.mark_stale_if_present(
-                        prepared,
-                        changed_at=current,
-                        reason="daily digest source window has no current admissible summaries",
-                    )
-                    skipped_empty.append(job)
-                    continue
-                if self._unchanged(prepared):
-                    skipped_unchanged.append(job)
-                    continue
-                self.digest_service.mark_stale_if_present(
-                    prepared,
-                    changed_at=current,
-                    reason="daily digest source window changed; rebuilding from current summaries",
-                )
-                if semantic_jobs >= max_jobs:
-                    truncated = True
-                    continue
-                try:
-                    content = self.summary_handler(prepared)
-                except Exception as exc:  # noqa: BLE001
-                    failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
-                    continue
-                if not isinstance(content, str) or not content.strip():
-                    failed.append(
-                        FailedSummaryJob(job=job, error="handler returned blank text")
-                    )
-                    continue
-                try:
-                    committed = self.digest_service.commit(
-                        prepared,
-                        content=content,
-                        generated_at=current,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    failed.append(FailedSummaryJob(job=job, error=f"{type(exc).__name__}: {exc}"))
-                    continue
-                commits.append(
-                    SummaryCommit(
-                        object_id=committed.object_id,
-                        revision=committed.revision,
-                        world_revision=committed.world_revision,
-                        reused_existing=committed.reused_existing,
-                    )
-                )
-                self.cognitive_derivation_scheduler.ensure(
-                    ObjectRef(
-                        object_id=committed.object_id,
-                        revision=committed.revision,
-                    )
-                )
-                semantic_jobs += 1
 
         return SummaryScheduleResult(
             attempted_jobs=tuple(jobs),

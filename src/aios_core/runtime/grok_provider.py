@@ -1190,12 +1190,24 @@ class GrokStreamingProvider:
             raise ValueError("refusing to summarize a truncated source window")
         if not sources:
             raise ValueError("refusing to summarize an empty source window")
+        if dimension == "dim:daily_digest":
+            raise ValueError(
+                "cross-dimension daily digest is retired; use the read-only ALL_DIMENSIONS projection"
+            )
 
         rendered_sources: list[dict[str, Any]] = []
         source_chars = 0
         for source in sources:
+            source_metadata = getattr(source, "metadata", {})
+            source_metadata = source_metadata if isinstance(source_metadata, Mapping) else {}
+            source_dimension = source_metadata.get("dimension")
+            if not isinstance(source_dimension, str) or source_dimension != dimension:
+                raise ValueError(
+                    f"dimension summary source dimension {source_dimension!r} does not match prepared dimension {dimension!r}"
+                )
             occurred_at = getattr(source, "occurred_at", None)
             item = {
+                "dimension": source_dimension,
                 "object_id": str(getattr(source, "object_id", "")),
                 "revision": int(getattr(source, "revision", 0)),
                 "object_type": str(getattr(source, "object_type", "")),

@@ -49,7 +49,7 @@ def _stable_id(*parts: object) -> str:
 
 
 class DailyDigestService:
-    """Prepare and persist the cross-dimension digest for one closed DAY window."""
+    """Read legacy digest windows and retire their latest revisions safely."""
 
     def __init__(
         self,
@@ -346,6 +346,8 @@ class DailyDigestService:
 
         if prepared.subject_id != self.subject_id:
             raise ValueError("digest input must be bound to this subject; prepare again")
+        if prepared.dimension != DIGEST_DIMENSION or prepared.granularity != "day":
+            raise ValueError("legacy digest retirement requires dim:daily_digest at day scale")
         expected_world_revision = int(self.store.current_world_revision())
         changed = as_utc(changed_at, "changed_at")
         object_id = self._summary_id(prepared.window_start, prepared.window_end)
@@ -461,6 +463,9 @@ class DailyDigestService:
         content: str,
         generated_at: datetime,
     ) -> DigestCommit:
+        raise ValueError(
+            "cross-dimension daily digest publication is retired; use the read-only ALL_DIMENSIONS projection"
+        )
         if not prepared.sources:
             raise ValueError("cannot publish a daily digest without admissible dimension summaries")
         expected_world_revision = int(self.store.current_world_revision())
