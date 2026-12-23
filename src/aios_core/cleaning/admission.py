@@ -422,6 +422,13 @@ class GarbageSourceAdmission:
             self._summary_exclusion_cache[key] = True
             return True
 
+        # A Summary without exact source refs has no auditable provenance closure.
+        # The builder already rejects empty windows; the read-time gate must also
+        # fail closed for imported, forged, or otherwise bypass-written summaries.
+        if not declared_refs:
+            self._summary_exclusion_cache[key] = True
+            return True
+
         summary_ref = ObjectRef(object_id=object_id, revision=revision)
         metadata = payload.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}

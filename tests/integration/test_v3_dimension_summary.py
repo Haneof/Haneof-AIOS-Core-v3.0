@@ -152,6 +152,34 @@ def test_new_world_data_creates_forward_summary_revision(tmp_path):
     assert store.get_payload(second.object_id, revision=2)["content"].startswith("当天")
 
 
+def test_source_admission_rejects_summary_without_pinned_source_closure(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "empty-summary-provenance.sqlite")
+    summary = Summary(
+        object_id="sum_unproven_empty_source_closure",
+        subject_id="user_1",
+        learned_at=DAY,
+        recorded_at=DAY,
+        created_by="test.unproven-summary",
+        summary_time=TemporalExtent(
+            start=DAY,
+            end=WINDOW_END,
+            precision=TimePrecision.DAY,
+        ),
+        granularity="day",
+        content="synthetic fabricated summary without pinned source evidence",
+        source_world_revision=0,
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+
+    assert summary.source_refs == []
+    assert admission.is_admitted(
+        summary.object_id,
+        ObjectType.SUMMARY.value,
+        summary.model_dump(mode="json"),
+    ) is False
+
+
 def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_sources(tmp_path):
     store, index, _ = _seed(tmp_path)
     noise = _commit_observation(
