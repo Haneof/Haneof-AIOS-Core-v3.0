@@ -529,6 +529,63 @@ def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
 
 
+def test_audio_source_identity_conflict_does_not_leave_orphan_voiceprint(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    event_at = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
+    feature_a = [0.1 + (index * 0.0001) for index in range(128)]
+    feature_b = [0.2 + (index * 0.0001) for index in range(128)]
+
+    _, first = pipeline.ingest_audio_event(
+        transcript="同一个来源事件的原始事实。",
+        audio_feature_128=feature_a,
+        speaker_entity_id="entity:person-a",
+        occurred_at=event_at,
+        source_event_id="audio-conflict-identity-001",
+        device="mic-A",
+    )
+    assert first is not None
+    first_voiceprint_id = first.value["voiceprint_id"]
+    second_identity_payload = json.dumps(
+        {
+            "subject_id": "user_1",
+            "feature_hash": hashlib.sha256(
+                json.dumps(
+                    [float(value).hex() for value in feature_b],
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest(),
+            "speaker_entity_id": "entity:person-a",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    orphan_voiceprint_id = (
+        f"vp:{hashlib.sha256(second_identity_payload).hexdigest()}"
+    )
+
+    with pytest.raises(ValueError, match="source record identity conflict"):
+        pipeline.ingest_audio_event(
+            transcript="同一个来源事件的原始事实。",
+            audio_feature_128=feature_b,
+            speaker_entity_id="entity:person-a",
+            occurred_at=event_at,
+            source_event_id="audio-conflict-identity-001",
+            device="mic-A",
+        )
+
+    assert pipeline.voiceprint_registry.get(first_voiceprint_id) is not None
+    assert pipeline.voiceprint_registry.get(orphan_voiceprint_id) is None
+    assert not pipeline._voiceprint_index.contains(orphan_voiceprint_id)
+    assert len(store.list_payloads(
+        object_type=ObjectType.OBSERVATION,
+        subject_id="user_1",
+    )) == 1
+
+
 def test_wearable_audio_event_replays_across_pipeline_restart(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     event_at = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
