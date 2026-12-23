@@ -229,6 +229,8 @@ class DimensionSummaryService:
         )
 
     def _validate_sources(self, prepared: DimensionSummaryInput) -> None:
+        if not prepared.sources:
+            raise ValueError("cannot publish a dimension summary without admitted sources")
         self._check_owner(prepared)
         if prepared.truncated:
             raise ValueError("cannot publish a truncated summary as CURRENT")
