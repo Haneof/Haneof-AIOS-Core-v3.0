@@ -19,8 +19,8 @@ def _run_stream(lines: list[dict[str, Any]]):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for item in lines:
-                self.wfile.write(b"data: " + json.dumps(item).encode("utf-8") + b"\\n\\n")
-            self.wfile.write(b"data: [DONE]\\n\\n")
+                self.wfile.write(b"data: " + json.dumps(item).encode("utf-8") + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
 
         def log_message(self, *args: Any) -> None:
             return
