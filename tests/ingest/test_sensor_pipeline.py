@@ -475,6 +475,28 @@ def test_voiceprint_similarity_never_transfers_an_explicit_entity_binding(tmp_pa
     assert pipeline.voiceprint_registry.get(second.value["voiceprint_id"]).entity_id == "entity:person-b"
 
 
+def test_voiceprint_lsh_candidates_never_cross_speaker_entity_bindings():
+    from aios_core.ingest.multimodal_edge import VoiceprintLSHIndex
+
+    index = VoiceprintLSHIndex(seed=7, lsh_planes=32)
+    feature = [0.1 + (position * 0.0001) for position in range(128)]
+    index.add("vp:person-a", feature, entity_id="entity:person-a")
+    index.add("vp:person-b", feature, entity_id="entity:person-b")
+    index.add("vp:unbound", feature)
+
+    assert index.candidate_search(feature, entity_id="entity:person-a") == [
+        ("vp:person-a", 0)
+    ]
+    assert index.candidate_search(feature, entity_id="entity:person-b") == [
+        ("vp:person-b", 0)
+    ]
+    # An unbound query cannot inherit a known person's voiceprint.
+    assert index.candidate_search(feature) == [("vp:unbound", 0)]
+    with pytest.raises(LookupError, match="requested entity binding"):
+        index.assign_slice(feature, entity_id="entity:unknown")
+    assert index.assign_slice(feature, entity_id="entity:person-a") == "vp:person-a"
+
+
 def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     pipeline = WearableSensorPipeline(store, subject_id="user_1")
@@ -516,4 +538,30 @@ def test_wearable_audio_event_replays_across_pipeline_restart(tmp_path):
     assert first is not None and replay is not None
     assert first.object_id == replay.object_id
     assert first.value["voiceprint_id"] == replay.value["voiceprint_id"]
+
+    # The immutable identity fingerprint is persisted with the canonical World fact.
+    feature_payload = json.dumps(
+        [float(value).hex() for value in feature],
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    expected_feature_hash = hashlib.sha256(feature_payload).hexdigest()
+    identity_payload = json.dumps(
+        {
+            "subject_id": "user_1",
+            "feature_hash": expected_feature_hash,
+            "speaker_entity_id": "entity:person-a",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    expected_voiceprint_id = f"vp:{hashlib.sha256(identity_payload).hexdigest()}"
+    persisted = store.get_payload(first.object_id)
+    assert persisted["value"]["voiceprint_id"] == expected_voiceprint_id
+    assert persisted["value"]["voiceprint_feature_hash"] == expected_feature_hash
+    assert persisted["value"]["speaker_entity_id"] == "entity:person-a"
+    assert persisted["metadata"]["source_identity_replay_safe"] is True
+    assert persisted["metadata"]["source_event_id"] == "cross-restart-audio-007"
     assert len(store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1")) == 1
