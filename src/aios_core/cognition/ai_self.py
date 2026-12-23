@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 import hashlib
+import json
 from typing import Any, Sequence
 
 from aios_core.contracts.enums import (
@@ -468,6 +469,7 @@ class AISelfMindTracker:
 
         dt = as_utc(committed_at or datetime.now(timezone.utc), "committed_at")
         due_dt = as_utc(due_time, "due_time") if due_time is not None else None
+        learned_at = datetime.now(timezone.utc)
 
         identity_material = json.dumps(
             {
@@ -490,10 +492,19 @@ class AISelfMindTracker:
                 revision=context_ref.revision,
             )
             source_evidence = EvidenceSet.model_validate(source_payload)
+            if source_evidence.subject_id not in {
+                self.ai_subject_id,
+                self.user_subject_id,
+            }:
+                raise ValueError(
+                    "context evidence crosses AI-self/user subject boundary"
+                )
             if source_evidence.stale:
                 raise ValueError(
                     f"context evidence {context_ref.object_id}@{context_ref.revision} is stale"
                 )
+            if as_utc(source_evidence.learned_at, "context_evidence.learned_at") > learned_at:
+                raise ValueError("context evidence was not yet known when the promise was recorded")
             normalized_context_refs.append(context_ref)
         normalized_context_refs = sorted(
             set(normalized_context_refs),
@@ -548,7 +559,6 @@ class AISelfMindTracker:
                 world_revision=int(revision_record["world_revision"]),
             )
 
-        learned_at = datetime.now(timezone.utc)
         claim = Claim(
             object_id=promise_id,
             subject_id=self.ai_subject_id,
