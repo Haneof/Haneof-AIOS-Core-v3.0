@@ -701,7 +701,8 @@ class WearableSensorPipeline:
                     or existing_profile.feature_hash != feat_hash
                 ):
                     raise ValueError("voiceprint identity conflicts with speaker entity binding")
-                self._voiceprint_registry.note_contact(voiceprint_id, now)
+                # Contact time is updated only after canonical World ingest below;
+                # an idempotent replay must not invent a later durable contact time.
                 # The privacy-safe restart restored metadata but not raw features.
                 # Rebuild only this candidate entry when the live feature is present.
                 if not self._voiceprint_index.contains(voiceprint_id):
@@ -744,6 +745,11 @@ class WearableSensorPipeline:
             occurred=TemporalExtent(start=event_at, end=event_at),
         )
         obs = self._commit_observations([obs], "Audio event ingest")[0]
+        if voiceprint_id is not None:
+            self._voiceprint_registry.note_contact(
+                voiceprint_id,
+                as_utc(obs.recorded_at, "canonical audio recorded_at"),
+            )
 
         summary = SensorIngestSummary(
             raw_samples_count=1,
