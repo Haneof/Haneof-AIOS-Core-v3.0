@@ -252,7 +252,10 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
     assert migrated_record.reasoning_tokens == 2
     assert migrated_record.cached_input_tokens == 3
     assert migrated_record.usage_source == "provider_reported"
-    assert migrated_ledger.list_model_calls(subject_id="user_1") == (migrated_record,)
+    migrated_records = migrated_ledger.list_model_calls(subject_id="user_1")
+    assert len(migrated_records) == 2
+    assert legacy_record in migrated_records
+    assert migrated_record in migrated_records
     assert int(store.current_world_revision()) == before
 
 
