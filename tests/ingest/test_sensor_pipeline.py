@@ -274,3 +274,78 @@ def test_wearable_same_samples_from_different_devices_do_not_collide(tmp_path):
         store.get_payload(item.object_id)["metadata"]["device"]
         for item in device_b
     } == {"band-imu-B"}
+
+
+def test_wearable_audio_and_camera_event_ids_are_stable_and_conflict_on_mutation(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    event_at = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
+
+    _, audio_first = pipeline.ingest_audio_event(
+        transcript="当天的讨论确认了记忆系统维护计划。",
+        occurred_at=event_at,
+        source_event_id="mic-event-004",
+        device="mic-A",
+    )
+    _, audio_replay = pipeline.ingest_audio_event(
+        transcript="当天的讨论确认了记忆系统维护计划。",
+        occurred_at=event_at,
+        source_event_id="mic-event-004",
+        device="mic-A",
+    )
+    assert audio_first is not None and audio_replay is not None
+    assert audio_first.object_id == audio_replay.object_id
+    with pytest.raises(ValueError, match="source record identity conflict"):
+        pipeline.ingest_audio_event(
+            transcript="同一事件 ID 却提交了不同内容。",
+            occurred_at=event_at,
+            source_event_id="mic-event-004",
+            device="mic-A",
+        )
+
+    _, image_first = pipeline.ingest_camera_snapshot(
+        caption="当天会议室白板上的计划。",
+        quality_score=0.9,
+        occurred_at=event_at,
+        source_event_id="camera-event-004",
+        device="camera-A",
+    )
+    _, image_replay = pipeline.ingest_camera_snapshot(
+        caption="当天会议室白板上的计划。",
+        quality_score=0.9,
+        occurred_at=event_at,
+        source_event_id="camera-event-004",
+        device="camera-A",
+    )
+    assert image_first is not None and image_replay is not None
+    assert image_first.object_id == image_replay.object_id
+    with pytest.raises(ValueError, match="source record identity conflict"):
+        pipeline.ingest_camera_snapshot(
+            caption="同一事件 ID 却提交了另一张图的描述。",
+            quality_score=0.9,
+            occurred_at=event_at,
+            source_event_id="camera-event-004",
+            device="camera-A",
+        )
+
+
+def test_invalid_wearable_event_identity_still_purges_raw_media(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    audio = b"must-be-purged-before-validation"
+    with pytest.raises(ValueError, match="requires occurred_at"):
+        pipeline.ingest_audio_event(
+            transcript="一条有效语音文本。",
+            raw_audio_bytes=audio,
+            source_event_id="event-without-time",
+        )
+    camera = b"must-also-be-purged-before-validation"
+    with pytest.raises(ValueError, match="requires occurred_at"):
+        pipeline.ingest_camera_snapshot(
+            caption="一张有效图片描述。",
+            quality_score=0.9,
+            raw_image_bytes=camera,
+            source_event_id="event-without-time",
+        )
+    assert pipeline.byte_sink.purged_bytes_count == len(audio) + len(camera)
+    assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
