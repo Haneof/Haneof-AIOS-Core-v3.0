@@ -102,17 +102,27 @@ class DimensionCurveTracker:
         )
 
 
-    def _validate_dimension_ref(self, ref: ObjectRef) -> dict:
-        """Validate referenced dimension exists and adheres to Constitution Ch.7 Art.23."""
+    def _validate_dimension_ref(
+        self,
+        ref: ObjectRef,
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> dict:
+        """Validate referenced dimension at the caller's decision-time knowledge cut."""
         if ref.revision is None or ref.revision < 1:
             raise ValueError("dimension_ref requires pinned ObjectRef revision >= 1")
-        payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+        payload = self.store.get_payload(
+            ref.object_id,
+            revision=ref.revision,
+            knowledge_cutoff=knowledge_cutoff,
+        )
         if str(payload.get("subject_id") or "") != self.subject_id:
             raise ValueError(f"{ref.object_id} crosses runtime subject scope")
         if not self._is_admitted(
             ref.object_id,
             str(payload.get("object_type") or ""),
             payload,
+            knowledge_cutoff=knowledge_cutoff,
         ):
             raise ValueError(
                 f"{ref.object_id}@{ref.revision} rejected by source admission policy"
@@ -172,6 +182,7 @@ class DimensionCurveTracker:
                     self.store,
                     dict(payload),
                     expected_dimension=dimension_id,
+                    knowledge_cutoff=knowledge_cutoff,
                 ):
                     continue
             if start_time is not None and point.point_time < start_time:
@@ -200,11 +211,19 @@ class DimensionCurveTracker:
         learned_at: datetime | None = None,
         identity_key: str | None = None,
         metadata: Mapping[str, Any] | None = None,
+        knowledge_cutoff: datetime | None = None,
     ) -> DimensionCurvePointReceipt:
         """Atomically record a cognitive curve point and calculate its velocity and acceleration."""
         pt = as_utc(point_time, "point_time")
+        cutoff = (
+            None if knowledge_cutoff is None
+            else as_utc(knowledge_cutoff, "knowledge_cutoff")
+        )
 
-        dim_payload = self._validate_dimension_ref(dimension_ref)
+        dim_payload = self._validate_dimension_ref(
+            dimension_ref,
+            knowledge_cutoff=cutoff,
+        )
 
         if source_summary_ref is not None:
             if source_summary_ref.revision is None or source_summary_ref.revision < 1:
@@ -212,11 +231,13 @@ class DimensionCurveTracker:
             summary_payload = self.store.get_payload(
                 source_summary_ref.object_id,
                 revision=source_summary_ref.revision,
+                knowledge_cutoff=cutoff,
             )
             if not self._is_admitted(
                 source_summary_ref.object_id,
                 str(summary_payload.get("object_type") or ""),
                 summary_payload,
+                knowledge_cutoff=cutoff,
             ):
                 raise ValueError("curve source Summary rejected by source admission policy")
 
@@ -226,16 +247,22 @@ class DimensionCurveTracker:
             evidence_payload = self.store.get_payload(
                 source_evidence_set_ref.object_id,
                 revision=source_evidence_set_ref.revision,
+                knowledge_cutoff=cutoff,
             )
             if not self._is_admitted(
                 source_evidence_set_ref.object_id,
                 str(evidence_payload.get("object_type") or ""),
                 evidence_payload,
+                knowledge_cutoff=cutoff,
             ):
                 raise ValueError("curve source EvidenceSet rejected by source admission policy")
 
         # Historical points for calculating derivatives
-        existing_points = self.query_points(dimension_ref.object_id, ascending=True)
+        existing_points = self.query_points(
+            dimension_ref.object_id,
+            ascending=True,
+            knowledge_cutoff=cutoff,
+        )
 
         prev_point: DimensionCurvePoint | None = None
         for p in reversed(existing_points):

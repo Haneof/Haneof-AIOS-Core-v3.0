@@ -1242,6 +1242,22 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
     assert historical_mind_after_review["rapport_history"] == historical_mind[
         "rapport_history"
     ]
+
+    # Restart replays historical Promise revisions. Their sources must be
+    # admitted at each historical snapshot cutoff, not the current garbage cut.
+    restarted_tracker = AISelfMindTracker(
+        store=SQLiteWorldStore(db),
+        user_subject_id="user_1",
+    )
+    assert restarted_tracker.get_all_promises() == []
+    assert len(restarted_tracker.get_all_promises(as_of=historical_cutoff)) == 1
+    assert restarted_tracker.get_mind_summary()["rapport_history"] == []
+    restarted_historical_mind = restarted_tracker.get_mind_summary(
+        as_of=historical_cutoff
+    )
+    assert restarted_historical_mind["rapport_history"] == historical_mind[
+        "rapport_history"
+    ]
     with pytest.raises(ValueError, match="source admission policy"):
         tracker.record_promise(
             description="A second promise must not reuse the rejected source.",

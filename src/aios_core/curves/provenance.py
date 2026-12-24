@@ -31,6 +31,7 @@ def dimension_curve_point_is_admissible(
     payload: dict[str, Any],
     *,
     expected_dimension: str,
+    knowledge_cutoff: datetime | None = None,
 ) -> bool:
     """Validate the exact dimension/evidence/claim lineage for one curve point."""
     try:
@@ -45,6 +46,7 @@ def dimension_curve_point_is_admissible(
         raw_dimension = store.get_payload(
             dimension_ref.object_id,
             revision=dimension_ref.revision,
+            knowledge_cutoff=knowledge_cutoff,
         )
         dimension = DimensionDefinition.model_validate(raw_dimension)
         if (
@@ -64,6 +66,7 @@ def dimension_curve_point_is_admissible(
             store.get_payload(
                 evidence_ref.object_id,
                 revision=evidence_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
             )
         )
         evidence_cutoff = as_utc(
@@ -123,7 +126,11 @@ def dimension_curve_point_is_admissible(
 
         statuses: dict[tuple[str, int], str] = {}
         for object_id, revision in member_refs:
-            raw_claim = store.get_payload(object_id, revision=revision)
+            raw_claim = store.get_payload(
+                object_id,
+                revision=revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
             claim = Claim.model_validate(raw_claim)
             if (
                 claim.subject_id != point.subject_id
