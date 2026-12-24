@@ -493,12 +493,36 @@ class GarbageSourceAdmission:
             metadata.get("summary_kind") == "cross_dimension_daily_digest"
             or dimension == "dim:daily_digest"
         )
+        is_conversation_round = metadata.get("summary_kind") == "conversation_round"
         target_granularity = str(payload.get("granularity") or "").strip()
         target_rank = _SUMMARY_SCALE_RANK.get(target_granularity)
         if is_cross_dimension_digest:
             # The only cross-dimension contract is the legacy daily digest:
             # it may cite only authorized-owner day summaries.
             if dimension != "dim:daily_digest" or target_granularity != "day":
+                self._summary_exclusion_cache[key] = True
+                return True
+        elif is_conversation_round:
+            coverage = payload.get("coverage")
+            coverage = coverage if isinstance(coverage, dict) else {}
+            try:
+                turn_start = int(metadata.get("turn_start"))
+                turn_end = int(metadata.get("turn_end"))
+                source_count = int(coverage.get("source_count"))
+            except (TypeError, ValueError):
+                self._summary_exclusion_cache[key] = True
+                return True
+            if (
+                dimension != "dim:user_ai_interaction"
+                or target_granularity != "conversation_round"
+                or not str(metadata.get("session_id") or "").strip()
+                or turn_start < 1
+                or turn_end < turn_start
+                or source_count != len(declared_refs)
+                or source_count != (turn_end - turn_start + 1) * 2
+                or coverage.get("complete") is not True
+                or metadata.get("raw_drill_down_available") is not True
+            ):
                 self._summary_exclusion_cache[key] = True
                 return True
         elif not isinstance(dimension, str) or not dimension.strip() or target_rank is None:
@@ -517,6 +541,8 @@ class GarbageSourceAdmission:
         dependency_type = (
             "digest_uses_day_summary"
             if is_cross_dimension_digest
+            else "conversation_round_summary_uses_raw_dialogue"
+            if is_conversation_round
             else "summary_uses_source"
         )
         edges = self._dependencies(
@@ -578,6 +604,9 @@ class GarbageSourceAdmission:
                         ):
                             excluded = True
                             break
+                    elif is_conversation_round:
+                        excluded = True
+                        break
                     else:
                         source_rank = _SUMMARY_SCALE_RANK.get(source_granularity)
                         if (
@@ -598,11 +627,30 @@ class GarbageSourceAdmission:
                         is_cross_dimension_digest
                         or derive_dimension(source, source_type) != expected_source_dimension
                     ):
-                        # Single-dimension summaries cite their own axis. The
-                        # AI-Self maintenance summary has one explicit same-owner
-                        # contract: dim:ai_self sources feed dim:ai_self_maintenance.
                         excluded = True
                         break
+                    if is_conversation_round:
+                        source_metadata = source.get("metadata")
+                        source_metadata = (
+                            source_metadata if isinstance(source_metadata, dict) else {}
+                        )
+                        if (
+                            source_type != ObjectType.OBSERVATION.value
+                            or source_metadata.get("dimension") != "dim:user_ai_interaction"
+                            or str(source_metadata.get("session_id") or "")
+                            != str(metadata.get("session_id") or "")
+                            or str(source_metadata.get("role") or "") not in {"user", "assistant"}
+                        ):
+                            excluded = True
+                            break
+                        try:
+                            source_turn = int(source_metadata.get("turn_index"))
+                        except (TypeError, ValueError):
+                            excluded = True
+                            break
+                        if not (turn_start <= source_turn <= turn_end):
+                            excluded = True
+                            break
                 # The full nested provenance closure is checked below after
                 # confirming this pinned source is still its owner's current revision.
                 # A source must still be the latest revision at this knowledge cut.
