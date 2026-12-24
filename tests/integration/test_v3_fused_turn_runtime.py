@@ -6054,3 +6054,95 @@ def test_synthetic_summary_scheduler_rejects_sources_invalidated_during_generati
     )
     assert current_points[-1].metadata["active_promises"] == 2
 
+
+
+def test_synthetic_ordinary_turn_recovers_peer_ledger_advance_after_rapport_post_cas_fingerprint(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-ordinary-turn-post-cas-peer-advance.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only ordinary turn recovered the peer Promise"
+        ),
+        subject_id="user_1",
+    )
+    writer = runtime.ai_self_tracker
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    monkeypatch.setattr(peer, "record_rapport_snapshot", lambda **_kwargs: None)
+
+    first_event_at = datetime.now(timezone.utc) - timedelta(minutes=3)
+    second_event_at = first_event_at + timedelta(minutes=1)
+    original_fingerprint = writer._rapport_promise_revision_fingerprint
+    fingerprint_reads = 0
+
+    def advance_peer_after_post_cas_fingerprint_read():
+        nonlocal fingerprint_reads
+        fingerprint_reads += 1
+        observed = original_fingerprint()
+        if fingerprint_reads == 3:
+            # record_promise calls this third time after the CurvePoint CAS.
+            # Commit the peer Promise only after the fingerprint value has been
+            # read but before the writer caches that value and clears pending.
+            peer.record_promise(
+                description=(
+                    "synthetic_test_only peer Promise lands after the post-CAS fingerprint read"
+                ),
+                committed_at=second_event_at,
+            )
+        return observed
+
+    monkeypatch.setattr(
+        writer,
+        "_rapport_promise_revision_fingerprint",
+        advance_peer_after_post_cas_fingerprint_read,
+    )
+    writer.record_promise(
+        description="synthetic_test_only initial Promise for the ordinary-turn race",
+        committed_at=first_event_at,
+    )
+
+    assert fingerprint_reads >= 3
+    # The deliberately narrow race leaves the writer's in-memory cache stale.
+    assert writer._rapport_snapshot_reconciliation_pending is False
+    stale_point = writer.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=False,
+        limit=1,
+    )[0]
+    assert stale_point.metadata["active_promises"] == 1
+
+    outcome = runtime.run_turn(
+        session_id="synthetic-post-cas-peer-promise-recovery",
+        turn_index=1,
+        user_input="synthetic_test_only continue after the peer updated AI Self memory",
+        current_topic=None,
+        occurred_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+
+    assert outcome.runtime.termination_reason == "responded"
+    assert outcome.runtime.response == (
+        "synthetic_test_only ordinary turn recovered the peer Promise"
+    )
+    current = writer.get_mind_summary()
+    assert {
+        item["desc"] for item in current["outstanding_promises"]
+    } == {
+        "synthetic_test_only initial Promise for the ordinary-turn race",
+        "synthetic_test_only peer Promise lands after the post-CAS fingerprint read",
+    }
+    latest_point = writer.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=False,
+        limit=1,
+    )[0]
+    assert latest_point.metadata["active_promises"] == 2
+    assert writer._rapport_snapshot_reconciliation_pending is False
