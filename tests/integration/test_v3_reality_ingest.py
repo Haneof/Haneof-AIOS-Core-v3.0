@@ -1003,6 +1003,77 @@ def test_rejected_ingest_audit_cannot_ground_claim_recall_or_summary_after_resta
         audit,
     ) is False
 
+    # Simulate a legacy/imported CURRENT Summary that bypassed the writer gate.
+    # Its exact source edge is structurally complete, but the source is a failed
+    # ingest audit and must invalidate the whole Summary at read time.
+    from aios_core.contracts.enums import MaintenanceClass, SummaryStatus
+    from aios_core.contracts.models import Dependency, Summary
+    from aios_core.contracts.operations import OperationRequest
+    from aios_core.contracts.refs import SourceRef
+    from aios_core.contracts.time import TimePrecision
+
+    summary_id = "sum_bypassed_failed_ingest_audit_001"
+    summary_window = TemporalExtent(
+        start=NOW - timedelta(days=1),
+        end=NOW,
+        precision=TimePrecision.DAY,
+    )
+    forged_summary = Summary(
+        object_id=summary_id,
+        subject_id="user_1",
+        occurred=summary_window,
+        learned_at=NOW + timedelta(minutes=1),
+        recorded_at=NOW + timedelta(minutes=1),
+        source_refs=[SourceRef(object_id=audit_ref.object_id, revision=1)],
+        created_by="test:legacy-imported-summary",
+        summary_time=summary_window,
+        granularity="day",
+        content="伪造的失败输入汇总，不应进入长期记忆。",
+        source_world_revision=int(store.current_world_revision()),
+        coverage={
+            "dimension": AUDIT_DIMENSION,
+            "source_count": 1,
+            "truncated": False,
+        },
+        summary_status=SummaryStatus.CURRENT,
+        metadata={
+            "dimension": AUDIT_DIMENSION,
+            "summary_kind": "single_dimension_temporal",
+        },
+    )
+    summary_ref = ObjectRef(object_id=summary_id, revision=1)
+    support_edge = Dependency(
+        object_id="dep_bypassed_failed_ingest_audit_source",
+        subject_id="user_1",
+        learned_at=NOW + timedelta(minutes=1),
+        recorded_at=NOW + timedelta(minutes=1),
+        created_by="test:legacy-imported-summary",
+        dependent_ref=summary_ref,
+        dependency_ref=audit_ref,
+        dependency_type="summary_uses_source",
+    )
+    store.commit(
+        [forged_summary, support_edge],
+        OperationRequest(
+            operation_name="test.seed_bypassed_failed_ingest_summary",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed a structurally complete but inadmissible imported summary",
+            idempotency_key="test:bypassed-failed-ingest-summary",
+            source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+        ),
+    )
+    forged_payload = store.get_payload(summary_id, revision=1)
+    assert forged_payload["summary_status"] == SummaryStatus.CURRENT.value
+    assert GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    ).is_admitted(
+        summary_id,
+        ObjectType.SUMMARY.value,
+        forged_payload,
+    ) is False
+
     # SourceClass.SENSOR is retained as adapter provenance, but the mechanical
     # failure marker prevents direct Claim writeback from treating the audit as
     # accepted reality evidence.
