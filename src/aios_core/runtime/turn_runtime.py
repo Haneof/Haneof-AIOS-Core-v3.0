@@ -1978,6 +1978,11 @@ class FusedTurnRuntime:
             catalog.append(entry)
         return tuple(catalog)
 
+    @staticmethod
+    def _admission_candidate_limit(take: int) -> int:
+        """Over-fetch bounded candidates so rejected sources do not consume Top-K."""
+        return min(1000, max(100, int(take) * 8))
+
     def _hybrid_memory_hits(
         self,
         query: str,
@@ -1987,6 +1992,7 @@ class FusedTurnRuntime:
     ) -> list[Any]:
         """Search the current user and AI-self Worlds independently, then merge."""
         take = max(1, min(int(limit), 100))
+        candidate_limit = self._admission_candidate_limit(take)
         subjects = (self.subject_id, self.ai_world.ai_subject_id)
         pages = [
             self.index.hybrid_recall(
@@ -1995,7 +2001,7 @@ class FusedTurnRuntime:
                 subject=subject,
                 dimension=dimension,
                 as_of=self._active_turn_time,
-                limit=take,
+                limit=candidate_limit,
             )
             for subject in dict.fromkeys(subjects)
         ]
@@ -2016,6 +2022,10 @@ class FusedTurnRuntime:
         hits: list[Any] = []
         seen: set[tuple[str, int]] = set()
         for _rank, hit in merged:
+            # Source admission must precede Top-K truncation: rejected garbage or
+            # owner-external candidates must not crowd out valid lower-ranked facts.
+            if not self._search_hit_is_admitted(hit):
+                continue
             identity = (hit.object_id, hit.revision)
             if identity in seen:
                 continue
@@ -2036,6 +2046,7 @@ class FusedTurnRuntime:
     ) -> list[Any]:
         """Run keyword/timeline search per authorized World before ranking merge."""
         take = max(1, min(int(limit), 100))
+        candidate_limit = self._admission_candidate_limit(take)
         pages = [
             self.index.search_mind(
                 keywords=keywords,
@@ -2044,7 +2055,7 @@ class FusedTurnRuntime:
                 object_types=object_types,
                 time_range=time_range,
                 as_of=self._active_turn_time,
-                limit=take,
+                limit=candidate_limit,
             )
             for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id))
         ]
@@ -2065,6 +2076,10 @@ class FusedTurnRuntime:
         hits: list[Any] = []
         seen: set[tuple[str, int]] = set()
         for _rank, hit in merged:
+            # Source admission must precede Top-K truncation: rejected garbage or
+            # owner-external candidates must not crowd out valid lower-ranked facts.
+            if not self._search_hit_is_admitted(hit):
+                continue
             identity = (hit.object_id, hit.revision)
             if identity in seen:
                 continue
@@ -2083,13 +2098,14 @@ class FusedTurnRuntime:
     ) -> list[Any]:
         """Search entity-linked memory independently inside each authorized World."""
         take = max(1, min(int(limit), 100))
+        candidate_limit = self._admission_candidate_limit(take)
         pages = [
             self.index.search_by_entity(
                 str(entity_id),
                 keywords=keywords,
                 subject=subject,
                 as_of=self._active_turn_time,
-                limit=take,
+                limit=candidate_limit,
             )
             for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id))
         ]
@@ -2110,6 +2126,10 @@ class FusedTurnRuntime:
         hits: list[Any] = []
         seen: set[tuple[str, int]] = set()
         for _rank, hit in merged:
+            # Source admission must precede Top-K truncation: rejected garbage or
+            # owner-external candidates must not crowd out valid lower-ranked facts.
+            if not self._search_hit_is_admitted(hit):
+                continue
             identity = (hit.object_id, hit.revision)
             if identity in seen:
                 continue
