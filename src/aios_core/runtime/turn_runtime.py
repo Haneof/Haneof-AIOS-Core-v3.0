@@ -2257,7 +2257,14 @@ class FusedTurnRuntime:
         object_id: str,
         revision: int | None = None,
     ) -> dict[str, Any]:
-        return self._scoped_payload(str(object_id), revision=revision)
+        payload = self._scoped_payload(str(object_id), revision=revision)
+        if not self._admit_memory_source(
+            str(object_id),
+            str(payload.get("object_type") or ""),
+            payload,
+        ):
+            raise ValueError("world object rejected by source admission policy")
+        return payload
 
     def _read_periodic_review_anchors(
         self,
@@ -3121,6 +3128,12 @@ class FusedTurnRuntime:
         payload = self._scoped_payload(str(object_id), revision=revision)
         if payload.get("object_type") != ObjectType.OBSERVATION.value:
             raise ValueError("requested object is not an Observation")
+        if not self._admit_memory_source(
+            str(object_id),
+            ObjectType.OBSERVATION.value,
+            payload,
+        ):
+            raise ValueError("Observation rejected by source admission policy")
         return payload
 
     def _expand_recall(
