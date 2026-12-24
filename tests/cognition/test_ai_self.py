@@ -1704,3 +1704,64 @@ def test_legacy_unowned_ai_self_promise_is_visible_only_to_user_1(tmp_path):
     tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
     assert [item.promise_id for item in tracker_a.get_all_promises()] == [legacy.object_id]
     assert tracker_b.get_all_promises() == []
+
+
+def test_ai_self_rapport_curve_identity_is_scoped_when_users_reuse_event_key(tmp_path):
+    """Synthetic two-user regression: a shared event key must not collide in AI Self."""
+    store = SQLiteWorldStore(tmp_path / "shared-rapport-curve-identity.sqlite")
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    event_start = datetime.now(timezone.utc) + timedelta(seconds=1)
+    shared_event = event_start + timedelta(hours=1)
+    first_a = tracker_a.record_promise(description="Synthetic seed promise A.", committed_at=event_start)
+    tracker_b.record_promise(description="Synthetic seed promise B.", committed_at=event_start)
+    tracker_a.fulfill_promise(
+        promise_id=first_a.promise_id,
+        fulfilment_note="Synthetic user_1-only fulfilment.",
+        fulfilled_at=event_start + timedelta(minutes=30),
+    )
+    tracker_a.record_promise(description="Synthetic same-event follow-up.", committed_at=shared_event)
+    tracker_b.record_promise(description="Synthetic same-event follow-up.", committed_at=shared_event)
+
+    def point_for_event(tracker):
+        matches = [
+            point for point in tracker.dimension_curves.query_points("dim:ai_rapport_depth")
+            if point.point_time == shared_event
+        ]
+        assert len(matches) == 1
+        return matches[0]
+
+    point_a, point_b = point_for_event(tracker_a), point_for_event(tracker_b)
+    assert point_a.source_evidence_set_ref.object_id != point_b.source_evidence_set_ref.object_id
+    previous_a = max((p for p in tracker_a.dimension_curves.query_points("dim:ai_rapport_depth") if p.point_time < shared_event), key=lambda p: p.point_time)
+    previous_b = max((p for p in tracker_b.dimension_curves.query_points("dim:ai_rapport_depth") if p.point_time < shared_event), key=lambda p: p.point_time)
+
+    receipts = []
+    for tracker, point in ((tracker_a, point_a), (tracker_b, point_b)):
+        receipts.append(tracker.dimension_curves.record_point(
+            dimension_ref=point.dimension_ref,
+            point_time=shared_event,
+            value=point.value,
+            confidence=point.confidence,
+            granularity=point.granularity,
+            source_evidence_set_ref=point.source_evidence_set_ref,
+            created_by="synthetic_test_only:shared_rapport_event_identity",
+            recorded_at=point.learned_at,
+            learned_at=point.learned_at,
+            identity_key="synthetic-shared-event-key",
+            knowledge_cutoff=point.learned_at,
+            metadata=dict(point.metadata),
+        ))
+    receipt_a, receipt_b = receipts
+    assert receipt_a.point_id != receipt_b.point_id
+    velocity_a = (point_a.value - previous_a.value) / ((shared_event - previous_a.point_time).total_seconds() / 3600.0)
+    velocity_b = (point_b.value - previous_b.value) / ((shared_event - previous_b.point_time).total_seconds() / 3600.0)
+    assert receipt_a.velocity == pytest.approx(velocity_a)
+    assert receipt_b.velocity == pytest.approx(velocity_b)
+    assert receipt_a.velocity != pytest.approx(receipt_b.velocity)
+    assert store.get_payload(receipt_a.point_id)["metadata"]["ai_self_owner_id"] == "user_1"
+    assert store.get_payload(receipt_b.point_id)["metadata"]["ai_self_owner_id"] == "user_2"
+    ids_a = {p.object_id for p in tracker_a.dimension_curves.query_points("dim:ai_rapport_depth")}
+    ids_b = {p.object_id for p in tracker_b.dimension_curves.query_points("dim:ai_rapport_depth")}
+    assert receipt_a.point_id in ids_a and receipt_b.point_id not in ids_a
+    assert receipt_b.point_id in ids_b and receipt_a.point_id not in ids_b

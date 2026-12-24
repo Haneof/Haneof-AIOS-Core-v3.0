@@ -342,14 +342,22 @@ class DimensionCurveTracker:
         if identity_key is not None and not identity_key.strip():
             raise ValueError("identity_key must not be blank when supplied")
         effective_identity_key = identity_key
-        if dimension_ref.object_id == "dim:ai_rapport_depth" and effective_identity_key is None:
+        is_ai_rapport = dimension_ref.object_id == "dim:ai_rapport_depth"
+        if is_ai_rapport and effective_identity_key is None:
             effective_identity_key = f"owner:{self.ai_self_owner_id}"
-        point_id = _stable_id(
-            "dcp",
-            dimension_ref.object_id,
-            pt.isoformat(),
-            granularity,
+        # Preserve the pre-owner-scoped ID for compatible replay, but make every
+        # new AI-Rapport point ID tenant-aware even when the caller supplies a
+        # shared event identity.
+        legacy_point_id = _stable_id(
+            "dcp", dimension_ref.object_id, pt.isoformat(), granularity,
             effective_identity_key or "",
+        )
+        point_id = (
+            _stable_id(
+                "dcp", dimension_ref.object_id, self.ai_self_owner_id,
+                pt.isoformat(), granularity, effective_identity_key or "",
+            )
+            if is_ai_rapport else legacy_point_id
         )
 
         point_metadata = dict(metadata or {})
@@ -383,12 +391,27 @@ class DimensionCurveTracker:
         # A replay with the same identity must be a read, not a second write.
         # Compare all semantic fields so a reused identity cannot silently rewrite
         # an earlier point or attach different evidence to the same stable ID.
+        existing_payload = None
         try:
             existing_payload = self.store.get_payload(point_id)
         except StoreError as exc:
             if exc.code is not ErrorCode.NOT_FOUND:
                 raise
-        else:
+            if is_ai_rapport and legacy_point_id != point_id:
+                try:
+                    legacy_payload = self.store.get_payload(legacy_point_id)
+                except StoreError as legacy_exc:
+                    if legacy_exc.code is not ErrorCode.NOT_FOUND:
+                        raise
+                else:
+                    legacy_metadata = legacy_payload.get("metadata")
+                    legacy_metadata = legacy_metadata if isinstance(legacy_metadata, dict) else {}
+                    legacy_owner = str(legacy_metadata.get("ai_self_owner_id") or "user_1")
+                    if legacy_owner == self.ai_self_owner_id:
+                        point_id = legacy_point_id
+                        existing_payload = legacy_payload
+
+        if existing_payload is not None:
             existing_point = DimensionCurvePoint.model_validate(existing_payload)
             same_identity = (
                 existing_point.subject_id == curve_point.subject_id
