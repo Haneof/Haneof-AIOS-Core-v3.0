@@ -5,7 +5,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.cleaning import GarbageReviewService
-from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION
+from aios_core.cleaning.admission import (
+    AI_SELF_MAINTENANCE_DIMENSION,
+    GarbageSourceAdmission,
+)
 from aios_core.ai_world import (
     AI_SELF_SUBJECT_ID,
     AIWorldClaimRequest,
@@ -63,6 +66,7 @@ from aios_core.summaries import (
 )
 from aios_core.wake import AttentionSchedulingPolicy, WakeSignalRequest
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
+from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
 
 
 UTC = timezone.utc
@@ -4092,4 +4096,115 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     assert store.get_payload(second_summary_ref.object_id, revision=second_summary_ref.revision)[
         "summary_status"
     ] == SummaryStatus.CURRENT.value
+
+def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp_path):
+    store, index = _world(tmp_path)
+    old_preference = _observation(
+        store,
+        "obs_c14_normal_correction_old_preference",
+        value="User previously preferred concise answers.",
+        dimension="dim:test",
+        at=NOW,
+    )
+    current_preference = _observation(
+        store,
+        "obs_c14_normal_correction_new_preference",
+        value="User now explicitly requests more detailed answers.",
+        dimension="dim:test",
+        at=NOW + timedelta(minutes=1),
+    )
+    writer = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    original = writer.commit_claim(
+        ClaimWriteRequest(
+            content="User prefers concise answers.",
+            evidence_refs=(old_preference,),
+            confidence=0.91,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    revision = CognitionRevisionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=original.claim_id, revision=1),
+            mode="revise",
+            reason="A newer direct user statement corrects the previous preference.",
+            evidence_refs=(current_preference,),
+            counter_evidence_refs=(old_preference,),
+            replacement_content="User currently prefers more detailed answers.",
+            confidence=0.98,
+        ),
+        changed_at=NOW + timedelta(minutes=3),
+    )
+    assert revision.previous_revision == 1
+    assert revision.new_revision == 2
+
+    current_claim = store.get_payload(original.claim_id, revision=2)
+    counter_ref = current_claim["counter_evidence_set_refs"][-1]
+    counter_set = store.get_payload(
+        counter_ref["object_id"],
+        revision=counter_ref["revision"],
+    )
+    assert counter_set["counter_refs"] == [
+        {"object_id": old_preference.object_id, "revision": old_preference.revision}
+    ]
+
+    # An ordinary evidence-backed correction is not a garbage-review decision.
+    # Its counter evidence remains readable, and the corrected Claim remains
+    # admissible because no independent CONFIRMED garbage audit exists.
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
+    old_payload = store.get_payload(
+        old_preference.object_id,
+        revision=old_preference.revision,
+    )
+    assert admission.is_admitted(
+        old_preference.object_id,
+        ObjectType.OBSERVATION.value,
+        old_payload,
+    )
+    assert admission.is_admitted(
+        counter_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        counter_set,
+    )
+    assert admission.is_admitted(
+        original.claim_id,
+        ObjectType.CLAIM.value,
+        current_claim,
+    )
+
+    # The old Claim revision remains replayable at a pre-correction knowledge
+    # cut, while the current cut can compare both immutable revisions.
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    runtime._active_turn_time = NOW + timedelta(minutes=2, seconds=30)
+    historical = runtime._compare_claims(
+        [{"object_id": original.claim_id, "revision": 1}]
+    )
+    assert historical[0]["claim"]["content"] == "User prefers concise answers."
+
+    runtime._active_turn_time = NOW + timedelta(minutes=4)
+    replayed = runtime._compare_claims(
+        [
+            {"object_id": original.claim_id, "revision": 1},
+            {"object_id": original.claim_id, "revision": 2},
+        ]
+    )
+    assert [item["claim"]["revision"] for item in replayed] == [1, 2]
+    assert replayed[0]["claim"]["content"] == "User prefers concise answers."
+    assert replayed[1]["claim"]["content"] == "User currently prefers more detailed answers."
 
