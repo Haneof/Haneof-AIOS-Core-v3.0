@@ -3592,3 +3592,110 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         occurred_at=NOW + timedelta(minutes=30),
     )
     assert fresh_chat.runtime.response == "新会话已读取 owner-scoped 后台维护 revision 2。"
+
+
+
+def test_c14_wakes_follow_dynamic_dimension_lifecycle_and_suppress_stale_queue(
+    tmp_path,
+):
+    from aios_core.contracts.enums import DimensionLifecycle
+    from aios_core.dimensions import (
+        DimensionProposalRequest,
+        DimensionRegistryService,
+        DimensionTransitionRequest,
+    )
+
+    dimension = "dim:synthetic_c14_lifecycle"
+    store, index = _world(tmp_path)
+    source_ref = _observation(
+        store,
+        "obs_c14_dynamic_lifecycle_source",
+        value="Synthetic reality evidence for a dynamic C14 observation axis.",
+        dimension="dim:user_ai_interaction",
+        at=NOW,
+    )
+    registry = DimensionRegistryService(store=store, index=index)
+    definition = registry.propose(
+        DimensionProposalRequest(
+            dimension_key=dimension,
+            name="Synthetic C14 lifecycle axis",
+            description="A synthetic dynamic dimension used to verify lifecycle-aware C14 routing.",
+            data_shape="evidence_grounded_temporal_observations",
+            evidence_refs=(source_ref,),
+            why_existing_dimensions_are_insufficient="The interaction source axis stores raw dialogue facts, not this independent longitudinal view.",
+            continuity_rationale="Later evidence can extend this view over time.",
+            user_value_rationale="It verifies that C14 follows the approved dimension lifecycle.",
+            maintenance_cost_rationale="Only operational states receive summary and background cognition maintenance.",
+            confidence=0.8,
+        ),
+        proposed_at=NOW + timedelta(minutes=1),
+    )
+    summary_ref = _summary(
+        store,
+        "sum_c14_dynamic_lifecycle_anchor",
+        (source_ref,),
+        dimension=dimension,
+        at=NOW + timedelta(minutes=2),
+    )
+    c14 = CognitiveDerivationScheduler(store=store, index=index)
+
+    candidate = c14.ensure(summary_ref)
+    assert candidate.eligible is False
+    assert candidate.reason == "summary_dimension_not_operational"
+    assert candidate.wake is None
+
+    trial = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=definition.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="Synthetic C14 lifecycle fixture enters evidence-backed trial.",
+            evidence_refs=(source_ref,),
+        ),
+        changed_at=NOW + timedelta(minutes=3),
+    )
+    assert trial.new_lifecycle == DimensionLifecycle.TRIAL.value
+    scheduled = c14.ensure(summary_ref)
+    assert scheduled.eligible is True
+    assert scheduled.wake is not None
+
+    dormant = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=definition.dimension_id, revision=2),
+            new_lifecycle=DimensionLifecycle.DORMANT,
+            reason="Synthetic C14 lifecycle fixture pauses this observation axis.",
+            evidence_refs=(source_ref,),
+        ),
+        changed_at=NOW + timedelta(minutes=4),
+    )
+    assert dormant.new_lifecycle == DimensionLifecycle.DORMANT.value
+    paused = c14.ensure(summary_ref)
+    assert paused.eligible is False
+    assert paused.reason == "summary_dimension_not_operational"
+    assert paused.wake is None
+
+    model_calls = []
+
+    def model(snapshot):
+        model_calls.append(snapshot)
+        return ModelDirective(response="should not dispatch for a dormant dimension")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+    )
+    dispatched = runtime.run_wake(
+        wake_ref=ObjectRef(
+            object_id=scheduled.wake.wake_id,
+            revision=scheduled.wake.revision,
+        ),
+        now=NOW + timedelta(minutes=5),
+    )
+    assert dispatched.runtime is None
+    assert dispatched.wake.state == "suppressed"
+    assert dispatched.delivery_suppressed is True
+    assert model_calls == []
+    persisted_wake = store.get_payload(scheduled.wake.wake_id)
+    assert persisted_wake["wake_state"] == "suppressed"
+    assert persisted_wake["metadata"]["suppression_reason"] == "step0_model_block"
+    assert "cognition_not_allowed" in persisted_wake["metadata"]["step0_reasons"]
