@@ -3206,6 +3206,74 @@ class FusedTurnRuntime:
                 return False
             expected_refs.add(identity)
 
+        is_cross_dimension_digest = (
+            metadata.get("summary_kind") == "cross_dimension_daily_digest"
+            or dimension == "dim:daily_digest"
+        )
+        if is_cross_dimension_digest:
+            # GarbageSourceAdmission has one deliberately narrow cross-owner
+            # exception: a User-owned daily digest may aggregate only admitted
+            # day Summaries from that User and the shared AI-Self World. Its
+            # source dimensions differ by design, so the ordinary same-axis
+            # index scan below would incorrectly reject every valid digest.
+            if (
+                dimension != "dim:daily_digest"
+                or granularity != "day"
+                or subject_id != self.subject_id
+            ):
+                return False
+            self._catch_up_memory_index()
+            cutoff_store = self._cutoff_store(as_of)
+            eligible_digest_refs: set[tuple[str, int]] = set()
+            digest_ancestry = (*ancestry, summary_id)
+            for source_subject in (self.subject_id, AI_SELF_SUBJECT_ID):
+                for child_payload in cutoff_store.iter_latest_payloads(
+                    object_type=ObjectType.SUMMARY,
+                    subject_id=source_subject,
+                ):
+                    child_id = str(child_payload.get("object_id") or "")
+                    child_revision = int(child_payload.get("revision") or 0)
+                    child_dimension = derive_dimension(
+                        dict(child_payload),
+                        ObjectType.SUMMARY.value,
+                    ).strip()
+                    if (
+                        not child_id
+                        or child_revision < 1
+                        or child_id == summary_id
+                        or child_payload.get("subject_id") != source_subject
+                        or child_payload.get("summary_status") != "current"
+                        or child_payload.get("status", "active") != "active"
+                        or child_payload.get("stale")
+                        or str(child_payload.get("granularity") or "") != "day"
+                        or not child_dimension
+                        or child_dimension in {"dim_unclassified", "dim:daily_digest"}
+                    ):
+                        continue
+                    if not summary_window_is_within(
+                        child_payload,
+                        window_start=window_start,
+                        window_end=window_end,
+                    ):
+                        continue
+                    if not self._summary_source_snapshot_is_fresh(
+                        child_payload,
+                        as_of=as_of,
+                        ancestry=digest_ancestry,
+                    ):
+                        continue
+                    if not self._recommendation_source_is_admitted(
+                        child_id,
+                        ObjectType.SUMMARY.value,
+                        child_payload,
+                        knowledge_cutoff=as_of,
+                    ):
+                        continue
+                    eligible_digest_refs.add((child_id, child_revision))
+                    if len(eligible_digest_refs) > source_cap:
+                        return False
+            return eligible_digest_refs == expected_refs
+
         self._catch_up_memory_index()
         cutoff_store = self._cutoff_store(as_of)
         eligible_refs: set[tuple[str, int]] = set()

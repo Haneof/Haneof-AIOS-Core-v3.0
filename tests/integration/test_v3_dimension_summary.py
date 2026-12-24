@@ -4135,3 +4135,102 @@ def test_synthetic_multiscale_summary_rejects_child_window_spilling_parent_for_w
         legacy_parent_payload,
         as_of=child_end + timedelta(minutes=2),
     ) is False
+
+
+def test_synthetic_daily_digest_freshness_reconstructs_cross_owner_source_set_at_knowledge_cutoff(
+    tmp_path,
+):
+    store = SQLiteWorldStore(tmp_path / "synthetic-daily-digest-freshness.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only Daily Digest accepted"
+        ),
+        subject_id="user_1",
+    )
+    digest_generated_at = DAY + timedelta(days=1)
+    historical_cutoff = digest_generated_at + timedelta(minutes=1)
+
+    user_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_synthetic_daily_digest_user_source",
+        subject_id="user_1",
+        dimension="dim:work",
+        value="synthetic_test_only User-owned work source",
+    )
+    ai_self_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_synthetic_daily_digest_ai_self_source",
+        subject_id="ai_agent_self",
+        dimension="dim:ai_self",
+        value="synthetic_test_only AI-Self-owned source",
+    )
+    user_day = _commit_read_admission_summary(
+        store,
+        object_id="sum_synthetic_daily_digest_user_day",
+        subject_id="user_1",
+        dimension="dim:work",
+        granularity="day",
+        source_refs=(user_source,),
+        generated_at=digest_generated_at,
+    )
+    ai_self_day = _commit_read_admission_summary(
+        store,
+        object_id="sum_synthetic_daily_digest_ai_self_day",
+        subject_id="ai_agent_self",
+        dimension="dim:ai_self",
+        granularity="day",
+        source_refs=(ai_self_source,),
+        generated_at=digest_generated_at,
+    )
+    digest = _commit_read_admission_summary(
+        store,
+        object_id="sum_synthetic_daily_digest_parent",
+        subject_id="user_1",
+        dimension="dim:daily_digest",
+        granularity="day",
+        source_refs=(user_day, ai_self_day),
+        generated_at=digest_generated_at + timedelta(seconds=30),
+        dependency_type="digest_uses_day_summary",
+        summary_kind="cross_dimension_daily_digest",
+    )
+    digest_payload = store.get_payload(digest.object_id, revision=digest.revision)
+
+    # The gate must reconstruct the full authorized User + AI-Self day-summary
+    # set, rather than searching only the digest's dim:daily_digest axis.
+    assert runtime._summary_source_snapshot_is_fresh(
+        digest_payload,
+        as_of=historical_cutoff,
+    ) is True
+
+    # A third valid day Summary learned after this historical cutoff must not
+    # retroactively invalidate it, but it must invalidate the digest for later
+    # turns that can see the new dimension's daily Summary.
+    late_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_synthetic_daily_digest_late_source",
+        subject_id="user_1",
+        dimension="dim:health",
+        value="synthetic_test_only late-added daily digest dimension source",
+    )
+    _commit_read_admission_summary(
+        store,
+        object_id="sum_synthetic_daily_digest_late_day",
+        subject_id="user_1",
+        dimension="dim:health",
+        granularity="day",
+        source_refs=(late_source,),
+        generated_at=historical_cutoff + timedelta(minutes=10),
+    )
+    runtime._catch_up_memory_index()
+    assert runtime._summary_source_snapshot_is_fresh(
+        digest_payload,
+        as_of=historical_cutoff,
+    ) is True
+    assert runtime._summary_source_snapshot_is_fresh(
+        digest_payload,
+        as_of=historical_cutoff + timedelta(minutes=20),
+    ) is False
+
