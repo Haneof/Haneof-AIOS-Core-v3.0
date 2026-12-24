@@ -1580,7 +1580,7 @@ def test_late_day_backfill_rebuilds_week_summary_after_store_restart_and_is_idem
         }
         assert wake["evidence_refs"] == [summary_ref]
         lineage = wake["metadata"]["derived_lineage"]
-        assert lineage["classification"] in {"reality", "mixed"}
+        assert lineage["classification"] in {"REALITY", "MIXED"}
         assert lineage["unresolved_refs"] == []
         assert {
             (item["object_id"], item["revision"])
