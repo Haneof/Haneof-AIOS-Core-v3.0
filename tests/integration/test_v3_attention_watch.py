@@ -1729,3 +1729,184 @@ def test_attention_watch_stops_matching_after_its_reason_source_is_confirmed_gar
     ) == ()
     assert runtime.wake_bus.pending_wakes() == ()
 
+def test_attention_watch_retry_is_future_only_and_wake_signal_is_idempotent(tmp_path):
+    from aios_core.contracts.models import Task
+    from aios_core.ingest import RealityIngestService
+
+    store, index = _world(tmp_path)
+    reason = Observation(
+        object_id="obs_attention_future_only_reason",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="attention-future-only-test",
+        source_kind="user_note",
+        modality="text",
+        value="Synthetic reason for a future-only attention watch.",
+        metadata={"dimension": "dim:future_watch"},
+    )
+    store.commit(
+        [reason],
+        OperationRequest(
+            operation_name="test.seed.attention.future_only.reason",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed synthetic attention watch reason",
+            idempotency_key="seed-attention-future-only-reason",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(silence=True),
+    )
+    created_at = NOW + timedelta(minutes=1)
+    watch = runtime.attention_watches.create(
+        AttentionWatchRequest(
+            title="Synthetic future-only watch",
+            dimensions=("dim:future_watch",),
+            reason_refs=(ObjectRef(object_id=reason.object_id, revision=1),),
+            metadata_equals={"state_changed": True},
+            priority=65,
+            mode="recurring",
+        ),
+        created_at=created_at,
+    )
+    task_payload = store.get_payload(watch.task_id, revision=watch.revision)
+    task = Task.model_validate(task_payload)
+    assert task.recorded_at == created_at
+
+    # A late-arriving historical Observation is not allowed to fire a watch
+    # created after that fact occurred.
+    historical = Observation(
+        object_id="obs_attention_future_only_historical",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW + timedelta(seconds=30)),
+        learned_at=NOW + timedelta(minutes=2),
+        recorded_at=NOW + timedelta(minutes=2),
+        created_by="attention-future-only-test",
+        source_kind="system",
+        modality="marker",
+        value={"state_changed": True},
+        metadata={"dimension": "dim:future_watch"},
+    )
+    store.commit(
+        [historical],
+        OperationRequest(
+            operation_name="test.seed.attention.future_only.historical",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed late-arriving historical matching Observation",
+            idempotency_key="seed-attention-future-only-historical",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    assert runtime.attention_watches.evaluate_observation(
+        ObjectRef(object_id=historical.object_id, revision=1)
+    ) == ()
+    assert runtime.wake_bus.pending_wakes() == ()
+
+    # A fact occurring after watch creation matches. Replaying its exact pinned
+    # Observation must resolve to the same Wake signal instead of duplicating a
+    # hit, revision, or pending Wake.
+    future = Observation(
+        object_id="obs_attention_future_only_future",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(created_at + timedelta(minutes=1)),
+        learned_at=created_at + timedelta(minutes=1),
+        recorded_at=created_at + timedelta(minutes=1),
+        created_by="attention-future-only-test",
+        source_kind="system",
+        modality="marker",
+        value={"state_changed": True},
+        metadata={"dimension": "dim:future_watch"},
+    )
+    store.commit(
+        [future],
+        OperationRequest(
+            operation_name="test.seed.attention.future_only.future",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed future matching Observation",
+            idempotency_key="seed-attention-future-only-future",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    future_ref = ObjectRef(object_id=future.object_id, revision=1)
+    first = runtime.attention_watches.evaluate_observation(future_ref)
+    assert len(first) == 1
+    pending_after_first = runtime.wake_bus.pending_wakes()
+    assert len(pending_after_first) == 1
+    first_wake = pending_after_first[0]
+    first_revision = store.current_world_revision()
+
+    replay = runtime.attention_watches.evaluate_observation(future_ref)
+    assert len(replay) == 1
+    assert replay[0].wake_id == first[0].wake_id
+    assert replay[0].revision == first[0].revision
+    assert store.current_world_revision() == first_revision
+    pending_after_replay = runtime.wake_bus.pending_wakes()
+    assert len(pending_after_replay) == 1
+    assert pending_after_replay[0].object_id == first_wake.object_id
+    assert pending_after_replay[0].revision == first_wake.revision
+
+
+def test_attention_watch_current_propagates_storage_failures(tmp_path, monkeypatch):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index = _world(tmp_path)
+    reason = Observation(
+        object_id="obs_attention_watch_read_failure_reason",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="attention-read-failure-test",
+        source_kind="user_note",
+        modality="text",
+        value="Synthetic reason for attention storage failure test.",
+        metadata={"dimension": "dim:attention_read_failure"},
+    )
+    store.commit(
+        [reason],
+        OperationRequest(
+            operation_name="test.seed.attention.read_failure.reason",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed synthetic attention storage failure reason",
+            idempotency_key="seed-attention-read-failure-reason",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(silence=True),
+    )
+    watch = runtime.attention_watches.create(
+        AttentionWatchRequest(
+            title="Synthetic attention storage failure watch",
+            dimensions=("dim:attention_read_failure",),
+            reason_refs=(ObjectRef(object_id=reason.object_id, revision=1),),
+            metadata_equals={"state_changed": True},
+        ),
+        created_at=NOW + timedelta(seconds=1),
+    )
+    original_get_payload = store.get_payload
+
+    def fail_watch_read(object_id, **kwargs):
+        if object_id == watch.task_id:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic attention watch read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_watch_read)
+    with pytest.raises(StoreError) as caught:
+        runtime.attention_watches.current()
+    assert caught.value.code is ErrorCode.STORAGE_FAILURE
