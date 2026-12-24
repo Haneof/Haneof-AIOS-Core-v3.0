@@ -112,6 +112,7 @@ class AISelfMindTracker:
         self.dimension_curves = DimensionCurveTracker(
             store=store,
             subject_id=ai_subject_id,
+            admission_subject_ids=(ai_subject_id, user_subject_id),
         )
         # AI-Self dimensions are part of the resident model's baseline WORLD MAP,
         # not a side effect that should wait for the first promise write.
