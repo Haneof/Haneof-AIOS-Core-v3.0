@@ -2457,3 +2457,54 @@ def test_same_tracker_fulfilment_retry_repairs_interrupted_rapport_revision(tmp_
     assert {(ref["object_id"], ref["revision"]) for ref in evidence["member_refs"]} == {
         (promise.promise_id, 2)
     }
+
+
+def test_current_mind_summary_read_repairs_pending_rapport_without_retroactive_history(tmp_path, monkeypatch):
+    store = SQLiteWorldStore(tmp_path / "mind-summary-read-repair.sqlite")
+    tracker = AISelfMindTracker(store=store)
+    original_record_point = tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption before Rapport curve persistence")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(tracker.dimension_curves, "record_point", fail_curve_write_once)
+    historical_cutoff = datetime.now(timezone.utc)
+    committed_at = historical_cutoff + timedelta(seconds=1)
+    description = "Synthetic Promise recovered on the current mind-summary read."
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        tracker.record_promise(description=description, committed_at=committed_at)
+
+    persisted_claims = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id="ai_agent_self",
+        )
+        if item.get("content") == description
+    ]
+    assert len(persisted_claims) == 1
+    assert tracker._rapport_snapshot_reconciliation_pending is True
+
+    # An explicitly historical read must neither expose the future Promise nor
+    # write a Rapport point that was not knowable at that cutoff.
+    historical = tracker.get_mind_summary(as_of=historical_cutoff)
+    assert historical["outstanding_promises"] == []
+    assert historical["rapport_history"] == []
+    assert tracker._rapport_snapshot_reconciliation_pending is True
+    assert tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=historical_cutoff,
+    ) == []
+
+    # The ordinary current-state read is a recovery checkpoint: it completes
+    # the durable Promise -> EvidenceSet -> curve projection without restarting.
+    current = tracker.get_mind_summary()
+    assert len(current["outstanding_promises"]) == 1
+    assert current["outstanding_promises"][0]["desc"] == description
+    assert len(current["rapport_history"]) == 1
+    assert tracker._rapport_snapshot_reconciliation_pending is False
+    assert len(tracker.dimension_curves.query_points("dim:ai_rapport_depth")) == 1

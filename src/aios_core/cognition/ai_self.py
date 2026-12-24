@@ -1187,7 +1187,14 @@ class AISelfMindTracker:
         *,
         as_of: datetime | None = None,
     ) -> dict[str, Any]:
-        """Export compact AI self status at the supplied knowledge cutoff."""
+        """Export compact AI self status at the supplied knowledge cutoff.
+
+        A live read is also a repair checkpoint for a Promise revision whose
+        Rapport projection was interrupted. Historical reads remain read-only
+        so recovery cannot be projected backward across a knowledge cutoff.
+        """
+        if as_of is None:
+            self._reconcile_pending_rapport_snapshot()
         rapport = self.evaluate_rapport(as_of=as_of)
         active_promises = self.get_active_promises(as_of=as_of)
         rapport_points = self.dimension_curves.query_points(
