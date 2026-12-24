@@ -5792,3 +5792,155 @@ def test_live_rapport_recovery_barrier_isolated_between_users_in_shared_world(
         for ref in evidence_b_after["member_refs"]
     } == {(promise_b.promise_id, 1)}
     assert runtime_a.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+
+
+def test_interrupted_ai_self_rapport_summary_survives_restart_and_chat_recall(tmp_path, monkeypatch):
+    db = tmp_path / "interrupted-ai-self-rapport-summary-restart-chat.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    now = datetime.now(timezone.utc)
+    event_at = now - timedelta(days=3)
+    promise_text = "synthetic_test_only Promise persisted before interrupted Rapport projection"
+    summary_marker = "synthetic_test_only AI Self Rapport recovery summary durable recall marker"
+    first_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+        dimension_summary_handler=lambda prepared: (
+            summary_marker + ": "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+    )
+
+    original_record_point = first_runtime.ai_self_tracker.dimension_curves.record_point
+    failures = 0
+
+    def interrupt_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption before Rapport CurvePoint write")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(
+        first_runtime.ai_self_tracker.dimension_curves,
+        "record_point",
+        interrupt_curve_write_once,
+    )
+    with pytest.raises(RuntimeError, match="synthetic interruption before Rapport CurvePoint write"):
+        first_runtime.ai_self_tracker.record_promise(
+            description=promise_text,
+            committed_at=event_at,
+        )
+    persisted_claims = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if item.get("content") == promise_text
+        and item.get("metadata", {}).get("target_user_id") == "user_1"
+    ]
+    assert len(persisted_claims) == 1
+    promise_id = persisted_claims[0]["object_id"]
+    assert first_runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is True
+    assert first_runtime.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth"
+    ) == []
+
+    # Summary maintenance must cross the live recovery barrier and consume the
+    # exact EvidenceSet-backed CurvePoint created by the replay.
+    scheduled = first_runtime.run_due_dimension_summaries(
+        now=now + timedelta(minutes=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    assert first_runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+    recovered_points = first_runtime.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(recovered_points) == 1
+    recovered_point = recovered_points[0]
+    assert recovered_point.source_evidence_set_ref is not None
+    evidence = store.get_payload(
+        recovered_point.source_evidence_set_ref.object_id,
+        revision=recovered_point.source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence["member_refs"]
+    } == {(promise_id, 1)}
+
+    committed_ai_self_summaries = []
+    for receipt in scheduled.commits:
+        payload = store.get_payload(receipt.object_id, revision=receipt.revision)
+        metadata = payload.get("metadata") or {}
+        if (
+            payload.get("object_type") == ObjectType.SUMMARY.value
+            and metadata.get("dimension") == "dim:ai_rapport_depth"
+            and metadata.get("ai_self_owner_id") == "user_1"
+            and payload.get("summary_status") == "current"
+        ):
+            committed_ai_self_summaries.append((receipt, payload))
+    assert len(committed_ai_self_summaries) == 1
+    summary_receipt, summary_payload = committed_ai_self_summaries[0]
+    summary_source_refs = {
+        (ref["object_id"], ref["revision"])
+        for ref in summary_payload["source_refs"]
+    }
+    assert (recovered_point.object_id, recovered_point.revision) in summary_source_refs
+    assert summary_payload["subject_id"] == AI_SELF_SUBJECT_ID
+    assert summary_marker in summary_payload["content"]
+
+    # Reopen both the durable World and search index; a fresh chat runtime must
+    # automatically recall the exact Summary revision without a manual repair.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    observed = {"card_ids": set(), "search_revisions": {}}
+
+    def recall_model(snapshot):
+        observed["card_ids"].update(
+            card["object_id"] for card in snapshot.cockpit["memory_cards"]
+        )
+        if not snapshot.capability_history:
+            assert summary_receipt.object_id in observed["card_ids"]
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": summary_marker, "limit": 20},
+                    ),
+                )
+            )
+        assert len(snapshot.capability_history) == 1
+        result = snapshot.capability_history[-1]
+        assert result.ok is True
+        observed["search_revisions"] = {
+            item["object_id"]: item["revision"]
+            for item in result.data
+        }
+        assert observed["search_revisions"].get(summary_receipt.object_id) == summary_receipt.revision
+        return ModelDirective(response="Recovered AI Self Rapport Summary was recalled after restart.")
+
+    restarted_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=recall_model,
+        subject_id="user_1",
+    )
+    turn = restarted_runtime.run_turn(
+        session_id="synthetic-ai-self-rapport-summary-restart-chat",
+        turn_index=1,
+        user_input=f"请根据之前的记忆继续：{summary_marker}",
+        current_topic=summary_marker,
+        occurred_at=now + timedelta(minutes=5),
+    )
+    assert turn.runtime.termination_reason == "responded"
+    assert turn.runtime.response == "Recovered AI Self Rapport Summary was recalled after restart."
+    assert summary_receipt.object_id in observed["card_ids"]
+    assert observed["search_revisions"][summary_receipt.object_id] == summary_receipt.revision
