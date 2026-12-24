@@ -271,6 +271,100 @@ class PeriodicReviewService:
         if self.index is not None:
             self.index.catch_up()
 
+    def _source_is_admitted(
+        self,
+        object_id: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> bool:
+        object_type = str(payload.get("object_type") or "")
+        if not object_type:
+            return False
+        return self.source_admission.is_admitted(
+            object_id,
+            object_type,
+            dict(payload),
+            knowledge_cutoff=knowledge_cutoff,
+        )
+
+    def _suppress_source_admission_wake(
+        self,
+        wake: Wake,
+        *,
+        suppressed_at: datetime,
+        reasons: Sequence[str],
+    ) -> ReviewWakeReceipt:
+        """Retain a stale review Wake as an audit record without exposing its anchors."""
+        moment = as_utc(suppressed_at, "suppressed_at")
+        latest = Wake.model_validate(self.store.get_payload(wake.object_id))
+        if latest.wake_state is WakeState.SUPPRESSED:
+            return ReviewWakeReceipt(
+                wake_id=latest.object_id,
+                revision=latest.revision,
+                state=latest.wake_state.value,
+                world_revision=int(self.store.current_world_revision()),
+            )
+        if latest.wake_state not in {
+            WakeState.NEW,
+            WakeState.QUEUED,
+            WakeState.RUNNING,
+        }:
+            return ReviewWakeReceipt(
+                wake_id=latest.object_id,
+                revision=latest.revision,
+                state=latest.wake_state.value,
+                world_revision=int(self.store.current_world_revision()),
+            )
+        revision = latest.revision + 1
+        metadata = dict(latest.metadata)
+        metadata.update(
+            {
+                "source_admission_suppressed_at": moment.isoformat(),
+                "source_admission_suppress_reasons": [
+                    str(item) for item in reasons if str(item).strip()
+                ],
+            }
+        )
+        suppressed = Wake.model_validate(
+            {
+                **latest.model_dump(mode="python", round_trip=True),
+                "revision": revision,
+                "occurred": TemporalExtent.point(moment),
+                "learned_at": moment,
+                "recorded_at": moment,
+                "wake_state": WakeState.SUPPRESSED,
+                "last_hit_at": moment,
+                "status": WakeState.SUPPRESSED.value,
+                "metadata": metadata,
+            }
+        )
+        result = self.store.commit(
+            [suppressed],
+            OperationRequest(
+                operation_name="review.suppress_source_admission",
+                arguments={
+                    "wake_id": latest.object_id,
+                    "revision": revision,
+                    "reason_count": len(metadata["source_admission_suppress_reasons"]),
+                },
+                expected_world_revision=int(self.store.current_world_revision()),
+                reason="suppress periodic review because all pinned anchors failed current source admission",
+                idempotency_key=(
+                    f"review-suppress-source-admission:{latest.object_id}:{revision}"
+                ),
+                source_class=SourceClass.MAINTENANCE,
+                maintenance_class=MaintenanceClass.PERIODIC_REVIEW,
+            ),
+        )
+        self._catch_up()
+        return ReviewWakeReceipt(
+            wake_id=suppressed.object_id,
+            revision=revision,
+            state=WakeState.SUPPRESSED.value,
+            world_revision=result.world_revision,
+        )
+
     def _review_wakes(self) -> tuple[Wake, ...]:
         wakes: list[Wake] = []
         for payload in self.store.list_payloads(
@@ -339,6 +433,11 @@ class PeriodicReviewService:
             object_type=ObjectType.WAKE,
             subject_id=self.subject_id,
         ):
+            if not self._source_is_admitted(
+                str(payload.get("object_id") or ""),
+                payload,
+            ):
+                continue
             wake = Wake.model_validate(payload)
             if wake.wake_state not in {
                 WakeState.COMPLETED,
@@ -423,6 +522,8 @@ class PeriodicReviewService:
                     ref.object_id,
                     revision=ref.revision,
                 )
+                if not self._source_is_admitted(ref.object_id, evidence):
+                    continue
                 if str(evidence.get("subject_id") or "") != self.subject_id:
                     raise ValueError("review-queue evidence belongs to another subject")
                 seen.add(key)
@@ -485,6 +586,8 @@ class PeriodicReviewService:
                 )
                 if ref_key in excluded:
                     continue
+                if not self._source_is_admitted(ref_key[0], payload):
+                    continue
 
                 # Review summaries may be useful as compressed evidence, but the
                 # scheduler itself never treats their text as a semantic verdict.
@@ -508,6 +611,11 @@ class PeriodicReviewService:
             object_type=ObjectType.COGNITIVE_POLICY,
             subject_id=self.subject_id,
         ):
+            if not self._source_is_admitted(
+                str(payload.get("object_id") or ""),
+                payload,
+            ):
+                continue
             ref_key = (
                 str(payload["object_id"]),
                 int(payload["revision"]),
@@ -667,11 +775,23 @@ class PeriodicReviewService:
             metadata = latest.metadata
             start = _parse_time(metadata.get("window_start"), "window_start")
             anchors = []
+            rejected_refs: list[str] = []
             for ref in latest.evidence_refs:
-                payload = self.store.get_payload(
-                    ref.object_id,
-                    revision=ref.revision,
-                )
+                try:
+                    payload = self.store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                    )
+                except StoreError:
+                    rejected_refs.append(
+                        f"{ref.object_id}@{ref.revision}:missing"
+                    )
+                    continue
+                if not self._source_is_admitted(ref.object_id, payload):
+                    rejected_refs.append(
+                        f"{ref.object_id}@{ref.revision}:source_not_admitted"
+                    )
+                    continue
                 anchors.append(
                     ReviewAnchor(
                         object_ref=ref,
@@ -681,6 +801,14 @@ class PeriodicReviewService:
                     )
                 )
             if not anchors:
+                self._suppress_source_admission_wake(
+                    latest,
+                    suppressed_at=moment,
+                    reasons=(
+                        "all periodic review anchors are missing or rejected by source admission",
+                        *rejected_refs,
+                    ),
+                )
                 return None
             return PeriodicReviewRequest(
                 review_id=latest.object_id,
@@ -1081,6 +1209,16 @@ class PeriodicReviewService:
         """
         if request.subject_id != self.subject_id:
             raise ValueError("review request belongs to another subject")
+        for anchor in request.anchors:
+            payload = self.store.get_payload(
+                anchor.object_ref.object_id,
+                revision=anchor.object_ref.revision,
+            )
+            if not self._source_is_admitted(anchor.object_ref.object_id, payload):
+                raise ValueError(
+                    "periodic review anchor rejected by source admission policy: "
+                    f"{anchor.object_ref.object_id}@{anchor.object_ref.revision}"
+                )
         started = as_utc(started_at, "started_at")
         payload = self.store.get_payload(
             request.wake_ref.object_id,
