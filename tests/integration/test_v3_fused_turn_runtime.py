@@ -4366,3 +4366,145 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
     )
     assert restarted_hits == current_hits
     assert reopened.get_payload(valid.claim_id)["revision"] == 1
+
+
+
+def test_claim_writeback_respects_registered_dimension_lifecycle_and_exact_replay(tmp_path):
+    """Dynamic cognition cannot write to an unready/retired registered axis."""
+    from aios_core.contracts.enums import DimensionLifecycle
+
+    dimension = "dim:synthetic_learning_axis"
+    db = tmp_path / "dimension-lifecycle-writeback.sqlite"
+    store = SQLiteWorldStore(db)
+    source = Observation(
+        object_id="obs_dimension_lifecycle_writeback_evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW - timedelta(days=3)),
+        learned_at=NOW - timedelta(days=3),
+        recorded_at=NOW - timedelta(days=3),
+        created_by="test.dimension-lifecycle-writeback",
+        source_kind="test_external",
+        modality="text",
+        value="Synthetic evidence for a continuously observed learning axis.",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.dimension_lifecycle_writeback_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed pinned synthetic reality evidence for dimension writeback",
+            idempotency_key="test:dimension-lifecycle-writeback-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    registry = DimensionRegistryService(store=store, index=index)
+    proposal = registry.propose(
+        DimensionProposalRequest(
+            dimension_key=dimension,
+            name="Synthetic learning axis",
+            description="An evidence-backed synthetic observation axis for lifecycle tests.",
+            data_shape="time_series_of_evidence_grounded_claims",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            why_existing_dimensions_are_insufficient="The interaction axis stores source facts, not longitudinal learning cognition.",
+            continuity_rationale="New learning outcomes can extend this axis across time.",
+            user_value_rationale="It supports continuity in learning assistance.",
+            maintenance_cost_rationale="Only revised evidence-grounded cognition is stored.",
+            confidence=0.8,
+        ),
+        proposed_at=NOW - timedelta(days=2),
+    )
+    assert proposal.lifecycle == DimensionLifecycle.CANDIDATE.value
+
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    claim_request = ClaimWriteRequest(
+        content="Synthetic learning ability is improving across repeated practice.",
+        evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        confidence=0.82,
+        dimension=dimension,
+    )
+    with pytest.raises(
+        ValueError,
+        match="requires a registered dimension in trial/active/low_activity lifecycle",
+    ):
+        writeback.commit_claim(
+            claim_request,
+            learned_at=NOW,
+        )
+    assert not any(
+        item.get("object_type") == ObjectType.CLAIM.value
+        and item.get("metadata", {}).get("dimension") == dimension
+        for item in store.list_payloads(subject_id="user_1")
+    )
+
+    trial = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposal.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="Synthetic fixture moves the candidate into evidence-backed trial.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        ),
+        changed_at=NOW - timedelta(days=1),
+    )
+    assert trial.new_lifecycle == DimensionLifecycle.TRIAL.value
+    written = writeback.commit_claim(claim_request, learned_at=NOW)
+    claim = store.get_payload(written.claim_id, revision=1)
+    assert claim["metadata"]["dimension"] == dimension
+    assert claim["subject_id"] == "user_1"
+
+    active = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposal.dimension_id, revision=2),
+            new_lifecycle=DimensionLifecycle.ACTIVE,
+            reason="Synthetic trial has the expected evidence continuity.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        ),
+        changed_at=NOW + timedelta(minutes=1),
+    )
+    assert active.new_lifecycle == DimensionLifecycle.ACTIVE.value
+    dormant = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposal.dimension_id, revision=3),
+            new_lifecycle=DimensionLifecycle.DORMANT,
+            reason="Synthetic fixture pauses this observation axis.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        ),
+        changed_at=NOW + timedelta(minutes=2),
+    )
+    assert dormant.new_lifecycle == DimensionLifecycle.DORMANT.value
+    archived = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposal.dimension_id, revision=4),
+            new_lifecycle=DimensionLifecycle.ARCHIVED,
+            reason="Synthetic fixture archives the no-longer-maintained observation axis.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        ),
+        changed_at=NOW + timedelta(minutes=3),
+    )
+    assert archived.new_lifecycle == DimensionLifecycle.ARCHIVED.value
+
+    # A committed exact retry is still recoverable after a later lifecycle change.
+    replay = writeback.commit_claim(claim_request, learned_at=NOW)
+    assert replay.claim_id == written.claim_id
+    assert replay.reused_existing is True
+
+    new_request = claim_request.model_copy(
+        update={"content": "A new claim must not be written into an archived axis."}
+    )
+    with pytest.raises(
+        ValueError,
+        match="requires a registered dimension in trial/active/low_activity lifecycle",
+    ):
+        writeback.commit_claim(
+            new_request,
+            learned_at=NOW + timedelta(minutes=4),
+        )
+    assert store.get_payload(written.claim_id, revision=1)["content"] == (
+        claim_request.content
+    )
