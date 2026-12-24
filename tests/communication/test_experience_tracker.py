@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 
+from aios_core.cleaning import GarbageReviewService
 from aios_core.contracts.enums import SourceClass, UserReaction
 from aios_core.contracts.models import ObjectRef, Observation
 from aios_core.contracts.operations import OperationRequest
@@ -9,7 +10,9 @@ from aios_core.communication.experience_tracker import (
     ExperienceTracker,
     ToneStyle,
 )
+from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 NOW = datetime(2026, 10, 19, 10, 0, tzinfo=timezone.utc)
 
@@ -197,4 +200,68 @@ def test_assistant_output_alone_is_not_feedback(tmp_path):
             style="gentle",
             user_reaction=UserReaction.ACCEPTED,
             evidence_refs=[ai_ref],
+        )
+
+
+def test_confirmed_garbage_feedback_stops_influencing_live_style_memory(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    index = WorldSearchIndex(tmp_path / "world.db", store=store)
+    index.rebuild()
+    tracker = ExperienceTracker(store=store)
+
+    feedback_ref = _seed_user_feedback_obs(
+        store,
+        "obs_style_feedback_later_confirmed_garbage",
+        "Synthetic one-off reaction that must stop influencing future style selection.",
+    )
+    tracker.record_interaction_experience(
+        scenario="memory_mainline_regression",
+        style=ToneStyle.HUMOROUS.value,
+        tone="playful",
+        user_reaction=UserReaction.ACCEPTED,
+        evidence_refs=(feedback_ref,),
+        recorded_at=NOW + timedelta(minutes=1),
+    )
+    assert len(tracker.get_style_stats("memory_mainline_regression")) == 1
+
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="A synthetic claim used only to seed the garbage review.",
+            evidence_refs=(feedback_ref,),
+            confidence=0.9,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(feedback_ref,),
+        candidate_reason="synthetic one-off feedback has no durable memory value",
+        submitted_at=NOW + timedelta(minutes=3),
+    )
+    receipt = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent synthetic second pass confirms the source is garbage",
+        reviewed_at=NOW + timedelta(minutes=4),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert receipt.review_state.value == "confirmed"
+
+    # Existing experience stays physically auditable, but it is no longer
+    # eligible to influence style statistics, recommendations, or avoidance.
+    assert tracker.get_style_stats("memory_mainline_regression") == []
+    with pytest.raises(ValueError, match="source admission policy"):
+        tracker.record_interaction_experience(
+            scenario="memory_mainline_regression",
+            style=ToneStyle.HUMOROUS.value,
+            tone="playful",
+            user_reaction=UserReaction.ACCEPTED,
+            evidence_refs=(feedback_ref,),
+            recorded_at=NOW + timedelta(minutes=5),
         )
