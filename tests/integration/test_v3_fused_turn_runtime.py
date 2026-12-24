@@ -5070,3 +5070,46 @@ def test_search_index_schema_migration_ignores_only_duplicate_column(tmp_path, m
     monkeypatch.setattr(index, "_connect", lambda: connection_with(locked))
     with pytest.raises(sqlite3.OperationalError, match="database is locked"):
         index._ensure_schema()
+
+@pytest.mark.parametrize("failure_kind", ["world_store", "vector_sqlite"])
+def test_hybrid_recall_propagates_vector_projection_storage_failures(
+    tmp_path, failure_kind
+):
+    import sqlite3
+
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    db = tmp_path / f"hybrid-storage-failure-{failure_kind}.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    class BrokenVectorIndex:
+        def watermark(self):
+            return store.current_world_revision()
+
+        def catch_up(self):
+            return 0
+
+        def search(self, _query, *, top_k, subject):
+            if failure_kind == "world_store":
+                raise StoreError(
+                    ErrorCode.STORAGE_FAILURE,
+                    "synthetic vector projection source read failure",
+                    context={"failure_kind": failure_kind},
+                )
+            raise sqlite3.OperationalError("synthetic vector sidecar read failure")
+
+    expected = (
+        StoreError
+        if failure_kind == "world_store"
+        else sqlite3.OperationalError
+    )
+    with pytest.raises(expected):
+        index.hybrid_recall(
+            "synthetic durable memory query",
+            vector_index=BrokenVectorIndex(),
+            subject="user_1",
+            limit=10,
+        )

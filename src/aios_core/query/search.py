@@ -2378,6 +2378,11 @@ class WorldSearchIndex:
                 top_k=max(limit * 3, 50) if vector_limit is None else vector_limit,
                 subject=subject,
             )
+        except (StoreError, sqlite3.Error):
+            # A missing/failed optional embedding provider may degrade to keyword
+            # recall, but a WorldStore or vector-sidecar read failure is not an
+            # empty semantic channel: surface the operational fault to the caller.
+            raise
         except Exception:
             return self.recall_candidates(
                 query_text,
