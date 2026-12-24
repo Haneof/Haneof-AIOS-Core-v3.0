@@ -819,6 +819,7 @@ def test_imported_same_owner_cross_session_summary_is_rejected_on_chat_reads(tmp
             "turn_start": 1,
             "turn_end": 2,
             "raw_drill_down_available": True,
+            "synthetic_test_only": True,
         },
     )
     dependencies = [
@@ -848,6 +849,13 @@ def test_imported_same_owner_cross_session_summary_is_rejected_on_chat_reads(tmp
         ),
     )
     index.catch_up()
+
+    # Synthetic imported-archive fixtures must remain excluded after a real
+    # process boundary, not only while the importing index is still warm.
+    db = tmp_path / "world.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
 
     continuity = ConversationContinuityService(store=store, index=index)
     assert continuity.round_summaries(session_id=target_session) == ()
