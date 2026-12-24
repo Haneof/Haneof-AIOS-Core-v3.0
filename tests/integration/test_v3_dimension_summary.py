@@ -5127,6 +5127,52 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
     assert store.get_payload(day_2.object_id)["revision"] == day_2.revision
     assert store.get_payload(week_2.object_id)["revision"] == week_2.revision
 
+    # Give owner 2 its own late source and independently run its scheduler.
+    # Owner 1's already-recovered child/parent must remain pinned and unchanged.
+    late_user_2_at = DAY + timedelta(hours=12)
+    late_user_2 = Observation(
+        object_id="obs_synthetic_two_ai_self_user_2_late",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(late_user_2_at),
+        learned_at=late_user_2_at,
+        recorded_at=late_user_2_at,
+        created_by="synthetic-test-two-ai-self-owners",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only user_2 late AI-Self source",
+        metadata={
+            "dimension": AI_SELF_MAINTENANCE_DIMENSION,
+            "ai_self_owner_id": "user_2",
+        },
+    )
+    store.commit(
+        [late_user_2],
+        OperationRequest(
+            operation_name="test.synthetic_two_ai_self_owners.user_2_late",
+            expected_world_revision=store.current_world_revision(),
+            reason="add an independent late source to user_2 AI-Self",
+            idempotency_key="synthetic-two-ai-self:user_2:late",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    changed_user_2 = scheduler_user_2.run_due(
+        now=now,
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
+    )
+    assert changed_user_2.failed == ()
+    day_2_latest = store.get_payload(day_2.object_id)
+    week_2_latest = store.get_payload(week_2.object_id)
+    assert day_2_latest["revision"] == day_2.revision + 2
+    assert day_2_latest["summary_status"] == "current"
+    assert week_2_latest["revision"] == week_2.revision + 2
+    assert week_2_latest["summary_status"] == "current"
+    # Owner 2's second lifecycle must not advance owner 1 again.
+    assert store.get_payload(day_1.object_id)["revision"] == day_1_latest["revision"]
+    assert store.get_payload(week_1.object_id)["revision"] == week_1_latest["revision"]
+
     current_dependencies = store.list_payloads(object_type=ObjectType.DEPENDENCY)
     for owner, (day_ref, week_ref) in initial_refs.items():
         latest_day = store.get_payload(day_ref.object_id)
@@ -5168,19 +5214,22 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
                 )
                 assert source_owner == owner
 
-    # Every stale preservation edge created by user_1's cycle must retain only
-    # user_1 source refs; user_2 must have no stale edges at all.
+    # Both owners now have their own stale/recovery history. Every preserved
+    # edge must stay inside the owner partition of its dependent Summary.
     stale_edges = [
         item for item in current_dependencies
         if item.get("dependency_type") == "stale_summary_preserves_source"
     ]
     assert stale_edges
+    stale_edge_owners = set()
     for item in stale_edges:
         dependent = store.get_payload(
             item["dependent_ref"]["object_id"],
             revision=item["dependent_ref"]["revision"],
         )
-        assert (dependent.get("metadata") or {}).get("ai_self_owner_id") == "user_1"
+        dependent_owner = (dependent.get("metadata") or {}).get("ai_self_owner_id")
+        assert dependent_owner in owners
+        stale_edge_owners.add(dependent_owner)
         source = store.get_payload(
             item["dependency_ref"]["object_id"],
             revision=item["dependency_ref"]["revision"],
@@ -5188,4 +5237,5 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         source_owner = str(
             (source.get("metadata") or {}).get("ai_self_owner_id") or "user_1"
         )
-        assert source_owner == "user_1"
+        assert source_owner == dependent_owner
+    assert stale_edge_owners == set(owners)
