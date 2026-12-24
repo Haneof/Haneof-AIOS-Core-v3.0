@@ -829,6 +829,69 @@ def test_synthetic_claim_revision_invalidates_nested_summary_chat_recall(tmp_pat
     assert week.object_id not in after_revision
 
 
+    # Recover the same windows only from the revised Claim and its pinned new evidence.
+    recovered_day_input = summaries.prepare(
+        dimension=dimension,
+        granularity="day",
+        window_start=day_start,
+        window_end=day_end,
+    )
+    assert any(
+        item.object_id == original_claim.claim_id and item.revision == 2
+        for item in recovered_day_input.sources
+    )
+    recovered_day = summaries.commit(
+        recovered_day_input,
+        content="synthetic_test_only recovered day Summary from revised Claim",
+        generated_at=NOW + timedelta(minutes=2),
+    )
+    assert recovered_day.revision == day.revision + 2
+    assert store.get_payload(recovered_day.object_id)["summary_status"] == "current"
+
+    recovered_week_input = summaries.prepare(
+        dimension=dimension,
+        granularity="week",
+        window_start=day_start,
+        window_end=week_end,
+        include_summary_sources=True,
+    )
+    assert any(
+        item.object_id == recovered_day.object_id
+        and item.revision == recovered_day.revision
+        for item in recovered_week_input.sources
+    )
+    recovered_week = summaries.commit(
+        recovered_week_input,
+        content="synthetic_test_only recovered week Summary from fresh day Summary",
+        generated_at=NOW + timedelta(minutes=3),
+    )
+    assert recovered_week.revision == week.revision + 2
+    assert store.get_payload(recovered_week.object_id)["summary_status"] == "current"
+
+    after_recovery = chat_search(
+        session_id="synthetic-claim-revision-chat-after-recovery",
+        occurred_at=NOW + timedelta(minutes=4),
+    )
+    assert recovered_day.object_id in after_recovery
+    assert recovered_week.object_id in after_recovery
+    recovered_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only recovered summary freshness checked"
+        ),
+        subject_id="user_1",
+    )
+    assert recovered_runtime._summary_source_snapshot_is_fresh(
+        store.get_payload(recovered_day.object_id),
+        as_of=NOW + timedelta(minutes=4),
+    ) is True
+    assert recovered_runtime._summary_source_snapshot_is_fresh(
+        store.get_payload(recovered_week.object_id),
+        as_of=NOW + timedelta(minutes=4),
+    ) is True
+
+
 def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     store = SQLiteWorldStore(tmp_path / "ai-self-world.db")
     tracker = AISelfMindTracker(store=store)
