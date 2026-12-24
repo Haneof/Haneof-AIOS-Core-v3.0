@@ -42,7 +42,12 @@ from aios_core.runtime.cognitive_runtime import (
 )
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage.sqlite_store import SQLiteWorldStore
-from aios_core.summaries import CognitiveDerivationScheduler, DerivedLineageClass
+from aios_core.summaries import (
+    CognitiveDerivationScheduler,
+    DerivedLineageClass,
+    MultiScaleSummaryScheduler,
+    SummaryScale,
+)
 from aios_core.wake import AttentionSchedulingPolicy, WakeSignalRequest
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
@@ -3287,3 +3292,229 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
     )
     assert final_chat.runtime.response == expected_response
     assert len(snapshots) == 3
+
+
+
+@pytest.mark.parametrize(
+    ("domain", "expected_subject", "expected_dimension"),
+    [
+        (AIWorldDomain.USER_UNDERSTANDING, "user_1", "dim:ai_user_understanding"),
+        (AIWorldDomain.SELF, AI_SELF_SUBJECT_ID, "dim:ai_self"),
+    ],
+)
+def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_restart(
+    tmp_path,
+    domain,
+    expected_subject,
+    expected_dimension,
+):
+    """Join production summary scheduling, C14 wake execution and owner-scoped reread."""
+    from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
+
+    store, index = _world(tmp_path)
+    conversation = ConversationIngestor(store)
+    source_at = NOW - timedelta(days=3, hours=2)
+    first = conversation.commit_turn(
+        session_id=f"c14-auto-{domain.value}",
+        turn_index=1,
+        user_text="在类似问题上，我之前倾向于过快得出结论。",
+        assistant_text="我之前会先给结论，再核对事实。",
+        occurred_at=source_at,
+    )
+    initial_statement = (
+        "我在类似问题上容易先给结论，再核对事实。"
+        if domain is AIWorldDomain.SELF
+        else "用户在类似问题上倾向于过快得出结论。"
+    )
+    initial = AIWorldCognitionService(store=store, index=index).commit(
+        AIWorldClaimRequest(
+            domain=domain,
+            statement=initial_statement,
+            evidence_refs=(
+                ObjectRef(object_id=first.user_observation_id, revision=1),
+                ObjectRef(object_id=first.assistant_observation_id, revision=1),
+            ),
+            confidence=0.82,
+            scope_key="judgment.pacing",
+            tags=("core_context",),
+        ),
+        learned_at=source_at + timedelta(minutes=5),
+    )
+    claim_id = initial.claim.claim_id
+
+    followup_at = source_at + timedelta(hours=1)
+    followup = conversation.commit_turn(
+        session_id=f"c14-auto-{domain.value}",
+        turn_index=2,
+        user_text="补充反馈：之后请先逐项核对证据，再给出结论。",
+        assistant_text="我会先逐项核对证据和来源，再给出结论。",
+        occurred_at=followup_at,
+    )
+    followup_refs = (
+        ObjectRef(object_id=followup.user_observation_id, revision=1),
+        ObjectRef(object_id=followup.assistant_observation_id, revision=1),
+    )
+    revised_statement = (
+        "我会先逐项核对证据和来源，再给出结论。"
+        if domain is AIWorldDomain.SELF
+        else "用户希望模型先逐项核对证据和来源，再给出结论。"
+    )
+
+    # This is the production multi-owner summary scheduler, not a directly
+    # seeded Summary or a direct CognitiveDerivationScheduler.ensure call.
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"synthetic {prepared.granularity} summary for {prepared.dimension}"
+        ),
+        subject_id="user_1",
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+    )
+    scheduled_summaries = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:user_ai_interaction",),
+        max_jobs=8,
+    )
+    assert scheduled_summaries.failed == ()
+    assert len(scheduled_summaries.commits) == 1
+    summary_commit = scheduled_summaries.commits[0]
+    summary = store.get_payload(
+        summary_commit.object_id,
+        revision=summary_commit.revision,
+    )
+    assert summary["subject_id"] == "user_1"
+    assert summary["summary_status"] == SummaryStatus.CURRENT.value
+    assert {
+        (item["object_id"], item["revision"])
+        for item in summary["source_refs"]
+    } >= {
+        (first.user_observation_id, 1),
+        (first.assistant_observation_id, 1),
+        (followup.user_observation_id, 1),
+        (followup.assistant_observation_id, 1),
+    }
+
+    summary_ref = ObjectRef(
+        object_id=summary_commit.object_id,
+        revision=summary_commit.revision,
+    )
+    wakes = [
+        payload
+        for payload in store.list_payloads(
+            object_type=ObjectType.WAKE,
+            subject_id="user_1",
+        )
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+        and any(
+            item.get("object_id") == summary_ref.object_id
+            and item.get("revision") == summary_ref.revision
+            for item in (payload.get("evidence_refs") or [])
+        )
+    ]
+    assert len(wakes) == 1
+    wake_ref = ObjectRef(
+        object_id=wakes[0]["object_id"],
+        revision=int(wakes[0]["revision"]),
+    )
+
+    snapshots = []
+
+    def background_model(snapshot):
+        snapshots.append(snapshot)
+        assert snapshot.wake_reason == WakeSource.COGNITIVE_DERIVATION.value
+        cognitive_task = snapshot.cockpit["task_context"]["cognitive_derivation"]
+        assert cognitive_task["summary_ref"] == summary_ref.model_dump(mode="json")
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="revise_claim",
+                        arguments={
+                            "target_ref": {"object_id": claim_id, "revision": 1},
+                            "reason": "新生成的单维总结提供了导航，修订依据仍绑定本轮原始对话证据。",
+                            "evidence_refs": [
+                                item.model_dump(mode="json") for item in followup_refs
+                            ],
+                            "replacement_content": revised_statement,
+                            "confidence": 0.96,
+                        },
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.name == "revise_claim"
+        assert result.ok is True
+        assert result.data["previous_revision"] == 1
+        assert result.data["new_revision"] == 2
+        return ModelDirective(silence=True)
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=background_model,
+    )
+    dispatched = runtime.run_wake(
+        wake_ref=wake_ref,
+        now=NOW + timedelta(minutes=20),
+    )
+    assert dispatched.runtime is not None
+    assert dispatched.runtime.silenced is True
+    revised = store.get_payload(claim_id)
+    assert revised["revision"] == 2
+    assert revised["subject_id"] == expected_subject
+    assert revised["metadata"]["ai_domain"] == domain.value
+    assert revised["metadata"]["dimension"] == expected_dimension
+    assert revised["content"] == revised_statement
+    support_ref = revised["support_evidence_set_refs"][0]
+    support = store.get_payload(
+        support_ref["object_id"],
+        revision=support_ref["revision"],
+    )
+    assert {
+        (item["object_id"], item["revision"])
+        for item in support["member_refs"]
+    } == {
+        (followup.user_observation_id, 1),
+        (followup.assistant_observation_id, 1),
+    }
+
+    # A fresh store/index/runtime must recover the exact owner-scoped revision.
+    reopened = SQLiteWorldStore(tmp_path / "world.db")
+    reopened_index = WorldSearchIndex(tmp_path / "world.db", store=reopened)
+    reopened_index.rebuild()
+    persisted = reopened.get_payload(claim_id)
+    assert persisted["revision"] == 2
+    assert persisted["subject_id"] == expected_subject
+    assert persisted["metadata"]["dimension"] == expected_dimension
+    assert persisted["content"] == revised_statement
+
+    def fresh_chat_model(snapshot):
+        current = snapshot.cockpit["ai_identity"][domain.value]
+        other_domain = (
+            AIWorldDomain.SELF
+            if domain is AIWorldDomain.USER_UNDERSTANDING
+            else AIWorldDomain.USER_UNDERSTANDING
+        )
+        other = snapshot.cockpit["ai_identity"][other_domain.value]
+        assert claim_id not in {item["object_id"] for item in other}
+        exact = next(item for item in current if item["object_id"] == claim_id)
+        assert exact["revision"] == 2
+        assert exact["subject_id"] == expected_subject
+        assert exact["dimension"] == expected_dimension
+        assert exact["statement"] == revised_statement
+        return ModelDirective(response="新会话已读取后台维护后的 owner-scoped revision 2。")
+
+    fresh_runtime = FusedTurnRuntime(
+        store=reopened,
+        index=reopened_index,
+        model_handler=fresh_chat_model,
+    )
+    fresh_chat = fresh_runtime.run_turn(
+        session_id=f"c14-auto-{domain.value}-fresh-session",
+        turn_index=1,
+        user_input="在新会话中继续当前工作。",
+        occurred_at=NOW + timedelta(minutes=30),
+    )
+    assert fresh_chat.runtime.response == "新会话已读取后台维护后的 owner-scoped revision 2。"
