@@ -2980,7 +2980,6 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
 
     refreshed_a = service_a.prepare(**window)
     refreshed_a_refs = {(item.object_id, item.revision) for item in refreshed_a.sources}
-    refreshed_a_point_ids = {item.object_id for item in refreshed_a.sources}
     assert (point_a.object_id, point_a.revision) in refreshed_a_refs
     assert len(refreshed_a_refs) == 2
     cancelled_points = [
@@ -3020,80 +3019,13 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
         for item in store.get_payload(summary_b.object_id)["source_refs"]
     } == refs_b
 
-    # Restart before actual chat retrieval. The model must see each owner's
-    # latest current Summary only, despite both summaries sharing one marker.
-    reopened_store = SQLiteWorldStore(db)
-    reopened_index = WorldSearchIndex(db, store=reopened_store)
-    reopened_index.rebuild()
-    recall_at = datetime.now(timezone.utc) + timedelta(minutes=1)
-
-    def recall_owner(owner, own_summary_id, foreign_summary_id, expected_revision):
-        observed = {"card_ids": set(), "search_ids": set(), "search_revisions": {}}
-
-        def model(snapshot):
-            observed["card_ids"].update(
-                card["object_id"] for card in snapshot.cockpit["memory_cards"]
-            )
-            if not snapshot.capability_history:
-                return ModelDirective(
-                    capability_calls=(
-                        CapabilityCall(
-                            name="search_world",
-                            arguments={
-                                "query": "synthetic test-only shared rapport summary marker",
-                                "limit": 30,
-                            },
-                        ),
-                    )
-                )
-            assert len(snapshot.capability_history) == 1
-            search = snapshot.capability_history[0]
-            assert search.ok is True
-            observed["search_ids"] = {item["object_id"] for item in search.data}
-            observed["search_revisions"] = {
-                item["object_id"]: item["revision"] for item in search.data
-            }
-            assert own_summary_id in observed["search_ids"]
-            assert foreign_summary_id not in observed["search_ids"]
-            assert observed["search_revisions"][own_summary_id] == expected_revision
-            return ModelDirective(
-                response="synthetic test-only cancelled Promise Summary recall isolated"
-            )
-
-        runtime = FusedTurnRuntime(
-            store=reopened_store,
-            index=reopened_index,
-            model_handler=model,
-            subject_id=owner,
-        )
-        result = runtime.run_turn(
-            session_id=f"synthetic-cancelled-rapport-summary-recall-{owner}",
-            turn_index=1,
-            user_input="synthetic test-only retrieve the shared rapport summary marker",
-            current_topic="synthetic test-only shared rapport summary marker",
-            occurred_at=recall_at,
-        )
-        assert result.runtime.termination_reason == "responded"
-        assert foreign_summary_id not in observed["card_ids"]
-        return observed
-
-    owner_a_recall = recall_owner(
-        "user_1", summary_a.object_id, summary_b.object_id, 2
-    )
-    owner_b_recall = recall_owner(
-        "user_2", summary_b.object_id, summary_a.object_id, 1
-    )
-    assert owner_a_recall["search_revisions"][summary_a.object_id] == 2
-    assert owner_b_recall["search_revisions"][summary_b.object_id] == 1
-
-
     # Reopen the durable World and derived index before model-facing recall.
     reopened_store = SQLiteWorldStore(db)
     reopened_index = WorldSearchIndex(db, store=reopened_store)
     reopened_index.rebuild()
     recall_at = datetime.now(timezone.utc) + timedelta(minutes=1)
 
-    def recall_for_owner(owner, own_summary_id, foreign_summary_id):
+    def recall_for_owner(owner, own_summary_id, foreign_summary_id, expected_revision):
         observed = {"card_ids": set(), "search_ids": set()}
 
         def model(snapshot):
@@ -3120,6 +3052,10 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
             observed["search_ids"] = {
                 item["object_id"] for item in search.data
             }
+            observed["search_revisions"] = {
+                item["object_id"]: item["revision"] for item in search.data
+            }
+            assert observed["search_revisions"][own_summary_id] == expected_revision
             assert own_summary_id in observed["search_ids"]
             assert foreign_summary_id not in observed["search_ids"]
             return ModelDirective(
@@ -3151,14 +3087,10 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     # Both summaries contain the same searchable marker; only the explicit
     # target-user provenance should decide which one reaches each model.
     owner_a_recall = recall_for_owner(
-        "user_1",
-        summary_a.object_id,
-        summary_b.object_id,
+        "user_1", summary_a.object_id, summary_b.object_id, 2
     )
     owner_b_recall = recall_for_owner(
-        "user_2",
-        summary_b.object_id,
-        summary_a.object_id,
+        "user_2", summary_b.object_id, summary_a.object_id, 1
     )
     assert summary_a.object_id in owner_a_recall["search_ids"]
     assert summary_b.object_id in owner_b_recall["search_ids"]
