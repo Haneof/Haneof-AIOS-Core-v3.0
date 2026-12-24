@@ -4208,3 +4208,72 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
     assert replayed[0]["claim"]["content"] == "User prefers concise answers."
     assert replayed[1]["claim"]["content"] == "User currently prefers more detailed answers."
 
+
+    # A normal retraction without a confirmed garbage-review candidate is an
+    # auditable cognition correction, not a command to hide its counter source.
+    ordinary_retraction_source = _observation(
+        store,
+        "obs_c14_normal_retraction_counter",
+        value="A later direct statement justifies retracting a mistaken claim.",
+        dimension="dim:test",
+        at=NOW + timedelta(minutes=5),
+    )
+    mistaken_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="A deliberately mistaken synthetic claim.",
+            evidence_refs=(ordinary_retraction_source,),
+            confidence=0.72,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=6),
+    )
+    retraction = CognitionRevisionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=mistaken_claim.claim_id, revision=1),
+            mode="retract",
+            reason="Ordinary model correction without a garbage-review decision.",
+            evidence_refs=(ordinary_retraction_source,),
+        ),
+        changed_at=NOW + timedelta(minutes=7),
+    )
+    assert retraction.mode == "retract"
+    assert retraction.new_revision == 2
+    retracted_claim = store.get_payload(mistaken_claim.claim_id, revision=2)
+    assert retracted_claim["status"] == "retracted"
+    retraction_evidence_ref = retracted_claim["metadata"]["revision_evidence_set_ref"]
+    retraction_evidence = store.get_payload(
+        retraction_evidence_ref["object_id"],
+        revision=retraction_evidence_ref["revision"],
+    )
+    assert retraction_evidence["counter_refs"] == [
+        {"object_id": ordinary_retraction_source.object_id,
+         "revision": ordinary_retraction_source.revision}
+    ]
+    assert admission.is_admitted(
+        ordinary_retraction_source.object_id,
+        ObjectType.OBSERVATION.value,
+        store.get_payload(
+            ordinary_retraction_source.object_id,
+            revision=ordinary_retraction_source.revision,
+        ),
+    )
+    assert admission.is_admitted(
+        retraction_evidence_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        retraction_evidence,
+    )
+    assert admission.is_admitted(
+        mistaken_claim.claim_id,
+        ObjectType.CLAIM.value,
+        store.get_payload(mistaken_claim.claim_id, revision=1),
+    )
+    assert admission.is_admitted(
+        mistaken_claim.claim_id,
+        ObjectType.CLAIM.value,
+        retracted_claim,
+    )
+
