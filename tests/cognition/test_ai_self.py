@@ -2628,3 +2628,103 @@ def test_rapport_curve_write_separates_container_visibility_from_promise_cutoff(
         (second.promise_id, second.revision),
     }
     assert second.revision == 1
+
+
+def test_peer_tracker_live_read_reconciles_interrupted_same_owner_rapport_projection(tmp_path, monkeypatch):
+    db = tmp_path / "peer-tracker-live-rapport-recovery.sqlite"
+    store = SQLiteWorldStore(db)
+    tracker_writer = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    # A second long-lived runtime/tracker starts before the Promise is written.
+    tracker_reader = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    foreign_owner_reader = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_2",
+    )
+    event_at = datetime.now(timezone.utc)
+    promise_text = "synthetic_test_only peer tracker Promise with interrupted Rapport projection"
+    original_record_point = tracker_writer.dimension_curves.record_point
+    failures = 0
+
+    def fail_writer_curve_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic peer writer interrupted before CurvePoint")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(
+        tracker_writer.dimension_curves,
+        "record_point",
+        fail_writer_curve_once,
+    )
+    with pytest.raises(RuntimeError, match="synthetic peer writer interrupted"):
+        tracker_writer.record_promise(
+            description=promise_text,
+            committed_at=event_at,
+        )
+    persisted = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id="ai_agent_self",
+        )
+        if item.get("content") == promise_text
+        and item.get("metadata", {}).get("target_user_id") == "user_1"
+    ]
+    assert len(persisted) == 1
+    promise_id = persisted[0]["object_id"]
+    assert tracker_writer._rapport_snapshot_reconciliation_pending is True
+    assert tracker_reader._rapport_snapshot_reconciliation_pending is False
+    assert tracker_reader.dimension_curves.query_points("dim:ai_rapport_depth") == []
+
+    # Historical reads stay side-effect-free even when another tracker has
+    # advanced this owner's ledger after the reader instance was initialized.
+    promise_learned_at = datetime.fromisoformat(
+        persisted[0]["learned_at"].replace("Z", "+00:00")
+    )
+    historical = tracker_reader.get_mind_summary(
+        as_of=promise_learned_at - timedelta(microseconds=1)
+    )
+    assert historical["outstanding_promises"] == []
+    assert historical["rapport_history"] == []
+    assert tracker_reader.dimension_curves.query_points("dim:ai_rapport_depth") == []
+
+    # The live read compares the owner-local ledger fingerprint, detects the
+    # peer's unseen revision despite its own pending flag being false, and repairs.
+    current = tracker_reader.get_mind_summary()
+    assert [
+        item["promise_id"] for item in current["outstanding_promises"]
+    ] == [promise_id]
+    assert len(current["rapport_history"]) == 1
+    assert tracker_reader._rapport_snapshot_reconciliation_pending is False
+    reader_points = tracker_reader.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(reader_points) == 1
+    evidence = store.get_payload(
+        reader_points[0].source_evidence_set_ref.object_id,
+        revision=reader_points[0].source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence["member_refs"]
+    } == {(promise_id, 1)}
+
+    # The other user's fingerprint is unchanged and cannot trigger a cross-owner
+    # replay or make user_1's Promise visible in user_2's Rapport curve.
+    foreign_before = foreign_owner_reader.get_mind_summary()
+    assert foreign_before["outstanding_promises"] == []
+    assert foreign_before["rapport_history"] == []
+    assert foreign_owner_reader.dimension_curves.query_points(
+        "dim:ai_rapport_depth"
+    ) == []
+    assert foreign_owner_reader._rapport_snapshot_reconciliation_pending is False

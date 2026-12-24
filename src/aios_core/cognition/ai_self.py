@@ -120,6 +120,10 @@ class AISelfMindTracker:
         # the second commit is interrupted; startup reconciliation remains the
         # crash-recovery path.
         self._rapport_snapshot_reconciliation_pending = False
+        # Track the owner-local Promise ledger observed by this tracker. Another
+        # long-lived runtime may commit a Promise revision in the same World while
+        # this instance's in-memory pending flag remains false.
+        self._rapport_snapshot_reconciled_fingerprint: tuple[tuple[str, int], ...] | None = None
         # AI-Self dimensions are part of the resident model's baseline WORLD MAP,
         # not a side effect that should wait for the first promise write.
         # This also repairs pre-existing worlds as soon as the tracker is attached.
@@ -254,6 +258,32 @@ class AISelfMindTracker:
                 ):
                     raise
 
+    def _rapport_promise_revision_fingerprint(
+        self,
+        claims: list[dict[str, Any]] | None = None,
+    ) -> tuple[tuple[str, int], ...]:
+        """Identify the latest Promise revisions for this owner, excluding peers."""
+        rows = claims
+        if rows is None:
+            rows = self.store.list_payloads(
+                object_type=ObjectType.CLAIM,
+                subject_id=self.ai_subject_id,
+            )
+        fingerprint = []
+        for payload in rows:
+            metadata = payload.get("metadata")
+            if (
+                not isinstance(metadata, dict)
+                or metadata.get("dimension") != "dim:ai_promises_ledger"
+                or str(metadata.get("target_user_id") or "user_1") != self.user_subject_id
+            ):
+                continue
+            object_id = str(payload.get("object_id") or "")
+            if not object_id:
+                continue
+            fingerprint.append((object_id, int(payload.get("revision") or 1)))
+        return tuple(sorted(fingerprint))
+
     def _reconcile_latest_rapport_snapshot(self) -> None:
         """Replay every durable promise revision to repair interrupted curve writes."""
         history: list[PromiseEntry] = []
@@ -261,6 +291,7 @@ class AISelfMindTracker:
             object_type=ObjectType.CLAIM,
             subject_id=self.ai_subject_id,
         )
+        observed_fingerprint = self._rapport_promise_revision_fingerprint(current_claims)
         for current in current_claims:
             metadata = current.get("metadata")
             if (
@@ -341,12 +372,32 @@ class AISelfMindTracker:
                 knowledge_cutoff=datetime.now(timezone.utc),
             )
 
+        # Cache only the ledger snapshot captured at the start of this replay.
+        # A peer runtime may commit concurrently; the live barrier compares a
+        # fresh fingerprint and repeats rather than declaring that newer revision
+        # reconciled.
+        self._rapport_snapshot_reconciled_fingerprint = observed_fingerprint
+
     def reconcile_pending_rapport_snapshot(self) -> None:
-        """Repair a pending same-process Promise-to-Rapport projection before a live read."""
-        if not self._rapport_snapshot_reconciliation_pending:
-            return
-        self._reconcile_latest_rapport_snapshot()
-        self._rapport_snapshot_reconciliation_pending = False
+        """Repair owner-local Promise projections before live reads, including peer writes."""
+        for _attempt in range(3):
+            current_fingerprint = self._rapport_promise_revision_fingerprint()
+            if (
+                not self._rapport_snapshot_reconciliation_pending
+                and current_fingerprint == self._rapport_snapshot_reconciled_fingerprint
+            ):
+                return
+            self._reconcile_latest_rapport_snapshot()
+            latest_fingerprint = self._rapport_promise_revision_fingerprint()
+            if latest_fingerprint == self._rapport_snapshot_reconciled_fingerprint:
+                self._rapport_snapshot_reconciliation_pending = False
+                return
+            # A concurrent Promise writer advanced this owner during replay.
+            # Keep the barrier pending and replay the newer ledger snapshot.
+            self._rapport_snapshot_reconciliation_pending = True
+        raise RuntimeError(
+            "AI-self Promise ledger kept changing during Rapport reconciliation"
+        )
 
     def record_rapport_snapshot(
         self,
