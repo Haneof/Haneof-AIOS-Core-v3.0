@@ -3631,10 +3631,17 @@ def test_c14_wakes_follow_dynamic_dimension_lifecycle_and_suppress_stale_queue(
         ),
         proposed_at=NOW + timedelta(minutes=1),
     )
+    summary_source_ref = _observation(
+        store,
+        "obs_c14_dynamic_lifecycle_summary_source",
+        value="Synthetic reality evidence inside the dynamic summary dimension.",
+        dimension=dimension,
+        at=NOW + timedelta(minutes=1, seconds=30),
+    )
     summary_ref = _summary(
         store,
         "sum_c14_dynamic_lifecycle_anchor",
-        (source_ref,),
+        (summary_source_ref,),
         dimension=dimension,
         at=NOW + timedelta(minutes=2),
     )
