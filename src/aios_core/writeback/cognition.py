@@ -14,6 +14,7 @@ from typing import Any, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     ClaimType,
     DimensionLifecycle,
@@ -112,6 +113,15 @@ class CognitionWritebackService:
             index=index,
             subject_id=self.subject_id,
             allowed_subject_ids=tuple(self.evidence_subject_ids),
+        )
+        # The same durable admission rule used by chat recall is mandatory
+        # before new cognition is written. Historical replay may choose an old
+        # learned_at, but it must never resurrect a source already excluded by
+        # a later, confirmed garbage review in the current World.
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.evidence_subject_ids,
+            summary_subject_ids=self.evidence_subject_ids,
         )
 
     def _validate_registered_dimension_lifecycle(self, dimension: str) -> None:
@@ -244,15 +254,43 @@ class CognitionWritebackService:
                     f"{ref.object_id}@{ref.revision} belongs to {evidence_subject!r}"
                 )
 
-        self.evidence_policy.validate(
+        support_lineage = self.evidence_policy.validate(
             pinned,
             operation="cognition_writeback.commit_claim",
         )
+        counter_lineage = None
         if counter_pinned:
-            self.evidence_policy.validate(
+            counter_lineage = self.evidence_policy.validate(
                 counter_pinned,
                 operation="cognition_writeback.commit_claim:counter_evidence",
             )
+
+        # EvidencePolicy proves structural grounding; it does not decide whether
+        # an exact source revision was later confirmed as garbage. Recheck every
+        # pinned root and every resolved atomic leaf against the durable audit
+        # chain at the current World knowledge cut before minting a new Claim.
+        admission_refs = {
+            (ref.object_id, int(ref.revision)): ref
+            for ref in (
+                *pinned,
+                *counter_pinned,
+                *support_lineage.leaf_refs,
+                *(() if counter_lineage is None else counter_lineage.leaf_refs),
+            )
+            if ref.revision is not None
+        }
+        for object_id, revision in sorted(admission_refs):
+            payload = self.store.get_payload(object_id, revision=revision)
+            object_type = str(payload.get("object_type") or "")
+            if not self.source_admission.is_admitted(
+                object_id,
+                object_type,
+                payload,
+            ):
+                raise ValueError(
+                    "cognition writeback evidence rejected by source admission policy: "
+                    f"{object_id}@{revision}"
+                )
 
         evidence_key = tuple((ref.object_id, ref.revision) for ref in pinned)
         evidence_set_id = _stable_id(
