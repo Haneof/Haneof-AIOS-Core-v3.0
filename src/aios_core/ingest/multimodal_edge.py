@@ -422,15 +422,34 @@ class VoiceprintTTLRegistry:
             _as_aware(existing.first_detected_at, "first_detected_at"),
             _as_aware(profile.first_detected_at, "first_detected_at"),
         )
-        last = max(
-            _as_aware(existing.last_contact_at, "last_contact_at"),
-            _as_aware(profile.last_contact_at, "last_contact_at"),
-        )
+        existing_last = _as_aware(existing.last_contact_at, "existing.last_contact_at")
+        incoming_last = _as_aware(profile.last_contact_at, "profile.last_contact_at")
+        last = max(existing_last, incoming_last)
+
+        # Restore is a snapshot merge, not a contact event. A stale ACTIVE
+        # snapshot must never erase a tombstone produced by a due TTL sweep.
+        # Revival is accepted only when the durable active snapshot carries a
+        # contact at or after the exact expiry instant of the tombstoned state.
+        if existing.is_tombstone and profile.is_tombstone:
+            is_tombstone = True
+        elif existing.is_tombstone:
+            existing_expiry = existing_last + timedelta(days=self.ttl_days)
+            is_tombstone = incoming_last < existing_expiry
+            if is_tombstone:
+                last = existing_last
+        elif profile.is_tombstone:
+            incoming_expiry = incoming_last + timedelta(days=self.ttl_days)
+            is_tombstone = existing_last < incoming_expiry
+            if is_tombstone:
+                last = max(existing_last, incoming_last)
+        else:
+            is_tombstone = False
+
         merged = existing.model_copy(
             update={
                 "first_detected_at": first,
                 "last_contact_at": last,
-                "is_tombstone": existing.is_tombstone and profile.is_tombstone,
+                "is_tombstone": is_tombstone,
             }
         )
         self._profiles[profile.voiceprint_id] = merged
