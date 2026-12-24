@@ -372,6 +372,84 @@ def test_synthetic_nonfinite_reality_payloads_are_audited_before_durable_encodin
     )
 
 
+def test_synthetic_structured_reality_payloads_are_validated_before_commit(tmp_path):
+    """Reject malformed structured values at ingestion without leaking payloads."""
+    store, _, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.structured.v1",
+        source_kind="synthetic_test_only_structured",
+        dimension="dim:synthetic_test_only_structured",
+        source_class=SourceClass.USER,
+        default_modality="structured",
+    )
+
+    cyclic = []
+    cyclic.append(cyclic)
+    malformed = (
+        ("non_string_mapping_key", {"nested": {7: "synthetic_test_only invalid key"}}),
+        ("cyclic_provenance", None),
+        ("invalid_utf8_value", "synthetic_test_only invalid surrogate: \ud800"),
+    )
+    receipts = []
+    for case, invalid_value in malformed:
+        payload = {
+            "occurred_at": NOW,
+            "received_at": NOW,
+            "value": "synthetic_test_only structured fact marker",
+            "provenance": {"fixture": "synthetic_test_only"},
+            "data_quality": {"fixture": "synthetic_test_only"},
+        }
+        if case == "non_string_mapping_key":
+            payload.pop("external_record_id", None)
+            payload["value"] = invalid_value
+        elif case == "cyclic_provenance":
+            payload["provenance"] = {"loop": cyclic}
+        else:
+            payload["value"] = invalid_value
+        receipt = service.ingest_mapping(spec, payload, failure_time=NOW)
+        assert hasattr(receipt, "audit_observation_id")
+        audit = store.get_payload(receipt.audit_observation_id, revision=1)
+        assert audit["source_kind"] == "ingest_audit"
+        assert audit["metadata"]["mechanical_ingest_failure"] is True
+        assert audit["metadata"]["dimension"] == AUDIT_DIMENSION
+        assert any(item["location"] == "$input" for item in audit["value"]["field_errors"])
+        assert "synthetic_test_only invalid key" not in str(audit)
+        assert "invalid surrogate" not in str(audit)
+        receipts.append(receipt.audit_observation_id)
+
+    assert len(set(receipts)) == len(receipts)
+    assert not any(
+        item.get("source_kind") == spec.source_kind
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
+
+    # Valid non-numeric JSON structures remain legal long-term facts.
+    valid = service.ingest_mapping(
+        spec,
+        {
+            "external_record_id": "synthetic_test_only_valid_structured_1",
+            "occurred_at": NOW,
+            "received_at": NOW,
+            "value": {
+                "status": "synthetic_test_only",
+                "enabled": False,
+                "ordinal": 0,
+                "labels": ["synthetic_test_only", "valid"],
+            },
+            "provenance": {"source": "synthetic_test_only"},
+            "data_quality": {"validated": True},
+        },
+        failure_time=NOW,
+    )
+    assert hasattr(valid, "observation_id")
+    persisted = store.get_payload(valid.observation_id)
+    assert persisted["value"]["enabled"] is False
+    assert persisted["value"]["ordinal"] == 0
+
+
 @pytest.mark.parametrize(
     "value",
     [

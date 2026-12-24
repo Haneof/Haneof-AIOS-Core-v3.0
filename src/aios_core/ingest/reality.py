@@ -29,7 +29,7 @@ from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import WorldSearchIndex
-from aios_core.storage.idempotency import canonical_json_dumps
+from aios_core.storage.idempotency import canonical_json_dumps, canonical_json_value
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 
@@ -40,6 +40,26 @@ def _stable_id(prefix: str, *parts: object) -> str:
     """Hash a structured identity without delimiter-boundary ambiguity."""
     raw = canonical_json_dumps(list(parts))
     return f"{prefix}_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
+
+
+def _is_valid_utf8_text(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
+def _validate_durable_json_field(value: Any, field_name: str) -> None:
+    """Check the exact serializer contract before an Observation is committed."""
+    try:
+        canonical_json_value(value)
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError(
+            f"{field_name} is not a valid durable structured value: {exc}"
+        ) from exc
 
 
 def _contains_binary(
@@ -256,7 +276,17 @@ def _failure_identity_digest(value: Any) -> str:
     def normalize(item: Any, depth: int = 0) -> Any:
         if depth > 16:
             return {"type": type(item).__name__, "truncated": True}
-        if item is None or isinstance(item, (str, bool, int)):
+        if item is None or isinstance(item, (bool, int)):
+            return item
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeError:
+                raw_text = item.encode("utf-8", "surrogatepass")
+                return {
+                    "invalid_utf8_sha256": hashlib.sha256(raw_text).hexdigest(),
+                    "codepoint_count": len(item),
+                }
             return item
         if isinstance(item, float):
             if not math.isfinite(item):
@@ -286,11 +316,17 @@ def _failure_identity_digest(value: Any) -> str:
                 return {"type": "mapping", "cycle": True}
             active.add(marker)
             try:
-                entries = sorted(
-                    (str(key), normalize(child, depth + 1))
+                entries = [
+                    (normalize(key, depth + 1), normalize(child, depth + 1))
                     for key, child in item.items()
-                )
-                return {key: child for key, child in entries}
+                ]
+                if all(isinstance(key, str) for key, _child in entries):
+                    entries.sort(key=lambda entry: entry[0])
+                    return {key: child for key, child in entries}
+                # Preserve key types in the digest: int 1 and str "1" are not
+                # interchangeable source payloads, even though str(key) collides.
+                entries.sort(key=canonical_json_dumps)
+                return {"$mapping_entries": entries}
             finally:
                 active.remove(marker)
         if isinstance(item, (list, tuple)):
@@ -391,6 +427,10 @@ class RealityRecord(BaseModel):
             raise ValueError("source_locator must not be blank")
         if not self.external_revision:
             raise ValueError("external_revision must not be blank")
+        for name in ("external_record_id", "external_revision", "modality", "unit", "source_locator"):
+            value = getattr(self, name)
+            if value is not None and not _is_valid_utf8_text(value):
+                raise ValueError(f"{name} must be valid UTF-8 text")
         occurred = as_utc(self.occurred_at, "occurred_at")
         if self.occurred_end_at is not None:
             occurred_end = as_utc(self.occurred_end_at, "occurred_end_at")
@@ -415,6 +455,12 @@ class RealityRecord(BaseModel):
             raise ValueError(
                 "non-finite numbers are not allowed in reality value/provenance/data_quality"
             )
+        for name, item in (
+            ("value", self.value),
+            ("provenance", self.provenance),
+            ("data_quality", self.data_quality),
+        ):
+            _validate_durable_json_field(item, name)
         return self
 
 
@@ -484,6 +530,16 @@ class MediaDescriptorRecord(BaseModel):
             raise ValueError(
                 "non-finite numbers are not allowed in media provenance/data_quality/object_facts"
             )
+        for name in ("external_record_id", "descriptor", "descriptor_kind", "source_locator", "external_revision"):
+            value = getattr(self, name)
+            if not _is_valid_utf8_text(value):
+                raise ValueError(f"{name} must be valid UTF-8 text")
+        for name, item in (
+            ("provenance", self.provenance),
+            ("data_quality", self.data_quality),
+            ("object_facts", self.object_facts),
+        ):
+            _validate_durable_json_field(item, name)
         return self
 
 
@@ -874,7 +930,7 @@ class RealityIngestService:
             raw_external_id = payload.get("external_record_id")
             external_id = (
                 raw_external_id.strip()
-                if isinstance(raw_external_id, str) and raw_external_id.strip()
+                if _is_valid_utf8_text(raw_external_id) and raw_external_id.strip()
                 else _stable_id(
                     "unknown",
                     spec.adapter_id,
@@ -884,7 +940,7 @@ class RealityIngestService:
             raw_external_revision = payload.get("external_revision", "1")
             external_revision = (
                 raw_external_revision.strip()
-                if isinstance(raw_external_revision, str)
+                if _is_valid_utf8_text(raw_external_revision)
                 and raw_external_revision.strip()
                 else "<invalid>"
             )
@@ -894,8 +950,8 @@ class RealityIngestService:
                 external_revision=external_revision,
                 occurred_at=failure_time or datetime.now(timezone.utc),
                 source_locator=(
-                    str(payload.get("source_locator"))
-                    if payload.get("source_locator") is not None
+                    payload.get("source_locator")
+                    if _is_valid_utf8_text(payload.get("source_locator"))
                     else None
                 ),
                 error_type=type(exc).__name__,
@@ -1119,7 +1175,7 @@ class RealityIngestService:
             )
             external_id = (
                 raw_id.strip()
-                if isinstance(raw_id, str) and raw_id.strip()
+                if _is_valid_utf8_text(raw_id) and raw_id.strip()
                 else _stable_id(
                     "invalid_media_descriptor",
                     spec.adapter_id,
@@ -1133,7 +1189,7 @@ class RealityIngestService:
             )
             external_revision = (
                 raw_revision.strip()
-                if isinstance(raw_revision, str) and raw_revision.strip()
+                if _is_valid_utf8_text(raw_revision) and raw_revision.strip()
                 else "<invalid>"
             )
             raw_locator = (
@@ -1143,7 +1199,7 @@ class RealityIngestService:
             )
             source_locator = (
                 raw_locator.strip()
-                if isinstance(raw_locator, str) and raw_locator.strip()
+                if _is_valid_utf8_text(raw_locator) and raw_locator.strip()
                 else None
             )
             raw_received_at = (
