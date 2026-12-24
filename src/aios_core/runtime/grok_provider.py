@@ -17,6 +17,7 @@ Constitutional Mandates:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -763,15 +764,11 @@ class GrokStreamingProvider:
     def __init__(self, config: GrokProviderConfig | None = None) -> None:
         self.config = config or GrokProviderConfig()
         self._endpoint = f"{self.config.base_url.rstrip('/')}/chat/completions"
-        self._model_call_recorder: Callable[
-            [str, ModelUsage | None, ModelCallProvenance | None], None
-        ] | None = None
+        self._model_call_recorder: Callable[..., None] | None = None
 
     def set_model_call_recorder(
         self,
-        recorder: Callable[
-            [str, ModelUsage | None, ModelCallProvenance | None], None
-        ] | None,
+        recorder: Callable[..., None] | None,
     ) -> None:
         """Attach the non-World ledger sink for auxiliary provider invocations."""
         if recorder is not None and not callable(recorder):
@@ -783,9 +780,28 @@ class GrokStreamingProvider:
         call_kind: str,
         usage: ModelUsage | None,
         provenance: ModelCallProvenance | None,
+        *,
+        subject_id: str | None = None,
     ) -> None:
-        if self._model_call_recorder is not None:
-            self._model_call_recorder(call_kind, usage, provenance)
+        recorder = self._model_call_recorder
+        if recorder is None:
+            return
+        # Preserve compatibility with existing three-argument recorders while
+        # carrying the prepared summary owner whenever the sink accepts it.
+        if subject_id:
+            try:
+                parameters = inspect.signature(recorder).parameters.values()
+                accepts_subject = any(
+                    item.name == "subject_id"
+                    or item.kind is inspect.Parameter.VAR_KEYWORD
+                    for item in parameters
+                )
+            except (TypeError, ValueError):
+                accepts_subject = False
+            if accepts_subject:
+                recorder(call_kind, usage, provenance, subject_id=subject_id)
+                return
+        recorder(call_kind, usage, provenance)
 
     def stream_chat(
         self,
@@ -1313,7 +1329,12 @@ class GrokStreamingProvider:
             model=effective_model,
             temperature=0.2,
         )
-        self._record_auxiliary_call("dimension_summary", usage, provenance)
+        self._record_auxiliary_call(
+            "dimension_summary",
+            usage,
+            provenance,
+            subject_id=str(getattr(prepared, "subject_id", "") or "") or None,
+        )
         summary = text.strip()
         if not summary:
             raise RuntimeError("dimension summary provider returned blank text")
