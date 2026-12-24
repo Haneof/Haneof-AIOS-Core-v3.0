@@ -163,6 +163,48 @@ def test_media_descriptor_persists_text_not_raw_binary(tmp_path):
     assert receipt.observation_id in {hit.object_id for hit in hits.hits}
 
 
+
+def test_invalid_media_descriptor_creates_idempotent_ingest_failure_audit(tmp_path):
+    store, _, service = _world(tmp_path)
+    camera = SourceAdapterSpec(
+        adapter_id="camera.caption.invalid.v1",
+        source_kind="camera",
+        dimension="dim:camera_visual",
+        source_class=SourceClass.SENSOR,
+        default_modality="image_caption",
+    )
+    valid = MediaDescriptorRecord(
+        external_record_id="photo-invalid-descriptor-7",
+        occurred_at=NOW,
+        received_at=NOW,
+        descriptor="有效的初始描述。",
+        descriptor_kind="image_caption",
+        source_locator="media://camera/photo-invalid-descriptor-7",
+    )
+    malformed = valid.model_copy(update={"descriptor": ""})
+
+    receipt = service.ingest_media_descriptor(camera, malformed)
+    audit = store.get_payload(receipt.audit_observation_id, revision=1)
+    assert audit["source_kind"] == "ingest_audit"
+    assert audit["metadata"]["mechanical_ingest_failure"] is True
+    assert audit["value"]["external_record_id"] == "photo-invalid-descriptor-7"
+    assert audit["value"]["field_errors"][0]["location"] == "descriptor"
+    assert not any(
+        item.get("source_kind") == "camera"
+        and (item.get("metadata") or {}).get("external_record_id")
+        == "photo-invalid-descriptor-7"
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
+
+    revision_before_replay = store.current_world_revision()
+    replay = service.ingest_media_descriptor(camera, malformed)
+    assert replay.audit_observation_id == receipt.audit_observation_id
+    assert store.current_world_revision() == revision_before_replay
+
+
 def test_invalid_binary_record_creates_auditable_ingest_failure(tmp_path):
     store, _, service = _world(tmp_path)
     camera = SourceAdapterSpec(
@@ -364,6 +406,83 @@ def test_adapter_requires_explicit_source_dimension_and_nonsemantic_source_class
             default_modality="structured",
         )
 
+
+
+
+def test_invalid_numeric_batches_create_idempotent_ingest_failure_audits(tmp_path):
+    store, _, service = _world(tmp_path)
+    sensor = SourceAdapterSpec(
+        adapter_id="sensor.numeric.invalid.v1",
+        source_kind="temperature",
+        dimension="dim:temperature",
+        source_class=SourceClass.SENSOR,
+        default_modality="numeric",
+    )
+    policy = MechanicalSeriesPolicy(
+        tolerance=0.1,
+        change_threshold=0.5,
+        max_gap_seconds=300,
+    )
+    good = NumericSample(
+        external_record_id="sample-invalid-batch-1",
+        occurred_at=NOW,
+        value=21.5,
+        source_locator="sensor://temperature/1",
+    )
+    malformed_non_finite = good.model_copy(update={"value": float("nan")})
+    duplicate = good.model_copy(
+        update={"occurred_at": NOW + timedelta(seconds=1), "value": 21.6}
+    )
+    cases = (
+        ("numeric-empty-batch-1", (), "samples must not be empty"),
+        ("numeric-duplicate-id-batch-1", (good, duplicate), "duplicate external_record_id"),
+        ("numeric-non-finite-batch-1", (malformed_non_finite,), "finite"),
+    )
+
+    for series_id, samples, expected_error in cases:
+        receipt = service.ingest_numeric_series(
+            sensor,
+            series_id=series_id,
+            samples=samples,
+            policy=policy,
+            unit="celsius",
+            received_at=NOW,
+        )
+        audit = store.get_payload(receipt.audit_observation_id, revision=1)
+        assert audit["source_kind"] == "ingest_audit"
+        assert audit["metadata"]["mechanical_ingest_failure"] is True
+        assert audit["value"]["external_record_id"] == series_id
+        assert audit["value"]["field_errors"]
+        assert any(
+            expected_error.casefold() in item["type"].casefold()
+            or expected_error.casefold() in item["location"].casefold()
+            for item in audit["value"]["field_errors"]
+        )
+
+        revision_before_replay = store.current_world_revision()
+        replay = service.ingest_numeric_series(
+            sensor,
+            series_id=series_id,
+            samples=samples,
+            policy=policy,
+            unit="celsius",
+            received_at=NOW,
+        )
+        assert replay.audit_observation_id == receipt.audit_observation_id
+        assert store.current_world_revision() == revision_before_replay
+
+    assert not any(
+        item.get("modality") in {"numeric_segment", "numeric_change"}
+        and (item.get("metadata") or {}).get("series_id") in {
+            "numeric-empty-batch-1",
+            "numeric-duplicate-id-batch-1",
+            "numeric-non-finite-batch-1",
+        }
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
 
 
 def test_structured_identity_hash_prevents_delimiter_boundary_collision(tmp_path):
