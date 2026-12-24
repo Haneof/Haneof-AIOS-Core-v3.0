@@ -32,6 +32,7 @@ from aios_core.contracts.models import (
     EvidenceSet,
     Observation,
     Outcome,
+    Relation,
     Summary,
 )
 from aios_core.contracts.operations import OperationRequest
@@ -3791,6 +3792,24 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         ),
         learned_at=NOW + timedelta(minutes=11, seconds=30),
     )
+    contaminated_relation = Relation(
+        object_id="rel_c14_contaminated_claim",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW + timedelta(minutes=11, seconds=35)),
+        learned_at=NOW + timedelta(minutes=11, seconds=35),
+        recorded_at=NOW + timedelta(minutes=11, seconds=35),
+        created_by="test:c14",
+        left=ObjectRef(object_id=surviving_claim.claim_id, revision=1),
+        relation_type="synthetic_reference",
+        right=ObjectRef(object_id=second_garbage_source.object_id, revision=1),
+        confidence=0.9,
+    )
+    _commit(
+        store,
+        [contaminated_relation],
+        source_class=SourceClass.USER,
+        tag="contaminated-relation",
+    )
     ai_world_claim = AIWorldCognitionService(
         store=store,
         index=index,
@@ -3981,6 +4000,11 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._compare_claims(
             [{"object_id": surviving_claim.claim_id, "revision": 1}]
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._inspect_world_object(
+            contaminated_relation.object_id,
+            revision=1,
         )
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._inspect_world_object(
