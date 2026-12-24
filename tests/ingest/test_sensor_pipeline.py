@@ -535,31 +535,57 @@ def test_voiceprint_registry_rehydrates_ttl_and_ignores_late_contact():
         first_detected_at=first_seen,
         last_contact_at=first_seen,
     )
+    ttl = timedelta(days=180)
+    expiry = first_seen + ttl
 
-    # A fresh runtime restores only durable metadata; a due sweep must recreate
-    # the TTL tombstone rather than silently treating the profile as active.
-    restored = VoiceprintTTLRegistry(ttl_days=180)
-    restored.restore(profile)
-    expiry = first_seen + timedelta(days=180)
-    assert restored.sweep(expiry) == [voiceprint_id]
-    tombstone = restored.get(voiceprint_id)
-    assert tombstone is not None and tombstone.is_tombstone
+    def restored_tombstone():
+        # A fresh runtime restores only durable metadata; a due sweep must
+        # recreate the TTL tombstone rather than silently treating it as active.
+        registry = VoiceprintTTLRegistry(ttl_days=180)
+        registry.restore(profile)
+        assert registry.sweep(expiry) == [voiceprint_id]
+        tombstone = registry.get(voiceprint_id)
+        assert tombstone is not None and tombstone.is_tombstone
+        assert tombstone.last_contact_at == first_seen
+        return registry
 
-    # A delayed/duplicate event is not a new contact and cannot revive a tombstone.
-    late = restored.note_contact(
+    # Backlog delivered just before expiry is not a new contact and must not
+    # reverse a tombstone created by the due sweep.
+    before_boundary = restored_tombstone().note_contact(
+        voiceprint_id,
+        expiry - timedelta(microseconds=1),
+    )
+    assert before_boundary.is_tombstone is True
+    assert before_boundary.last_contact_at == first_seen
+
+    # A real contact at the exact TTL boundary is new event-time evidence and
+    # may revive the profile. The >= expiry semantics match sweep().
+    at_boundary_registry = restored_tombstone()
+    at_boundary = at_boundary_registry.note_contact(voiceprint_id, expiry)
+    assert at_boundary.is_tombstone is False
+    assert at_boundary.last_contact_at == expiry
+
+    # A genuinely newer observed contact after the boundary also revives.
+    after_boundary_registry = restored_tombstone()
+    after_boundary = after_boundary_registry.note_contact(
+        voiceprint_id,
+        expiry + timedelta(microseconds=1),
+    )
+    assert after_boundary.is_tombstone is False
+    assert after_boundary.last_contact_at == expiry + timedelta(microseconds=1)
+
+    # Once revived, exact duplicate and older events cannot move last_contact
+    # backwards or otherwise alter the profile.
+    replayed = after_boundary_registry.note_contact(
+        voiceprint_id,
+        expiry + timedelta(microseconds=1),
+    )
+    delayed = after_boundary_registry.note_contact(
         voiceprint_id,
         first_seen + timedelta(days=179),
     )
-    assert late.is_tombstone is True
-    assert late.last_contact_at == first_seen
-
-    # A genuinely newer observed contact may revive the profile.
-    revived = restored.note_contact(
-        voiceprint_id,
-        first_seen + timedelta(days=181),
-    )
-    assert revived.is_tombstone is False
-    assert revived.last_contact_at == first_seen + timedelta(days=181)
+    assert replayed == after_boundary
+    assert delayed == after_boundary
 
 
 def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
