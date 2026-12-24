@@ -1,3 +1,16 @@
+## 2026-12-24 — PM-GOVERNANCE-SECURITY-GATE-001 SUPPLEMENTAL C15 AUTHORIZATION SCOPE
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON MEMORY MAINLINE BRANCH / IMPLEMENTATION NOT YET WRITTEN / NOT VERIFIED. This is a scope supplement to the already-registered `PM-GOVERNANCE-SECURITY-GATE-001`; it does not claim that the four previously self-reported GOV/MEMORY task IDs exist. Those four IDs were absent from this task board and from `baseline.json` at the reviewed head.
+- **Blocking evidence:** `tools/governance/check_baseline.py` currently aggregates `Authorized-Task` trailers by changed path, then evaluates the path once. This allows a trailer on one commit to mask a later trailerless commit touching the same protected path. Reproduced repository example: `18b9eb6ca8ce17ea9f8c25ac9d94b1dcf829f1dd` changes `tests/integration/test_v3_all_dimensions_projection.py` without a trailer, while `89752c6b1438b3066ca5dd09f701a0ce4ef6b1d4` changes that same path with an AI-Self task trailer. The checker also does not verify that the task's declared file scope includes the touched path.
+- **Exact protected implementation scope — only these two files:** `tools/governance/check_baseline.py`; `tests/audit/test_check_baseline.py`.
+- **Required behavior:** validate each commit independently for every protected path it changes; require a trailer on that commit; require at least one declared task ID to be registered and explicitly authorize that path; unknown or missing task scope fails closed. A trailer from another commit must never authorize the current commit.
+- **Required regressions:** (1) same-path authorized commit followed by same-path trailerless commit must FAIL; (2) same-path commit with a registered but out-of-scope task must FAIL; (3) registered task touching an explicitly allowed path must PASS; (4) missing task scope must FAIL closed; (5) unrelated governance-only changes remain outside protected-path authorization. Preserve existing secret scanning and historical pinned-baseline semantics.
+- **Authorization trailer for implementation commits:** `Authorized-Task: PM-GOVERNANCE-SECURITY-GATE-001` (this task ID is already present in the branch baseline task_id list).
+- **Explicit exclusions:** no `src/aios_core/query/search.py` change or retroactive authorization; no other production/test/workflow files; no baseline task-list or pinned_sha change in this dispatch; no main write, merge, force-push, secrets, paid services, public comments, or reviewer requests.
+- **Validation / acceptance:** focused `tests/audit/test_check_baseline.py`, exact-head `governance-drift` report and artifact, then memory-mainline CI and relevant end-to-end tests. Source presence is not runtime evidence. Until runner logs/artifacts complete, this task and the seven memory stages remain PARTIAL / NOT VERIFIED.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
