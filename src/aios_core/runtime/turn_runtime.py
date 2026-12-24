@@ -5610,12 +5610,19 @@ class FusedTurnRuntime:
                 final_fingerprint = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
-                final_world_revision = int(self.store.current_world_revision())
+                final_world_revision = int(
+                    self.store.world_revision_at_knowledge_cutoff(occurred_at)
+                )
                 final_index_watermark = int(self.index.watermark())
+                # The projection may be ahead of this historical cut because it
+                # also contains later-learned objects. Only require that both the
+                # selected page and live projection cover every revision visible
+                # at this turn's cutoff; do not compare their global watermarks for
+                # equality or let future knowledge starve a past turn.
                 stable_world_snapshot = (
                     recommendation.world_revision == final_world_revision
-                    and recommendation.index_watermark == final_index_watermark
-                    and self.index.lag() == 0
+                    and recommendation.index_watermark >= final_world_revision
+                    and final_index_watermark >= final_world_revision
                 )
                 if (
                     final_fingerprint == recommendation_snapshot_fingerprint

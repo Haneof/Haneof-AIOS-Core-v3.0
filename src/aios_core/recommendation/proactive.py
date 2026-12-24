@@ -188,7 +188,14 @@ class ProactiveMemoryRecommender:
         as_of: datetime | None = None,
     ) -> RecommendationBundle:
         topic = (current_topic or "").strip()
-        current_world_revision = int(self.store.current_world_revision())
+        # Recommendation identity is pinned to the turn's knowledge cut, not
+        # the live global revision. Later-learned writes must not rewrite history
+        # or force a historical turn to retry against facts it cannot yet know.
+        current_world_revision = int(
+            self.store.world_revision_at_knowledge_cutoff(as_of)
+            if as_of is not None
+            else self.store.current_world_revision()
+        )
 
         explicit_recall = bool(antecedent_fallback or memory_directive_reference)
         if not topic and not explicit_recall:

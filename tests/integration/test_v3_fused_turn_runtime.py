@@ -7024,3 +7024,77 @@ def test_synthetic_ordinary_turn_reselects_after_non_promise_source_arrives_duri
     )
     assert peer_result["turn"].user_observation_id in model_observed["ids"]
     assert index.lag() == 0
+
+
+
+def test_synthetic_ordinary_turn_ignores_non_promise_source_learned_after_cutoff(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-future-knowledge-cutoff-fence.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    cutoff = NOW + timedelta(minutes=20)
+    peer_ingestor = ConversationIngestor(store, subject_id="user_1")
+    peer_result = {}
+    assemblies = {"count": 0}
+    observed = {}
+
+    def model(snapshot):
+        ids = {
+            item["object_id"]
+            for item in snapshot.cockpit["memory_cards"]
+        }
+        observed["ids"] = ids
+        observed["cutoff_revision"] = store.world_revision_at_knowledge_cutoff(cutoff)
+        assert peer_result["turn"].user_observation_id not in ids
+        return ModelDirective(
+            response="synthetic_test_only future-learned source stayed beyond cutoff"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    original_assemble = runtime.context_controller.assemble
+
+    def commit_future_peer_after_context(**kwargs):
+        assembled = original_assemble(**kwargs)
+        assemblies["count"] += 1
+        if assemblies["count"] == 1:
+            peer_result["turn"] = peer_ingestor.commit_turn(
+                session_id="synthetic-future-knowledge-session",
+                turn_index=1,
+                user_text=(
+                    "synthetic_test_only future learned memory must not enter "
+                    "the earlier turn's knowledge snapshot"
+                ),
+                assistant_text="synthetic future assistant echo is not a memory source",
+                occurred_at=cutoff + timedelta(minutes=1),
+            )
+        return assembled
+
+    monkeypatch.setattr(
+        runtime.context_controller,
+        "assemble",
+        commit_future_peer_after_context,
+    )
+    result = runtime.run_turn(
+        session_id="synthetic-historical-current-turn",
+        turn_index=1,
+        user_input="Recall the synthetic future learned memory boundary",
+        current_topic="synthetic future learned memory boundary",
+        occurred_at=cutoff,
+    )
+
+    assert result.runtime.response == (
+        "synthetic_test_only future-learned source stayed beyond cutoff"
+    )
+    # A post-cutoff write changes the global revision, but not the knowledge
+    # revision visible to this turn. No discard/reassembly is warranted.
+    assert assemblies["count"] == 1
+    assert peer_result["turn"].user_observation_id not in observed["ids"]
+    assert result.recommendation.world_revision == observed["cutoff_revision"]
+    assert result.recommendation.world_revision == store.world_revision_at_knowledge_cutoff(cutoff)
