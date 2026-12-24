@@ -3790,6 +3790,37 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     )
     index.catch_up()
 
+    # The exact-ID chat inspection capabilities must share the same durable
+    # source-admission boundary as search/recommendation. The pre-review
+    # knowledge cut remains admissible because the independent confirmation
+    # had not happened yet; the current cut must reject both exact-read routes.
+    exact_reader = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    exact_reader._active_turn_time = NOW + timedelta(minutes=12, seconds=30)
+    assert exact_reader._inspect_world_object(
+        garbage_source.object_id,
+        revision=garbage_source.revision,
+    )["object_id"] == garbage_source.object_id
+    assert exact_reader._retrieve_original_observation(
+        second_garbage_source.object_id,
+        revision=second_garbage_source.revision,
+    )["object_id"] == second_garbage_source.object_id
+
+    exact_reader._active_turn_time = NOW + timedelta(minutes=20)
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._inspect_world_object(
+            garbage_source.object_id,
+            revision=garbage_source.revision,
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._retrieve_original_observation(
+            second_garbage_source.object_id,
+            revision=second_garbage_source.revision,
+        )
+
     # New scheduling and restart reconciliation must use the same admission
     # decision as chat; a still-CURRENT historical Summary is not a C14 input.
     rejected = scheduler.ensure(summary_ref)
