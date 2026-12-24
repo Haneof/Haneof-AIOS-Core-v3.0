@@ -3781,6 +3781,20 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         ),
         learned_at=NOW + timedelta(minutes=11, seconds=30),
     )
+    ai_world_claim = AIWorldCognitionService(
+        store=store,
+        index=index,
+        user_id="user_1",
+    ).commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.SELF,
+            statement="An AI-self maintenance claim must not outlive its excluded source.",
+            evidence_refs=(garbage_source,),
+            confidence=0.97,
+            tags=("core_context",),
+        ),
+        learned_at=NOW + timedelta(minutes=11, seconds=45),
+    )
     review = GarbageReviewService(
         store=store,
         index=index,
@@ -3847,6 +3861,9 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     )
     assert historical_claims[0]["claim"]["object_id"] == claim.claim_id
 
+    historical_ai_self = exact_reader._read_ai_world(domains=("self",))
+    assert any(item["object_id"] == ai_world_claim.claim.claim_id for item in historical_ai_self)
+
     exact_reader._active_turn_time = NOW + timedelta(minutes=20)
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._compare_claims(
@@ -3868,6 +3885,9 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         exact_reader._compare_claims(
             [{"object_id": surviving_claim.claim_id, "revision": 1}]
         )
+    assert ai_world_claim.claim.claim_id not in {
+        item["object_id"] for item in exact_reader._read_ai_world(domains=("self",))
+    }
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._retrieve_original_observation(
             second_garbage_source.object_id,
