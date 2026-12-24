@@ -426,6 +426,7 @@ class FusedTurnRuntime:
             store=store,
             index=index,
             subject_id=subject_id,
+            source_admission=self._durable_source_admission,
         )
         self.execution_world = GoalTaskActionService(
             store=store,
