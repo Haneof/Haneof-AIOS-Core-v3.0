@@ -547,6 +547,82 @@ def test_dimension_transition_admission_uses_changed_at_for_target_and_related_r
     assert receipt.new_lifecycle == DimensionLifecycle.REVISED.value
 
 
+def test_synthetic_transition_evidence_uses_changed_at_before_later_garbage_review(
+    tmp_path,
+):
+    """A later garbage decision must not rewrite a historical dimension transition."""
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    target = service.propose(
+        _request(obs).model_copy(
+            update={"dimension_key": "dim:synthetic_temporal_transition"}
+        ),
+        proposed_at=NOW,
+    )
+
+    evidence_at = NOW + timedelta(minutes=10)
+    evidence = Observation(
+        object_id="obs_synthetic_test_only_transition_evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(evidence_at),
+        learned_at=evidence_at,
+        recorded_at=evidence_at,
+        created_by="synthetic test-only dimension transition fixture",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic test-only evidence for a historical dimension transition",
+        metadata={
+            "dimension": "dim:user_ai_interaction",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed.synthetic_dimension_transition_evidence",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="synthetic test-only evidence known before the historical decision",
+            idempotency_key="test:synthetic-dimension-transition-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    evidence_ref = ObjectRef(object_id=evidence.object_id, revision=1)
+
+    changed_at = NOW + timedelta(minutes=20)
+    # Current World now knows a later confirmed-garbage decision for this exact
+    # source revision, but that decision was not knowable at changed_at.
+    _confirm_garbage_observation(
+        store,
+        index,
+        evidence_ref,
+        at=NOW + timedelta(minutes=30),
+    )
+
+    receipt = service.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=target.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="synthetic test-only historical transition before later garbage review",
+            evidence_refs=(evidence_ref,),
+        ),
+        changed_at=changed_at,
+    )
+
+    assert receipt.previous_revision == 1
+    assert receipt.new_revision == 2
+    assert receipt.new_lifecycle == DimensionLifecycle.TRIAL.value
+    # The decision is valid at its own knowledge cutoff, while today's memory
+    # view must still exclude the dimension backed by the now-confirmed garbage.
+    historical = service.current_dimensions(knowledge_cutoff=changed_at)
+    assert any(
+        item.object_id == target.dimension_id
+        and item.lifecycle is DimensionLifecycle.TRIAL
+        for item in historical
+    )
+    assert service.current_dimensions() == ()
+
+
 def test_dimension_proposal_duplicate_key_check_uses_proposal_knowledge_cutoff(tmp_path):
     store, index, obs = _seed(tmp_path)
     service = DimensionRegistryService(store=store, index=index)
