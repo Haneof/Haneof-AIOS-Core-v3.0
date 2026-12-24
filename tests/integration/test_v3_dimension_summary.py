@@ -2688,6 +2688,14 @@ def test_reality_ingest_to_dimension_review_summary_and_post_restart_chat_recall
     reopened_store = SQLiteWorldStore(db)
     reopened_index = WorldSearchIndex(db, store=reopened_store)
     reopened_index.rebuild()
+    reopened_registry = DimensionRegistryService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_1",
+    )
+    reopened_definition = reopened_registry.find_by_key(dimension)
+    assert reopened_definition is not None
+    assert reopened_definition.lifecycle == DimensionLifecycle.TRIAL
     observed_searches: list[list[dict]] = []
 
     def chat_model(snapshot):
