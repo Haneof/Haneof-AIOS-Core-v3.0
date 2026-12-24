@@ -12,6 +12,7 @@ on:
       - ".github/workflows/all-dimensions-projection.yml"
   pull_request:
     paths:
+      - "src/aios_core/query/**"
       - "src/aios_core/projections/**"
       - "src/aios_core/curves/**"
       - "tests/integration/test_v3_all_dimensions_projection.py"

@@ -21,6 +21,7 @@ on:
       - ".github/workflows/fused-turn-runtime.yml"
   pull_request:
     paths:
+      - "src/aios_core/query/**"
       - "src/aios_core/context/**"
       - "src/aios_core/headless/core.py"
       - "src/aios_core/runtime/turn_runtime.py"
