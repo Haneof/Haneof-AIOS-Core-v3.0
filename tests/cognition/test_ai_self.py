@@ -16,6 +16,7 @@ from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
 from aios_core.query.search import WorldSearchIndex
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.summaries.dimension_summary import DimensionSummaryService
 
 NOW = datetime(2026, 10, 19, 10, 0, tzinfo=timezone.utc)
 
@@ -2779,6 +2780,7 @@ def test_concurrent_peer_tracker_recovery_is_idempotent_and_summary_sources_are_
         object_type=ObjectType.EVIDENCE_SET,
         subject_id="ai_agent_self",
     ) == []
+    assert writer._rapport_snapshot_reconciliation_pending is True
     assert reader_a._rapport_snapshot_reconciliation_pending is False
     assert reader_b._rapport_snapshot_reconciliation_pending is False
 
