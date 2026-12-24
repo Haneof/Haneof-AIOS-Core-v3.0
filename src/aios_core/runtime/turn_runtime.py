@@ -1980,8 +1980,55 @@ class FusedTurnRuntime:
 
     @staticmethod
     def _admission_candidate_limit(take: int) -> int:
-        """Over-fetch bounded candidates so rejected sources do not consume Top-K."""
+        """First bounded candidate window for admission-aware retrieval."""
         return min(1000, max(100, int(take) * 8))
+
+    def _admitted_ranked_memory_hits(
+        self,
+        *,
+        take: int,
+        fetch_pages: Callable[[int], Sequence[Any]],
+    ) -> list[Any]:
+        """Filter each bounded candidate window before applying the final Top-K.
+
+        If rejected entries fill the current candidate window, progressively widen
+        it up to a hard cap. This prevents a burst of confirmed garbage from starving
+        valid lower-ranked sources without allowing unbounded index scans.
+        """
+        candidate_limit = self._admission_candidate_limit(take)
+        while True:
+            pages = tuple(fetch_pages(candidate_limit))
+            merged = [
+                (rank, hit)
+                for rank, page in enumerate(pages)
+                for hit in page.hits
+            ]
+            merged.sort(
+                key=lambda item: (
+                    -int(item[1].score),
+                    item[0],
+                    item[1].subject_id,
+                    item[1].object_id,
+                    item[1].revision,
+                )
+            )
+            hits: list[Any] = []
+            seen: set[tuple[str, int]] = set()
+            for _rank, hit in merged:
+                if not self._search_hit_is_admitted(hit):
+                    continue
+                identity = (hit.object_id, hit.revision)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                hits.append(hit)
+                if len(hits) >= take:
+                    return hits
+            if candidate_limit >= 1000 or not any(
+                len(page.hits) >= candidate_limit for page in pages
+            ):
+                return hits
+            candidate_limit = min(1000, candidate_limit * 2)
 
     def _hybrid_memory_hits(
         self,
@@ -1992,48 +2039,21 @@ class FusedTurnRuntime:
     ) -> list[Any]:
         """Search the current user and AI-self Worlds independently, then merge."""
         take = max(1, min(int(limit), 100))
-        candidate_limit = self._admission_candidate_limit(take)
-        subjects = (self.subject_id, self.ai_world.ai_subject_id)
-        pages = [
-            self.index.hybrid_recall(
-                str(query),
-                vector_index=self.vector_index,
-                subject=subject,
-                dimension=dimension,
-                as_of=self._active_turn_time,
-                limit=candidate_limit,
-            )
-            for subject in dict.fromkeys(subjects)
-        ]
-        merged = [
-            (rank, hit)
-            for rank, page in enumerate(pages)
-            for hit in page.hits
-        ]
-        merged.sort(
-            key=lambda item: (
-                -int(item[1].score),
-                item[0],
-                item[1].subject_id,
-                item[1].object_id,
-                item[1].revision,
-            )
+        subjects = tuple(dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)))
+        return self._admitted_ranked_memory_hits(
+            take=take,
+            fetch_pages=lambda candidate_limit: tuple(
+                self.index.hybrid_recall(
+                    str(query),
+                    vector_index=self.vector_index,
+                    subject=subject,
+                    dimension=dimension,
+                    as_of=self._active_turn_time,
+                    limit=candidate_limit,
+                )
+                for subject in subjects
+            ),
         )
-        hits: list[Any] = []
-        seen: set[tuple[str, int]] = set()
-        for _rank, hit in merged:
-            # Source admission must precede Top-K truncation: rejected garbage or
-            # owner-external candidates must not crowd out valid lower-ranked facts.
-            if not self._search_hit_is_admitted(hit):
-                continue
-            identity = (hit.object_id, hit.revision)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            hits.append(hit)
-            if len(hits) >= take:
-                break
-        return hits
 
     def _mind_memory_hits(
         self,
@@ -2046,48 +2066,22 @@ class FusedTurnRuntime:
     ) -> list[Any]:
         """Run keyword/timeline search per authorized World before ranking merge."""
         take = max(1, min(int(limit), 100))
-        candidate_limit = self._admission_candidate_limit(take)
-        pages = [
-            self.index.search_mind(
-                keywords=keywords,
-                subject=subject,
-                dimension=dimension,
-                object_types=object_types,
-                time_range=time_range,
-                as_of=self._active_turn_time,
-                limit=candidate_limit,
-            )
-            for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id))
-        ]
-        merged = [
-            (rank, hit)
-            for rank, page in enumerate(pages)
-            for hit in page.hits
-        ]
-        merged.sort(
-            key=lambda item: (
-                -int(item[1].score),
-                item[0],
-                item[1].subject_id,
-                item[1].object_id,
-                item[1].revision,
-            )
+        subjects = tuple(dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)))
+        return self._admitted_ranked_memory_hits(
+            take=take,
+            fetch_pages=lambda candidate_limit: tuple(
+                self.index.search_mind(
+                    keywords=keywords,
+                    subject=subject,
+                    dimension=dimension,
+                    object_types=object_types,
+                    time_range=time_range,
+                    as_of=self._active_turn_time,
+                    limit=candidate_limit,
+                )
+                for subject in subjects
+            ),
         )
-        hits: list[Any] = []
-        seen: set[tuple[str, int]] = set()
-        for _rank, hit in merged:
-            # Source admission must precede Top-K truncation: rejected garbage or
-            # owner-external candidates must not crowd out valid lower-ranked facts.
-            if not self._search_hit_is_admitted(hit):
-                continue
-            identity = (hit.object_id, hit.revision)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            hits.append(hit)
-            if len(hits) >= take:
-                break
-        return hits
 
     def _entity_memory_hits(
         self,
@@ -2098,46 +2092,20 @@ class FusedTurnRuntime:
     ) -> list[Any]:
         """Search entity-linked memory independently inside each authorized World."""
         take = max(1, min(int(limit), 100))
-        candidate_limit = self._admission_candidate_limit(take)
-        pages = [
-            self.index.search_by_entity(
-                str(entity_id),
-                keywords=keywords,
-                subject=subject,
-                as_of=self._active_turn_time,
-                limit=candidate_limit,
-            )
-            for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id))
-        ]
-        merged = [
-            (rank, hit)
-            for rank, page in enumerate(pages)
-            for hit in page.hits
-        ]
-        merged.sort(
-            key=lambda item: (
-                -int(item[1].score),
-                item[0],
-                item[1].subject_id,
-                item[1].object_id,
-                item[1].revision,
-            )
+        subjects = tuple(dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)))
+        return self._admitted_ranked_memory_hits(
+            take=take,
+            fetch_pages=lambda candidate_limit: tuple(
+                self.index.search_by_entity(
+                    str(entity_id),
+                    keywords=keywords,
+                    subject=subject,
+                    as_of=self._active_turn_time,
+                    limit=candidate_limit,
+                )
+                for subject in subjects
+            ),
         )
-        hits: list[Any] = []
-        seen: set[tuple[str, int]] = set()
-        for _rank, hit in merged:
-            # Source admission must precede Top-K truncation: rejected garbage or
-            # owner-external candidates must not crowd out valid lower-ranked facts.
-            if not self._search_hit_is_admitted(hit):
-                continue
-            identity = (hit.object_id, hit.revision)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            hits.append(hit)
-            if len(hits) >= take:
-                break
-        return hits
 
     def _search_world(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
         hits = self._hybrid_memory_hits(
