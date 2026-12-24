@@ -474,7 +474,6 @@ class MultiScaleSummaryScheduler:
     def _dimension_owners(self, dimension: str) -> tuple[str, ...]:
         """Resolve operational owners without merging same-key data across Worlds."""
         owners: set[str] = set()
-        terminal = {"merged", "split", "rejected", "archived"}
         operational = {"trial", "active", "low_activity"}
         blocked_owners: set[str] = set()
         has_registered_definition = False
