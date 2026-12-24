@@ -229,6 +229,7 @@ def test_provider_dimension_summary_is_fakeable_and_preserves_scope(monkeypatch:
             "revision": 2,
             "object_type": "observation",
             "text": "用户完成了项目验收。",
+            "metadata": {"dimension": "dim:work"},
         },),
     )
     provider = GrokStreamingProvider(GrokProviderConfig(api_key="", default_model="fake-model"))
