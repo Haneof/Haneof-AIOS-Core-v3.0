@@ -439,9 +439,16 @@ class VoiceprintTTLRegistry:
                 last = existing_last
         elif profile.is_tombstone:
             incoming_expiry = incoming_last + timedelta(days=self.ttl_days)
-            is_tombstone = existing_last < incoming_expiry
-            if is_tombstone:
-                last = max(existing_last, incoming_last)
+            if existing_last >= incoming_expiry:
+                # A genuinely newer ACTIVE snapshot contains event-time contact
+                # at/after the incoming tombstone's expiry and therefore wins.
+                is_tombstone = False
+                last = existing_last
+            else:
+                # A later timestamp alone is insufficient: a pre-expiry backlog
+                # event must not move the tombstone's expiry window forward.
+                is_tombstone = True
+                last = incoming_last
         else:
             is_tombstone = False
 
