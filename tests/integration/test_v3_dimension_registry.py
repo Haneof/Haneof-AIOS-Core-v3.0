@@ -174,6 +174,28 @@ def test_dimension_transition_rejects_future_evidence(tmp_path):
         )
 
 
+
+def test_dimension_transition_rejects_target_not_yet_known_at_changed_at(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    proposed_at = NOW + timedelta(days=2)
+    proposed = service.propose(_request(obs), proposed_at=proposed_at)
+
+    with pytest.raises(ValueError, match="target was not yet known"):
+        service.transition(
+            DimensionTransitionRequest(
+                dimension_ref=ObjectRef(
+                    object_id=proposed.dimension_id,
+                    revision=1,
+                ),
+                new_lifecycle=DimensionLifecycle.TRIAL,
+                reason="A dimension cannot be transitioned before it is proposed.",
+                evidence_refs=(ObjectRef(object_id=obs.object_id, revision=1),),
+            ),
+            changed_at=NOW + timedelta(days=1),
+        )
+
+
 def test_duplicate_dimension_key_is_rejected_deterministically(tmp_path):
     store, index, obs = _seed(tmp_path)
     service = DimensionRegistryService(store=store, index=index)
