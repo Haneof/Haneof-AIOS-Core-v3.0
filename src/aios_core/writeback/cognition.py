@@ -14,8 +14,21 @@ from typing import Any, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aios_core.contracts.enums import ClaimType, ErrorCode, KnowledgeState, ObjectType, SourceClass
-from aios_core.contracts.models import Claim, Dependency, EvidenceCoverage, EvidenceSet
+from aios_core.contracts.enums import (
+    ClaimType,
+    DimensionLifecycle,
+    ErrorCode,
+    KnowledgeState,
+    ObjectType,
+    SourceClass,
+)
+from aios_core.contracts.models import (
+    Claim,
+    Dependency,
+    DimensionDefinition,
+    EvidenceCoverage,
+    EvidenceSet,
+)
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
@@ -101,6 +114,44 @@ class CognitionWritebackService:
             allowed_subject_ids=tuple(self.evidence_subject_ids),
         )
 
+    def _validate_registered_dimension_lifecycle(self, dimension: str) -> None:
+        """Prevent cognition from writing into an unready or retired dynamic axis.
+
+        Base/source dimensions are intentionally not forced through the dynamic
+        registry. When a DimensionDefinition exists for this owner and exact key,
+        only operational trial/active states accept new Claim writeback. Candidate
+        proposals, unresolved lifecycle transitions, dormant axes, and terminal
+        histories remain read-only until the AI advances/reactivates the definition.
+        """
+        matches: list[DimensionDefinition] = []
+        for payload in self.store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION,
+            subject_id=self.subject_id,
+        ):
+            metadata = payload.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("dimension_key") != dimension:
+                continue
+            matches.append(DimensionDefinition.model_validate(payload))
+
+        if len(matches) > 1:
+            raise ValueError(
+                f"registered dimension key is ambiguous for Claim writeback: {dimension}"
+            )
+        if not matches:
+            return
+
+        lifecycle = matches[0].lifecycle
+        writable = {
+            DimensionLifecycle.TRIAL,
+            DimensionLifecycle.ACTIVE,
+            DimensionLifecycle.LOW_ACTIVITY,
+        }
+        if lifecycle not in writable:
+            raise ValueError(
+                "Claim writeback requires a registered dimension in trial/active/"
+                f"low_activity lifecycle: {dimension} is {lifecycle.value}"
+            )
+
     def _existing_revision(self, object_id: str) -> int | None:
         """Return the current durable revision for an object id, or None if absent."""
 
@@ -156,6 +207,7 @@ class CognitionWritebackService:
         learned_at: datetime,
     ) -> ClaimWriteReceipt:
         learned = as_utc(learned_at, "learned_at")
+        self._validate_registered_dimension_lifecycle(request.dimension)
         pinned = tuple(
             sorted(
                 request.evidence_refs,
