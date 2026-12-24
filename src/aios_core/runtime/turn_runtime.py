@@ -2129,17 +2129,38 @@ class FusedTurnRuntime:
         for hit in hits:
             if not self._search_hit_is_admitted(hit):
                 continue
-            results.append(
-                {
-                    "object_id": hit.object_id,
-                    "revision": hit.revision,
-                    "object_type": hit.object_type,
-                    "dimension": hit.dimension,
-                    "excerpt": hit.excerpt,
-                    "retrieval_score": hit.score,
-                    "retrieval_source": hit.retrieval_source,
-                }
-            )
+            result = {
+                "object_id": hit.object_id,
+                "revision": hit.revision,
+                "object_type": hit.object_type,
+                "dimension": hit.dimension,
+                "excerpt": hit.excerpt,
+                "retrieval_score": hit.score,
+                "retrieval_source": hit.retrieval_source,
+            }
+            # Promise status is a state transition, not part of the immutable
+            # description text. Surface the current metadata explicitly so a
+            # recalled cancelled Promise cannot look like an outstanding one.
+            if hit.object_type == ObjectType.CLAIM.value:
+                payload = self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                )
+                metadata = payload.get("metadata")
+                metadata = metadata if isinstance(metadata, Mapping) else {}
+                if metadata.get("dimension") == "dim:ai_promises_ledger":
+                    promise_status = metadata.get("promise_status")
+                    if promise_status in {"promised", "fulfilled", "cancelled"}:
+                        result["promise_status"] = str(promise_status)
+                        state_changed_at = (
+                            metadata.get("cancelled_at")
+                            or metadata.get("fulfilled_at")
+                            or payload.get("asserted_at")
+                        )
+                        if isinstance(state_changed_at, str) and state_changed_at:
+                            result["promise_state_changed_at"] = state_changed_at
+            results.append(result)
         return results
 
     def _cutoff_store(
