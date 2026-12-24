@@ -3024,6 +3024,8 @@ class FusedTurnRuntime:
     ) -> dict[str, Any]:
         start = datetime.fromisoformat(str(window_start).replace("Z", "+00:00"))
         end = datetime.fromisoformat(str(window_end).replace("Z", "+00:00"))
+        # Do not project a half-written Promise -> Rapport ledger in the live turn.
+        self.ai_self_tracker.reconcile_pending_rapport_snapshot()
         projection_reader = AllDimensionsProjectionService(
             store=self._cutoff_store(),
             index=self.index,
@@ -4529,6 +4531,9 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 "dimension_summary_handler is required for semantic dimension summaries"
             )
+        # Summary preparation consumes durable curve points directly; reconcile
+        # same-process interrupted AI-self writes before selecting its sources.
+        self.ai_self_tracker.reconcile_pending_rapport_snapshot()
         previous_meter_time = self._active_meter_time
         self._active_meter_time = now
         try:
@@ -4965,6 +4970,9 @@ class FusedTurnRuntime:
             assistant_id=assistant_id,
         )
 
+        # Repair pending AI-self projections before capturing this turn's
+        # knowledge-cutoff reads, recall cards, and ALL_DIMENSIONS snapshots.
+        self.ai_self_tracker.reconcile_pending_rapport_snapshot()
         self.attention_watches.expire_due(now=occurred_at)
 
         # The current user utterance enters the world before model inference. The

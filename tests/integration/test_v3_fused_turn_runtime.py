@@ -5435,3 +5435,183 @@ def test_chat_recall_excludes_foreign_owner_rapport_observation_from_shared_ai_s
     ]
 
 
+
+
+def test_live_turn_and_all_dimensions_reconcile_pending_ai_self_rapport_projection(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "same-process-ai-self-live-read-recovery.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    observed_at = datetime.now(timezone.utc)
+    promise_event_at = observed_at - timedelta(days=2)
+    turn_at = observed_at + timedelta(minutes=2)
+
+    def model(snapshot):
+        history = snapshot.capability_history
+        if not history:
+            cards = snapshot.cockpit["memory_cards"]
+            assert any(
+                card["object_id"] == promise_id
+                and card["dimension"] == "dim:ai_rapport_depth"
+                for card in cards
+            )
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(name="inspect_ai_self_mind", arguments={}),
+                )
+            )
+        if len(history) == 1:
+            inspection = history[-1]
+            assert inspection.ok is True
+            assert len(inspection.data["rapport_history"]) == 1
+            assert inspection.data["outstanding_promises"][0]["desc"] == promise_text
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="request_all_dimensions_projection",
+                        arguments={
+                            "dimensions": ["dim:ai_rapport_depth"],
+                            "window_start": (promise_event_at - timedelta(minutes=1)).isoformat(),
+                            "window_end": (promise_event_at + timedelta(minutes=5)).isoformat(),
+                        },
+                    ),
+                )
+            )
+        projection = history[-1]
+        assert projection.ok is True
+        items = [
+            item
+            for slice_ in projection.data["slices"]
+            for item in slice_["items"]
+        ]
+        assert any(
+            item["object_id"] == promise_id
+            and item["dimension"] == "dim:ai_rapport_depth"
+            for item in items
+        )
+        return ModelDirective(response="当前态聊天读取与 ALL_DIMENSIONS 均已看到修复后的 Rapport 投影。")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    original_record_point = runtime.ai_self_tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption before live-read Rapport projection")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(
+        runtime.ai_self_tracker.dimension_curves,
+        "record_point",
+        fail_curve_write_once,
+    )
+    promise_text = "synthetic test-only AI-self promise for live chat read recovery"
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        runtime.ai_self_tracker.record_promise(
+            description=promise_text,
+            committed_at=promise_event_at,
+        )
+    persisted = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if item.get("content") == promise_text
+    ]
+    assert len(persisted) == 1
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is True
+    promise_id = str(persisted[0]["object_id"])
+
+    result = runtime.run_turn(
+        session_id="synthetic-ai-self-live-read-recovery",
+        turn_index=1,
+        user_input="请检查并回顾你的 Rapport 当前状态。",
+        current_topic="rapport_tier 亲和陪伴",
+        occurred_at=turn_at,
+    )
+    assert result.runtime.response == "当前态聊天读取与 ALL_DIMENSIONS 均已看到修复后的 Rapport 投影。"
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+
+
+def test_dimension_summary_scheduler_reconciles_pending_ai_self_rapport_projection(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "same-process-ai-self-summary-recovery.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    observed_at = datetime.now(timezone.utc)
+    promise_event_at = observed_at - timedelta(days=3)
+    summary_inputs = []
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+        dimension_summary_handler=lambda prepared: (
+            summary_inputs.append(prepared)
+            or "synthetic AI-self Rapport summary from recovered curve evidence"
+        ),
+    )
+    original_record_point = runtime.ai_self_tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption before summary source projection")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(
+        runtime.ai_self_tracker.dimension_curves,
+        "record_point",
+        fail_curve_write_once,
+    )
+    promise_text = "synthetic test-only AI-self promise for summary read recovery"
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        runtime.ai_self_tracker.record_promise(
+            description=promise_text,
+            committed_at=promise_event_at,
+        )
+    promise_rows = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if item.get("content") == promise_text
+    ]
+    assert len(promise_rows) == 1
+    promise_id = str(promise_rows[0]["object_id"])
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is True
+
+    scheduled = runtime.run_due_dimension_summaries(
+        now=observed_at + timedelta(minutes=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    assert summary_inputs
+    assert any(
+        source.object_id in {
+            item.object_id for item in summary_inputs[0].sources
+        }
+        for source in summary_inputs[0].sources
+    )
+    assert any(
+        item.object_id == promise_id
+        for prepared in summary_inputs
+        for item in prepared.sources
+    ) is False
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False

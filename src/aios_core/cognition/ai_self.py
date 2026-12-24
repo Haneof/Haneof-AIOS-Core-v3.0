@@ -341,8 +341,8 @@ class AISelfMindTracker:
                 knowledge_cutoff=datetime.now(timezone.utc),
             )
 
-    def _reconcile_pending_rapport_snapshot(self) -> None:
-        """Repair a Promise-to-Rapport write interrupted in this tracker process."""
+    def reconcile_pending_rapport_snapshot(self) -> None:
+        """Repair a pending same-process Promise-to-Rapport projection before a live read."""
         if not self._rapport_snapshot_reconciliation_pending:
             return
         self._reconcile_latest_rapport_snapshot()
@@ -658,7 +658,7 @@ class AISelfMindTracker:
         if not clean_desc:
             raise ValueError("Promise description must not be blank")
         self._ensure_ai_dimensions()
-        self._reconcile_pending_rapport_snapshot()
+        self.reconcile_pending_rapport_snapshot()
 
         dt = as_utc(committed_at or datetime.now(timezone.utc), "committed_at")
         due_dt = as_utc(due_time, "due_time") if due_time is not None else None
@@ -840,7 +840,7 @@ class AISelfMindTracker:
         fulfilled_at: datetime | None = None,
     ) -> PromiseReceipt:
         """Record credit red-line offset (贷方红字冲销): Marks promise as FULFILLED."""
-        self._reconcile_pending_rapport_snapshot()
+        self.reconcile_pending_rapport_snapshot()
         old_claim = self._load_promise_claim(promise_id)
         cur_status = old_claim.metadata.get("promise_status")
         if cur_status != PromiseStatus.PROMISED.value:
@@ -956,7 +956,7 @@ class AISelfMindTracker:
         cancelled_at: datetime | None = None,
     ) -> PromiseReceipt:
         """Cancel promise due to user instruction or environmental change (credit offset)."""
-        self._reconcile_pending_rapport_snapshot()
+        self.reconcile_pending_rapport_snapshot()
         old_claim = self._load_promise_claim(promise_id)
         cur_status = old_claim.metadata.get("promise_status")
         if cur_status != PromiseStatus.PROMISED.value:
@@ -1194,7 +1194,7 @@ class AISelfMindTracker:
         so recovery cannot be projected backward across a knowledge cutoff.
         """
         if as_of is None:
-            self._reconcile_pending_rapport_snapshot()
+            self.reconcile_pending_rapport_snapshot()
         rapport = self.evaluate_rapport(as_of=as_of)
         active_promises = self.get_active_promises(as_of=as_of)
         rapport_points = self.dimension_curves.query_points(
