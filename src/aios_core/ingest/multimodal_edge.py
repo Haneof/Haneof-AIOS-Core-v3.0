@@ -437,13 +437,18 @@ class VoiceprintTTLRegistry:
         return merged
 
     def note_contact(self, voiceprint_id: str, at: datetime) -> VoiceprintProfile:
-        """记录一次接触：刷新 last_contact；若已墓碑则复活回热表。"""
+        """Record a contact using event time, without reviving from pre-expiry backlog."""
         profile = self._get(voiceprint_id)
         contact_time = _as_aware(at, "at")
         previous_contact = _as_aware(profile.last_contact_at, "last_contact_at")
-        # Idempotent or late-arriving replay is not a new contact. In particular,
-        # an older event must neither move TTL backwards nor resurrect a tombstone.
+        # Idempotent/older events never move TTL backwards. Once a sweep has
+        # tombstoned the profile, a delayed event that actually occurred before
+        # the expiry instant is backlog, not renewed contact. A contact at or
+        # after that instant is genuinely new and may revive the profile.
         if contact_time <= previous_contact:
+            return profile
+        expiry_time = previous_contact + timedelta(days=self.ttl_days)
+        if profile.is_tombstone and contact_time < expiry_time:
             return profile
         updated = profile.model_copy(
             update={
