@@ -881,7 +881,27 @@ class RealityIngestService:
                 }
                 for item in error.errors(include_input=False)
             )
-        return ({"location": fallback_location, "type": type(error).__name__},)
+        # These messages are emitted by this adapter's own mechanical checks,
+        # not copied from source values. Preserve a useful field-level audit
+        # location without persisting malformed content.
+        safe_locations = {
+            "samples must not be empty": f"{fallback_location}.samples",
+            "duplicate external_record_id inside numeric batch": (
+                f"{fallback_location}.samples.external_record_id"
+            ),
+            "series_id must not be blank": f"{fallback_location}.series_id",
+            "unit must not be blank": f"{fallback_location}.unit",
+            "numeric stream compression requires SENSOR source_class": (
+                f"{fallback_location}.source_class"
+            ),
+            "external_record_id must not be blank": (
+                f"{fallback_location}.external_record_id"
+            ),
+        }
+        return ({
+            "location": safe_locations.get(str(error), fallback_location),
+            "type": type(error).__name__,
+        },)
 
     def _audit_typed_ingest_failure(
         self,
