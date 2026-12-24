@@ -4999,6 +4999,32 @@ def test_prompt_card_search_index_read_failures_are_not_empty_memory_results(
     assert annotation_visibility.value.code is ErrorCode.STORAGE_FAILURE
     assert connect_calls["count"] == 2
 
+    # Ordinary prompt cards first read the annotation table, then query the
+    # tombstone table. Fail only the second connection to reach that exact branch.
+    connect_calls["count"] = 0
+    with pytest.raises(StoreError) as tombstone_read:
+        index.check_prompt_card(
+            observation.object_id,
+            1,
+            ObjectType.OBSERVATION.value,
+            allowed_subject_ids=("user_1",),
+        )
+    assert tombstone_read.value.code is ErrorCode.STORAGE_FAILURE
+    assert connect_calls["count"] == 2
+
+    # Historical cards skip tombstones but still query invalidating annotations.
+    connect_calls["count"] = 0
+    with pytest.raises(StoreError) as invalidation_read:
+        index.check_prompt_card(
+            observation.object_id,
+            1,
+            ObjectType.OBSERVATION.value,
+            allowed_subject_ids=("user_1",),
+            as_of=NOW,
+        )
+    assert invalidation_read.value.code is ErrorCode.STORAGE_FAILURE
+    assert connect_calls["count"] == 2
+
     monkeypatch.setattr(index, "_connect", original_connect)
     assert index.get_annotation_target_payload(annotation_id, as_of=NOW) is not None
     assert index.check_prompt_card(
