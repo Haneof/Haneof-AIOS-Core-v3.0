@@ -1122,8 +1122,9 @@ class WorldSearchIndex:
             try:
                 target = self._store.get_payload(target_id, knowledge_cutoff=cutoff)
             except StoreError as exc:
-                reason = "not_found" if exc.code is ErrorCode.NOT_FOUND else "unreadable"
-                return PromptCardCheck(ok=False, reason=reason)
+                if exc.code is ErrorCode.NOT_FOUND:
+                    return PromptCardCheck(ok=False, reason="not_found")
+                raise
             except Exception:  # noqa: BLE001 - fail closed if World cannot be read
                 return PromptCardCheck(ok=False, reason="unreadable")
             if target.get("object_type") != str(annotation["target_object_type"] or ""):
@@ -1181,8 +1182,9 @@ class WorldSearchIndex:
         try:
             payload = self._store.get_payload(object_id, knowledge_cutoff=cutoff)
         except StoreError as exc:
-            reason = "not_found" if exc.code is ErrorCode.NOT_FOUND else "unreadable"
-            return PromptCardCheck(ok=False, reason=reason)
+            if exc.code is ErrorCode.NOT_FOUND:
+                return PromptCardCheck(ok=False, reason="not_found")
+            raise
         except Exception:  # noqa: BLE001 - fail closed if World cannot be read
             return PromptCardCheck(ok=False, reason="unreadable")
 

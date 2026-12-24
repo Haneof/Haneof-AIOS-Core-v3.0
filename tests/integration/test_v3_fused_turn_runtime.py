@@ -4763,3 +4763,115 @@ def test_fused_runtime_memory_source_admission_isolates_shared_ai_self_promises(
     assert not runtime_a._admit_memory_source_at(
         promise_b.promise_id, "claim", payload_b, knowledge_cutoff=None
     )
+
+def test_prompt_card_guard_propagates_transient_world_read_failures(tmp_path, monkeypatch):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    db = tmp_path / "prompt-card-storage-failure.sqlite"
+    store = SQLiteWorldStore(db)
+    observation = Observation(
+        object_id="obs_prompt_card_storage_failure",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:prompt_card_storage_failure",
+        source_kind="test_external",
+        modality="text",
+        value="Synthetic prompt-card source used for storage failure regression.",
+        metadata={"dimension": "dim:prompt_card_storage_failure"},
+    )
+    store.commit(
+        [observation],
+        OperationRequest(
+            operation_name="test.seed_prompt_card_storage_failure",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed one synthetic source for prompt guard failure handling",
+            idempotency_key="test:prompt-card-storage-failure",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    with index._connect() as conn:
+        conn.execute(
+            "INSERT INTO search_annotations("
+            "annotation_id, target_object_id, target_object_type, "
+            "reinterpretation_claim, is_invalidating, created_at, created_by, dimension"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "annotation_prompt_card_storage_failure",
+                observation.object_id,
+                ObjectType.OBSERVATION.value,
+                "synthetic projection-only annotation",
+                0,
+                NOW.isoformat(),
+                "test:prompt_card_storage_failure",
+                "dim:prompt_card_storage_failure",
+            ),
+        )
+
+    original_get_payload = store.get_payload
+
+    def storage_failure(object_id, **kwargs):
+        if object_id == observation.object_id:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic transient World read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", storage_failure)
+    for object_id, object_type in (
+        (observation.object_id, ObjectType.OBSERVATION.value),
+        ("annotation_prompt_card_storage_failure", "reinterpretation"),
+    ):
+        with pytest.raises(StoreError) as caught:
+            index.check_prompt_card(
+                object_id,
+                1,
+                object_type,
+                allowed_subject_ids=("user_1",),
+                as_of=NOW,
+            )
+        assert caught.value.code is ErrorCode.STORAGE_FAILURE
+
+    def missing_source(object_id, **kwargs):
+        if object_id == observation.object_id:
+            raise StoreError(
+                ErrorCode.NOT_FOUND,
+                "synthetic missing pinned World object",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", missing_source)
+    direct_missing = index.check_prompt_card(
+        observation.object_id,
+        1,
+        ObjectType.OBSERVATION.value,
+        allowed_subject_ids=("user_1",),
+        as_of=NOW,
+    )
+    annotation_missing = index.check_prompt_card(
+        "annotation_prompt_card_storage_failure",
+        1,
+        "reinterpretation",
+        allowed_subject_ids=("user_1",),
+        as_of=NOW,
+    )
+    assert direct_missing.ok is False
+    assert direct_missing.reason == "not_found"
+    assert annotation_missing.ok is False
+    assert annotation_missing.reason == "not_found"
+
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    assert index.check_prompt_card(
+        observation.object_id,
+        1,
+        ObjectType.OBSERVATION.value,
+        allowed_subject_ids=("user_1",),
+        as_of=NOW,
+    ).ok is True
