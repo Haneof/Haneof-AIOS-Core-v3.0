@@ -4149,3 +4149,214 @@ def test_dynamic_dimension_candidate_trial_observation_auto_summary_restart_worl
     ]
     assert later_chat.runtime.termination_reason == "responded"
     assert "动态维度" in later_chat.runtime.response
+
+
+
+def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tmp_path):
+    """Rejected high-rank sources must not starve a valid fact in real chat recall."""
+    from aios_core.ingest.reality import (
+        RealityIngestService,
+        RealityRecord,
+        SourceAdapterSpec,
+    )
+
+    db = tmp_path / "admission-before-top-k.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    adapter = SourceAdapterSpec(
+        adapter_id="orders.top-k.synthetic.v1",
+        source_kind="order",
+        dimension="dim:orders",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    user_ingest = RealityIngestService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    query = "Aurora desk lamp order 49018 delivery Friday"
+    noise_refs = []
+    base_at = NOW - timedelta(hours=2)
+
+    # Several high-overlap but non-durable advertisements are ingested through
+    # the public reality adapter, written as Claims, then independently confirmed.
+    for position in range(4):
+        at = base_at + timedelta(minutes=position)
+        receipt = user_ingest.ingest_record(
+            adapter,
+            RealityRecord(
+                external_record_id=f"expired-promo-{position}",
+                occurred_at=at,
+                received_at=at,
+                value=(
+                    f"{query}; expired promotion; transient notice {position}"
+                ),
+                source_locator=f"app://orders/expired-promo-{position}",
+                provenance={"provider": "synthetic-order-adapter"},
+            ),
+        )
+        source_ref = ObjectRef(
+            object_id=receipt.observation_id,
+            revision=1,
+        )
+        noise_refs.append(source_ref)
+        claim = CognitionWritebackService(
+            store=store,
+            index=index,
+            subject_id="user_1",
+        ).commit_claim(
+            ClaimWriteRequest(
+                content=f"transient notice candidate {position}",
+                evidence_refs=(source_ref,),
+                confidence=0.94,
+                dimension="dim:orders",
+            ),
+            learned_at=at + timedelta(seconds=5),
+        )
+        candidate_ref = review.submit_candidate(
+            claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+            record_refs=(source_ref,),
+            candidate_reason="synthetic expired promotion is not durable memory",
+            submitted_at=at + timedelta(seconds=10),
+        )
+        confirmed = review.review_candidate(
+            candidate_ref=candidate_ref,
+            decision="confirm",
+            reason="independent synthetic review confirms one-off expired promotion",
+            reviewed_at=at + timedelta(seconds=20),
+            reviewer_id="synthetic-independent-reviewer",
+        )
+        assert confirmed.review_state.value == "confirmed"
+        assert store.get_payload(claim.claim_id)["status"] == "retracted"
+
+    # One valid source and evidence-grounded dimensional Claim are deliberately
+    # older/lower-ranked than the high-overlap noise inserted above.
+    valid_at = base_at - timedelta(minutes=30)
+    valid = user_ingest.ingest_record(
+        adapter,
+        RealityRecord(
+            external_record_id="durable-order-49018",
+            occurred_at=valid_at,
+            received_at=valid_at,
+            value=f"{query}; confirmed shipment and tracking remains active",
+            source_locator="app://orders/49018",
+            provenance={"provider": "synthetic-order-adapter"},
+        ),
+    )
+    valid_ref = ObjectRef(object_id=valid.observation_id, revision=1)
+    valid_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="有效订单 49018 的 Aurora desk lamp 预计周五送达。",
+            evidence_refs=(valid_ref,),
+            confidence=0.96,
+            dimension="dim:orders",
+        ),
+        learned_at=valid_at + timedelta(minutes=1),
+    )
+    valid_claim_payload = store.get_payload(valid_claim.claim_id)
+    assert valid_claim_payload["subject_id"] == "user_1"
+    assert valid_claim_payload["metadata"]["dimension"] == "dim:orders"
+
+    # A same-key result owned by another user must never enter this runtime's
+    # candidate set, even though its text is an exact lexical match.
+    foreign_ingest = RealityIngestService(
+        store=store,
+        index=index,
+        subject_id="user_2",
+    )
+    foreign = foreign_ingest.ingest_record(
+        adapter,
+        RealityRecord(
+            external_record_id="foreign-order-49018",
+            occurred_at=valid_at,
+            received_at=valid_at,
+            value=f"{query}; foreign private order",
+            source_locator="app://foreign/orders/49018",
+        ),
+    )
+    index.catch_up()
+
+    expected_ids = {valid.observation_id, valid_claim.claim_id}
+    excluded_ids = {item.object_id for item in noise_refs}
+    excluded_ids.add(foreign.observation_id)
+
+    def assert_real_chat_recall(runtime, *, session_id, at):
+        observed = []
+
+        def model(snapshot):
+            if not snapshot.capability_history:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="search_world",
+                            arguments={"query": query, "limit": 1},
+                        ),
+                    )
+                )
+            result = snapshot.capability_history[-1]
+            assert result.name == "search_world"
+            assert result.ok is True
+            returned = {item["object_id"] for item in result.data}
+            observed.append(returned)
+            assert len(result.data) == 1
+            assert returned <= expected_ids
+            assert returned.isdisjoint(excluded_ids)
+            return ModelDirective(response="有效订单记忆已召回，噪声和外部 owner 均已排除。")
+
+        runtime.cognitive_runtime.model_handler = model
+        result = runtime.run_turn(
+            session_id=session_id,
+            turn_index=1,
+            user_input="请检索 Aurora desk lamp 订单 49018 的送达信息。",
+            occurred_at=at,
+        )
+        assert result.runtime.response == "有效订单记忆已召回，噪声和外部 owner 均已排除。"
+        assert observed
+        return observed[0]
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    current_hits = assert_real_chat_recall(
+        runtime,
+        session_id="top-k-before-restart",
+        at=NOW,
+    )
+    assert current_hits
+
+    # The confirmed source Observations remain immutable and auditable, but are
+    # excluded from current chat recall by their exact (object_id, revision).
+    for source_ref in noise_refs:
+        assert store.get_payload(
+            source_ref.object_id,
+            revision=source_ref.revision,
+        )["object_id"] == source_ref.object_id
+
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    restarted_runtime = FusedTurnRuntime(
+        store=reopened,
+        index=reopened_index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    restarted_hits = assert_real_chat_recall(
+        restarted_runtime,
+        session_id="top-k-after-restart",
+        at=NOW + timedelta(minutes=1),
+    )
+    assert restarted_hits == current_hits
+    assert reopened.get_payload(valid.claim_id)["revision"] == 1
