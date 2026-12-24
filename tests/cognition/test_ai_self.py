@@ -1255,3 +1255,104 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
             fulfilled_at=now + timedelta(seconds=5),
         )
 
+
+
+def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(tmp_path):
+    db = tmp_path / "ai-self-context-asof.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    learned_at = datetime.now(timezone.utc)
+    source = Observation(
+        object_id="obs_ai_self_context_asof_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:ai_self_context_asof",
+        source_kind="conversation",
+        modality="text",
+        value="Synthetic user context that was valid at the earlier promise decision.",
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_ai_self_context_asof_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed historical AI-self promise context source",
+            idempotency_key="test:ai-self-context-asof-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset_ai_self_context_asof",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:ai_self_context_asof",
+        purpose="Pinned context for historical AI-self promise admission.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=learned_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.ai_self_context_asof.v1",
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_ai_self_context_asof_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist pinned AI-self context evidence",
+            idempotency_key="test:ai-self-context-asof-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    promise = tracker.record_promise(
+        description="Historical promise grounded in the then-admissible user context.",
+        context_evidence_refs=(ObjectRef(object_id=evidence.object_id, revision=1),),
+        committed_at=learned_at,
+    )
+    assert promise.status is PromiseStatus.PROMISED
+    audit_at = learned_at + timedelta(minutes=1)
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic transient source claim.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=audit_at,
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        candidate_reason="synthetic transient source",
+        submitted_at=audit_at + timedelta(seconds=1),
+    )
+    review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="synthetic independent review confirms transient source",
+        reviewed_at=audit_at + timedelta(seconds=2),
+        reviewer_id="synthetic-asof-reviewer",
+    )
+    assert tracker.get_all_promises() == []
+    assert len(tracker.get_all_promises(as_of=audit_at - timedelta(seconds=1))) == 1
+    with pytest.raises(ValueError, match="not yet known"):
+        tracker._validate_pinned_context_evidence(
+            ObjectRef(object_id=evidence.object_id, revision=1),
+            known_at=audit_at - timedelta(seconds=1),
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        tracker._validate_pinned_context_evidence(
+            ObjectRef(object_id=evidence.object_id, revision=1),
+            known_at=audit_at + timedelta(seconds=3),
+        )

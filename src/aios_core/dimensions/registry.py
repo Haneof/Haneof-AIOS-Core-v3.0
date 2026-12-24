@@ -239,15 +239,23 @@ class DimensionRegistryService:
         self,
         *,
         include_terminal: bool = True,
+        knowledge_cutoff: datetime | None = None,
     ) -> tuple[DimensionDefinition, ...]:
         items: list[DimensionDefinition] = []
+        cutoff = (
+            None
+            if knowledge_cutoff is None
+            else as_utc(knowledge_cutoff, "dimension.knowledge_cutoff")
+        )
         for payload in self.store.list_payloads(
             object_type=ObjectType.DIMENSION_DEFINITION,
             subject_id=self.subject_id,
+            knowledge_cutoff=cutoff,
         ):
             if not self._is_admitted(
                 str(payload.get("object_id") or ""),
                 payload,
+                knowledge_cutoff=cutoff,
             ):
                 continue
             item = DimensionDefinition.model_validate(payload)
@@ -262,9 +270,17 @@ class DimensionRegistryService:
         )
         return tuple(items)
 
-    def find_by_key(self, dimension_key: str) -> DimensionDefinition | None:
+    def find_by_key(
+        self,
+        dimension_key: str,
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> DimensionDefinition | None:
         clean = dimension_key.strip()
-        for item in self.current_dimensions(include_terminal=True):
+        for item in self.current_dimensions(
+            include_terminal=True,
+            knowledge_cutoff=knowledge_cutoff,
+        ):
             if item.metadata.get("dimension_key") == clean:
                 return item
         return None
@@ -406,7 +422,7 @@ class DimensionRegistryService:
                 derivation_id=_stable_id("dimder", dimension_id, 1),
                 world_revision=replay.world_revision,
             )
-        if self.find_by_key(key) is not None:
+        if self.find_by_key(key, knowledge_cutoff=proposed) is not None:
             raise ValueError(f"dimension_key already exists: {key}")
 
         self._validate_refs_exist(request.evidence_refs, known_at=proposed)

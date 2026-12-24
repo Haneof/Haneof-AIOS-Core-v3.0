@@ -484,15 +484,24 @@ class AISelfMindTracker:
         if context_ref.revision is None:
             raise ValueError("context_evidence_refs requires pinned revisions")
         known_cutoff = as_utc(known_at, "context_evidence.known_at")
-        source_payload = self.store.get_payload(
-            context_ref.object_id,
-            revision=context_ref.revision,
-        )
+        try:
+            source_payload = self.store.get_payload(
+                context_ref.object_id,
+                revision=context_ref.revision,
+                knowledge_cutoff=known_cutoff,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                raise ValueError(
+                    "context evidence was not yet known at the promise decision time"
+                ) from exc
+            raise
         source_evidence = EvidenceSet.model_validate(source_payload)
         if not self.source_admission.is_admitted(
             context_ref.object_id,
             ObjectType.EVIDENCE_SET.value,
             source_payload,
+            knowledge_cutoff=known_cutoff,
         ):
             raise ValueError("context evidence rejected by source admission policy")
         allowed_subjects = {self.ai_subject_id, self.user_subject_id}
@@ -529,10 +538,18 @@ class AISelfMindTracker:
         for evidence_ref in dict.fromkeys(evidence_refs):
             if evidence_ref.revision is None:
                 raise ValueError("context evidence contains an unpinned source reference")
-            referenced_payload = self.store.get_payload(
-                evidence_ref.object_id,
-                revision=evidence_ref.revision,
-            )
+            try:
+                referenced_payload = self.store.get_payload(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                    knowledge_cutoff=evidence_cutoff,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    raise ValueError(
+                        "context evidence source was not yet known at its pinned knowledge cutoff"
+                    ) from exc
+                raise
             if str(referenced_payload.get("subject_id") or "") not in allowed_subjects:
                 raise ValueError(
                     "context evidence contains a source outside AI-self/user subjects"
@@ -541,6 +558,7 @@ class AISelfMindTracker:
                 evidence_ref.object_id,
                 str(referenced_payload.get("object_type") or ""),
                 referenced_payload,
+                knowledge_cutoff=evidence_cutoff,
             ):
                 raise ValueError("context evidence source rejected by source admission policy")
             referenced_learned_at = as_utc(

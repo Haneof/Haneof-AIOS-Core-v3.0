@@ -545,3 +545,40 @@ def test_dimension_transition_admission_uses_changed_at_for_target_and_related_r
     assert receipt.previous_revision == 1
     assert receipt.new_revision == 2
     assert receipt.new_lifecycle == DimensionLifecycle.REVISED.value
+
+
+def test_dimension_proposal_duplicate_key_check_uses_proposal_knowledge_cutoff(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    key = "dim:historically_reusable_key"
+    later = NOW + timedelta(minutes=10)
+    future_definition = DimensionDefinition(
+        object_id="dimdef_future_historical_key",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(later),
+        learned_at=later,
+        recorded_at=later,
+        created_by="test:dimension_future_key",
+        name="Future key owner",
+        description="A key definition learned after the historical proposal time.",
+        data_shape="text",
+        metadata={"dimension_key": key},
+    )
+    store.commit(
+        [future_definition],
+        OperationRequest(
+            operation_name="test.seed_future_dimension_key",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a duplicate dimension key after the historical decision cutoff",
+            idempotency_key="test:future-dimension-key",
+            source_class=SourceClass.USER,
+        ),
+    )
+    receipt = service.propose(
+        _request(obs).model_copy(update={"dimension_key": key}),
+        proposed_at=NOW,
+    )
+    assert receipt.dimension_key == key
+    assert receipt.lifecycle == DimensionLifecycle.CANDIDATE.value
+    assert service.find_by_key(key) is not None
+    assert service.find_by_key(key, knowledge_cutoff=NOW) is not None
