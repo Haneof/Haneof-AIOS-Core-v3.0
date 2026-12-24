@@ -3296,10 +3296,28 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
 
 
 @pytest.mark.parametrize(
-    ("domain", "expected_subject", "expected_dimension"),
+    (
+        "domain",
+        "expected_subject",
+        "expected_dimension",
+        "summary_dimension",
+        "summary_owner",
+    ),
     [
-        (AIWorldDomain.USER_UNDERSTANDING, "user_1", "dim:ai_user_understanding"),
-        (AIWorldDomain.SELF, AI_SELF_SUBJECT_ID, "dim:ai_self"),
+        (
+            AIWorldDomain.USER_UNDERSTANDING,
+            "user_1",
+            "dim:ai_user_understanding",
+            "dim:user_ai_interaction",
+            "user_1",
+        ),
+        (
+            AIWorldDomain.SELF,
+            AI_SELF_SUBJECT_ID,
+            "dim:ai_self",
+            "dim:ai_self",
+            AI_SELF_SUBJECT_ID,
+        ),
     ],
 )
 def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_restart(
@@ -3307,20 +3325,60 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
     domain,
     expected_subject,
     expected_dimension,
+    summary_dimension,
+    summary_owner,
 ):
-    """Join production summary scheduling, C14 wake execution and owner-scoped reread."""
+    """Join owner-local summary, C14 Wake dispatch, revision and fresh-chat reread."""
     from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 
     store, index = _world(tmp_path)
-    conversation = ConversationIngestor(store)
     source_at = NOW - timedelta(days=3, hours=2)
-    first = conversation.commit_turn(
-        session_id=f"c14-auto-{domain.value}",
-        turn_index=1,
-        user_text="在类似问题上，我之前倾向于过快得出结论。",
-        assistant_text="我之前会先给结论，再核对事实。",
-        occurred_at=source_at,
-    )
+    if domain is AIWorldDomain.SELF:
+        first = _observation(
+            store,
+            "obs_c14_auto_self_first",
+            value="我之前会先给结论，再核对事实。",
+            dimension=summary_dimension,
+            subject_id=AI_SELF_SUBJECT_ID,
+            source_class=SourceClass.SENSOR,
+            at=source_at,
+        )
+        followup = _observation(
+            store,
+            "obs_c14_auto_self_followup",
+            value="我会先逐项核对证据和来源，再给出结论。",
+            dimension=summary_dimension,
+            subject_id=AI_SELF_SUBJECT_ID,
+            source_class=SourceClass.SENSOR,
+            at=source_at + timedelta(hours=1),
+        )
+        first_refs = (first,)
+        followup_refs = (followup,)
+    else:
+        conversation = ConversationIngestor(store)
+        first_turn = conversation.commit_turn(
+            session_id="c14-auto-user_understanding",
+            turn_index=1,
+            user_text="在类似问题上，我之前倾向于过快得出结论。",
+            assistant_text="我之前会先给结论，再核对事实。",
+            occurred_at=source_at,
+        )
+        followup_turn = conversation.commit_turn(
+            session_id="c14-auto-user_understanding",
+            turn_index=2,
+            user_text="补充反馈：之后请先逐项核对证据，再给出结论。",
+            assistant_text="我会先逐项核对证据和来源，再给出结论。",
+            occurred_at=source_at + timedelta(hours=1),
+        )
+        first_refs = (
+            ObjectRef(object_id=first_turn.user_observation_id, revision=1),
+            ObjectRef(object_id=first_turn.assistant_observation_id, revision=1),
+        )
+        followup_refs = (
+            ObjectRef(object_id=followup_turn.user_observation_id, revision=1),
+            ObjectRef(object_id=followup_turn.assistant_observation_id, revision=1),
+        )
+
     initial_statement = (
         "我在类似问题上容易先给结论，再核对事实。"
         if domain is AIWorldDomain.SELF
@@ -3330,10 +3388,7 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         AIWorldClaimRequest(
             domain=domain,
             statement=initial_statement,
-            evidence_refs=(
-                ObjectRef(object_id=first.user_observation_id, revision=1),
-                ObjectRef(object_id=first.assistant_observation_id, revision=1),
-            ),
+            evidence_refs=first_refs,
             confidence=0.82,
             scope_key="judgment.pacing",
             tags=("core_context",),
@@ -3341,27 +3396,14 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         learned_at=source_at + timedelta(minutes=5),
     )
     claim_id = initial.claim.claim_id
-
-    followup_at = source_at + timedelta(hours=1)
-    followup = conversation.commit_turn(
-        session_id=f"c14-auto-{domain.value}",
-        turn_index=2,
-        user_text="补充反馈：之后请先逐项核对证据，再给出结论。",
-        assistant_text="我会先逐项核对证据和来源，再给出结论。",
-        occurred_at=followup_at,
-    )
-    followup_refs = (
-        ObjectRef(object_id=followup.user_observation_id, revision=1),
-        ObjectRef(object_id=followup.assistant_observation_id, revision=1),
-    )
     revised_statement = (
         "我会先逐项核对证据和来源，再给出结论。"
         if domain is AIWorldDomain.SELF
         else "用户希望模型先逐项核对证据和来源，再给出结论。"
     )
 
-    # This is the production multi-owner summary scheduler, not a directly
-    # seeded Summary or a direct CognitiveDerivationScheduler.ensure call.
+    # This is the production multi-owner summary scheduler. For AI Self the
+    # Summary and its C14 Wake are owned by ai_agent_self, not user_1.
     scheduler = MultiScaleSummaryScheduler(
         store=store,
         index=index,
@@ -3374,7 +3416,7 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
     scheduled_summaries = scheduler.run_due(
         now=NOW,
         scales=(SummaryScale.DAY,),
-        dimensions=("dim:user_ai_interaction",),
+        dimensions=(summary_dimension,),
         max_jobs=8,
     )
     assert scheduled_summaries.failed == ()
@@ -3384,28 +3426,27 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         summary_commit.object_id,
         revision=summary_commit.revision,
     )
-    assert summary["subject_id"] == "user_1"
+    assert summary["subject_id"] == summary_owner
     assert summary["summary_status"] == SummaryStatus.CURRENT.value
     assert {
         (item["object_id"], item["revision"])
         for item in summary["source_refs"]
-    } >= {
-        (first.user_observation_id, 1),
-        (first.assistant_observation_id, 1),
-        (followup.user_observation_id, 1),
-        (followup.assistant_observation_id, 1),
+    } == {
+        (item.object_id, int(item.revision or 0))
+        for item in (*first_refs, *followup_refs)
     }
 
     summary_ref = ObjectRef(
         object_id=summary_commit.object_id,
         revision=summary_commit.revision,
     )
+    owner_wakes = store.list_payloads(
+        object_type=ObjectType.WAKE,
+        subject_id=summary_owner,
+    )
     wakes = [
         payload
-        for payload in store.list_payloads(
-            object_type=ObjectType.WAKE,
-            subject_id="user_1",
-        )
+        for payload in owner_wakes
         if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
         and any(
             item.get("object_id") == summary_ref.object_id
@@ -3414,10 +3455,7 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         )
     ]
     assert len(wakes) == 1
-    wake_ref = ObjectRef(
-        object_id=wakes[0]["object_id"],
-        revision=int(wakes[0]["revision"]),
-    )
+    assert wakes[0]["subject_id"] == summary_owner
 
     snapshots = []
 
@@ -3433,7 +3471,7 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
                         name="revise_claim",
                         arguments={
                             "target_ref": {"object_id": claim_id, "revision": 1},
-                            "reason": "新生成的单维总结提供了导航，修订依据仍绑定本轮原始对话证据。",
+                            "reason": "总结只是导航；修订依据仍绑定实际来源事实。",
                             "evidence_refs": [
                                 item.model_dump(mode="json") for item in followup_refs
                             ],
@@ -3455,10 +3493,11 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         index=index,
         model_handler=background_model,
     )
-    dispatched = runtime.run_wake(
-        wake_ref=wake_ref,
+    dispatched = runtime.dispatch_next_pending_wake(
         now=NOW + timedelta(minutes=20),
     )
+    assert dispatched is not None
+    assert dispatched.wake.wake_id == wakes[0]["object_id"]
     assert dispatched.runtime is not None
     assert dispatched.runtime.silenced is True
     revised = store.get_payload(claim_id)
@@ -3476,11 +3515,11 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         (item["object_id"], item["revision"])
         for item in support["member_refs"]
     } == {
-        (followup.user_observation_id, 1),
-        (followup.assistant_observation_id, 1),
+        (item.object_id, int(item.revision or 0))
+        for item in followup_refs
     }
 
-    # A fresh store/index/runtime must recover the exact owner-scoped revision.
+    # A fresh process/store/runtime must recover the exact owner-scoped revision.
     reopened = SQLiteWorldStore(tmp_path / "world.db")
     reopened_index = WorldSearchIndex(tmp_path / "world.db", store=reopened)
     reopened_index.rebuild()
@@ -3504,7 +3543,7 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         assert exact["subject_id"] == expected_subject
         assert exact["dimension"] == expected_dimension
         assert exact["statement"] == revised_statement
-        return ModelDirective(response="新会话已读取后台维护后的 owner-scoped revision 2。")
+        return ModelDirective(response="新会话已读取 owner-scoped 后台维护 revision 2。")
 
     fresh_runtime = FusedTurnRuntime(
         store=reopened,
@@ -3517,4 +3556,4 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
         user_input="在新会话中继续当前工作。",
         occurred_at=NOW + timedelta(minutes=30),
     )
-    assert fresh_chat.runtime.response == "新会话已读取后台维护后的 owner-scoped revision 2。"
+    assert fresh_chat.runtime.response == "新会话已读取 owner-scoped 后台维护 revision 2。"
