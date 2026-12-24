@@ -15,7 +15,15 @@ from typing import Any, Callable, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aios_core.contracts.enums import ClaimType, ErrorCode, MaintenanceClass, ObjectType, SourceClass, SummaryStatus
+from aios_core.contracts.enums import (
+    ClaimType,
+    DimensionLifecycle,
+    ErrorCode,
+    MaintenanceClass,
+    ObjectType,
+    SourceClass,
+    SummaryStatus,
+)
 from aios_core.contracts.models import (
     Claim,
     Dependency,
@@ -263,6 +271,38 @@ class DimensionSummaryService:
         if prepared.subject_id != self.subject_id:
             raise ValueError("summary input must be bound to this subject; prepare again")
 
+    def _validate_dimension_lifecycle(self, dimension: str) -> None:
+        """Permit new summaries only for registered operational dimensions."""
+        matches: list[DimensionDefinition] = []
+        for payload in self.store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION,
+            subject_id=self.subject_id,
+        ):
+            metadata = payload.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("dimension_key") != dimension:
+                continue
+            matches.append(DimensionDefinition.model_validate(payload))
+
+        if len(matches) > 1:
+            raise ValueError(
+                f"registered dimension key is ambiguous for Summary: {dimension}"
+            )
+        if not matches:
+            # Built-in/source dimensions have no dynamic DimensionDefinition.
+            return
+
+        lifecycle = matches[0].lifecycle
+        if lifecycle not in {
+            DimensionLifecycle.TRIAL,
+            DimensionLifecycle.ACTIVE,
+            DimensionLifecycle.LOW_ACTIVITY,
+        }:
+            raise ValueError(
+                "Summary maintenance requires a registered dimension in "
+                "trial/active/low_activity lifecycle: "
+                f"{dimension} is {lifecycle.value}"
+            )
+
     def _allowed_source_subjects(self, dimension: str) -> tuple[str, ...]:
         # The one registered AI-self maintenance dimension is intentionally
         # readable through a User-owned summary, but only from AI_SELF sources.
@@ -376,6 +416,7 @@ class DimensionSummaryService:
         include_summary_sources: bool = False,
         max_source_objects: int | None = None,
     ) -> DimensionSummaryInput:
+        self._validate_dimension_lifecycle(dimension)
         start = as_utc(window_start, "window_start")
         end = as_utc(window_end, "window_end")
         if end < start:
@@ -681,6 +722,7 @@ class DimensionSummaryService:
         generated_at: datetime,
     ) -> SummaryCommit:
         expected_world_revision = int(self.store.current_world_revision())
+        self._validate_dimension_lifecycle(prepared.dimension)
         self._validate_sources(prepared)
         text = content.strip()
         if not text:
