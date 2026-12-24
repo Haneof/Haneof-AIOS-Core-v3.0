@@ -4234,3 +4234,102 @@ def test_synthetic_daily_digest_freshness_reconstructs_cross_owner_source_set_at
         as_of=historical_cutoff + timedelta(minutes=20),
     ) is False
 
+
+
+
+def test_synthetic_summary_writer_excludes_current_child_when_its_pinned_sources_drift(
+    tmp_path,
+):
+    store, index, _ingest = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    day_start = DAY
+    day_end = WINDOW_END
+    week_start = DAY - timedelta(days=6)
+    week_end = WINDOW_END
+
+    day_prepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=day_start,
+        window_end=day_end,
+    )
+    day_initial = service.commit(
+        day_prepared,
+        content="synthetic_test_only original day Summary",
+        generated_at=DAY + timedelta(days=1),
+    )
+    week_prepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=week_start,
+        window_end=week_end,
+        include_summary_sources=True,
+    )
+    assert (day_initial.object_id, day_initial.revision) in {
+        (source.object_id, source.revision)
+        for source in week_prepared.sources
+    }
+    week_initial = service.commit(
+        week_prepared,
+        content="synthetic_test_only week Summary before child source drift",
+        generated_at=DAY + timedelta(days=1, minutes=1),
+    )
+
+    late = _commit_observation(
+        store,
+        object_id="obs_synthetic_summary_child_late_source",
+        value="synthetic_test_only late fact changes the child day source set",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    index.catch_up()
+    still_current_day = store.get_payload(day_initial.object_id)
+    still_current_week = store.get_payload(week_initial.object_id)
+    assert still_current_day["summary_status"] == "current"
+    assert still_current_week["summary_status"] == "current"
+
+    # The day Summary's own status has not yet changed, but its exact source set
+    # is no longer complete. The writer must not aggregate it into a new week.
+    week_after_drift = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=week_start,
+        window_end=week_end,
+        include_summary_sources=True,
+    )
+    assert late.object_id in {
+        source.object_id for source in week_after_drift.sources
+    }
+    assert (day_initial.object_id, day_initial.revision) not in {
+        (source.object_id, source.revision)
+        for source in week_after_drift.sources
+    }
+
+    # Rebuild the child day Summary from the changed source set. Once it is fresh,
+    # the writer may select the new child revision again.
+    day_reprepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=day_start,
+        window_end=day_end,
+    )
+    assert late.object_id in {
+        source.object_id for source in day_reprepared.sources
+    }
+    day_rebuilt = service.commit(
+        day_reprepared,
+        content="synthetic_test_only rebuilt day Summary includes late source",
+        generated_at=DAY + timedelta(days=1, minutes=2),
+    )
+    assert day_rebuilt.revision == day_initial.revision + 1
+
+    week_after_rebuild = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=week_start,
+        window_end=week_end,
+        include_summary_sources=True,
+    )
+    assert (day_rebuilt.object_id, day_rebuilt.revision) in {
+        (source.object_id, source.revision)
+        for source in week_after_rebuild.sources
+    }

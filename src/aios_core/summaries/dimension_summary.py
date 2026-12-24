@@ -393,6 +393,119 @@ class DimensionSummaryService:
             or bool(self.source_admission(object_id, object_type, payload))
         )
 
+    def _summary_source_snapshot_is_fresh(
+        self,
+        summary_payload: dict[str, Any],
+        *,
+        ancestry: tuple[str, ...] = (),
+    ) -> bool:
+        """Recursively reject CURRENT child Summaries whose pinned source set drifted."""
+        summary_id = str(summary_payload.get("object_id") or "")
+        if (
+            not summary_id
+            or summary_id in ancestry
+            or len(ancestry) >= 12
+            or summary_payload.get("object_type") != ObjectType.SUMMARY.value
+            or summary_payload.get("summary_status") != SummaryStatus.CURRENT
+            or summary_payload.get("status", "active") != "active"
+            or summary_payload.get("stale", False)
+        ):
+            return False
+        dimension = derive_dimension(
+            summary_payload,
+            ObjectType.SUMMARY.value,
+        ).strip()
+        if not dimension or dimension == "dim_unclassified":
+            return False
+        if str(summary_payload.get("subject_id") or "") != self.subject_id:
+            return False
+        if self.subject_id not in self._allowed_source_subjects(dimension):
+            return False
+        extent = summary_payload.get("summary_time")
+        if not isinstance(extent, dict):
+            return False
+        raw_start, raw_end = extent.get("start"), extent.get("end")
+        if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+            return False
+        try:
+            window_start = as_utc(
+                datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+                "summary_time.start",
+            )
+            window_end = as_utc(
+                datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+                "summary_time.end",
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+        granularity = str(summary_payload.get("granularity") or "")
+        scale_rank = _SUMMARY_SCALE_RANK.get(granularity)
+        if scale_rank is None:
+            return False
+        coverage = summary_payload.get("coverage")
+        coverage = coverage if isinstance(coverage, dict) else {}
+        try:
+            source_cap = int(coverage.get("max_source_objects") or self.max_source_objects)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if source_cap < 1:
+            return False
+        raw_refs = summary_payload.get("source_refs")
+        if not isinstance(raw_refs, list) or not raw_refs:
+            return False
+        expected_refs: set[tuple[str, int]] = set()
+        for ref in raw_refs:
+            if not isinstance(ref, dict):
+                return False
+            object_id = ref.get("object_id")
+            revision = ref.get("revision")
+            if (
+                not isinstance(object_id, str)
+                or not object_id.strip()
+                or isinstance(revision, bool)
+                or not isinstance(revision, int)
+                or revision < 1
+            ):
+                return False
+            identity = (object_id, revision)
+            if identity in expected_refs:
+                return False
+            expected_refs.add(identity)
+
+        prepared = self.prepare(
+            dimension=dimension,
+            granularity=granularity,
+            window_start=window_start,
+            window_end=window_end,
+            include_summary_sources=(scale_rank > _SUMMARY_SCALE_RANK["day"]),
+            max_source_objects=source_cap,
+            _validate_nested_summaries=False,
+        )
+        selected_refs = {
+            (source.object_id, source.revision)
+            for source in prepared.sources
+        }
+        if prepared.truncated or not prepared.sources or selected_refs != expected_refs:
+            return False
+
+        next_ancestry = (*ancestry, summary_id)
+        for source in prepared.sources:
+            if source.object_type != ObjectType.SUMMARY.value:
+                continue
+            try:
+                child_payload = self.store.get_payload(
+                    source.object_id,
+                    revision=source.revision,
+                )
+            except StoreError:
+                return False
+            if not self._summary_source_snapshot_is_fresh(
+                child_payload,
+                ancestry=next_ancestry,
+            ):
+                return False
+        return True
+
     def _curve_point_is_admissible(
         self,
         payload: dict[str, Any],
@@ -483,6 +596,7 @@ class DimensionSummaryService:
         window_end: datetime,
         include_summary_sources: bool = False,
         max_source_objects: int | None = None,
+        _validate_nested_summaries: bool = True,
     ) -> DimensionSummaryInput:
         self._validate_dimension_lifecycle(dimension)
         start = as_utc(window_start, "window_start")
@@ -548,6 +662,11 @@ class DimensionSummaryService:
                     )
                 ):
                     continue
+                if _validate_nested_summaries and not self._summary_source_snapshot_is_fresh(
+                    payload
+                ):
+                    admission_filtered = True
+                    continue
             if (
                 hit.object_type == ObjectType.DIMENSION_CURVE_POINT.value
                 and not self._curve_point_is_admissible(
@@ -600,6 +719,11 @@ class DimensionSummaryService:
                         window_start=start,
                         window_end=end,
                     ):
+                        continue
+                    if _validate_nested_summaries and not self._summary_source_snapshot_is_fresh(
+                        payload
+                    ):
+                        admission_filtered = True
                         continue
                     if not self._source_is_admitted(
                         summary_id, ObjectType.SUMMARY.value, payload
