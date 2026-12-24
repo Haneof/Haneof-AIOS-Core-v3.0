@@ -12,7 +12,7 @@ from aios_core.dimensions import (
     DimensionRegistryService,
     DimensionTransitionRequest,
 )
-from aios_core.ingest import AUDIT_DIMENSION, RealityIngestService, RealityRecord, SourceAdapterSpec
+from aios_core.ingest import AUDIT_DIMENSION, RealityRecord, SourceAdapterSpec
 from aios_core.contracts.models import Dependency, Observation, Summary
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
@@ -2651,7 +2651,8 @@ def test_reality_ingest_to_dimension_review_summary_and_post_restart_chat_recall
     # Real runtime scheduler reads the registered dimension, rechecks source
     # admission, and persists a Summary with only admitted pinned source refs.
     scheduled = runtime.run_due_dimension_summaries(
-        now=DAY + timedelta(days=2),
+        # The scheduler selects the previous closed DAY window.
+        now=DAY + timedelta(days=1),
         scales=(SummaryScale.DAY,),
         dimensions=(dimension,),
         max_jobs=8,
