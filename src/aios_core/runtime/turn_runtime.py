@@ -5650,8 +5650,12 @@ class FusedTurnRuntime:
                 delivery_observation_ref=delivery_observation_ref,
             )
 
+        # Revalidate all not-yet-delivered C14 work, including RUNNING wakes
+        # resumed after a crash. A persisted assistant delivery was recovered above;
+        # an unfinished wake must not execute from a Summary whose source admission
+        # changed while the process was down.
         if (
-            wake.wake_state.value in {"new", "queued"}
+            wake.wake_state.value in {"new", "queued", "running"}
             and not self._c14_wake_summaries_are_operational(wake)
         ):
             lifecycle_gate = wake_bus.evaluate_step0(
