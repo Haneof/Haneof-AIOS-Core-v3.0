@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from aios_core.ai_world import AI_SELF_SUBJECT_ID
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.cleaning import GarbageRetractionService
