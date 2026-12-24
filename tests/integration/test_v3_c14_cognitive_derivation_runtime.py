@@ -3797,6 +3797,24 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     )
     index.catch_up()
 
+    # A historical turn replay or a second model pass cannot write a new Claim
+    # from a source that is already excluded by the current confirmed-garbage
+    # audit. This is enforced in the shared writeback service, not only in chat.
+    with pytest.raises(ValueError, match="source admission policy"):
+        CognitionWritebackService(
+            store=store,
+            index=index,
+            subject_id="user_1",
+        ).commit_claim(
+            ClaimWriteRequest(
+                content="A second claim must not resurrect a confirmed garbage advertisement.",
+                evidence_refs=(garbage_source,),
+                confidence=0.99,
+                dimension="dim:test",
+            ),
+            learned_at=NOW + timedelta(minutes=14),
+        )
+
     # The exact-ID chat inspection capabilities must share the same durable
     # source-admission boundary as search/recommendation. The pre-review
     # knowledge cut remains admissible because the independent confirmation
