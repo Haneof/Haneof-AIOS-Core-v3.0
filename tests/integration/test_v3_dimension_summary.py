@@ -3073,6 +3073,14 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
             observed["search_ids"] = {
                 item["object_id"] for item in search.data
             }
+            own_rows = [
+                item for item in search.data
+                if item["object_id"] == own_summary_id
+            ]
+            # The old STALE revision remains pinned history, but default recall
+            # must contain exactly one hit for the latest CURRENT Summary.
+            assert len(own_rows) == 1
+            assert own_rows[0]["revision"] == expected_revision
             observed["search_revisions"] = {
                 item["object_id"]: item["revision"] for item in search.data
             }
