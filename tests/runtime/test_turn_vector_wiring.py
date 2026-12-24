@@ -136,6 +136,11 @@ def _seed_target(store: SQLiteWorldStore) -> str:
     return _commit_observation(store, TARGET_TEXT, at=NOW)
 
 
+def _live_at() -> datetime:
+    """Current knowledge time for live vector/runtime tests (not historical replay)."""
+    return datetime.now(timezone.utc) + timedelta(seconds=1)
+
+
 def _query_turn(runtime, *, session_id: str, at: datetime):
     return runtime.run_turn(
         session_id=session_id,
@@ -187,7 +192,7 @@ def test_run_turn_with_vector_index_surfaces_paraphrase(tmp_path):
         store=store, index=index, vector_index=vec, model_handler=_model
     )
     assert runtime.vector_index is vec
-    result = _query_turn(runtime, session_id="s2", at=NOW + timedelta(hours=1))
+    result = _query_turn(runtime, session_id="s2", at=_live_at())
 
     assert result.runtime.termination_reason == "responded"
     assert target_id in {c.object_id for c in result.recommendation.cards}
@@ -224,7 +229,7 @@ def test_run_turn_vector_recall_isolated_by_subject(tmp_path):
         model_handler=_model,
         subject_id="user_1",
     )
-    result = _query_turn(runtime, session_id="subject-isolation", at=NOW + timedelta(hours=1))
+    result = _query_turn(runtime, session_id="subject-isolation", at=_live_at())
 
     assert result.runtime.termination_reason == "responded"
     assert foreign_id not in {card.object_id for card in result.recommendation.cards}
@@ -396,7 +401,7 @@ def test_run_turn_with_broken_vector_index_falls_back(tmp_path):
     runtime = FusedTurnRuntime(
         store=store, index=index, vector_index=vec, model_handler=_model
     )
-    result = _query_turn(runtime, session_id="s2", at=NOW + timedelta(hours=1))
+    result = _query_turn(runtime, session_id="s2", at=_live_at())
 
     assert result.runtime.termination_reason == "responded"
     assert target_id not in {c.object_id for c in result.recommendation.cards}
@@ -437,7 +442,7 @@ def test_headless_core_wires_injected_local_provider(tmp_path):
             turn_index=1,
             user_input=PARAPHRASE_QUERY,
             current_topic=PARAPHRASE_QUERY,
-            occurred_at=NOW + timedelta(hours=1),
+            occurred_at=_live_at(),
         )
         assert target_id in {c.object_id for c in result.recommendation.cards}
 
@@ -550,7 +555,7 @@ def test_search_world_capability_uses_hybrid_semantic_recall(tmp_path):
         runtime,
         capability="search_world",
         session_id="model-search-hybrid",
-        occurred_at=NOW + timedelta(hours=1),
+        occurred_at=_live_at(),
     )
 
     assert result.runtime.response == "search_world found the semantic memory."
@@ -564,7 +569,7 @@ def test_expand_recall_capability_uses_hybrid_semantic_recall(tmp_path):
         runtime,
         capability="expand_recall",
         session_id="model-expand-hybrid",
-        occurred_at=NOW + timedelta(hours=1),
+        occurred_at=_live_at(),
     )
 
     assert result.runtime.response == "expand_recall found the semantic memory."
@@ -620,7 +625,7 @@ def test_model_initiated_hybrid_recall_keeps_subject_isolation(tmp_path):
         turn_index=1,
         user_input="按语义查找家庭日期。",
         current_topic=None,
-        occurred_at=NOW + timedelta(hours=1),
+        occurred_at=_live_at(),
     )
     assert result.runtime.response == "subject isolation held"
 
@@ -779,7 +784,7 @@ def test_hybrid_vector_memory_card_reaches_actual_provider_system_prompt(tmp_pat
     result = _query_turn(
         runtime,
         session_id="hybrid-prompt-boundary",
-        at=NOW + timedelta(hours=1),
+        at=_live_at(),
     )
 
     assert result.runtime.termination_reason == "responded"
