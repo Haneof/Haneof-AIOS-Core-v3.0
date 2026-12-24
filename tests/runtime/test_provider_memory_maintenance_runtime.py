@@ -1116,3 +1116,55 @@ def test_t2_evidence_preview_only_swallows_missing_pinned_sources(
             "context_evidence": [],
         }
 
+@pytest.mark.parametrize(
+    ("error_code", "should_raise"),
+    [
+        ("NOT_FOUND", False),
+        ("STORAGE_FAILURE", True),
+    ],
+)
+def test_periodic_review_anchor_read_only_swallows_missing_objects(
+    tmp_path,
+    monkeypatch,
+    error_code,
+    should_raise,
+):
+    from types import SimpleNamespace
+
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.contracts.refs import ObjectRef
+    from aios_core.storage.sqlite_store import StoreError
+
+    store = SQLiteWorldStore(tmp_path / f"review-anchor-error-{error_code.lower()}.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic review anchor fixture"),
+        subject_id="user_1",
+    )
+    runtime._active_review_request = SimpleNamespace(
+        anchors=(
+            SimpleNamespace(
+                object_ref=ObjectRef(
+                    object_id="synthetic:review-anchor",
+                    revision=1,
+                )
+            ),
+        )
+    )
+
+    def fail_anchor_read(object_id, **kwargs):
+        raise StoreError(
+            ErrorCode(error_code),
+            "synthetic periodic-review anchor read failure",
+            context={"object_id": object_id},
+        )
+
+    monkeypatch.setattr(store, "get_payload", fail_anchor_read)
+    if should_raise:
+        with pytest.raises(StoreError) as caught:
+            runtime._read_periodic_review_anchors()
+        assert caught.value.code is ErrorCode.STORAGE_FAILURE
+    else:
+        assert runtime._read_periodic_review_anchors() == []
