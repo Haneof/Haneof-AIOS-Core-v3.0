@@ -3501,6 +3501,40 @@ def test_multiscale_summary_auto_wake_revises_both_ai_world_owners_and_survives_
     assert dispatched.wake.wake_id == wakes[0]["object_id"]
     assert dispatched.runtime is not None
     assert dispatched.runtime.silenced is True
+    # Attempts and C13 usage belong to the same private World owner as the Wake.
+    owner_attempts = runtime.background_model_attempts.list_for_work(
+        subject_id=summary_owner,
+        work_kind="wake",
+        work_id=wakes[0]["object_id"],
+    )
+    other_owner = "ai_agent_self" if summary_owner == "user_1" else "user_1"
+    other_owner_attempts = runtime.background_model_attempts.list_for_work(
+        subject_id=other_owner,
+        work_kind="wake",
+        work_id=wakes[0]["object_id"],
+    )
+    assert owner_attempts
+    assert all(item.subject_id == summary_owner for item in owner_attempts)
+    assert other_owner_attempts == ()
+    owner_metering = runtime.metering.list_model_calls(
+        subject_id=summary_owner,
+        wake_id=wakes[0]["object_id"],
+    )
+    other_owner_metering = runtime.metering.list_model_calls(
+        subject_id=other_owner,
+        wake_id=wakes[0]["object_id"],
+    )
+    assert owner_metering
+    assert len(owner_metering) == len(owner_attempts)
+    assert all(
+        item.subject_id == summary_owner
+        and item.execution_class == "background"
+        and item.wake_reason == WakeSource.COGNITIVE_DERIVATION.value
+        for item in owner_metering
+    )
+    assert other_owner_metering == ()
+    # C14 is silent background cognition, never a user-facing assistant delivery.
+    assert dispatched.delivery_response is None
     revised = store.get_payload(claim_id)
     assert revised["revision"] == 2
     assert revised["subject_id"] == expected_subject
