@@ -207,7 +207,6 @@ class CognitionWritebackService:
         learned_at: datetime,
     ) -> ClaimWriteReceipt:
         learned = as_utc(learned_at, "learned_at")
-        self._validate_registered_dimension_lifecycle(request.dimension)
         pinned = tuple(
             sorted(
                 request.evidence_refs,
@@ -321,6 +320,9 @@ class CognitionWritebackService:
                 reused_existing=True,
             )
 
+        # Exact committed retries remain readable even if the dimension lifecycle
+        # advanced later. Only a genuinely new Claim is gated by the current state.
+        self._validate_registered_dimension_lifecycle(request.dimension)
         current_world_revision = int(self.store.current_world_revision())
         evidence_set = EvidenceSet(
             object_id=evidence_set_id,
