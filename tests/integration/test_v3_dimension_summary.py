@@ -2921,3 +2921,47 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
     assert outcome.runtime.response == "synthetic nested provenance checked"
     assert len(observed) == 1
     assert forged.object_id not in {item["object_id"] for item in observed[0]}
+
+
+def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path):
+    db = tmp_path / "ai-self-rapport-summary-owner.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    event_at = datetime.now(timezone.utc)
+    tracker_a = AISelfMindTracker(store=store, ai_subject_id="ai_agent_self", user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, ai_subject_id="ai_agent_self", user_subject_id="user_2")
+    tracker_a.record_promise(description="Summary owner A.", committed_at=event_at)
+    tracker_b.record_promise(description="Summary owner B.", committed_at=event_at)
+    index.catch_up()
+    window = {
+        "dimension": "dim:ai_rapport_depth",
+        "granularity": "day",
+        "window_start": event_at.replace(hour=0, minute=0, second=0, microsecond=0),
+        "window_end": event_at.replace(hour=23, minute=59, second=59, microsecond=999999),
+    }
+    service_a = DimensionSummaryService(
+        store=store, index=index, subject_id="ai_agent_self",
+        source_subject_ids=("ai_agent_self",), ai_self_owner_id="user_1",
+    )
+    service_b = DimensionSummaryService(
+        store=store, index=index, subject_id="ai_agent_self",
+        source_subject_ids=("ai_agent_self",), ai_self_owner_id="user_2",
+    )
+    prepared_a = service_a.prepare(**window)
+    prepared_b = service_b.prepare(**window)
+    point_a = tracker_a.dimension_curves.query_points("dim:ai_rapport_depth")[-1]
+    point_b = tracker_b.dimension_curves.query_points("dim:ai_rapport_depth")[-1]
+    refs_a = {(item.object_id, item.revision) for item in prepared_a.sources}
+    refs_b = {(item.object_id, item.revision) for item in prepared_b.sources}
+    assert refs_a == {(point_a.object_id, point_a.revision)}
+    assert refs_b == {(point_b.object_id, point_b.revision)}
+    summary_a = service_a.commit(prepared_a, content="Only user_1 rapport summary.", generated_at=datetime.now(timezone.utc))
+    summary_b = service_b.commit(prepared_b, content="Only user_2 rapport summary.", generated_at=datetime.now(timezone.utc))
+    assert summary_a.object_id != summary_b.object_id
+    payload_a = store.get_payload(summary_a.object_id)
+    payload_b = store.get_payload(summary_b.object_id)
+    assert payload_a["metadata"]["ai_self_owner_id"] == "user_1"
+    assert payload_b["metadata"]["ai_self_owner_id"] == "user_2"
+    assert {(r["object_id"], r["revision"]) for r in payload_a["source_refs"]} == refs_a
+    assert {(r["object_id"], r["revision"]) for r in payload_b["source_refs"]} == refs_b

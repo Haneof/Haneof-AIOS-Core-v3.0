@@ -1372,3 +1372,95 @@ def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(t
             ObjectRef(object_id=evidence.object_id, revision=1),
             known_at=audit_at + timedelta(seconds=3),
         )
+
+
+def test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_restart(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "shared-ai-self-world.sqlite")
+    event_at = datetime.now(timezone.utc)
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+
+    promise_a = tracker_a.record_promise(
+        description="Tenant-isolated same-event promise.",
+        committed_at=event_at,
+    )
+    promise_b = tracker_b.record_promise(
+        description="Tenant-isolated same-event promise.",
+        committed_at=event_at,
+    )
+    assert promise_a.promise_id != promise_b.promise_id
+    assert store.get_payload(promise_a.promise_id)["metadata"]["target_user_id"] == "user_1"
+    assert store.get_payload(promise_b.promise_id)["metadata"]["target_user_id"] == "user_2"
+
+    tracker_a.fulfill_promise(
+        promise_id=promise_a.promise_id,
+        fulfilment_note="Only user_1 received this fulfilment.",
+        fulfilled_at=event_at + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="not an AI-self promise-ledger entry"):
+        tracker_b.fulfill_promise(
+            promise_id=promise_a.promise_id,
+            fulfilment_note="Cross-user transition must fail.",
+            fulfilled_at=event_at + timedelta(minutes=2),
+        )
+
+    assert [(item.promise_id, item.status) for item in tracker_a.get_all_promises()] == [
+        (promise_a.promise_id, PromiseStatus.FULFILLED)
+    ]
+    assert [(item.promise_id, item.status) for item in tracker_b.get_all_promises()] == [
+        (promise_b.promise_id, PromiseStatus.PROMISED)
+    ]
+    assert tracker_a.evaluate_rapport().rapport_score == pytest.approx(0.6)
+    assert tracker_b.evaluate_rapport().rapport_score == pytest.approx(0.45)
+
+    restarted_a = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_1")
+    restarted_b = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_2")
+    assert {item.promise_id for item in restarted_a.get_all_promises()} == {promise_a.promise_id}
+    assert {item.promise_id for item in restarted_b.get_all_promises()} == {promise_b.promise_id}
+    assert restarted_a.evaluate_rapport().rapport_score == pytest.approx(0.6)
+    assert restarted_b.evaluate_rapport().rapport_score == pytest.approx(0.45)
+    assert all(item["score"] == pytest.approx(0.6) for item in restarted_a.get_mind_summary()["rapport_history"])
+    assert all(item["score"] == pytest.approx(0.45) for item in restarted_b.get_mind_summary()["rapport_history"])
+
+    points_a = restarted_a.dimension_curves.query_points("dim:ai_rapport_depth")
+    points_b = restarted_b.dimension_curves.query_points("dim:ai_rapport_depth")
+    assert points_a and points_b
+    assert all(item.metadata.get("ai_self_owner_id") == "user_1" for item in points_a)
+    assert all(item.metadata.get("ai_self_owner_id") == "user_2" for item in points_b)
+
+
+def test_legacy_unowned_ai_self_promise_is_visible_only_to_user_1(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "legacy-ai-self-promise.sqlite")
+    now = datetime.now(timezone.utc)
+    legacy = Claim(
+        object_id="clm_legacy_unowned_ai_self_promise",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:legacy_ai_self_promise",
+        claimant_id="ai_agent_self",
+        claim_type=ClaimType.PROMISE,
+        content="Legacy owner is the default user only.",
+        asserted_at=now,
+        knowledge_state=KnowledgeState.REPORTED,
+        confidence=1.0,
+        metadata={
+            "dimension": "dim:ai_promises_ledger",
+            "promise_status": PromiseStatus.PROMISED.value,
+        },
+    )
+    store.commit(
+        [legacy],
+        OperationRequest(
+            operation_name="test.seed_legacy_unowned_ai_self_promise",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a pre-owner-tag promise",
+            idempotency_key="legacy-ai-self-promise-owner-scope",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    assert [item.promise_id for item in tracker_a.get_all_promises()] == [legacy.object_id]
+    assert tracker_b.get_all_promises() == []

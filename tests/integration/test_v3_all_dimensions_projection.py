@@ -445,3 +445,35 @@ def test_projection_hides_late_observation_until_its_knowledge_time(tmp_path):
     )
     assert late_item.occurred_at == DAY + timedelta(hours=6)
     assert after_arrival.world_revision == late_receipt.world_revision
+
+
+def test_projection_keeps_shared_ai_self_rapport_curves_per_target_user(tmp_path):
+    store, index = _seed(tmp_path)
+    event_at = DAY + timedelta(hours=9)
+    tracker_a = AISelfMindTracker(store=store, ai_subject_id=AI_SELF_SUBJECT_ID, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, ai_subject_id=AI_SELF_SUBJECT_ID, user_subject_id="user_2")
+    promise_a = tracker_a.record_promise(description="Projection owner A.", committed_at=event_at)
+    promise_b = tracker_b.record_promise(description="Projection owner B.", committed_at=event_at)
+    point_a = tracker_a.dimension_curves.query_points("dim:ai_rapport_depth")[-1]
+    point_b = tracker_b.dimension_curves.query_points("dim:ai_rapport_depth")[-1]
+    assert point_a.object_id != point_b.object_id
+    index.catch_up()
+
+    service_a = AllDimensionsProjectionService(
+        store=store, index=index, subject_id="user_1",
+        allowed_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    service_b = AllDimensionsProjectionService(
+        store=store, index=index, subject_id="user_2",
+        allowed_subject_ids=("user_2", AI_SELF_SUBJECT_ID),
+    )
+    kwargs = {
+        "dimensions": ["dim:ai_rapport_depth"],
+        "window_start": DAY,
+        "window_end": DAY + timedelta(days=1),
+    }
+    ids_a = {item.object_id for item in service_a.project(**kwargs).slices[0].items}
+    ids_b = {item.object_id for item in service_b.project(**kwargs).slices[0].items}
+    assert point_a.object_id in ids_a and point_b.object_id not in ids_a
+    assert point_b.object_id in ids_b and point_a.object_id not in ids_b
+    assert promise_a.promise_id != promise_b.promise_id

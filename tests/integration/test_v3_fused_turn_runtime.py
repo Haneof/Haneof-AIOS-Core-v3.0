@@ -4733,3 +4733,33 @@ def test_continuity_summary_and_drilldown_share_durable_garbage_admission(tmp_pa
         for item in current_messages
     )
 
+
+def test_fused_runtime_memory_source_admission_isolates_shared_ai_self_promises(tmp_path):
+    db = tmp_path / "fused-ai-self-owner-recall.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    handler = lambda _snapshot: ModelDirective(response="synthetic owner-isolation runtime")
+    runtime_a = FusedTurnRuntime(store=store, index=index, model_handler=handler, subject_id="user_1")
+    runtime_b = FusedTurnRuntime(store=store, index=index, model_handler=handler, subject_id="user_2")
+    event_at = datetime.now(timezone.utc)
+    promise_a = runtime_a.ai_self_tracker.record_promise(
+        description="Private promise visible only to user_1.", committed_at=event_at
+    )
+    promise_b = runtime_b.ai_self_tracker.record_promise(
+        description="Private promise visible only to user_2.", committed_at=event_at
+    )
+    payload_a = store.get_payload(promise_a.promise_id)
+    payload_b = store.get_payload(promise_b.promise_id)
+    assert runtime_a._admit_memory_source_at(
+        promise_a.promise_id, "claim", payload_a, knowledge_cutoff=None
+    )
+    assert not runtime_b._admit_memory_source_at(
+        promise_a.promise_id, "claim", payload_a, knowledge_cutoff=None
+    )
+    assert runtime_b._admit_memory_source_at(
+        promise_b.promise_id, "claim", payload_b, knowledge_cutoff=None
+    )
+    assert not runtime_a._admit_memory_source_at(
+        promise_b.promise_id, "claim", payload_b, knowledge_cutoff=None
+    )
