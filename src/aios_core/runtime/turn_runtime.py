@@ -490,6 +490,24 @@ class FusedTurnRuntime:
             wake_bus=self.wake_bus,
             subject_id=self.subject_id,
         )
+        # User and AI Self have distinct private World owners. C14 summaries
+        # therefore create owner-scoped Wakes; keep a matching bus/router for
+        # each owner rather than trying to read an AI-self Wake through the
+        # user-scoped WakeBus.
+        self._wake_buses = {self.subject_id: self.wake_bus}
+        self._attention_routers = {self.subject_id: self.attention_router}
+        if AI_SELF_SUBJECT_ID != self.subject_id:
+            ai_self_wake_bus = WakeBus(
+                store=store,
+                index=index,
+                subject_id=AI_SELF_SUBJECT_ID,
+            )
+            self._wake_buses[AI_SELF_SUBJECT_ID] = ai_self_wake_bus
+            self._attention_routers[AI_SELF_SUBJECT_ID] = AttentionRouter(
+                store=store,
+                wake_bus=ai_self_wake_bus,
+                subject_id=AI_SELF_SUBJECT_ID,
+            )
         self.background_model_attempts = BackgroundModelAttemptStore(store)
         self.metering = ModelMeteringLedger(store)
         self.background_budget_gate = BackgroundBudgetGate(
@@ -5299,6 +5317,22 @@ class FusedTurnRuntime:
 
 
 
+    def _wake_bus_for_subject(self, subject_id: str) -> WakeBus:
+        bus = self._wake_buses.get(str(subject_id))
+        if bus is None:
+            raise ValueError(
+                f"Wake owner is outside the runtime's private World scope: {subject_id!r}"
+            )
+        return bus
+
+    def _attention_router_for_subject(self, subject_id: str) -> AttentionRouter:
+        router = self._attention_routers.get(str(subject_id))
+        if router is None:
+            raise ValueError(
+                f"Wake owner is outside the runtime's private World scope: {subject_id!r}"
+            )
+        return router
+
     def dispatch_next_pending_wake(
         self,
         *,
@@ -5306,25 +5340,32 @@ class FusedTurnRuntime:
         step0: Step0GateInput | None = None,
         token_budget: int | None = None,
     ) -> WakeDispatchRunResult | None:
-        """Advance mechanical timers and dispatch one eligible Resident Wake.
-
-        This is the runtime-facing attention scheduler entrypoint. It expires stale
-        watches, materializes due Task Wakes, then chooses exactly one pending Wake.
-        REVIEW_QUEUE and conversation turns are intentionally excluded.
-        """
-
+        """Advance due work and dispatch the highest-priority owner-scoped Wake."""
         self.attention_watches.expire_due(now=now)
         self.execution_world.wake_due_tasks(now=now)
 
-        wake = self.attention_router.next_dispatchable(
-            now=now,
-            background_batch_window_seconds=(
-                self.attention_scheduling_policy.background_batch_window_seconds
+        candidates = [
+            wake
+            for router in self._attention_routers.values()
+            if (wake := router.next_dispatchable(
+                now=now,
+                background_batch_window_seconds=(
+                    self.attention_scheduling_policy.background_batch_window_seconds
+                ),
+            )) is not None
+        ]
+        if not candidates:
+            return None
+        # Compare candidates across owners without merging their private Wakes.
+        # run_wake will apply batching only within the selected owner's router.
+        wake = min(
+            candidates,
+            key=lambda item: (
+                -item.priority,
+                as_utc(item.first_hit_at, "first_hit_at"),
+                item.object_id,
             ),
         )
-        if wake is None:
-            return None
-
         return self.run_wake(
             wake_ref=ObjectRef(
                 object_id=wake.object_id,
@@ -5368,9 +5409,12 @@ class FusedTurnRuntime:
         )
         if exact_payload.get("object_type") != "wake":
             raise ValueError("wake_ref must point to a Wake object")
+        wake_owner = str(exact_payload.get("subject_id") or "")
+        wake_bus = self._wake_bus_for_subject(wake_owner)
+        attention_router = self._attention_router_for_subject(wake_owner)
 
-        initial_wake = self.wake_bus.current_wake(ref.object_id)
-        initial_attention_class = self.wake_bus.attention_class_for_wake(
+        initial_wake = wake_bus.current_wake(ref.object_id)
+        initial_attention_class = wake_bus.attention_class_for_wake(
             initial_wake
         )
         bundle_excluded_sources = {
@@ -5384,7 +5428,7 @@ class FusedTurnRuntime:
             and initial_wake.wake_source not in bundle_excluded_sources
             and initial_attention_class is AttentionClass.BACKGROUND
         ):
-            bundle = self.attention_router.bundle_pending(
+            bundle = attention_router.bundle_pending(
                 now=now,
                 window_seconds=(
                     self.attention_scheduling_policy.background_batch_window_seconds
@@ -5401,7 +5445,7 @@ class FusedTurnRuntime:
                     revision=bundle.revision,
                 )
 
-        wake = self.wake_bus.current_wake(ref.object_id)
+        wake = wake_bus.current_wake(ref.object_id)
         if wake.wake_source is WakeSource.PERIODIC_REVIEW:
             raise ValueError(
                 "PERIODIC_REVIEW Wake must use run_periodic_review so review anchors remain intact"
@@ -5456,7 +5500,7 @@ class FusedTurnRuntime:
                 )
 
             if wake.wake_state.value == "running":
-                recovered_wake = self.wake_bus.complete(
+                recovered_wake = wake_bus.complete(
                     wake.object_id,
                     completed_at=now,
                     termination_reason=termination_reason,
@@ -5520,7 +5564,7 @@ class FusedTurnRuntime:
                 }
             )
 
-        gate_result = self.wake_bus.evaluate_step0(wake, effective_step0)
+        gate_result = wake_bus.evaluate_step0(wake, effective_step0)
         if not gate_result.model_allowed:
             if wake.wake_state.value == "running" and not budget_decision.hard_deny:
                 terminal = WakeStateReceipt(
@@ -5531,13 +5575,13 @@ class FusedTurnRuntime:
                 )
             else:
                 terminal = (
-                    self.wake_bus.suppress(
+                    wake_bus.suppress(
                         wake.object_id,
                         suppressed_at=now,
                         step0=gate_result,
                     )
                     if budget_decision.hard_deny
-                    else self.wake_bus.defer(
+                    else wake_bus.defer(
                         wake.object_id,
                         deferred_at=now,
                         step0=gate_result,
@@ -5587,7 +5631,7 @@ class FusedTurnRuntime:
                 **claim_metadata,
                 "background_model_attempt_protocol": "v1",
             }
-        claimed = self.wake_bus.claim(
+        claimed = wake_bus.claim(
             wake.object_id,
             started_at=now,
             expected_world_revision=(
@@ -5597,7 +5641,7 @@ class FusedTurnRuntime:
             ),
             metadata_update=claim_metadata,
         )
-        running = self.wake_bus.current_wake(claimed.wake_id)
+        running = wake_bus.current_wake(claimed.wake_id)
         running_ref = ObjectRef(
             object_id=running.object_id,
             revision=running.revision,
@@ -5717,7 +5761,7 @@ class FusedTurnRuntime:
             "effective_wake_source": effective_wake_source.value,
             "rule_id": running.rule_id,
             "priority": running.priority,
-            "attention_class": self.wake_bus.attention_class_for_wake(
+            "attention_class": wake_bus.attention_class_for_wake(
                 running
             ).value,
             "dedupe_key": running.dedupe_key,
@@ -6005,7 +6049,7 @@ class FusedTurnRuntime:
             self.index.catch_up()
 
         if runtime_incomplete:
-            completed = self.wake_bus.requeue_runtime_incomplete(
+            completed = wake_bus.requeue_runtime_incomplete(
                 running.object_id,
                 requeued_at=now,
                 termination_reason=runtime_result.termination_reason,
@@ -6019,7 +6063,7 @@ class FusedTurnRuntime:
                 step0_state=gate_result.state,
             )
         else:
-            completed = self.wake_bus.complete(
+            completed = wake_bus.complete(
                 running.object_id,
                 completed_at=now,
                 termination_reason=runtime_result.termination_reason,
