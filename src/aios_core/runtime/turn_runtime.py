@@ -5360,6 +5360,67 @@ class FusedTurnRuntime:
 
 
 
+    def _c14_wake_summaries_are_operational(self, wake: Any) -> bool:
+        """Check every pinned Summary before dispatching a queued C14 Wake.
+
+        Direct C14 Wakes carry one summary_ref. C14 AttentionBundles carry the
+        same pointer on each member. Historical summaries remain readable; this
+        gate only stops stale queued work from invoking the Resident after its
+        registered dimension has left an operational lifecycle.
+        """
+        if wake.wake_source is WakeSource.COGNITIVE_DERIVATION:
+            raw_refs = [wake.metadata.get("summary_ref")]
+        elif wake.wake_source is WakeSource.ATTENTION_BUNDLE:
+            bundle = wake.metadata.get("attention_bundle")
+            if not isinstance(bundle, Mapping):
+                return True
+            if bundle.get("execution_contract") != AttentionRouter.C14_EXECUTION_CONTRACT:
+                return True
+            members = bundle.get("members")
+            if not isinstance(members, list) or not members:
+                return False
+            raw_refs = []
+            for member in members:
+                if not isinstance(member, Mapping):
+                    return False
+                if member.get("wake_source") != WakeSource.COGNITIVE_DERIVATION.value:
+                    return False
+                raw_refs.append(member.get("summary_ref"))
+        else:
+            return True
+
+        for raw_ref in raw_refs:
+            if not isinstance(raw_ref, Mapping):
+                return False
+            try:
+                summary_ref = ObjectRef.model_validate(raw_ref)
+                if summary_ref.revision is None:
+                    return False
+                summary_payload = self.store.get_payload(
+                    summary_ref.object_id,
+                    revision=summary_ref.revision,
+                )
+            except (StoreError, TypeError, ValueError):
+                return False
+            if (
+                summary_payload.get("object_type") != ObjectType.SUMMARY.value
+                or str(summary_payload.get("subject_id") or "") != str(wake.subject_id)
+            ):
+                return False
+
+            owner_scheduler = CognitiveDerivationScheduler(
+                store=self.store,
+                index=self.index,
+                wake_bus=self._wake_bus_for_subject(str(wake.subject_id)),
+                subject_id=str(wake.subject_id),
+                allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+                evidence_policy=self.evidence_policy,
+            )
+            summary, _reason = owner_scheduler._current_eligible_summary(summary_ref)
+            if summary is None:
+                return False
+        return True
+
     def _wake_bus_for_subject(self, subject_id: str) -> WakeBus:
         bus = self._wake_buses.get(str(subject_id))
         if bus is None:
@@ -5587,6 +5648,35 @@ class FusedTurnRuntime:
                 delivery_response=delivery_text,
                 delivery_suppressed=False,
                 delivery_observation_ref=delivery_observation_ref,
+            )
+
+        if (
+            wake.wake_state.value in {"new", "queued"}
+            and not self._c14_wake_summaries_are_operational(wake)
+        ):
+            lifecycle_gate = wake_bus.evaluate_step0(
+                wake,
+                Step0GateInput(
+                    cognition_allowed=False,
+                    reasons=("c14_summary_dimension_not_operational",),
+                ),
+            )
+            suppressed = wake_bus.suppress(
+                wake.object_id,
+                suppressed_at=now,
+                step0=lifecycle_gate,
+            )
+            return WakeDispatchRunResult(
+                wake_ref=ObjectRef(
+                    object_id=suppressed.wake_id,
+                    revision=suppressed.revision,
+                ),
+                runtime=None,
+                context=None,
+                step0=lifecycle_gate,
+                wake=suppressed,
+                delivery_response=None,
+                delivery_suppressed=True,
             )
 
         budget_decision = self._background_budget_gate_for_subject(wake_owner).evaluate(
