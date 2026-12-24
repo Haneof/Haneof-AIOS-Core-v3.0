@@ -19,6 +19,7 @@ from aios_core.dimensions import (
     DimensionRegistryService,
     DimensionTransitionRequest,
 )
+from aios_core.context.continuity import ConversationContinuityService
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, _id_token, tokens_for
 from aios_core.runtime.capabilities import CapabilityCall
@@ -4578,3 +4579,147 @@ def test_claim_writeback_respects_registered_dimension_lifecycle_and_exact_repla
     assert store.get_payload(written.claim_id, revision=1)["content"] == (
         claim_request.content
     )
+
+
+def test_continuity_summary_and_drilldown_share_durable_garbage_admission(tmp_path):
+    db = tmp_path / "continuity-garbage-admission.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    ingestor = ConversationIngestor(store, subject_id="user_1")
+    base_at = NOW + timedelta(hours=1)
+    first = ingestor.commit_turn(
+        session_id="continuity-garbage-session",
+        turn_index=1,
+        user_text="Synthetic expired advertisement appears in this old conversation turn.",
+        assistant_text="I will keep this synthetic advertisement only as raw dialogue.",
+        occurred_at=base_at,
+    )
+    second = ingestor.commit_turn(
+        session_id="continuity-garbage-session",
+        turn_index=2,
+        user_text="The actual durable topic is the project memory lifecycle.",
+        assistant_text="We should preserve the evidence and reject transient noise.",
+        occurred_at=base_at + timedelta(minutes=1),
+    )
+    index.rebuild()
+
+    continuity = ConversationContinuityService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    request = continuity.prepare_next_round_summary(
+        session_id="continuity-garbage-session",
+        before_turn=3,
+        recent_turn_limit=0,
+        summary_chunk_turns=2,
+    )
+    assert request is not None
+    summary_commit = continuity.commit_round_summary(
+        request,
+        content="Synthetic continuity summary containing old advertisement and project discussion.",
+        generated_at=base_at + timedelta(minutes=2),
+    )
+    historical_cutoff = base_at + timedelta(minutes=2, seconds=30)
+
+    source_ref = ObjectRef(object_id=first.user_observation_id, revision=1)
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="A transient advertisement appeared in the old conversation.",
+            evidence_refs=(source_ref,),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=base_at + timedelta(minutes=3),
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(source_ref,),
+        candidate_reason="synthetic one-off advertisement from an old chat turn",
+        submitted_at=base_at + timedelta(minutes=4),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms a transient non-memory source",
+        reviewed_at=base_at + timedelta(minutes=5),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    index.catch_up()
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    historical_reader = runtime._continuity_reader(historical_cutoff)
+    historical_summaries = historical_reader.round_summaries(
+        session_id="continuity-garbage-session",
+        before_turn=3,
+    )
+    assert any(
+        item["object_ref"]["object_id"] == summary_commit.object_id
+        for item in historical_summaries
+    )
+    historical_messages = historical_reader.drill_down_summary(
+        summary_commit.object_id,
+        revision=summary_commit.revision,
+    )
+    assert any(
+        item["object_ref"]["object_id"] == first.user_observation_id
+        for item in historical_messages
+    )
+
+    current_reader = runtime._continuity_reader(base_at + timedelta(minutes=6))
+    current_turns = current_reader.recent_turns(
+        session_id="continuity-garbage-session",
+        before_turn=3,
+        limit=10,
+    )
+    assert len(current_turns) == 1
+    assert current_turns[0]["turn_index"] == 2
+    assert all(
+        item["object_ref"]["object_id"] != first.user_observation_id
+        for item in (
+            current_turns[0]["user"],
+            current_turns[0]["assistant"],
+        )
+    )
+    assert current_reader.round_summaries(
+        session_id="continuity-garbage-session",
+        before_turn=3,
+    ) == ()
+    assert current_reader.search_round_summaries(
+        session_id="continuity-garbage-session",
+        query="advertisement",
+        as_of=base_at + timedelta(minutes=6),
+    ) == ()
+    with pytest.raises(ValueError, match="source admission policy"):
+        current_reader.drill_down_summary(
+            summary_commit.object_id,
+            revision=summary_commit.revision,
+        )
+    current_messages = current_reader.drill_down_range(
+        session_id="continuity-garbage-session",
+        turn_start=1,
+        turn_end=2,
+    )
+    assert all(
+        item["object_ref"]["object_id"] != first.user_observation_id
+        for item in current_messages
+    )
+    assert any(
+        item["object_ref"]["object_id"] == second.user_observation_id
+        for item in current_messages
+    )
+
