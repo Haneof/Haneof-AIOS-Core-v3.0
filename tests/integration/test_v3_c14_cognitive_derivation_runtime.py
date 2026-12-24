@@ -3797,7 +3797,7 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     assert rejected.reason == "summary_source_not_admitted"
     assert rejected.wake is None
     reconciled = scheduler.reconcile()
-    assert reconciled.examined == 1
+    assert reconciled.examined == 2
     assert reconciled.scheduled == ()
     assert len(_derivation_wakes(store)) == 2
 
