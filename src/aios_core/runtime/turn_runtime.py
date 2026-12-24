@@ -1830,8 +1830,17 @@ class FusedTurnRuntime:
         or mismatched identity stays fail-closed.
         """
 
+        if work_kind == "wake":
+            work_payload = self.store.get_payload(work_id)
+            if str(work_payload.get("object_type") or "") != ObjectType.WAKE.value:
+                raise ValueError("wake work_id must identify a durable Wake")
+            owner = str(work_payload.get("subject_id") or "")
+            self._wake_bus_for_subject(owner)
+        else:
+            # PERIODIC_REVIEW and USER_TURN remain in the user-owned runtime scope.
+            owner = self.subject_id
         attempt = self.background_model_attempts.inspect(
-            subject_id=self.subject_id,
+            subject_id=owner,
             work_kind=work_kind,
             work_id=work_id,
             model_round_index=model_round_index,
@@ -1858,9 +1867,10 @@ class FusedTurnRuntime:
         *,
         work_kind: str,
         work_id: str,
+        subject_id: str | None = None,
     ) -> tuple[BackgroundModelAttempt, BackgroundModelResponseStaging] | None:
         return self.background_model_attempts.recover_trusted_handoff(
-            subject_id=self._active_execution_subject_id(),
+            subject_id=str(subject_id or self._active_execution_subject_id()),
             work_kind=work_kind,
             work_id=work_id,
         )
@@ -4421,14 +4431,19 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 f"auxiliary model call {call_kind!r} has no active metering timestamp"
             )
+        active_wake = self._active_wake_id is not None
         self.metering.record_model_call(
-            subject_id=self.subject_id,
+            subject_id=self._active_execution_subject_id(),
             world_revision=int(self.store.current_world_revision()),
             recorded_at=recorded_at,
             execution_class=(
-                "user_interaction"
-                if call_kind in {"durable_memory_maintenance", "garbage_review"}
-                else "background"
+                "background"
+                if active_wake
+                else (
+                    "user_interaction"
+                    if call_kind in {"durable_memory_maintenance", "garbage_review"}
+                    else "background"
+                )
             ),
             wake_id=self._active_wake_id,
             session_id=self._active_session_id,
@@ -5647,6 +5662,7 @@ class FusedTurnRuntime:
         exact_response = self._pending_exact_response(
             work_kind="wake",
             work_id=wake.object_id,
+            subject_id=wake_owner,
         )
         recovered_attempt: BackgroundModelAttempt | None = None
         if exact_response is not None:
