@@ -879,7 +879,9 @@ def test_imported_same_owner_cross_session_summary_is_rejected_on_chat_reads(tmp
     )
     result = runtime.run_turn(
         session_id=target_session,
-        turn_index=1,
+        # Turn 3 makes the forged 1-2 summary eligible by time window;
+        # only its invalid source closure should keep it out of the model view.
+        turn_index=3,
         user_input="continue the target session",
         current_topic=None,
         occurred_at=generated_at + timedelta(hours=1),
