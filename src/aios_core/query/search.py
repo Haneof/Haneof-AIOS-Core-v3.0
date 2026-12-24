@@ -425,8 +425,11 @@ class WorldSearchIndex:
             )
             try:
                 conn.execute("ALTER TABLE search_occurred ADD COLUMN dimension TEXT DEFAULT ''")
-            except Exception:
-                pass
+            except sqlite3.OperationalError as exc:
+                # Idempotent compatibility only: every other SQL failure (busy,
+                # locked, malformed schema, unavailable DB) must abort indexing.
+                if "duplicate column name" not in str(exc).lower():
+                    raise
 
     def drop_projection(self) -> None:
         """索引可弃（第 86.4 条：投影坏了删掉重建，不许与真相谈判）。"""

@@ -5008,3 +5008,39 @@ def test_prompt_card_search_index_read_failures_are_not_empty_memory_results(
         allowed_subject_ids=("user_1",),
         as_of=NOW,
     ).ok is True
+
+def test_search_index_schema_migration_ignores_only_duplicate_column(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    index = WorldSearchIndex(tmp_path / "schema-migration.sqlite", store=None)
+
+    class FakeConnection:
+        def __init__(self, error):
+            self.error = error
+
+        def executescript(self, _script):
+            return None
+
+        def execute(self, _sql):
+            if self.error is not None:
+                raise self.error
+            return None
+
+    @contextmanager
+    def connection_with(error):
+        yield FakeConnection(error)
+
+    monkeypatch.setattr(
+        index,
+        "_connect",
+        lambda: connection_with(sqlite3.OperationalError("duplicate column name: dimension")),
+    )
+    # A repeated schema initialization is expected and remains idempotent.
+    index._ensure_schema()
+
+    locked = sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(index, "_connect", lambda: connection_with(locked))
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        index._ensure_schema()
