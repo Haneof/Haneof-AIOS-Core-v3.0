@@ -2607,19 +2607,25 @@ class FusedTurnRuntime:
 
     def _read_execution_world(self) -> dict[str, Any]:
         reader = self._cutoff_store()
+
+        def admitted(object_type: ObjectType) -> list[dict[str, Any]]:
+            return [
+                payload
+                for payload in reader.list_payloads(
+                    object_type=object_type,
+                    subject_id=self.subject_id,
+                )
+                if self._admit_memory_source(
+                    str(payload.get("object_id") or ""),
+                    object_type.value,
+                    payload,
+                )
+            ]
+
         return {
-            "goals": reader.list_payloads(
-                object_type=ObjectType.GOAL,
-                subject_id=self.subject_id,
-            ),
-            "tasks": reader.list_payloads(
-                object_type=ObjectType.TASK,
-                subject_id=self.subject_id,
-            ),
-            "actions": reader.list_payloads(
-                object_type=ObjectType.ACTION,
-                subject_id=self.subject_id,
-            ),
+            "goals": admitted(ObjectType.GOAL),
+            "tasks": admitted(ObjectType.TASK),
+            "actions": admitted(ObjectType.ACTION),
         }
 
     @staticmethod
@@ -3082,6 +3088,12 @@ class FusedTurnRuntime:
                 right = payload.get("right") or {}
                 if str(left.get("object_id") or "") != target and str(right.get("object_id") or "") != target:
                     continue
+                if not self._admit_memory_source(
+                    str(payload.get("object_id") or ""),
+                    ObjectType.RELATION.value,
+                    payload,
+                ):
+                    continue
                 matched.append(payload)
                 if len(matched) >= max(1, min(int(limit), 100)):
                     return matched
@@ -3173,11 +3185,23 @@ class FusedTurnRuntime:
         )
         if payload.get("object_type") != ObjectType.OUTCOME.value:
             raise ValueError("outcome_ref must point to an Outcome")
+        if not self._admit_memory_source(
+            ref.object_id,
+            ObjectType.OUTCOME.value,
+            payload,
+        ):
+            raise ValueError("Outcome rejected by source admission policy")
         action_ref = payload.get("action_ref") or {}
         action = self._scoped_payload(
             str(action_ref["object_id"]),
             revision=int(action_ref["revision"]),
         )
+        if not self._admit_memory_source(
+            str(action_ref["object_id"]),
+            ObjectType.ACTION.value,
+            action,
+        ):
+            raise ValueError("Action rejected by source admission policy")
         return {"outcome": payload, "action": action}
 
     def _read_cognitive_policies(
@@ -3187,11 +3211,28 @@ class FusedTurnRuntime:
         reader = self._policy_reader()
         if policy_id is not None and str(policy_id).strip():
             item = reader.latest(str(policy_id))
-            return [] if item is None else [item.model_dump(mode="json")]
-        return [
-            item.model_dump(mode="json")
-            for item in reader.list_current()
-        ]
+            if item is None:
+                return []
+            payload = item.model_dump(mode="json")
+            return (
+                [payload]
+                if self._admit_memory_source(
+                    item.object_id,
+                    ObjectType.COGNITIVE_POLICY.value,
+                    payload,
+                )
+                else []
+            )
+        result = []
+        for item in reader.list_current():
+            payload = item.model_dump(mode="json")
+            if self._admit_memory_source(
+                item.object_id,
+                ObjectType.COGNITIVE_POLICY.value,
+                payload,
+            ):
+                result.append(payload)
+        return result
 
     def _propose_cognitive_policy(
         self,
