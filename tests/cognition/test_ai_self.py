@@ -1128,6 +1128,122 @@ def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
     assert after_fulfilment["rapport_score"] == 0.6
 
 
+def test_cancelled_ai_self_promise_history_survives_restart_at_owner_scoped_cutoffs(
+    tmp_path,
+):
+    """Synthetic cancellation is current only after its learned_at for the target owner."""
+    db = tmp_path / "synthetic-ai-self-cancel-cutoff.sqlite"
+    store = SQLiteWorldStore(db)
+    event_at = NOW + timedelta(minutes=5)
+    tracker_a = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    tracker_b = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_2",
+    )
+
+    promise_a = tracker_a.record_promise(
+        description="synthetic test-only user_1 Promise survives historical cutoff",
+        committed_at=event_at,
+    )
+    promise_b = tracker_b.record_promise(
+        description="synthetic test-only user_2 Promise remains active",
+        committed_at=event_at,
+    )
+    original_a = store.get_payload(promise_a.promise_id, revision=1)
+    original_a_known_at = datetime.fromisoformat(
+        original_a["learned_at"].replace("Z", "+00:00")
+    )
+
+    cancelled_a = tracker_a.cancel_promise(
+        promise_id=promise_a.promise_id,
+        cancellation_reason="synthetic test-only cancellation after original Promise",
+        cancelled_at=event_at + timedelta(minutes=10),
+    )
+    cancelled_payload = store.get_payload(
+        promise_a.promise_id,
+        revision=cancelled_a.revision,
+    )
+    cancelled_known_at = datetime.fromisoformat(
+        cancelled_payload["learned_at"].replace("Z", "+00:00")
+    )
+    assert cancelled_a.revision == 2
+    assert cancelled_known_at > original_a_known_at
+    assert cancelled_payload["metadata"]["promise_status"] == PromiseStatus.CANCELLED.value
+    assert store.get_payload(promise_b.promise_id)["revision"] == 1
+
+    # Recreate the trackers over the same durable World. Startup reconciliation
+    # must replay both owner-specific Promise revisions without collapsing time.
+    reopened_store = SQLiteWorldStore(db)
+    restarted_a = AISelfMindTracker(
+        store=reopened_store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    restarted_b = AISelfMindTracker(
+        store=reopened_store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_2",
+    )
+
+    before_cancel = restarted_a.get_mind_summary(
+        as_of=cancelled_known_at - timedelta(microseconds=1)
+    )
+    after_cancel = restarted_a.get_mind_summary(
+        as_of=cancelled_known_at + timedelta(microseconds=1)
+    )
+    owner_b_after_cancel = restarted_b.get_mind_summary(
+        as_of=cancelled_known_at + timedelta(microseconds=1)
+    )
+
+    assert [
+        item["promise_id"] for item in before_cancel["outstanding_promises"]
+    ] == [promise_a.promise_id]
+    assert before_cancel["rapport_score"] == pytest.approx(0.45)
+    assert len(before_cancel["rapport_history"]) == 1
+    assert before_cancel["rapport_history"][0]["active_promises"] == 1
+
+    assert after_cancel["outstanding_promises"] == []
+    assert after_cancel["rapport_score"] == pytest.approx(0.5)
+    assert len(after_cancel["rapport_history"]) == 2
+    assert [item["active_promises"] for item in after_cancel["rapport_history"]] == [1, 0]
+    assert [item["score"] for item in after_cancel["rapport_history"]] == pytest.approx(
+        [0.45, 0.5]
+    )
+
+    assert [
+        item["promise_id"]
+        for item in owner_b_after_cancel["outstanding_promises"]
+    ] == [promise_b.promise_id]
+    assert owner_b_after_cancel["rapport_score"] == pytest.approx(0.45)
+    assert len(owner_b_after_cancel["rapport_history"]) == 1
+    assert owner_b_after_cancel["rapport_history"][0]["active_promises"] == 1
+
+    # The pinned curve history is independently cutoff-aware after restart.
+    assert len(
+        restarted_a.dimension_curves.query_points(
+            "dim:ai_rapport_depth",
+            knowledge_cutoff=cancelled_known_at - timedelta(microseconds=1),
+        )
+    ) == 1
+    assert len(
+        restarted_a.dimension_curves.query_points(
+            "dim:ai_rapport_depth",
+            knowledge_cutoff=cancelled_known_at + timedelta(microseconds=1),
+        )
+    ) == 2
+    assert len(
+        restarted_b.dimension_curves.query_points(
+            "dim:ai_rapport_depth",
+            knowledge_cutoff=cancelled_known_at + timedelta(microseconds=1),
+        )
+    ) == 1
+
+
 def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_path):
     db = tmp_path / "ai-self-promise-admission.sqlite"
     store = SQLiteWorldStore(db)
