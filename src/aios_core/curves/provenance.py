@@ -130,15 +130,20 @@ def ai_self_memory_is_owned_by_user(
                 for raw in refs:
                     try:
                         ref = SourceRef.model_validate(raw)
-                        if ref.revision is None:
-                            return False
+                    except (TypeError, ValueError, KeyError, AttributeError):
+                        return False
+                    if ref.revision is None:
+                        return False
+                    try:
                         child = store.get_payload(
                             ref.object_id,
                             revision=ref.revision,
                             knowledge_cutoff=knowledge_cutoff,
                         )
-                    except Exception:
-                        return False
+                    except StoreError as exc:
+                        if exc.code is ErrorCode.NOT_FOUND:
+                            return False
+                        raise
                     if not ai_self_memory_is_owned_by_user(
                         store,
                         ref.object_id,

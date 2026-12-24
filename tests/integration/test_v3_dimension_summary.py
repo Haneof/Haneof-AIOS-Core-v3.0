@@ -2990,6 +2990,38 @@ def test_ai_self_owner_provenance_propagates_storage_failures_and_fails_closed_o
         revision=evidence_ref.revision,
     )
     point_payload = store.get_payload(point.object_id, revision=point.revision)
+    summary_id = "sum_ai_self_owner_provenance_storage_failure"
+    summary_time = TemporalExtent.point(DAY + timedelta(days=3, hours=4))
+    summary = Summary(
+        object_id=summary_id,
+        subject_id="ai_agent_self",
+        revision=1,
+        occurred=summary_time,
+        learned_at=datetime.now(timezone.utc),
+        recorded_at=datetime.now(timezone.utc),
+        source_refs=[SourceRef(
+            object_id=evidence_ref.object_id,
+            revision=evidence_ref.revision,
+        )],
+        created_by="ai_self_owner_provenance_test",
+        summary_time=summary_time,
+        granularity="day",
+        content="Synthetic AI-self rapport summary provenance.",
+        source_world_revision=int(store.current_world_revision()),
+        coverage={"dimension": "dim:ai_rapport_depth", "source_count": 1, "truncated": False},
+        metadata={"dimension": "dim:ai_rapport_depth", "ai_self_owner_id": "user_1"},
+    )
+    store.commit(
+        [summary],
+        OperationRequest(
+            operation_name="test.seed_ai_self_owner_provenance_summary",
+            expected_world_revision=store.current_world_revision(),
+            reason="exercise AI-self Summary provenance error propagation",
+            idempotency_key="test:ai-self-owner-provenance-summary",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    summary_payload = store.get_payload(summary_id)
     original_get_payload = store.get_payload
     world_revision = store.current_world_revision()
 
@@ -3001,6 +3033,26 @@ def test_ai_self_owner_provenance_propagates_storage_failures_and_fails_closed_o
                 context={"object_id": object_id},
             )
         return original_get_payload(object_id, **kwargs)
+
+    def fail_evidence_read(object_id, **kwargs):
+        if object_id == evidence_ref.object_id:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic transient AI-self EvidenceSet read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_evidence_read)
+    with pytest.raises(StoreError) as summary_error:
+        ai_self_memory_is_owned_by_user(
+            store,
+            summary_id,
+            ObjectType.SUMMARY.value,
+            summary_payload,
+            owner_user_id="user_1",
+        )
+    assert summary_error.value.code is ErrorCode.STORAGE_FAILURE
 
     monkeypatch.setattr(store, "get_payload", fail_promise_read)
     with pytest.raises(StoreError) as owner_error:
