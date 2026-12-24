@@ -2864,3 +2864,46 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         ObjectType.SUMMARY.value,
         summary_payload,
     ) is False
+
+    # Rebuild the disposable search projection, restart the runtime over the
+    # durable SQLite World, and verify the same forged Summary cannot cross
+    # the model-facing chat retrieval boundary.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    observed: list[list[dict]] = []
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "synthetic nested claim garbage",
+                            "limit": 20,
+                        },
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.ok is True
+        observed.append(list(result.data))
+        return ModelDirective(response="synthetic nested provenance checked")
+
+    runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    outcome = runtime.run_turn(
+        session_id="summary-nested-claim-provenance-restart",
+        turn_index=1,
+        user_input="Search synthetic nested claim garbage memory.",
+        current_topic="synthetic nested claim garbage",
+        occurred_at=DAY + timedelta(days=2),
+    )
+    assert outcome.runtime.response == "synthetic nested provenance checked"
+    assert len(observed) == 1
+    assert forged.object_id not in {item["object_id"] for item in observed[0]}
