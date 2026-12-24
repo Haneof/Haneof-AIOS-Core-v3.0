@@ -4864,6 +4864,19 @@ def test_synthetic_scheduler_day_week_month_revalidates_month_after_week_failure
     ) in first_month_sources
     assert (late.object_id, late.revision) in first_month_sources
 
+    read_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only three-scale month read gate"
+        ),
+        subject_id="user_1",
+    )
+    assert read_runtime._summary_source_snapshot_is_fresh(
+        latest_month,
+        as_of=now + timedelta(minutes=1),
+    ) is True
+
     stale_week_ref = {
         "object_id": week_initial.object_id,
         "revision": latest_week["revision"],
@@ -5245,3 +5258,39 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         )
         assert source_owner == dependent_owner
     assert stale_edge_owners == set(owners)
+
+    read_runtime_user_1 = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only user_1 owner-isolated read"
+        ),
+        subject_id="user_1",
+    )
+    read_runtime_user_2 = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only user_2 owner-isolated read"
+        ),
+        subject_id="user_2",
+    )
+    latest_week_user_1 = store.get_payload(week_1.object_id)
+    latest_week_user_2 = store.get_payload(week_2.object_id)
+    read_cutoff = now + timedelta(minutes=10)
+    assert read_runtime_user_1._summary_source_snapshot_is_fresh(
+        latest_week_user_1,
+        as_of=read_cutoff,
+    ) is True
+    assert read_runtime_user_2._summary_source_snapshot_is_fresh(
+        latest_week_user_2,
+        as_of=read_cutoff,
+    ) is True
+    assert read_runtime_user_1._summary_source_snapshot_is_fresh(
+        latest_week_user_2,
+        as_of=read_cutoff,
+    ) is False
+    assert read_runtime_user_2._summary_source_snapshot_is_fresh(
+        latest_week_user_1,
+        as_of=read_cutoff,
+    ) is False
