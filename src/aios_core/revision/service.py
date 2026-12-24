@@ -20,6 +20,7 @@ from aios_core.contracts.enums import (
     KnowledgeState,
     ObjectType,
     SourceClass,
+    ErrorCode,
 )
 from aios_core.contracts.models import Claim, Dependency, EvidenceCoverage, EvidenceSet
 from aios_core.contracts.operations import OperationRequest
@@ -209,7 +210,9 @@ class CognitionRevisionService:
                     continue
                 try:
                     raw = self.store.get_payload(str(object_id), revision=int(revision))
-                except StoreError:
+                except StoreError as exc:
+                    if exc.code is not ErrorCode.NOT_FOUND:
+                        raise
                     continue
                 markers = list((raw.get("metadata") or {}).get("stale_due_to_refs") or [])
                 if marker in markers:

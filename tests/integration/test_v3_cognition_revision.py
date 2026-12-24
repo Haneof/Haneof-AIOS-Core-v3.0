@@ -649,3 +649,47 @@ def test_historical_revision_does_not_borrow_future_dependency_grounding(tmp_pat
     after = store.get_payload(target.claim_id)
     assert after["revision"] == 1
     assert after["content"] == before["content"]
+
+def test_exact_revision_replay_propagates_dependent_read_storage_failure(
+    tmp_path, monkeypatch
+):
+    from aios_core.contracts.enums import ErrorCode
+
+    store, index, _, correction, target, dependent = _seed_world(tmp_path)
+    service = CognitionRevisionService(store=store, index=index)
+    request = ClaimRevisionRequest(
+        target_ref=ObjectRef(object_id=target.claim_id, revision=1),
+        mode="revise",
+        reason="synthetic replay read failure regression",
+        evidence_refs=(ObjectRef(object_id=correction.object_id, revision=1),),
+        replacement_content="synthetic revised Claim for replay failure regression",
+        confidence=0.9,
+    )
+    first = service.apply(request, changed_at=NOW)
+    assert (dependent.claim_id, 1) in first.stale_refs
+    assert store.get_payload(dependent.claim_id)["revision"] == 2
+
+    original_get_payload = store.get_payload
+
+    def fail_stale_dependent_read(object_id, **kwargs):
+        if object_id == dependent.claim_id and kwargs.get("revision") == 2:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic exact-replay dependent read failure",
+                context={"object_id": object_id, "revision": 2},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_stale_dependent_read)
+    with pytest.raises(StoreError) as caught:
+        service.apply(request, changed_at=NOW)
+    assert caught.value.code is ErrorCode.STORAGE_FAILURE
+
+    # The failed replay must not mutate World state; after recovery it reconstructs
+    # the same durable stale-dependent receipt from the committed exact operation.
+    assert original_get_payload(dependent.claim_id)["revision"] == 2
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    replayed = service.apply(request, changed_at=NOW)
+    assert replayed.new_revision == first.new_revision
+    assert replayed.world_revision == first.world_revision
+    assert (dependent.claim_id, 1) in replayed.stale_refs
