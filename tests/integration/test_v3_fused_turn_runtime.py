@@ -4961,6 +4961,44 @@ def test_prompt_card_search_index_read_failures_are_not_empty_memory_results(
         )
     assert direct_guard.value.code is ErrorCode.STORAGE_FAILURE
 
+    # Historical prompt checks skip the current tombstone query and still must
+    # propagate a failed invalidation-annotation read.
+    with pytest.raises(StoreError) as direct_invalidation:
+        index.check_prompt_card(
+            observation.object_id,
+            1,
+            ObjectType.OBSERVATION.value,
+            allowed_subject_ids=("user_1",),
+            as_of=NOW,
+        )
+    assert direct_invalidation.value.code is ErrorCode.STORAGE_FAILURE
+
+    # Let the annotation lookup succeed, then fail its second SQL read (target
+    # visibility/invalidation). That failure must not degrade to a rejected card.
+    connect_calls = {"count": 0}
+
+    @contextmanager
+    def fail_second_connect():
+        connect_calls["count"] += 1
+        if connect_calls["count"] == 1:
+            with original_connect() as conn:
+                yield conn
+            return
+        raise sqlite3.OperationalError("synthetic annotation visibility read failure")
+        yield  # pragma: no cover - keeps this a context manager
+
+    monkeypatch.setattr(index, "_connect", fail_second_connect)
+    with pytest.raises(StoreError) as annotation_visibility:
+        index.check_prompt_card(
+            annotation_id,
+            1,
+            "reinterpretation",
+            allowed_subject_ids=("user_1",),
+            as_of=NOW,
+        )
+    assert annotation_visibility.value.code is ErrorCode.STORAGE_FAILURE
+    assert connect_calls["count"] == 2
+
     monkeypatch.setattr(index, "_connect", original_connect)
     assert index.get_annotation_target_payload(annotation_id, as_of=NOW) is not None
     assert index.check_prompt_card(
