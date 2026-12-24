@@ -579,6 +579,13 @@ class GarbageSourceAdmission:
                 if str(source.get("subject_id") or "") not in allowed_source_subjects:
                     excluded = True
                     break
+                # A confirmed garbage audit excludes the exact source revision
+                # even when the Observation itself remains physically intact.
+                # Every derived Summary must inherit that decision before it can
+                # enter chat recall, continuity, projections, or C14 scheduling.
+                if (source_id, source_revision) in self._excluded:
+                    excluded = True
+                    break
                 source_type = str(source.get("object_type") or "")
                 if self._is_mechanical_ingest_failure(source_type, source):
                     excluded = True
