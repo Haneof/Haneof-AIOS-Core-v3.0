@@ -1731,7 +1731,6 @@ def test_attention_watch_stops_matching_after_its_reason_source_is_confirmed_gar
 
 def test_attention_watch_retry_is_future_only_and_wake_signal_is_idempotent(tmp_path):
     from aios_core.contracts.models import Task
-    from aios_core.ingest import RealityIngestService
 
     store, index = _world(tmp_path)
     reason = Observation(
