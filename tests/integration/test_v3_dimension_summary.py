@@ -2225,6 +2225,12 @@ def test_summary_scheduler_respects_dynamic_dimension_lifecycle_on_default_and_e
     )
     assert trial.new_lifecycle == DimensionLifecycle.TRIAL.value
     assert dimension in scheduler.active_dimensions()
+    prepared_while_trial = service.prepare(
+        dimension=dimension,
+        granularity="day",
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+    )
     trial_run = scheduler.run_due(
         now=DAY + timedelta(days=2),
         scales=(SummaryScale.DAY,),
@@ -2250,6 +2256,12 @@ def test_summary_scheduler_respects_dynamic_dimension_lifecycle_on_default_and_e
         changed_at=DAY + timedelta(days=2, minutes=1),
     )
     assert dormant.new_lifecycle == DimensionLifecycle.DORMANT.value
+    with pytest.raises(ValueError, match="Summary maintenance requires"):
+        service.commit(
+            prepared_while_trial,
+            content="A stale prepared summary must not cross the Dormant lifecycle boundary.",
+            generated_at=DAY + timedelta(days=2, minutes=2),
+        )
     assert dimension not in scheduler.active_dimensions()
     dormant_run = scheduler.run_due(
         now=DAY + timedelta(days=3),
