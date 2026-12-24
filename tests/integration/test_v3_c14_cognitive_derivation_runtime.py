@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION
 from aios_core.ai_world import (
     AI_SELF_SUBJECT_ID,
     AIWorldClaimRequest,
@@ -3315,7 +3316,7 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
             AIWorldDomain.SELF,
             AI_SELF_SUBJECT_ID,
             "dim:ai_self",
-            "dim:ai_self",
+            AI_SELF_MAINTENANCE_DIMENSION,
             AI_SELF_SUBJECT_ID,
         ),
     ],
