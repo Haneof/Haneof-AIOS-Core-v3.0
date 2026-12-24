@@ -484,6 +484,7 @@ class FusedTurnRuntime:
             execution_world=self.execution_world,
             wake_bus=self.wake_bus,
             subject_id=self.subject_id,
+            source_admission=self._admit_memory_source,
         )
         self.attention_router = AttentionRouter(
             store=store,
@@ -2524,6 +2525,12 @@ class FusedTurnRuntime:
             object_type=ObjectType.TASK,
             subject_id=self.subject_id,
         ):
+            if not self._admit_memory_source(
+                str(payload.get("object_id") or ""),
+                ObjectType.TASK.value,
+                payload,
+            ):
+                continue
             if str(payload.get("task_type") or "") != "observation":
                 continue
             if str(payload.get("task_state") or "") != "waiting_evidence":
