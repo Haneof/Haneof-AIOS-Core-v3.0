@@ -1027,6 +1027,118 @@ class GarbageSourceAdmission:
         self._claim_exclusion_cache[key] = excluded
         return excluded
 
+    _PROVENANCE_REFERENCE_FIELDS = (
+        "source_refs",
+        "evidence_refs",
+        "evidence_set_refs",
+        "support_evidence_set_refs",
+        "counter_evidence_set_refs",
+        "input_refs",
+        "counterexample_refs",
+        "identity_claim_refs",
+        "left",
+        "right",
+        "dimension_ref",
+        "member_ref",
+        "basis_refs",
+        "output_dimension_ref",
+        "primary_claim_refs",
+        "participant_refs",
+        "supersedes_refs",
+        "merged_into_ref",
+        "split_from_ref",
+        "split_child_refs",
+        "action_ref",
+        "task_ref",
+        "baseline_refs",
+        "transition_evidence_set_refs",
+        "source_claim_ref",
+        "actual_outcome_ref",
+    )
+
+    def _referenced_objects_are_excluded(
+        self,
+        *,
+        payload: dict[str, Any],
+        visiting: set[tuple[str, int]],
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Recursively validate first-class pinned references on World containers."""
+        raw_refs: list[Any] = []
+        for field_name in self._PROVENANCE_REFERENCE_FIELDS:
+            value = payload.get(field_name)
+            if isinstance(value, Mapping):
+                raw_refs.append(value)
+            elif isinstance(value, list):
+                raw_refs.extend(value)
+
+        for raw_ref in raw_refs:
+            try:
+                parsed = SourceRef.model_validate(raw_ref)
+                if parsed.revision is None:
+                    return True
+                ref_key = (parsed.object_id, int(parsed.revision))
+                if ref_key in self._excluded or ref_key in visiting:
+                    return True
+                source = self.store.get_payload(
+                    parsed.object_id,
+                    revision=parsed.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            except Exception:
+                return True
+
+            source_type = str(source.get("object_type") or "")
+            source_subject = str(source.get("subject_id") or "")
+            if (
+                source_subject not in self.subject_ids
+                or self._is_mechanical_ingest_failure(source_type, source)
+            ):
+                return True
+
+            if source_type == ObjectType.SUMMARY.value:
+                if self._summary_is_excluded(
+                    object_id=parsed.object_id,
+                    revision=int(parsed.revision),
+                    payload=source,
+                    visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
+                ):
+                    return True
+                continue
+            if source_type == ObjectType.CLAIM.value:
+                if self._claim_is_excluded(
+                    object_id=parsed.object_id,
+                    revision=int(parsed.revision),
+                    payload=source,
+                    visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
+                ):
+                    return True
+                continue
+            if source_type == ObjectType.EVIDENCE_SET.value:
+                if self._evidence_set_is_excluded(
+                    object_id=parsed.object_id,
+                    revision=int(parsed.revision),
+                    payload=source,
+                    visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
+                ):
+                    return True
+                continue
+
+            visiting.add(ref_key)
+            try:
+                if self._referenced_objects_are_excluded(
+                    payload=source,
+                    visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
+                ):
+                    return True
+            finally:
+                visiting.discard(ref_key)
+        return False
+
     def is_admitted(
         self,
         object_id: str,
@@ -1075,6 +1187,12 @@ class GarbageSourceAdmission:
                 revision=source_revision,
                 payload=payload,
                 visiting=set(),
+                knowledge_cutoff=cutoff,
+            )
+        if any(payload.get(field_name) for field_name in self._PROVENANCE_REFERENCE_FIELDS):
+            return not self._referenced_objects_are_excluded(
+                payload=payload,
+                visiting={(object_id, source_revision)},
                 knowledge_cutoff=cutoff,
             )
         return True
