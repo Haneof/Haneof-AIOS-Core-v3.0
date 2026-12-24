@@ -16,6 +16,7 @@ from typing import Any, Literal, Sequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.contracts.base import WorldObject
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     KnowledgeState,
     ObjectType,
@@ -130,6 +131,11 @@ class CognitionRevisionService:
             index=index,
             subject_id=self.subject_id,
             allowed_subject_ids=tuple(self.evidence_subject_ids),
+        )
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.evidence_subject_ids,
+            summary_subject_ids=self.evidence_subject_ids,
         )
 
     def apply(
@@ -278,6 +284,27 @@ class CognitionRevisionService:
                 request.counter_evidence_refs,
                 operation=f"cognition_revision.{request.mode}:counter_evidence",
             )
+
+        # Only revise.evidence_refs become positive support for the new Claim.
+        # counter_evidence_refs remain a separately labeled negative channel.
+        # For retract, evidence_refs themselves become counter evidence, including
+        # confirmed garbage records used by GarbageReviewService; gating those
+        # would make the garbage-retraction operation self-blocking.
+        if request.mode == "revise":
+            for ref in request.evidence_refs:
+                payload = self.store.get_payload(
+                    ref.object_id,
+                    revision=ref.revision,
+                )
+                if not self.source_admission.is_admitted(
+                    ref.object_id,
+                    str(payload.get("object_type") or ""),
+                    payload,
+                ):
+                    raise ValueError(
+                        "revision positive evidence rejected by source admission policy: "
+                        f"{ref.object_id}@{ref.revision}"
+                    )
 
         evidence_set_id = _stable_id(
             "evs_revision",
