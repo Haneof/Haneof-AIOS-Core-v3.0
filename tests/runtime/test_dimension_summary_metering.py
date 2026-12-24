@@ -440,3 +440,258 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+
+def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
+    """One synthetic provider-backed WEEK rebuild joins usage and recall evidence.
+
+    The loopback provider only proves request/provenance plumbing. It is not
+    evidence of real-model summary quality or semantic accuracy.
+    """
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from aios_core.contracts.enums import SourceClass
+    from aios_core.contracts.models import Observation
+    from aios_core.contracts.operations import OperationRequest
+    from aios_core.contracts.time import TemporalExtent
+    from aios_core.runtime.metering import ModelMeteringLedger
+    from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
+
+    db = tmp_path / "week-summary-provider-restart.sqlite"
+    store = SQLiteWorldStore(db)
+    ConversationIngestor(store).commit_turn(
+        session_id="week-summary-provider-e2e",
+        turn_index=1,
+        user_text="本周持续推进多维记忆主线，并保留来源证据。",
+        assistant_text="本周先验证总结来源、维度归属与聊天回读。",
+        occurred_at=DAY + timedelta(hours=9),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    # First publish WEEK@1 with deterministic fixture content, then add a
+    # late-arriving fact. The next run must stale the old revision and rebuild
+    # the same weekly identity as WEEK@3.
+    initial_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"fixture {prepared.granularity} summary for {prepared.dimension}"
+        ),
+        enable_daily_digest=False,
+    )
+    initial = initial_scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert initial.failed == ()
+    initial_week = next(
+        store.get_payload(item.object_id, revision=item.revision)
+        for item in initial.commits
+        if store.get_payload(item.object_id, revision=item.revision).get("granularity") == "week"
+    )
+    assert initial_week["revision"] == 1
+
+    late_at = DAY + timedelta(days=2, minutes=1)
+    late = Observation(
+        object_id="obs_week_summary_provider_late_fact",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=8)),
+        learned_at=late_at,
+        recorded_at=late_at,
+        created_by="week-summary-provider-e2e",
+        source_kind="test_external",
+        modality="text",
+        value="补录的历史事实：该周还完成了一次垃圾信息拦截回归。",
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    store.commit(
+        [late],
+        OperationRequest(
+            operation_name="test.week_summary_provider_late_fact",
+            expected_world_revision=store.current_world_revision(),
+            reason="backfill a historical weekly source before provider rebuild",
+            idempotency_key="week-summary-provider-late-fact",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    requests: list[dict[str, Any]] = []
+    day_request_id = "week-summary-day-provider-001"
+    week_request_id = "week-summary-week-provider-001"
+    model_name = "grok-week-summary-local-e2e"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            requests.append(payload)
+            prompt = "\n".join(
+                str(item.get("content") or "")
+                for item in payload.get("messages", [])
+            )
+            is_week = '"granularity": "week"' in prompt
+            request_id = week_request_id if is_week else day_request_id
+            summary_text = (
+                "本周总结：持续推进记忆主线；补录事实显示完成垃圾信息拦截回归。"
+                if is_week
+                else "当日总结：持续推进多维记忆主线。"
+            )
+            events = [
+                {
+                    "id": request_id,
+                    "model": model_name,
+                    "choices": [{"delta": {"content": summary_text}}],
+                },
+                {
+                    "id": request_id,
+                    "model": model_name,
+                    "choices": [{"delta": {}, "finish_reason": "stop"}],
+                },
+                {
+                    "id": request_id,
+                    "model": model_name,
+                    "usage": {
+                        "prompt_tokens": 71 if is_week else 41,
+                        "completion_tokens": 24 if is_week else 13,
+                        "total_tokens": 95 if is_week else 54,
+                        "completion_tokens_details": {"reasoning_tokens": 6 if is_week else 2},
+                        "prompt_tokens_details": {"cached_tokens": 17 if is_week else 9},
+                    },
+                },
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for item in events:
+                self.wfile.write(
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\n\n"
+                )
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # The production scheduler is created after a clean process/store restart.
+        reopened = SQLiteWorldStore(db)
+        reopened_index = WorldSearchIndex(db, store=reopened)
+        reopened_index.rebuild()
+        provider = GrokStreamingProvider(
+            GrokProviderConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                api_key="test-only-local-token",
+                timeout_seconds=3.0,
+            )
+        )
+        handler = provider.as_model_handler()
+        runtime = FusedTurnRuntime(
+            store=reopened,
+            index=reopened_index,
+            model_handler=handler,
+            dimension_summary_handler=handler.summarize_dimension,
+        )
+        before_rebuild_world_revision = int(reopened.current_world_revision())
+        rebuilt = runtime.run_due_dimension_summaries(
+            now=late_at + timedelta(minutes=5),
+            scales=("day", "week"),
+            dimensions=(INTERACTION_DIMENSION,),
+            max_jobs=10,
+        )
+        assert rebuilt.failed == ()
+        assert rebuilt.truncated is False
+        assert len(rebuilt.commits) == 2
+        assert len(requests) == 2
+
+        current_week = next(
+            reopened.get_payload(item.object_id, revision=item.revision)
+            for item in rebuilt.commits
+            if reopened.get_payload(item.object_id, revision=item.revision).get("granularity") == "week"
+        )
+        assert current_week["object_id"] == initial_week["object_id"]
+        assert current_week["revision"] == 3
+        assert current_week["summary_status"] == "current"
+        assert "垃圾信息拦截回归" in current_week["content"]
+        assert any(
+            ref["object_id"] == late.object_id and ref["revision"] == 1
+            for ref in current_week["source_refs"]
+        )
+
+        week_prompt = next(
+            "\n".join(str(item.get("content") or "") for item in request.get("messages", []))
+            for request in requests
+            if '"granularity": "week"' in "\n".join(
+                str(item.get("content") or "") for item in request.get("messages", [])
+            )
+        )
+        assert INTERACTION_DIMENSION in week_prompt
+        assert "补录的历史事实" in week_prompt
+
+        # The WEEK model call is metered against the pre-publication World view;
+        # the metering record itself is not a World object/revision.
+        records = [
+            item
+            for item in runtime.metering.list_model_calls(subject_id="user_1")
+            if item.wake_reason == "dimension_summary"
+        ]
+        assert len(records) == 2
+        week_record = next(item for item in records if item.provider_request_id == week_request_id)
+        assert week_record.provider == "xai"
+        assert week_record.model == model_name
+        assert week_record.usage_source == "provider_reported"
+        assert week_record.usage_complete is True
+        assert week_record.input_tokens == 71
+        assert week_record.output_tokens == 24
+        assert week_record.total_tokens == 95
+        assert week_record.reasoning_tokens == 6
+        assert week_record.cached_input_tokens == 17
+        assert week_record.world_revision <= before_rebuild_world_revision + 1
+
+        # A second clean restart must recover both the exact metering provenance
+        # and the exact current weekly Summary revision through search_mind.
+        final_store = SQLiteWorldStore(db)
+        final_index = WorldSearchIndex(db, store=final_store)
+        final_index.rebuild()
+        final_ledger = ModelMeteringLedger(final_store)
+        persisted_week_records = [
+            item
+            for item in final_ledger.list_model_calls(subject_id="user_1")
+            if item.wake_reason == "dimension_summary"
+            and item.provider_request_id == week_request_id
+        ]
+        assert len(persisted_week_records) == 1
+        persisted_week_record = persisted_week_records[0]
+        assert persisted_week_record.model == model_name
+        assert persisted_week_record.usage_source == "provider_reported"
+        assert persisted_week_record.input_tokens == 71
+        assert persisted_week_record.output_tokens == 24
+        assert persisted_week_record.total_tokens == 95
+        assert persisted_week_record.reasoning_tokens == 6
+        assert persisted_week_record.cached_input_tokens == 17
+
+        searched = final_index.search_mind(
+            subject="user_1",
+            dimension=INTERACTION_DIMENSION,
+            object_types=("summary",),
+            time_range=(DAY - timedelta(days=7), DAY + timedelta(days=7)),
+            limit=20,
+        )
+        assert any(
+            item.object_id == current_week["object_id"] and item.revision == 3
+            for item in searched.hits
+        )
+        recovered_week = final_store.get_payload(current_week["object_id"])
+        assert recovered_week["revision"] == 3
+        assert recovered_week["content"] == current_week["content"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
