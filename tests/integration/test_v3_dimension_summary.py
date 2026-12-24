@@ -3881,3 +3881,151 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
     assert claim_summary.object_id not in observed["card_ids"]
     assert summary_marker not in "\n".join(observed["card_text"])
 
+
+
+
+def test_synthetic_summary_failure_retry_recovers_current_without_duplicate_stale_edges(
+    tmp_path,
+):
+    store, index, _ingest = _seed(tmp_path)
+    now = DAY + timedelta(days=2)
+    first_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            "synthetic_test_only initial Summary before a late source arrives"
+        ),
+        subject_id="user_1",
+    )
+    initial = first_scheduler.run_due(
+        now=now,
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert initial.failed == ()
+    assert len(initial.commits) == 1
+    original_ref = initial.commits[0]
+    original = store.get_payload(
+        original_ref.object_id,
+        revision=original_ref.revision,
+    )
+    original_sources = {
+        (ref["object_id"], ref["revision"])
+        for ref in original["source_refs"]
+    }
+
+    late = _commit_observation(
+        store,
+        object_id="obs_synthetic_summary_retry_late_source",
+        value="synthetic_test_only late source must appear after retry",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    index.catch_up()
+
+    calls = {"count": 0}
+
+    def fail_once(_prepared):
+        calls["count"] += 1
+        raise RuntimeError(
+            "synthetic_test_only transient Summary generator failure"
+        )
+
+    failing_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=fail_once,
+        subject_id="user_1",
+    )
+    failed = failing_scheduler.run_due(
+        now=now + timedelta(minutes=1),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert calls["count"] == 1
+    assert failed.commits == ()
+    assert len(failed.failed) == 1
+    assert "synthetic_test_only transient Summary generator failure" in failed.failed[0].error
+
+    stale = store.get_payload(original_ref.object_id)
+    assert stale["revision"] == original_ref.revision + 1
+    assert stale["summary_status"] == "stale"
+    stale_edges = [
+        item for item in store.list_payloads(object_type=ObjectType.DEPENDENCY)
+        if item.get("dependency_type") == "stale_summary_preserves_source"
+        and item.get("dependent_ref") == {
+            "object_id": original_ref.object_id,
+            "revision": stale["revision"],
+        }
+    ]
+    assert len(stale_edges) == len(original_sources)
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in stale_edges
+    } == original_sources
+
+    retry_calls = {"count": 0}
+
+    def recover(prepared):
+        retry_calls["count"] += 1
+        assert (late.object_id, late.revision) in {
+            (source.object_id, source.revision)
+            for source in prepared.sources
+        }
+        return "synthetic_test_only recovered Summary after transient failure"
+
+    retry_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=recover,
+        subject_id="user_1",
+    )
+    retried = retry_scheduler.run_due(
+        now=now + timedelta(minutes=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert retry_calls["count"] == 1
+    assert retried.failed == ()
+    assert len(retried.commits) == 1
+    recovered_ref = retried.commits[0]
+    assert recovered_ref.object_id == original_ref.object_id
+    assert recovered_ref.revision == stale["revision"] + 1
+
+    recovered = store.get_payload(
+        recovered_ref.object_id,
+        revision=recovered_ref.revision,
+    )
+    assert recovered["summary_status"] == "current"
+    recovered_sources = {
+        (ref["object_id"], ref["revision"])
+        for ref in recovered["source_refs"]
+    }
+    assert recovered_sources == original_sources | {(late.object_id, late.revision)}
+    current_edges = [
+        item for item in store.list_payloads(object_type=ObjectType.DEPENDENCY)
+        if item.get("dependency_type") == "summary_uses_source"
+        and item.get("dependent_ref") == {
+            "object_id": recovered_ref.object_id,
+            "revision": recovered_ref.revision,
+        }
+    ]
+    assert len(current_edges) == len(recovered_sources)
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in current_edges
+    } == recovered_sources
+    assert len({
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in current_edges
+    }) == len(current_edges)
+    assert not any(
+        item.get("dependency_type") == "stale_summary_preserves_source"
+        and item.get("dependent_ref") == {
+            "object_id": recovered_ref.object_id,
+            "revision": recovered_ref.revision,
+        }
+        for item in store.list_payloads(object_type=ObjectType.DEPENDENCY)
+    )
