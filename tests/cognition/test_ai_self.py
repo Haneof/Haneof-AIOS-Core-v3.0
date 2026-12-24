@@ -1175,6 +1175,12 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
     assert promise.status is PromiseStatus.PROMISED
     assert any(item.promise_id == promise.promise_id for item in tracker.get_all_promises())
 
+    historical_cutoff = now + timedelta(milliseconds=2500)
+    historical_mind = tracker.get_mind_summary(as_of=historical_cutoff)
+    assert historical_mind["rapport_history"], (
+        "the AI-self rapport point must exist before the independent garbage audit"
+    )
+
     claim = CognitionWritebackService(
         store=store,
         index=index,
@@ -1207,7 +1213,19 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
     # Promise remains stored, but its direct source_refs -> EvidenceSet ->
     # Observation closure is excluded at the current knowledge cut.
     assert tracker.get_all_promises() == []
-    assert len(tracker.get_all_promises(as_of=now + timedelta(milliseconds=2500))) == 1
+    assert len(tracker.get_all_promises(as_of=historical_cutoff)) == 1
+
+    # Rapport curve history is also model-facing AI-self memory. The exact point
+    # remains physically stored and historically visible, but its EvidenceSet ->
+    # Promise -> User Observation closure is excluded at the current knowledge cut.
+    current_mind = tracker.get_mind_summary()
+    assert current_mind["rapport_history"] == []
+    historical_mind_after_review = tracker.get_mind_summary(
+        as_of=historical_cutoff
+    )
+    assert historical_mind_after_review["rapport_history"] == historical_mind[
+        "rapport_history"
+    ]
     with pytest.raises(ValueError, match="source admission policy"):
         tracker.record_promise(
             description="A second promise must not reuse the rejected source.",
