@@ -2276,12 +2276,32 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 "read_periodic_review_anchors is only available during periodic review"
             )
+
+        # A resumed review keeps its original model-write timestamp for idempotent
+        # replay, but its model-facing reads must use the CURRENT admission state.
+        # Otherwise a garbage audit completed after the review began could remain
+        # visible merely because the review is replaying at an older write cutoff.
+        admitted: list[dict[str, Any]] = []
+        for anchor in request.anchors:
+            try:
+                payload = self.store.get_payload(
+                    anchor.object_ref.object_id,
+                    revision=anchor.object_ref.revision,
+                )
+            except StoreError:
+                continue
+            if not self._admit_memory_source_at(
+                anchor.object_ref.object_id,
+                str(payload.get("object_type") or ""),
+                payload,
+                knowledge_cutoff=None,
+            ):
+                continue
+            admitted.append(anchor.model_dump(mode="json"))
+
         start = max(0, int(offset))
         take = max(1, min(int(limit), 50))
-        return [
-            anchor.model_dump(mode="json")
-            for anchor in request.anchors[start : start + take]
-        ]
+        return admitted[start : start + take]
 
     def _list_conversation_summaries(
         self,
