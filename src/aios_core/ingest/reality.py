@@ -467,7 +467,13 @@ class RealityIngestService:
             self.index.catch_up()
 
     def _notify_observation(self, object_id: str, revision: int = 1) -> None:
-        """Notify a mechanical post-ingest observer without giving it write semantics."""
+        """Notify the idempotent mechanical observer for a committed Observation.
+
+        The callback may be invoked again by an exact ingest retry after a
+        post-commit failure. Implementations must therefore deduplicate their
+        durable side effects by the pinned Observation ref; this is retryable
+        notification delivery, not an exactly-once callback guarantee.
+        """
 
         if self.observation_listener is None:
             return
