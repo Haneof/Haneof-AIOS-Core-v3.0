@@ -628,7 +628,7 @@ def test_promise_transitions_reject_foreign_and_non_promise_claims(tmp_path):
             expected_world_revision=store.current_world_revision(),
             reason="seed foreign and non-promise negative fixtures",
             idempotency_key="test:seed-unowned-ai-promises",
-            source_class=SourceClass.MAINTENANCE,
+            source_class=SourceClass.PLATFORM,
         ),
     )
 
