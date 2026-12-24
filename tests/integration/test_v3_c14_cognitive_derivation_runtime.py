@@ -3885,6 +3885,11 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         exact_reader._compare_claims(
             [{"object_id": surviving_claim.claim_id, "revision": 1}]
         )
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._inspect_world_object(
+            surviving_claim.evidence_set_id,
+            revision=1,
+        )
     assert ai_world_claim.claim.claim_id not in {
         item["object_id"] for item in exact_reader._read_ai_world(domains=("self",))
     }
