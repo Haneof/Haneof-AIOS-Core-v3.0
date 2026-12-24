@@ -221,11 +221,18 @@ class DimensionRegistryService:
             )
         self.source_admission = source_admission
 
-    def _is_admitted(self, object_id: str, payload: Mapping[str, Any]) -> bool:
+    def _is_admitted(
+        self,
+        object_id: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> bool:
         return self.source_admission.is_admitted(
             object_id,
             str(payload.get("object_type") or ""),
             dict(payload),
+            knowledge_cutoff=knowledge_cutoff,
         )
 
     def current_dimensions(
@@ -292,7 +299,11 @@ class DimensionRegistryService:
                     "dimension evidence/reference crosses the runtime subject scope: "
                     f"{ref.object_id}@{ref.revision} belongs to {ref_subject!r}"
                 )
-            if not self._is_admitted(ref.object_id, payload):
+            if not self._is_admitted(
+                ref.object_id,
+                payload,
+                knowledge_cutoff=cutoff,
+            ):
                 raise ValueError(
                     "dimension evidence/reference rejected by source admission policy: "
                     f"{ref.object_id}@{ref.revision}"
@@ -617,7 +628,11 @@ class DimensionRegistryService:
         # terminal rejection; all other lifecycle promotions require an admitted
         # existing definition, and every transition still needs admitted new refs.
         if (
-            not self._is_admitted(request.dimension_ref.object_id, payload)
+            not self._is_admitted(
+                request.dimension_ref.object_id,
+                payload,
+                knowledge_cutoff=changed,
+            )
             and target is not DimensionLifecycle.REJECTED
         ):
             raise ValueError(
@@ -650,7 +665,11 @@ class DimensionRegistryService:
                 raise
             if related.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
                 raise ValueError("related_dimension_refs must point to dimensions")
-            if not self._is_admitted(related_ref.object_id, related):
+            if not self._is_admitted(
+                related_ref.object_id,
+                related,
+                knowledge_cutoff=changed,
+            ):
                 raise ValueError(
                     "related dimension rejected by source admission policy"
                 )

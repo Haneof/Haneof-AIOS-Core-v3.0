@@ -3,7 +3,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.context.continuity import ConversationContinuityService
-from aios_core.contracts.enums import ObjectType
+from aios_core.contracts.enums import ObjectType, SourceClass, SummaryStatus
+from aios_core.contracts.models import Dependency, Summary
+from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.refs import ObjectRef, SourceRef
+from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.query.search import WorldSearchIndex
 from aios_core.runtime.capabilities import CapabilityCall
@@ -757,3 +761,128 @@ def test_same_session_bare_reference_keeps_recent_continuity_without_cross_sessi
     )
 
     assert len(seen) == 2
+
+
+
+def test_imported_same_owner_cross_session_summary_is_rejected_on_chat_reads(tmp_path):
+    store, index = _world(tmp_path)
+    source_session = "source-session"
+    target_session = "target-session"
+    _seed_turns(store, session_id=source_session, count=2, prefix="private-source")
+    raw_sources = [
+        item
+        for item in store.list_payloads(object_type=ObjectType.OBSERVATION)
+        if (item.get("metadata") or {}).get("session_id") == source_session
+    ]
+    raw_sources.sort(
+        key=lambda item: (
+            int((item.get("metadata") or {}).get("turn_index", 0)),
+            0 if (item.get("metadata") or {}).get("role") == "user" else 1,
+        )
+    )
+    assert len(raw_sources) == 4
+
+    # Simulate a low-level import/forgery: metadata claims target_session while
+    # every pinned raw Observation belongs to source_session (same owner).
+    generated_at = NOW + timedelta(hours=1)
+    summary_id = "sum_forged_same_owner_cross_session"
+    summary_ref = ObjectRef(object_id=summary_id, revision=1)
+    source_refs = [
+        SourceRef(object_id=str(item["object_id"]), revision=int(item["revision"]))
+        for item in raw_sources
+    ]
+    summary = Summary(
+        object_id=summary_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(generated_at),
+        learned_at=generated_at,
+        recorded_at=generated_at,
+        source_refs=source_refs,
+        created_by="test.imported_conversation_summary",
+        summary_time=TemporalExtent.point(generated_at),
+        granularity="conversation_round",
+        content="FORGED-CROSS-SESSION-SUMMARY-SECRET",
+        source_world_revision=store.current_world_revision(),
+        coverage={
+            "session_id": target_session,
+            "turn_start": 1,
+            "turn_end": 2,
+            "turn_count": 2,
+            "source_count": 4,
+            "complete": True,
+        },
+        summary_status=SummaryStatus.CURRENT,
+        metadata={
+            "dimension": "dim:user_ai_interaction",
+            "summary_kind": "conversation_round",
+            "session_id": target_session,
+            "turn_start": 1,
+            "turn_end": 2,
+            "raw_drill_down_available": True,
+        },
+    )
+    dependencies = [
+        Dependency(
+            object_id=f"dep_forged_cross_session_{position}",
+            subject_id="user_1",
+            learned_at=generated_at,
+            recorded_at=generated_at,
+            created_by="test.imported_conversation_summary",
+            dependent_ref=summary_ref,
+            dependency_ref=ObjectRef(
+                object_id=str(item["object_id"]),
+                revision=int(item["revision"]),
+            ),
+            dependency_type="conversation_round_summary_uses_raw_dialogue",
+        )
+        for position, item in enumerate(raw_sources)
+    ]
+    store.commit(
+        [summary, *dependencies],
+        OperationRequest(
+            operation_name="test.import_forged_cross_session_summary",
+            expected_world_revision=store.current_world_revision(),
+            reason="adversarial fixture for same-owner cross-session Summary provenance",
+            idempotency_key="test:forged-same-owner-cross-session-summary",
+            source_class=SourceClass.PLATFORM,
+        ),
+    )
+    index.catch_up()
+
+    continuity = ConversationContinuityService(store=store, index=index)
+    assert continuity.round_summaries(session_id=target_session) == ()
+    assert continuity.search_round_summaries(
+        session_id=target_session,
+        query="FORGED-CROSS-SESSION-SUMMARY-SECRET",
+        as_of=generated_at + timedelta(hours=1),
+    ) == ()
+    with pytest.raises(ValueError, match="rejected by source admission"):
+        continuity.drill_down_summary(summary_id)
+
+    # Verify the actual active-chat assembly path also does not expose the
+    # imported Summary to the resident model.
+    observed_summaries = []
+
+    def model(snapshot):
+        visible = tuple(snapshot.cockpit["conversation_summaries"])
+        observed_summaries.append(visible)
+        assert all(
+            item["object_ref"]["object_id"] != summary_id
+            for item in visible
+        )
+        return ModelDirective(response="isolated")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+    )
+    result = runtime.run_turn(
+        session_id=target_session,
+        turn_index=1,
+        user_input="continue the target session",
+        current_topic=None,
+        occurred_at=generated_at + timedelta(hours=1),
+    )
+    assert result.runtime.response == "isolated"
+    assert observed_summaries and observed_summaries[-1] == ()

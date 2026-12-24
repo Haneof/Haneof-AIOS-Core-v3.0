@@ -477,3 +477,71 @@ def test_dimension_transition_exact_replay_survives_later_source_exclusion(tmp_p
     replay = service.transition(request, changed_at=changed_at)
     assert replay == first
 
+
+
+
+def test_dimension_proposal_source_admission_uses_proposal_knowledge_cutoff(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    _confirm_garbage_observation(
+        store,
+        index,
+        ObjectRef(object_id=obs.object_id, revision=1),
+        at=NOW + timedelta(minutes=10),
+    )
+
+    service = DimensionRegistryService(store=store, index=index)
+    receipt = service.propose(_request(obs), proposed_at=NOW)
+
+    # The source was valid at the proposal's historical knowledge time even
+    # though a later garbage decision is present in today's World.
+    assert receipt.lifecycle == DimensionLifecycle.CANDIDATE.value
+    assert store.get_payload(receipt.dimension_id, revision=1)[
+        "lifecycle"
+    ] == DimensionLifecycle.CANDIDATE.value
+    # A present-time read must still apply the later confirmed exclusion.
+    assert service.current_dimensions() == ()
+
+
+def test_dimension_transition_admission_uses_changed_at_for_target_and_related_refs(
+    tmp_path,
+):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    target = service.propose(
+        _request(obs).model_copy(update={"dimension_key": "dim:historical_target"}),
+        proposed_at=NOW,
+    )
+    related = service.propose(
+        _request(obs).model_copy(update={"dimension_key": "dim:historical_related"}),
+        proposed_at=NOW,
+    )
+    clean_ref = _seed_clean_observation(
+        store,
+        object_id="obs_dimension_transition_known_before_later_garbage",
+    )
+    _confirm_garbage_observation(
+        store,
+        index,
+        ObjectRef(object_id=obs.object_id, revision=1),
+        at=NOW + timedelta(minutes=30),
+    )
+
+    receipt = service.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(
+                object_id=target.dimension_id,
+                revision=1,
+            ),
+            new_lifecycle=DimensionLifecycle.REVISED,
+            reason="The target and related axis were admissible at this decision time.",
+            evidence_refs=(clean_ref,),
+            related_dimension_refs=(
+                ObjectRef(object_id=related.dimension_id, revision=1),
+            ),
+        ),
+        changed_at=NOW + timedelta(minutes=20),
+    )
+
+    assert receipt.previous_revision == 1
+    assert receipt.new_revision == 2
+    assert receipt.new_lifecycle == DimensionLifecycle.REVISED.value
