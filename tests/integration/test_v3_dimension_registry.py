@@ -85,6 +85,95 @@ def test_single_evidence_can_enter_candidate_without_legacy_semantic_thresholds(
     assert receipt.lifecycle == "candidate"
 
 
+
+def test_dimension_proposal_rejects_future_evidence_and_pins_historical_world_cut(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+
+    # A source may exist in today's World but must not be backdated into a
+    # proposal whose knowledge time precedes the source's learned_at.
+    future_time = NOW + timedelta(days=1)
+    future_observation = Observation(
+        object_id="obs_dimension_evidence_learned_in_future",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=future_time,
+        recorded_at=future_time,
+        created_by="p11-future-evidence-test",
+        source_kind="conversation",
+        modality="text",
+        value="这条证据直到未来才进入 AIOS。",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [future_observation],
+        OperationRequest(
+            operation_name="test.seed.future_dimension_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed evidence that is later than the dimension decision time",
+            idempotency_key="p11-future-dimension-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    with pytest.raises(ValueError, match="not yet known"):
+        service.propose(
+            _request(future_observation),
+            proposed_at=NOW,
+        )
+
+    # The KnowledgeWindow must pin the highest World commit actually knowable
+    # at proposed_at, not the newer current World revision.
+    before = store.world_revision_at_knowledge_cutoff(NOW)
+    proposed = service.propose(_request(obs), proposed_at=NOW)
+    evidence = store.get_payload(proposed.evidence_set_id, revision=1)
+    assert evidence["knowledge_window"]["knowledge_cutoff"].startswith(NOW.isoformat())
+    assert evidence["knowledge_window"]["world_revision"] == before
+    assert evidence["knowledge_window"]["world_revision"] < store.current_world_revision()
+
+
+def test_dimension_transition_rejects_future_evidence(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    proposed = service.propose(_request(obs), proposed_at=NOW)
+
+    future_time = NOW + timedelta(days=2)
+    future_observation = Observation(
+        object_id="obs_dimension_transition_evidence_future",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=future_time,
+        recorded_at=future_time,
+        created_by="p11-future-transition-evidence-test",
+        source_kind="conversation",
+        modality="text",
+        value="这条证据在生命周期变化发生后才会被系统获知。",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [future_observation],
+        OperationRequest(
+            operation_name="test.seed.future_dimension_transition_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed evidence beyond transition knowledge time",
+            idempotency_key="p11-future-transition-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    with pytest.raises(ValueError, match="not yet known"):
+        service.transition(
+            DimensionTransitionRequest(
+                dimension_ref=ObjectRef(
+                    object_id=proposed.dimension_id,
+                    revision=1,
+                ),
+                new_lifecycle=DimensionLifecycle.TRIAL,
+                reason="Reject a lifecycle transition grounded in future evidence.",
+                evidence_refs=(ObjectRef(object_id=future_observation.object_id, revision=1),),
+            ),
+            changed_at=NOW + timedelta(days=1),
+        )
+
+
 def test_duplicate_dimension_key_is_rejected_deterministically(tmp_path):
     store, index, obs = _seed(tmp_path)
     service = DimensionRegistryService(store=store, index=index)
