@@ -5603,15 +5603,192 @@ def test_dimension_summary_scheduler_reconciles_pending_ai_self_rapport_projecti
     )
     assert scheduled.failed == ()
     assert summary_inputs
-    assert any(
-        source.object_id in {
-            item.object_id for item in summary_inputs[0].sources
-        }
-        for source in summary_inputs[0].sources
-    )
-    assert any(
-        item.object_id == promise_id
-        for prepared in summary_inputs
-        for item in prepared.sources
-    ) is False
     assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+
+    recovered_points = runtime.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(recovered_points) == 1
+    recovered_point = recovered_points[0]
+    assert recovered_point.source_evidence_set_ref is not None
+    evidence_payload = store.get_payload(
+        recovered_point.source_evidence_set_ref.object_id,
+        revision=recovered_point.source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence_payload["member_refs"]
+    } == {(promise_id, 1)}
+
+    prepared_source_refs = {
+        (source.object_id, source.revision)
+        for prepared in summary_inputs
+        for source in prepared.sources
+    }
+    assert (recovered_point.object_id, recovered_point.revision) in prepared_source_refs
+    assert scheduled.commits
+    committed_summaries = [
+        store.get_payload(commit.object_id, revision=commit.revision)
+        for commit in scheduled.commits
+    ]
+    assert any(
+        (ref["object_id"], ref["revision"])
+        == (recovered_point.object_id, recovered_point.revision)
+        for summary in committed_summaries
+        for ref in summary["source_refs"]
+    )
+
+
+def test_live_rapport_recovery_barrier_isolated_between_users_in_shared_world(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "shared-world-live-rapport-recovery-owner-isolation.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    event_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    turn_at = event_at + timedelta(minutes=5)
+    promise_text = "synthetic test-only same-event Promise for two AI-self owners"
+    runtime_a = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic user_1 no-op"),
+        subject_id="user_1",
+    )
+    runtime_b = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic user_2 no-op"),
+        subject_id="user_2",
+    )
+
+    original_record_point = runtime_a.ai_self_tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_user_a_projection_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic user_1 Rapport projection interruption")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(
+        runtime_a.ai_self_tracker.dimension_curves,
+        "record_point",
+        fail_user_a_projection_once,
+    )
+    with pytest.raises(RuntimeError, match="synthetic user_1 Rapport projection interruption"):
+        runtime_a.ai_self_tracker.record_promise(
+            description=promise_text,
+            committed_at=event_at,
+        )
+    promise_a_rows = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id=AI_SELF_SUBJECT_ID,
+        )
+        if item.get("content") == promise_text
+        and item.get("metadata", {}).get("target_user_id") == "user_1"
+    ]
+    assert len(promise_a_rows) == 1
+    promise_a_id = promise_a_rows[0]["object_id"]
+    assert runtime_a.ai_self_tracker._rapport_snapshot_reconciliation_pending is True
+    assert runtime_a.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth"
+    ) == []
+
+    # The same event identity and content for user_2 must remain independent.
+    promise_b = runtime_b.ai_self_tracker.record_promise(
+        description=promise_text,
+        committed_at=event_at,
+    )
+    assert promise_b.promise_id != promise_a_id
+    assert runtime_b.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+    points_b_before_turn = runtime_b.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points_b_before_turn) == 1
+    point_b = points_b_before_turn[0]
+    evidence_b = store.get_payload(
+        point_b.source_evidence_set_ref.object_id,
+        revision=point_b.source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence_b["member_refs"]
+    } == {(promise_b.promise_id, 1)}
+
+    def user_b_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="request_all_dimensions_projection",
+                        arguments={
+                            "dimensions": ["dim:ai_rapport_depth"],
+                            "window_start": (event_at - timedelta(minutes=1)).isoformat(),
+                            "window_end": (event_at + timedelta(minutes=2)).isoformat(),
+                        },
+                    ),
+                )
+            )
+        projection = snapshot.capability_history[-1]
+        assert projection.ok is True
+        projected = [
+            item
+            for slice_ in projection.data["slices"]
+            for item in slice_["items"]
+        ]
+        assert any(item["object_id"] == point_b.object_id for item in projected)
+        return ModelDirective(response="synthetic user_2 projection remains owner-isolated")
+
+    runtime_b.model_handler = user_b_model
+    result = runtime_b.run_turn(
+        session_id="synthetic-user-2-ai-self-isolation",
+        turn_index=1,
+        user_input="检查我的 AI Self Rapport 轨迹。",
+        current_topic="dim:ai_rapport_depth",
+        occurred_at=turn_at,
+    )
+    assert result.runtime.response == "synthetic user_2 projection remains owner-isolated"
+    assert runtime_a.ai_self_tracker._rapport_snapshot_reconciliation_pending is True
+    assert runtime_b.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+    assert runtime_a.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth"
+    ) == []
+    assert [
+        item.promise_id
+        for item in runtime_b.ai_self_tracker.get_all_promises()
+    ] == [promise_b.promise_id]
+
+    # Repairing user_1 afterwards must not alter user_2's existing projection.
+    runtime_a.ai_self_tracker.reconcile_pending_rapport_snapshot()
+    points_a_after_repair = runtime_a.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    points_b_after_repair = runtime_b.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points_a_after_repair) == 1
+    assert len(points_b_after_repair) == 1
+    evidence_a = store.get_payload(
+        points_a_after_repair[0].source_evidence_set_ref.object_id,
+        revision=points_a_after_repair[0].source_evidence_set_ref.revision,
+    )
+    evidence_b_after = store.get_payload(
+        points_b_after_repair[0].source_evidence_set_ref.object_id,
+        revision=points_b_after_repair[0].source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence_a["member_refs"]
+    } == {(promise_a_id, 1)}
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence_b_after["member_refs"]
+    } == {(promise_b.promise_id, 1)}
+    assert runtime_a.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
