@@ -407,6 +407,23 @@ class GarbageSourceAdmission:
         self._world_revision = world_revision
         self._knowledge_cutoff = knowledge_cutoff
 
+    @staticmethod
+    def _is_mechanical_ingest_failure(
+        object_type: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        metadata = payload.get("metadata")
+        return (
+            str(object_type) == ObjectType.OBSERVATION.value
+            and (
+                str(payload.get("source_kind") or "") == "ingest_audit"
+                or (
+                    isinstance(metadata, dict)
+                    and metadata.get("mechanical_ingest_failure") is True
+                )
+            )
+        )
+
     def _summary_is_excluded(
         self,
         *,
@@ -532,6 +549,9 @@ class GarbageSourceAdmission:
                     excluded = True
                     break
                 source_type = str(source.get("object_type") or "")
+                if self._is_mechanical_ingest_failure(source_type, source):
+                    excluded = True
+                    break
                 if (
                     str(source.get("status") or "active").strip().lower() != "active"
                     or bool(source.get("stale"))
@@ -618,20 +638,8 @@ class GarbageSourceAdmission:
         *,
         knowledge_cutoff: datetime | None = None,
     ) -> bool:
-        # A rejected adapter payload is kept only as a mechanical audit trail.
-        # It must never re-enter normal memory recall, summaries, or projections
-        # merely because its audit Observation inherited USER/SENSOR provenance.
-        metadata = payload.get("metadata")
-        if (
-            str(object_type) == ObjectType.OBSERVATION.value
-            and (
-                str(payload.get("source_kind") or "") == "ingest_audit"
-                or (
-                    isinstance(metadata, dict)
-                    and metadata.get("mechanical_ingest_failure") is True
-                )
-            )
-        ):
+        # A rejected adapter payload remains an auditable World object, not memory.
+        if self._is_mechanical_ingest_failure(object_type, payload):
             return False
 
         cutoff = (
