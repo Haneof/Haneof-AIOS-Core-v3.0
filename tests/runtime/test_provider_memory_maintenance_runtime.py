@@ -8,6 +8,8 @@ writer, current-claim reader, and metering ledger remain in the path.
 from __future__ import annotations
 
 import json
+
+import pytest
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -660,41 +662,84 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
 
 
 
-def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(tmp_path):
+@pytest.mark.parametrize(
+    ("domain", "expected_subject", "expected_dimension"),
+    [
+        ("user_understanding", "user_1", "dim:ai_user_understanding"),
+        ("self", AI_SELF_SUBJECT_ID, "dim:ai_self"),
+    ],
+)
+def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(
+    tmp_path,
+    domain,
+    expected_subject,
+    expected_dimension,
+):
+    """Exercise the same real provider/runtime lifecycle for both AI-world owners."""
     from aios_core.revision.service import STATUS_RETRACTED
 
+    domain_enum = AIWorldDomain(domain)
     claim_id_box: dict[str, str] = {}
-    initial_statement = "用户负责当前多维记忆系统的主线建设。"
-    revised_statement = "用户负责当前多维记忆系统的主线建设，并负责验证与验收。"
+    if domain == "self":
+        initial_statement = "我会负责当前多维记忆系统的主线建设。"
+        revised_statement = "我会负责当前多维记忆系统的主线建设，并负责验证与验收。"
+        first_user_input = "请你承担当前多维记忆系统的主线建设。"
+        first_assistant_text = initial_statement
+        second_user_input = "补充：也请你负责这条主线的验证与验收。"
+        second_assistant_text = revised_statement
+        third_user_input = "更正：请撤回此前关于承担该主线建设及验收的承诺。"
+        third_assistant_text = "我明确撤回此前关于承担该主线建设及验收的承诺。"
+    else:
+        initial_statement = "用户负责当前多维记忆系统的主线建设。"
+        revised_statement = "用户负责当前多维记忆系统的主线建设，并负责验证与验收。"
+        first_user_input = initial_statement
+        first_assistant_text = "收到，我会先依据你明确表达的事实回应。"
+        second_user_input = "补充：我还负责这条主线的验证与验收。"
+        second_assistant_text = "收到，我会采用补充后的用户信息。"
+        third_user_input = "更正：我明确撤回这条职责概括，不要继续把它当作当前信息。"
+        third_assistant_text = "收到，我会按你的明确更正处理。"
+
     add_json = (
         '{"call":"commit_ai_world_claim","arguments":{'
-        '"domain":"user_understanding",'
+        f'"domain":"{domain}",'
         f'"statement":"{initial_statement}",'
         '"confidence":0.92,"tags":["core_context"]}}'
     )
     revise_json = (
         '{"call":"revise_claim","arguments":{'
-        '"domain":"user_understanding",'
+        f'"domain":"{domain}",'
         '"target_ref":{"object_id":"__CLAIM_ID__","revision":1},'
-        '"reason":"用户补充了持续建设之外的验证与验收职责。",'
+        '"reason":"新证据对同一主体的持续认知作出实质补充。",'
         f'"replacement_content":"{revised_statement}",'
         '"confidence":0.97}}'
     )
     retract_json = (
         '{"call":"retract_claim","arguments":{'
-        '"domain":"user_understanding",'
+        f'"domain":"{domain}",'
         '"target_ref":{"object_id":"__CLAIM_ID__","revision":2},'
-        '"reason":"用户明确撤回这条当前职责概括。"}}'
+        '"reason":"对应主体明确撤回此前的当前认知。"}}'
     )
     responses = [
-        _sse_response("lifecycle-main-001", "grok-memory-local-e2e", "收到，我会先记录当前事实。", 22, 7),
-        None,  # T2 add
-        _sse_response("lifecycle-main-002", "grok-memory-local-e2e", "我会采用补充后的理解。", 25, 8),
-        None,  # T2 forward revision
-        _sse_response("lifecycle-main-003", "grok-memory-local-e2e", "收到，我会按你的更正处理。", 26, 8),
-        None,  # T2 retraction
-        _sse_response("lifecycle-main-004", "grok-memory-local-e2e", "我会依据仍然有效的记忆继续。", 24, 8),
-        _sse_response("lifecycle-t2-after-retract-004", "grok-memory-local-e2e", "<AIOS_SILENCE>", 19, 2),
+        _sse_response("lifecycle-main-001", "grok-memory-local-e2e", first_assistant_text, 22, 7),
+        None,  # T2' add
+        _sse_response("lifecycle-main-002", "grok-memory-local-e2e", second_assistant_text, 25, 8),
+        None,  # T2' forward revision
+        _sse_response("lifecycle-main-003", "grok-memory-local-e2e", third_assistant_text, 26, 8),
+        None,  # T2' retraction
+        _sse_response(
+            "lifecycle-main-004",
+            "grok-memory-local-e2e",
+            "我会依据仍然有效的记忆继续。",
+            24,
+            8,
+        ),
+        _sse_response(
+            "lifecycle-t2-after-retract-004",
+            "grok-memory-local-e2e",
+            "<AIOS_SILENCE>",
+            19,
+            2,
+        ),
     ]
     requests: list[dict[str, Any]] = []
 
@@ -737,9 +782,9 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
             self.end_headers()
             for item in response:
                 self.wfile.write(
-                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\n\n"
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\\n\\n"
                 )
-            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.write(b"data: [DONE]\\n\\n")
 
         def log_message(self, *args: Any) -> None:
             return
@@ -748,7 +793,7 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        db = tmp_path / "provider-memory-lifecycle.sqlite"
+        db = tmp_path / f"provider-memory-lifecycle-{domain}.sqlite"
         store = SQLiteWorldStore(db)
         index = WorldSearchIndex(db, store=store)
         index.rebuild()
@@ -767,9 +812,9 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
             durable_fact_extractor=provider.extract_durable_facts,
         )
         first = runtime.run_turn(
-            session_id="provider-memory-lifecycle",
+            session_id=f"provider-memory-lifecycle-{domain}",
             turn_index=1,
-            user_input="我负责当前多维记忆系统的主线建设。",
+            user_input=first_user_input,
             occurred_at=START,
         )
         assert first.durable_fact_extraction_error is None
@@ -780,12 +825,14 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
         claim_v1 = store.get_payload(claim_id)
         assert claim_v1["revision"] == 1
         assert claim_v1["status"] == "active"
-        assert claim_v1["metadata"]["ai_domain"] == "user_understanding"
+        assert claim_v1["subject_id"] == expected_subject
+        assert claim_v1["metadata"]["ai_domain"] == domain
+        assert claim_v1["metadata"]["dimension"] == expected_dimension
 
         second = runtime.run_turn(
-            session_id="provider-memory-lifecycle",
+            session_id=f"provider-memory-lifecycle-{domain}",
             turn_index=2,
-            user_input="补充：我还负责这条主线的验证与验收。",
+            user_input=second_user_input,
             occurred_at=START + timedelta(minutes=1),
         )
         assert second.durable_fact_extraction_error is None
@@ -794,13 +841,15 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
         claim_v2 = store.get_payload(claim_id)
         assert claim_v2["revision"] == 2
         assert claim_v2["status"] == "active"
+        assert claim_v2["subject_id"] == expected_subject
+        assert claim_v2["metadata"]["dimension"] == expected_dimension
         assert claim_v2["content"] == revised_statement
         assert store.get_payload(claim_id, revision=1)["content"] == initial_statement
 
         third = runtime.run_turn(
-            session_id="provider-memory-lifecycle",
+            session_id=f"provider-memory-lifecycle-{domain}",
             turn_index=3,
-            user_input="更正：我明确撤回这条职责概括，不要继续把它当作当前信息。",
+            user_input=third_user_input,
             occurred_at=START + timedelta(minutes=2),
         )
         assert third.durable_fact_extraction_error is None
@@ -809,6 +858,9 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
         claim_v3 = store.get_payload(claim_id)
         assert claim_v3["revision"] == 3
         assert claim_v3["status"] == STATUS_RETRACTED
+        assert claim_v3["subject_id"] == expected_subject
+        assert claim_v3["metadata"]["ai_domain"] == domain
+        assert claim_v3["metadata"]["dimension"] == expected_dimension
         assert claim_v3["metadata"]["revision_mode"] == "retract"
         assert claim_v3["metadata"]["supersedes_revision"] == 2
         assert store.get_payload(claim_id, revision=2)["status"] == "active"
@@ -817,22 +869,29 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
             retraction_evidence_ref["object_id"],
             revision=retraction_evidence_ref["revision"],
         )
-        assert retraction_evidence["counter_refs"] == [
+        expected_counter_refs = [
             {
                 "object_id": third.conversation_commit.user_observation_id,
                 "revision": 1,
             }
         ]
+        if domain == "self":
+            expected_counter_refs.append(
+                {
+                    "object_id": third.conversation_commit.assistant_observation_id,
+                    "revision": 1,
+                }
+            )
+        assert retraction_evidence["counter_refs"] == expected_counter_refs
         assert all(
             item.object_id != claim_id
             for item in runtime.ai_world.current(
-                domains=[AIWorldDomain.USER_UNDERSTANDING],
+                domains=[domain_enum],
                 limit=20,
             )
         )
 
-        # Reopen World and rebuild the projection: the retracted revision must not
-        # return as current memory in a fresh chat session.
+        # A clean process/store restart must not resurrect the retracted claim.
         reopened_store = SQLiteWorldStore(db)
         reopened_index = WorldSearchIndex(db, store=reopened_store)
         reopened_index.rebuild()
@@ -845,12 +904,12 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
         assert all(
             item.object_id != claim_id
             for item in reopened_runtime.ai_world.current(
-                domains=[AIWorldDomain.USER_UNDERSTANDING],
+                domains=[domain_enum],
                 limit=20,
             )
         )
         fourth = reopened_runtime.run_turn(
-            session_id="provider-memory-lifecycle-after-restart",
+            session_id=f"provider-memory-lifecycle-{domain}-after-restart",
             turn_index=1,
             user_input="继续按当前有效信息推进。",
             occurred_at=START + timedelta(minutes=3),
@@ -859,9 +918,11 @@ def test_provider_sse_add_revise_retract_and_post_restart_chat_excludes_memory(t
         assert fourth.extracted_durable_facts == ()
         assert len(requests) == 8
         later_main_prompt = json.dumps(requests[6], ensure_ascii=False)
+        later_t2_prompt = json.dumps(requests[7], ensure_ascii=False)
         assert initial_statement not in later_main_prompt
         assert revised_statement not in later_main_prompt
         assert claim_id not in later_main_prompt
+        assert claim_id not in later_t2_prompt
 
         from aios_core.runtime.metering import ModelMeteringLedger
 
