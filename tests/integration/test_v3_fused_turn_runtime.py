@@ -4734,6 +4734,146 @@ def test_continuity_summary_and_drilldown_share_durable_garbage_admission(tmp_pa
     )
 
 
+def test_chat_recall_excludes_other_users_ai_self_promises_after_restart(tmp_path):
+    """Keep synthetic AI Self Promise chat recall owner-scoped across a clean restart."""
+    db = tmp_path / "synthetic-ai-self-promise-chat-owner-isolation.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    common_topic = "synthetic test-only AI Self promise recall"
+    user_1_sentinel = "synthetic_test_only_user_1_private_promise_recall_sentinel"
+    user_2_sentinel = "synthetic_test_only_user_2_private_promise_recall_sentinel"
+    event_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+
+    seed_user_1 = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic test-only seed runtime"
+        ),
+        subject_id="user_1",
+    )
+    seed_user_2 = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic test-only seed runtime"
+        ),
+        subject_id="user_2",
+    )
+    promise_1 = seed_user_1.ai_self_tracker.record_promise(
+        description=f"{common_topic}; private marker {user_1_sentinel}",
+        committed_at=event_at,
+    )
+    promise_2 = seed_user_2.ai_self_tracker.record_promise(
+        description=f"{common_topic}; private marker {user_2_sentinel}",
+        committed_at=event_at,
+    )
+
+    payload_1 = store.get_payload(promise_1.promise_id)
+    payload_2 = store.get_payload(promise_2.promise_id)
+    assert payload_1["metadata"]["target_user_id"] == "user_1"
+    assert payload_2["metadata"]["target_user_id"] == "user_2"
+
+    # Reopen the durable World and rebuild the derived index before either chat.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    recall_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    def run_chat(*, subject_id, queries, session_id, occurred_at):
+        observed = {
+            "card_ids": set(),
+            "card_text": [],
+            "search_results": [],
+        }
+
+        def model(snapshot):
+            for card in snapshot.cockpit["memory_cards"]:
+                observed["card_ids"].add(card["object_id"])
+                observed["card_text"].append(str(card.get("excerpt") or ""))
+
+            history = snapshot.capability_history
+            if len(history) < len(queries):
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="search_world",
+                            arguments={"query": queries[len(history)], "limit": 30},
+                        ),
+                    )
+                )
+
+            assert len(history) == len(queries)
+            for search in history:
+                assert search.ok is True
+                observed["search_results"].append(
+                    [dict(item) for item in search.data]
+                )
+            return ModelDirective(
+                response="synthetic test-only owner-isolated chat recall completed"
+            )
+
+        runtime = FusedTurnRuntime(
+            store=reopened_store,
+            index=reopened_index,
+            model_handler=model,
+            subject_id=subject_id,
+        )
+        result = runtime.run_turn(
+            session_id=session_id,
+            turn_index=1,
+            user_input=(
+                "synthetic test-only request: recall the AI Self promise "
+                "discussed under this topic."
+            ),
+            current_topic=common_topic,
+            occurred_at=occurred_at,
+        )
+        assert result.runtime.termination_reason == "responded"
+        assert result.runtime.response == (
+            "synthetic test-only owner-isolated chat recall completed"
+        )
+        assert len(observed["search_results"]) == len(queries)
+        return observed
+
+    user_1_chat = run_chat(
+        subject_id="user_1",
+        queries=(user_1_sentinel,),
+        session_id="synthetic-owner-recall-user-1",
+        occurred_at=recall_at,
+    )
+    user_2_chat = run_chat(
+        subject_id="user_2",
+        queries=(user_1_sentinel, user_2_sentinel),
+        session_id="synthetic-owner-recall-user-2",
+        occurred_at=recall_at + timedelta(seconds=1),
+    )
+
+    # Both users receive their own Promise as a proactive model-facing card only.
+    assert promise_1.promise_id in user_1_chat["card_ids"]
+    assert promise_1.promise_id not in user_2_chat["card_ids"]
+    assert promise_2.promise_id in user_2_chat["card_ids"]
+    assert promise_2.promise_id not in user_1_chat["card_ids"]
+    assert user_1_sentinel not in "\n".join(user_2_chat["card_text"])
+
+    # The real search_world capability has a positive control for each owner and
+    # a negative cross-owner lookup after the database and index restart.
+    user_1_search_ids = {
+        item["object_id"] for item in user_1_chat["search_results"][0]
+    }
+    user_2_foreign_search_ids = {
+        item["object_id"] for item in user_2_chat["search_results"][0]
+    }
+    user_2_own_search_ids = {
+        item["object_id"] for item in user_2_chat["search_results"][1]
+    }
+    assert promise_1.promise_id in user_1_search_ids
+    assert promise_1.promise_id not in user_2_foreign_search_ids
+    assert promise_2.promise_id in user_2_own_search_ids
+
+
 def test_fused_runtime_memory_source_admission_isolates_shared_ai_self_promises(tmp_path):
     db = tmp_path / "fused-ai-self-owner-recall.sqlite"
     store = SQLiteWorldStore(db)
