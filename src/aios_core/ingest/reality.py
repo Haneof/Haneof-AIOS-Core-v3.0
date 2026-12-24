@@ -782,6 +782,14 @@ class RealityIngestService:
                 }
                 for error in exc.errors(include_input=False)
             ]
+            # Keep distinct malformed payloads auditable without persisting any
+            # rejected field values. The same field locations/types can arise
+            # from different invalid inputs, so include a one-way identity digest.
+            identity_digest = _failure_identity_digest(payload)
+            errors.append({
+                "location": "$input",
+                "type": f"sha256:{identity_digest}",
+            })
             raw_external_id = payload.get("external_record_id")
             external_id = (
                 raw_external_id.strip()
@@ -789,7 +797,7 @@ class RealityIngestService:
                 else _stable_id(
                     "unknown",
                     spec.adapter_id,
-                    tuple(sorted(str(key) for key in payload.keys())),
+                    identity_digest,
                 )
             )
             raw_external_revision = payload.get("external_revision", "1")

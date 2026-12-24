@@ -206,6 +206,61 @@ def test_invalid_media_descriptor_creates_idempotent_ingest_failure_audit(tmp_pa
 
 
 
+def test_synthetic_invalid_reality_mappings_without_id_keep_distinct_failure_audits(tmp_path):
+    """Different invalid payloads stay distinct without storing raw rejected values."""
+    store, _, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.notes.mapping.v1",
+        source_kind="note",
+        dimension="dim:synthetic_test_only_notes",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    common = {
+        "received_at": NOW,
+        "value": "synthetic_test_only invalid mapping value",
+        "source_locator": "synthetic://synthetic_test_only/missing-external-id",
+    }
+    first_invalid_timestamp = "synthetic_test_only invalid timestamp alpha"
+    second_invalid_timestamp = "synthetic_test_only invalid timestamp beta"
+
+    first = service.ingest_mapping(
+        spec,
+        {**common, "occurred_at": first_invalid_timestamp},
+        failure_time=NOW,
+    )
+    second = service.ingest_mapping(
+        spec,
+        {**common, "occurred_at": second_invalid_timestamp},
+        failure_time=NOW,
+    )
+
+    assert first.audit_observation_id != second.audit_observation_id
+    for receipt, rejected_timestamp in (
+        (first, first_invalid_timestamp),
+        (second, second_invalid_timestamp),
+    ):
+        audit = store.get_payload(receipt.audit_observation_id, revision=1)
+        field_errors = audit["value"]["field_errors"]
+        input_identity = next(
+            item for item in field_errors if item["location"] == "$input"
+        )
+        assert input_identity["type"].startswith("sha256:")
+        assert rejected_timestamp not in str(audit)
+        assert common["value"] not in str(audit)
+        assert audit["metadata"]["mechanical_ingest_failure"] is True
+        assert audit["metadata"]["dimension"] == AUDIT_DIMENSION
+
+    # An exact retry remains idempotent, while a different rejected payload does not.
+    replay = service.ingest_mapping(
+        spec,
+        {**common, "occurred_at": first_invalid_timestamp},
+        failure_time=NOW,
+    )
+    assert replay.audit_observation_id == first.audit_observation_id
+    assert store.current_world_revision() == 2
+
+
 def test_invalid_media_mapping_without_external_id_has_distinct_audit_identity(tmp_path):
     store, _, service = _world(tmp_path)
     camera = SourceAdapterSpec(
