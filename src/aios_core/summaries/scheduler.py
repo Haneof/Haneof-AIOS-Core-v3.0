@@ -472,37 +472,52 @@ class MultiScaleSummaryScheduler:
         return None
 
     def _dimension_owners(self, dimension: str) -> tuple[str, ...]:
-        """Resolve active owners without merging same-key data across Worlds."""
+        """Resolve operational owners without merging same-key data across Worlds."""
         owners: set[str] = set()
         terminal = {"merged", "split", "rejected", "archived"}
-        terminal_owners: set[str] = set()
-        for payload in self._source_payloads():
+        operational = {"trial", "active", "low_activity"}
+        blocked_owners: set[str] = set()
+        has_registered_definition = False
+        payloads = self._source_payloads()
+
+        for payload in payloads:
             if str(payload.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value:
                 continue
             metadata = payload.get("metadata")
             key = metadata.get("dimension_key") if isinstance(metadata, dict) else None
             if key != dimension:
                 continue
+            has_registered_definition = True
             owner = str(payload.get("subject_id") or "")
             if not owner:
                 continue
             lifecycle = str(payload.get("lifecycle") or "").strip().lower()
-            if lifecycle in terminal:
-                terminal_owners.add(owner)
-            else:
+            if lifecycle in operational:
                 owners.add(owner)
+            else:
+                # Candidate/REVISED are not yet operating; DORMANT and all
+                # terminal/transitional states must not receive scheduled summaries.
+                blocked_owners.add(owner)
 
-        # Include source-only legacy owners too, unless that owner has explicitly
-        # retired this dimension. This avoids both user/AI-self cross-folding and
-        # losing pre-definition World data.
-        for payload in self._source_payloads():
+        # Include source-only legacy owners too, unless a registered definition for
+        # that owner explicitly says the axis is not operational. This preserves
+        # built-in dimensions and old data without allowing explicit dimensions=
+        # arguments to bypass a dynamic definition's lifecycle.
+        for payload in payloads:
             object_type = str(payload.get("object_type") or "")
             if derive_dimension(payload, object_type) != dimension:
                 continue
             owner = str(payload.get("subject_id") or "")
-            if owner and owner not in terminal_owners:
+            if owner and owner not in blocked_owners:
                 owners.add(owner)
-        return tuple(sorted(owners)) if owners else (self.subject_id,)
+
+        if owners:
+            return tuple(sorted(owners))
+        # An explicitly registered but non-operational dimension must not fall back
+        # to the scheduler's default owner; that would defeat the lifecycle gate.
+        if has_registered_definition:
+            return ()
+        return (self.subject_id,)
     def _service_for_owner(self, owner: str) -> DimensionSummaryService:
         service = self._summary_services.get(owner)
         if service is None:
