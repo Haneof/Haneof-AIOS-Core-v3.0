@@ -127,24 +127,20 @@ class ContextController:
             used += cost
         selected_turns.reverse()
 
-        selected_summaries: list[Mapping[str, Any]] = []
-        # Same-session summaries are continuity indexes. Keep recent raw dialogue
-        # higher priority, then admit the newest summary windows that still fit.
-        for summary in reversed(list(conversation_summaries)):
-            cost = estimate_tokens(summary)
-            if used + cost > budget:
-                truncated = True
-                dropped["conversation_summaries"] = (
-                    dropped.get("conversation_summaries", 0) + 1
-                )
-                continue
-            selected_summaries.append(dict(summary))
-            used += cost
-        selected_summaries.reverse()
-
         selected_cards: list[MemoryCard] = []
         guard_rejections: list[Mapping[str, Any]] = []
-        for card in recommendation.cards:
+        # Explicit memory-act anchors remain first. A recovered AI-Self Rapport
+        # CurvePoint is next; topic cards then follow their recommendation rank.
+        ordered_cards = sorted(
+            enumerate(recommendation.cards),
+            key=lambda item: (
+                0 if item[1].match_reason == "explicit_memory_directive_anchor"
+                else 1 if item[1].match_reason == "ai_self_rapport_antecedent"
+                else 2,
+                item[0],
+            ),
+        )
+        for _position, card in ordered_cards:
             if card_guard is not None:
                 try:
                     check = card_guard(card)
@@ -175,6 +171,21 @@ class ContextController:
                 continue
             selected_cards.append(card)
             used += cost
+
+        selected_summaries: list[Mapping[str, Any]] = []
+        # Durable cross-session memories precede same-session digest summaries;
+        # otherwise an oversized digest can crowd out the exact recalled source.
+        for summary in reversed(list(conversation_summaries)):
+            cost = estimate_tokens(summary)
+            if used + cost > budget:
+                truncated = True
+                dropped["conversation_summaries"] = (
+                    dropped.get("conversation_summaries", 0) + 1
+                )
+                continue
+            selected_summaries.append(dict(summary))
+            used += cost
+        selected_summaries.reverse()
 
         return ModelContextBundle(
             user_input=user_input,

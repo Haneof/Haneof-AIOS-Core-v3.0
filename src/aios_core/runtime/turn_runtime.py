@@ -3060,6 +3060,40 @@ class FusedTurnRuntime:
             "AI-self Promise ledger kept changing during ALL_DIMENSIONS projection"
         )
 
+    def _recommendation_source_is_admitted(
+        self,
+        object_id: str,
+        object_type: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime,
+    ) -> bool:
+        """Apply durable, owner and pinned-CurvePoint gates to every recall path."""
+        if not self._admit_memory_source_at(
+            object_id,
+            object_type,
+            dict(payload),
+            knowledge_cutoff=knowledge_cutoff,
+        ):
+            return False
+        if object_type == ObjectType.DIMENSION_CURVE_POINT.value:
+            metadata = payload.get("metadata")
+            dimension = (
+                str(metadata.get("dimension") or "").strip()
+                if isinstance(metadata, Mapping)
+                else ""
+            )
+            if not dimension:
+                return False
+            return dimension_curve_point_is_admissible(
+                self.store,
+                dict(payload),
+                expected_dimension=dimension,
+                knowledge_cutoff=knowledge_cutoff,
+                expected_owner_id=self.subject_id,
+            )
+        return True
+
     def _summary_source_snapshot_is_fresh(
         self,
         summary_payload: Mapping[str, Any],
@@ -3227,7 +3261,7 @@ class FusedTurnRuntime:
                         ),
                     ):
                         continue
-                if not self._admit_memory_source_at(
+                if not self._recommendation_source_is_admitted(
                     hit.object_id,
                     source_type,
                     source_payload,
@@ -3237,6 +3271,77 @@ class FusedTurnRuntime:
                 eligible_refs.add((hit.object_id, hit.revision))
                 if len(eligible_refs) > source_cap:
                     return False
+
+        # Match DimensionSummaryService.prepare()'s bottom-up repair: lower-scale
+        # summaries can be durable while omitted from a partial/rebuilt index. Use
+        # the same cutoff store, so later STALE revisions cannot erase historical
+        # child summaries that were still CURRENT at this turn's knowledge cut.
+        if include_summary_sources:
+            for source_subject in source_subjects:
+                for source_payload in cutoff_store.iter_latest_payloads(
+                    object_type=ObjectType.SUMMARY,
+                    subject_id=source_subject,
+                ):
+                    source_id = str(source_payload.get("object_id") or "")
+                    source_revision = int(source_payload.get("revision") or 0)
+                    identity = (source_id, source_revision)
+                    source_metadata = source_payload.get("metadata")
+                    source_metadata = (
+                        source_metadata if isinstance(source_metadata, Mapping) else {}
+                    )
+                    if (
+                        not source_id
+                        or source_revision < 1
+                        or identity in eligible_refs
+                        or source_id == summary_id
+                        or source_payload.get("summary_status") != "current"
+                        or source_payload.get("status", "active") != "active"
+                        or source_metadata.get("dimension") != dimension
+                    ):
+                        continue
+                    child_rank = scale_rank.get(
+                        str(source_payload.get("granularity") or "")
+                    )
+                    if child_rank is None or child_rank >= target_rank:
+                        continue
+                    extent = source_payload.get("summary_time")
+                    if not isinstance(extent, Mapping):
+                        continue
+                    child_start, child_end = extent.get("start"), extent.get("end")
+                    if not isinstance(child_start, str) or not isinstance(child_end, str):
+                        continue
+                    try:
+                        child_window_start = as_utc(
+                            datetime.fromisoformat(child_start.replace("Z", "+00:00")),
+                            "child_summary.start",
+                        )
+                        child_window_end = as_utc(
+                            datetime.fromisoformat(child_end.replace("Z", "+00:00")),
+                            "child_summary.end",
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                    if (
+                        child_window_start < window_start
+                        or child_window_end > window_end
+                    ):
+                        continue
+                    if not self._summary_source_snapshot_is_fresh(
+                        source_payload,
+                        as_of=as_of,
+                        ancestry=next_ancestry,
+                    ):
+                        continue
+                    if not self._recommendation_source_is_admitted(
+                        source_id,
+                        ObjectType.SUMMARY.value,
+                        source_payload,
+                        knowledge_cutoff=as_of,
+                    ):
+                        continue
+                    eligible_refs.add(identity)
+                    if len(eligible_refs) > source_cap:
+                        return False
         return eligible_refs == expected_refs
 
     def _recommendation_delivery_guard(
@@ -3279,7 +3384,7 @@ class FusedTurnRuntime:
             source_id = card.object_id
             source_type = card.object_type
 
-        if not self._admit_memory_source_at(
+        if not self._recommendation_source_is_admitted(
             source_id,
             source_type,
             payload,
@@ -5329,7 +5434,7 @@ class FusedTurnRuntime:
             default_limit=self.recommender.default_limit,
             vector_index=self.vector_index,
             source_admission=(
-                lambda object_id, object_type, payload: self._admit_memory_source_at(
+                lambda object_id, object_type, payload: self._recommendation_source_is_admitted(
                     object_id,
                     object_type,
                     payload,

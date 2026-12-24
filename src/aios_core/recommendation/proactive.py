@@ -15,6 +15,7 @@ from typing import Any, Callable, Sequence
 from pydantic import BaseModel, ConfigDict, Field
 
 from aios_core.contracts.enums import ErrorCode, ObjectType
+from aios_core.curves.provenance import AI_RAPPORT_DIMENSION, AI_SELF_SUBJECT_ID
 from aios_core.ingest.conversation import INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
@@ -189,7 +190,8 @@ class ProactiveMemoryRecommender:
         topic = (current_topic or "").strip()
         current_world_revision = int(self.store.current_world_revision())
 
-        if not topic:
+        explicit_recall = bool(antecedent_fallback or memory_directive_reference)
+        if not topic and not explicit_recall:
             return RecommendationBundle(
                 current_topic=None,
                 topic_gate_open=False,
@@ -198,9 +200,9 @@ class ProactiveMemoryRecommender:
                 cards=(),
                 reason="no_current_topic",
             )
-        if history_needed is False:
+        if history_needed is False and not explicit_recall:
             return RecommendationBundle(
-                current_topic=topic,
+                current_topic=topic or None,
                 topic_gate_open=True,
                 world_revision=current_world_revision,
                 index_watermark=self.index.watermark(),
@@ -224,16 +226,20 @@ class ProactiveMemoryRecommender:
         # Query each authorized World independently. The index applies the
         # subject filter before keyword/vector candidate selection; merging only
         # the bounded result pages prevents cross-subject Top-K starvation.
-        pages = [
-            self.index.hybrid_recall(
-                topic,
-                vector_index=self.vector_index,
-                subject=query_subject,
-                as_of=as_of,
-                limit=max(take * 4, take),
-            )
-            for query_subject in query_subjects
-        ]
+        pages = (
+            [
+                self.index.hybrid_recall(
+                    topic,
+                    vector_index=self.vector_index,
+                    subject=query_subject,
+                    as_of=as_of,
+                    limit=max(take * 4, take),
+                )
+                for query_subject in query_subjects
+            ]
+            if topic
+            else []
+        )
         merged_hits = [
             (subject_rank, hit)
             for subject_rank, page in enumerate(pages)
@@ -376,6 +382,47 @@ class ProactiveMemoryRecommender:
 
             external_or_structured: list[MemoryCard] = []
             prior_user_dialogue: list[MemoryCard] = []
+
+            # A recovered Rapport CurvePoint is a durable AI-self continuity
+            # anchor. It is not an Observation/Event/Claim antecedent and can be
+            # older than the bounded recent-candidate page; fetch it separately.
+            if AI_SELF_SUBJECT_ID in query_subjects:
+                rapport_page = self.index.search_mind(
+                    subject=AI_SELF_SUBJECT_ID,
+                    dimension=AI_RAPPORT_DIMENSION,
+                    object_types=(ObjectType.DIMENSION_CURVE_POINT.value,),
+                    include_annotations=False,
+                    as_of=as_of,
+                    limit=16,
+                )
+                for rapport_hit in rapport_page.hits:
+                    identity = (rapport_hit.object_id, rapport_hit.revision)
+                    if identity in used:
+                        continue
+                    try:
+                        rapport_payload = self.store.get_payload(
+                            rapport_hit.object_id,
+                            revision=rapport_hit.revision,
+                        )
+                    except StoreError as exc:
+                        if exc.code is not ErrorCode.NOT_FOUND:
+                            raise
+                        continue
+                    if not self._is_admitted(rapport_hit, rapport_payload):
+                        continue
+                    external_or_structured.append(
+                        MemoryCard(
+                            object_id=rapport_hit.object_id,
+                            revision=rapport_hit.revision,
+                            object_type=rapport_hit.object_type,
+                            dimension=rapport_hit.dimension,
+                            excerpt=rapport_hit.excerpt,
+                            retrieval_score=rapport_hit.score,
+                            match_reason="ai_self_rapport_antecedent",
+                        )
+                    )
+                    break
+
             for source_subject, hit in recent_hits:
                 ref = (hit.object_id, hit.revision)
                 if ref in used:

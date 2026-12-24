@@ -6658,3 +6658,204 @@ def test_synthetic_chat_delivery_rejects_current_summary_after_new_source_arrive
     # The read gate denies this stale snapshot even though scheduler maintenance
     # has not yet persisted the forward STALE revision.
     assert store.get_payload(summary_payload["object_id"])["summary_status"] == "current"
+
+
+
+def test_synthetic_antecedent_without_topic_recovers_ai_rapport_curvepoint(tmp_path):
+    db = tmp_path / "synthetic-antecedent-no-topic-rapport.sqlite"
+    store = SQLiteWorldStore(db)
+    cutoff = datetime.now(timezone.utc) + timedelta(minutes=5)
+    tracker = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    tracker.record_promise(
+        description="synthetic_test_only durable AI-self Rapport CurvePoint fallback anchor",
+        committed_at=cutoff - timedelta(minutes=2),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+    )
+    recommender = ProactiveMemoryRecommender(
+        index=index,
+        store=runtime._cutoff_store(cutoff),
+        default_limit=5,
+        source_admission=lambda object_id, object_type, payload: (
+            runtime._recommendation_source_is_admitted(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=cutoff,
+            )
+        ),
+    )
+    result = recommender.recommend(
+        current_topic=None,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        history_needed=False,
+        antecedent_fallback=True,
+        as_of=cutoff,
+    )
+    point = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )[-1]
+    card = next(item for item in result.cards if item.object_id == point.object_id)
+    assert card.match_reason == "ai_self_rapport_antecedent"
+
+
+def test_synthetic_recovered_rapport_card_survives_large_conversation_summary_budget_pressure():
+    from aios_core.context.controller import ContextController
+    from aios_core.recommendation.proactive import MemoryCard, RecommendationBundle
+
+    curve_card = MemoryCard(
+        object_id="synthetic_curve_rapport",
+        revision=1,
+        object_type=ObjectType.DIMENSION_CURVE_POINT.value,
+        dimension="dim:ai_rapport_depth",
+        excerpt="synthetic_test_only recovered AI-self Rapport CurvePoint",
+        retrieval_score=0,
+        match_reason="ai_self_rapport_antecedent",
+    )
+    recommendation = RecommendationBundle(
+        current_topic="synthetic relationship continuity",
+        topic_gate_open=True,
+        world_revision=1,
+        index_watermark=1,
+        cards=(curve_card,),
+        reason="synthetic_test_only antecedent fallback",
+    )
+    controller = ContextController(default_token_budget=128)
+    context = controller.assemble(
+        user_input="继续之前的讨论",
+        current_topic="synthetic relationship continuity",
+        recommendation=recommendation,
+        conversation_summaries=(
+            {"summary": "synthetic_test_only oversized same-session digest " * 400},
+        ),
+        token_budget=128,
+        card_guard=lambda _card: PromptCardCheck(ok=True, reason="ok"),
+    )
+    assert [card.object_id for card in context.memory_cards] == [
+        "synthetic_curve_rapport"
+    ]
+    assert context.dropped_sections.get("conversation_summaries") == 1
+    assert context.truncated is True
+
+
+def test_synthetic_summary_freshness_recovers_nested_lower_scale_source_missing_from_index(
+    tmp_path,
+):
+    from aios_core.ingest.conversation import INTERACTION_DIMENSION
+    from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
+
+    db = tmp_path / "synthetic-summary-nested-index-fallback.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    summary_now = datetime.now(timezone.utc)
+    ingest = ConversationIngestor(store, subject_id="user_1")
+    ingest.commit_turn(
+        session_id="synthetic-week-a",
+        turn_index=1,
+        user_text="synthetic_test_only nested summary source fact alpha",
+        assistant_text="synthetic assistant response alpha is not user fact",
+        occurred_at=summary_now - timedelta(days=8),
+    )
+    ingest.commit_turn(
+        session_id="synthetic-week-b",
+        turn_index=1,
+        user_text="synthetic_test_only nested summary source fact beta",
+        assistant_text="synthetic assistant response beta is not user fact",
+        occurred_at=summary_now - timedelta(days=7),
+    )
+    index.rebuild()
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"synthetic_test_only {prepared.granularity} "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+        subject_id="user_1",
+    )
+    result = scheduler.run_due(
+        now=summary_now,
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=20,
+    )
+    assert result.commits
+    summaries = [
+        store.get_payload(receipt.object_id, revision=receipt.revision)
+        for receipt in result.commits
+        if store.get_payload(receipt.object_id, revision=receipt.revision).get("object_type")
+        == ObjectType.SUMMARY.value
+    ]
+    week = next(item for item in summaries if item.get("granularity") == "week")
+    day_refs = [
+        ref for ref in week["source_refs"]
+        if store.get_payload(ref["object_id"], revision=ref["revision"]).get("granularity")
+        == "day"
+    ]
+    assert day_refs
+
+    day_id = day_refs[0]["object_id"]
+    with index._connect() as conn:
+        conn.execute("DELETE FROM search_postings WHERE object_id=?", (day_id,))
+        conn.execute("DELETE FROM search_doc WHERE object_id=?", (day_id,))
+        conn.execute("DELETE FROM search_occurred WHERE object_id=?", (day_id,))
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+    )
+    assert runtime._summary_source_snapshot_is_fresh(
+        week,
+        as_of=summary_now + timedelta(minutes=2),
+    ) is True
+
+
+def test_synthetic_summary_freshness_fails_closed_when_large_window_search_page_saturates(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-summary-large-window-saturation.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+    )
+    cutoff = datetime.now(timezone.utc) + timedelta(minutes=2)
+    saturated_page = SimpleNamespace(
+        lag=0,
+        hits=[SimpleNamespace(object_id=f"synthetic_hit_{i}") for i in range(72)],
+    )
+    monkeypatch.setattr(index, "search_mind", lambda **_kwargs: saturated_page)
+    summary_payload = {
+        "object_id": "synthetic_large_window_summary",
+        "subject_id": "user_1",
+        "object_type": ObjectType.SUMMARY.value,
+        "metadata": {"dimension": "dim:synthetic_large_window"},
+        "granularity": "day",
+        "summary_time": {
+            "start": (cutoff - timedelta(days=365)).isoformat(),
+            "end": cutoff.isoformat(),
+        },
+        "coverage": {"max_source_objects": 1},
+        "source_refs": [{"object_id": "synthetic_source", "revision": 1}],
+    }
+    assert runtime._summary_source_snapshot_is_fresh(
+        summary_payload,
+        as_of=cutoff,
+    ) is False
