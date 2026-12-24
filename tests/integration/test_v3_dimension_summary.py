@@ -2994,17 +2994,38 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     assert cancelled_point_payload["metadata"]["ai_self_owner_id"] == "user_1"
     assert cancelled_point_payload["metadata"]["active_promises"] == 0
 
-    refreshed_summary_a = service_a.commit(
-        refreshed_a,
-        content=(
+    summary_scheduler_a = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
             "synthetic test-only shared rapport summary marker; "
-            "user_1 Promise cancellation reflected with zero active promises."
+            f"user_1 Promise cancellation reflected in {len(prepared.sources)} curve snapshots."
         ),
-        generated_at=datetime.now(timezone.utc),
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+        ai_self_owner_id="user_1",
     )
-    assert refreshed_summary_a.object_id == summary_a.object_id
-    assert refreshed_summary_a.revision == 2
+    scheduled_refresh_a = summary_scheduler_a.run_due(
+        now=event_at + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=10,
+    )
+    assert scheduled_refresh_a.failed == ()
+    refreshed_summary_a = next(
+        item for item in scheduled_refresh_a.commits
+        if item.object_id == summary_a.object_id
+    )
+    assert refreshed_summary_a.revision == 3
+    # Scheduler appends an auditable STALE revision for the superseded source
+    # set, then publishes a new CURRENT revision with both historical and
+    # cancellation curve snapshots. Older immutable revisions remain readable
+    # only through pinned historical access.
+    stale_summary_a = store.get_payload(summary_a.object_id, revision=2)
+    assert stale_summary_a["summary_status"] == "stale"
+    assert stale_summary_a["source_refs"] == payload_a["source_refs"]
     latest_summary_a = store.get_payload(summary_a.object_id)
+    assert latest_summary_a["revision"] == 3
     assert latest_summary_a["summary_status"] == "current"
     latest_a_refs = {
         (item["object_id"], item["revision"])
@@ -3087,7 +3108,7 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     # Both summaries contain the same searchable marker; only the explicit
     # target-user provenance should decide which one reaches each model.
     owner_a_recall = recall_for_owner(
-        "user_1", summary_a.object_id, summary_b.object_id, 2
+        "user_1", summary_a.object_id, summary_b.object_id, 3
     )
     owner_b_recall = recall_for_owner(
         "user_2", summary_b.object_id, summary_a.object_id, 1
