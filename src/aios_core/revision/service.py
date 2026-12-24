@@ -16,7 +16,6 @@ from typing import Any, Literal, Sequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.contracts.base import WorldObject
-from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     KnowledgeState,
     ObjectType,
@@ -132,6 +131,10 @@ class CognitionRevisionService:
             subject_id=self.subject_id,
             allowed_subject_ids=tuple(self.evidence_subject_ids),
         )
+        # Lazy import avoids a package-init cycle: aios_core.cleaning imports
+        # its review pipeline, which itself imports this revision service.
+        from aios_core.cleaning.admission import GarbageSourceAdmission
+
         self.source_admission = GarbageSourceAdmission(
             store=store,
             subject_ids=self.evidence_subject_ids,
