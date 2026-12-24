@@ -2801,18 +2801,28 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         dimension="dim:nested_summary_claim_closure",
         value="synthetic one-off noise later confirmed as garbage",
     )
-    claim = CognitionWritebackService(
+    writer = CognitionWritebackService(
         store=store,
         index=index,
         subject_id="user_1",
-    ).commit_claim(
+    )
+    garbage_claim = writer.commit_claim(
         ClaimWriteRequest(
-            content="A still-active Claim whose pinned support is later rejected.",
+            content="A review-only Claim submitted to the garbage audit.",
             evidence_refs=(noise,),
             confidence=0.95,
             dimension="dim:nested_summary_claim_closure",
         ),
         learned_at=DAY + timedelta(hours=1),
+    )
+    active_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="A separate still-active Claim whose pinned support is later rejected.",
+            evidence_refs=(noise,),
+            confidence=0.93,
+            dimension="dim:nested_summary_claim_closure",
+        ),
+        learned_at=DAY + timedelta(hours=1, minutes=1),
     )
     forged = _commit_read_admission_summary(
         store,
@@ -2820,11 +2830,13 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         subject_id="user_1",
         dimension="dim:nested_summary_claim_closure",
         granularity="day",
-        source_refs=(ObjectRef(object_id=claim.claim_id, revision=1),),
+        source_refs=(ObjectRef(object_id=active_claim.claim_id, revision=1),),
         generated_at=DAY + timedelta(hours=2),
     )
 
-    # Confirm the source as garbage through the real two-pass audit/retraction path.
+    # Confirm the shared source as garbage through a different Claim's real
+    # two-pass audit/retraction path. The Summary's direct child stays current
+    # and active, isolating the recursive Claim->EvidenceSet->Observation check.
     from aios_core.cleaning import GarbageReviewService
 
     review = GarbageReviewService(
@@ -2833,7 +2845,7 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         subject_id="user_1",
     )
     candidate = review.submit_candidate(
-        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
         record_refs=(noise,),
         candidate_reason="synthetic transient source used only for this adversarial test",
         submitted_at=DAY + timedelta(hours=3),
@@ -2846,7 +2858,9 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         reviewer_id="synthetic-independent-reviewer",
     )
     assert result.review_state.value == "confirmed"
-    assert store.get_payload(claim.claim_id)["status"] == "active"
+    assert store.get_payload(active_claim.claim_id)["status"] == "active"
+    assert store.get_payload(active_claim.claim_id)["revision"] == 1
+    assert store.get_payload(garbage_claim.claim_id)["status"] == "retracted"
     assert store.get_payload(noise.object_id, revision=1)["value"].startswith(
         "synthetic one-off noise"
     )
