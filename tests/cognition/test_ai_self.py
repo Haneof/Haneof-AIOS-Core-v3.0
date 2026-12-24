@@ -7,7 +7,7 @@ from aios_core.cognition.ai_self import (
     SymbioticPosture,
 )
 from aios_core.cleaning import GarbageReviewService
-from aios_core.contracts.enums import ClaimType, KnowledgeState, SourceClass
+from aios_core.contracts.enums import ClaimType, KnowledgeState, ObjectType, SourceClass
 from aios_core.contracts.models import Claim, EvidenceSet, Observation, ObjectRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
@@ -714,8 +714,6 @@ def test_rapport_and_posture_evaluation(tmp_path):
 
 
 def test_rapport_dimension_persists_evidence_backed_points_after_promise_transitions(tmp_path):
-    from aios_core.contracts.enums import ObjectType
-
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
 
