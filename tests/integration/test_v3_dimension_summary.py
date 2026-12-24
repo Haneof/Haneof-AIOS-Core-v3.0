@@ -2132,3 +2132,137 @@ def test_read_admission_keeps_ai_self_maintenance_daily_digest_exceptions_and_ow
         ObjectType.SUMMARY.value,
         store.get_payload(mixed_owner_summary.object_id, revision=mixed_owner_summary.revision),
     )
+
+
+
+def test_summary_scheduler_respects_dynamic_dimension_lifecycle_on_default_and_explicit_paths(
+    tmp_path,
+):
+    from aios_core.contracts.enums import DimensionLifecycle
+    from aios_core.dimensions import (
+        DimensionProposalRequest,
+        DimensionRegistryService,
+        DimensionTransitionRequest,
+    )
+
+    dimension = "dim:synthetic_summary_lifecycle"
+    store = SQLiteWorldStore(tmp_path / "summary-dimension-lifecycle.sqlite")
+    source = Observation(
+        object_id="obs_summary_dimension_lifecycle_evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=9)),
+        learned_at=DAY + timedelta(hours=9),
+        recorded_at=DAY + timedelta(hours=9),
+        created_by="test.summary-dimension-lifecycle",
+        source_kind="test_external",
+        modality="text",
+        value="Synthetic observation for a dynamic summary lifecycle axis.",
+        metadata={"dimension": dimension},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.summary_dimension_lifecycle_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic source in a registered dynamic candidate axis",
+            idempotency_key="test:summary-dimension-lifecycle-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    registry = DimensionRegistryService(store=store, index=index)
+    definition = registry.propose(
+        DimensionProposalRequest(
+            dimension_key=dimension,
+            name="Synthetic summary lifecycle axis",
+            description="An integration-test-only dynamic observation axis.",
+            data_shape="evidence_grounded_time_series",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            why_existing_dimensions_are_insufficient="The source dimension records facts; this registered axis is separately evaluated.",
+            continuity_rationale="Later observations can extend this axis after trial begins.",
+            user_value_rationale="It checks that summaries follow explicit dimension lifecycle.",
+            maintenance_cost_rationale="Only accepted operational lifecycle states receive maintenance.",
+            confidence=0.8,
+        ),
+        proposed_at=DAY + timedelta(hours=10),
+    )
+    assert definition.lifecycle == DimensionLifecycle.CANDIDATE.value
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: f"synthetic summary for {prepared.dimension}",
+        subject_id="user_1",
+    )
+    assert dimension not in scheduler.active_dimensions()
+    candidate_run = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        max_jobs=8,
+        dimensions=(dimension,),
+    )
+    assert candidate_run.attempted_jobs == ()
+    assert candidate_run.commits == ()
+
+    service = DimensionSummaryService(store=store, index=index, subject_id="user_1")
+    with pytest.raises(ValueError, match="Summary maintenance requires"):
+        service.prepare(
+            dimension=dimension,
+            granularity="day",
+            window_start=DAY,
+            window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+        )
+
+    trial = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=definition.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="Synthetic lifecycle fixture enters operational trial.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        ),
+        changed_at=DAY + timedelta(hours=11),
+    )
+    assert trial.new_lifecycle == DimensionLifecycle.TRIAL.value
+    assert dimension in scheduler.active_dimensions()
+    trial_run = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        max_jobs=8,
+        dimensions=(dimension,),
+    )
+    assert trial_run.failed == ()
+    assert len(trial_run.commits) == 1
+    stored_summary = store.get_payload(
+        trial_run.commits[0].object_id,
+        revision=trial_run.commits[0].revision,
+    )
+    assert stored_summary["metadata"]["dimension"] == dimension
+    assert stored_summary["summary_status"] == "current"
+
+    dormant = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=definition.dimension_id, revision=2),
+            new_lifecycle=DimensionLifecycle.DORMANT,
+            reason="Synthetic lifecycle fixture pauses summary maintenance.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        ),
+        changed_at=DAY + timedelta(days=2, minutes=1),
+    )
+    assert dormant.new_lifecycle == DimensionLifecycle.DORMANT.value
+    assert dimension not in scheduler.active_dimensions()
+    dormant_run = scheduler.run_due(
+        now=DAY + timedelta(days=3),
+        scales=(SummaryScale.DAY,),
+        max_jobs=8,
+        dimensions=(dimension,),
+    )
+    assert dormant_run.attempted_jobs == ()
+    assert dormant_run.commits == ()
+    with pytest.raises(ValueError, match="Summary maintenance requires"):
+        service.prepare(
+            dimension=dimension,
+            granularity="day",
+            window_start=DAY,
+            window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
+        )
