@@ -515,6 +515,13 @@ class FusedTurnRuntime:
             subject_id=self.subject_id,
             metering_ledger=self.metering,
         )
+        self._background_budget_gates = {self.subject_id: self.background_budget_gate}
+        if AI_SELF_SUBJECT_ID != self.subject_id:
+            self._background_budget_gates[AI_SELF_SUBJECT_ID] = BackgroundBudgetGate(
+                store=store,
+                subject_id=AI_SELF_SUBJECT_ID,
+                metering_ledger=self.metering,
+            )
         self.reality_ingest = RealityIngestService(
             store=store,
             index=index,
@@ -1576,6 +1583,27 @@ class FusedTurnRuntime:
             self._active_wake_id,
         )
 
+    def _active_execution_subject_id(self) -> str:
+        """Resolve the private World owner for the currently executing model work."""
+        if self._active_wake_id is not None:
+            payload = self.store.get_payload(self._active_wake_id)
+            if str(payload.get("object_type") or "") == ObjectType.WAKE.value:
+                owner = str(payload.get("subject_id") or "")
+                if owner not in self._wake_buses:
+                    raise ValueError(
+                        f"active Wake owner is outside runtime scope: {owner!r}"
+                    )
+                return owner
+        return self.subject_id
+
+    def _background_budget_gate_for_subject(self, subject_id: str) -> BackgroundBudgetGate:
+        gate = self._background_budget_gates.get(str(subject_id))
+        if gate is None:
+            raise ValueError(
+                f"background budget owner is outside runtime scope: {subject_id!r}"
+            )
+        return gate
+
     def _active_model_attempt_scope(self) -> tuple[str, str] | None:
         background = self._active_background_attempt_scope()
         if background is not None:
@@ -1589,6 +1617,7 @@ class FusedTurnRuntime:
         *,
         wake_id: str,
         metadata: Mapping[str, Any],
+        subject_id: str | None = None,
     ) -> int:
         if not bool(metadata.get("runtime_incomplete")):
             return 0
@@ -1602,7 +1631,7 @@ class FusedTurnRuntime:
         # prove that the old provider rounds returned; use their count only to choose
         # a fresh post-upgrade round identity. Missing meter evidence fails closed.
         legacy_records = self.metering.list_model_calls(
-            subject_id=self.subject_id,
+            subject_id=str(subject_id or self._active_execution_subject_id()),
             wake_id=wake_id,
         )
         if not legacy_records:
@@ -1619,14 +1648,16 @@ class FusedTurnRuntime:
         wake_reason: str,
         now: datetime,
         model_round_offset: int,
+        subject_id: str | None = None,
     ) -> None:
         if wake.wake_state.value != "running":
             return
         metadata = wake.metadata
         if bool(metadata.get("runtime_incomplete")):
             return
+        owner = str(subject_id or wake.subject_id)
         existing = self.background_model_attempts.inspect(
-            subject_id=self.subject_id,
+            subject_id=owner,
             work_kind=work_kind,
             work_id=wake.object_id,
             model_round_index=model_round_offset,
@@ -1639,7 +1670,7 @@ class FusedTurnRuntime:
             # No attempt row therefore proves dispatch did not start yet.
             return
         adopted = self.background_model_attempts.adopt_legacy_in_doubt(
-            subject_id=self.subject_id,
+            subject_id=owner,
             work_kind=work_kind,
             work_id=wake.object_id,
             wake_reason=wake_reason,
@@ -1660,7 +1691,7 @@ class FusedTurnRuntime:
             raise RuntimeError("background model attempt is missing execution time")
         work_kind, work_id = scope
         attempt = self.background_model_attempts.admit(
-            subject_id=self.subject_id,
+            subject_id=self._active_execution_subject_id(),
             work_kind=work_kind,
             work_id=work_id,
             wake_reason=snapshot.wake_reason,
@@ -1696,7 +1727,7 @@ class FusedTurnRuntime:
             "cockpit": dict(snapshot.cockpit),
             "remaining_tool_rounds": int(snapshot.remaining_tool_rounds),
             "round_index": int(snapshot.round_index),
-            "subject_id": self.subject_id,
+            "subject_id": self._active_execution_subject_id(),
             "user_input": snapshot.user_input,
             "wake_reason": snapshot.wake_reason,
             "work_id": work_id,
@@ -1829,7 +1860,7 @@ class FusedTurnRuntime:
         work_id: str,
     ) -> tuple[BackgroundModelAttempt, BackgroundModelResponseStaging] | None:
         return self.background_model_attempts.recover_trusted_handoff(
-            subject_id=self.subject_id,
+            subject_id=self._active_execution_subject_id(),
             work_kind=work_kind,
             work_id=work_id,
         )
@@ -1890,7 +1921,7 @@ class FusedTurnRuntime:
             execution_class = "other"
 
         self.metering.record_model_call(
-            subject_id=self.subject_id,
+            subject_id=self._active_execution_subject_id(),
             world_revision=int(self.store.current_world_revision()),
             recorded_at=self._active_meter_time,
             execution_class=execution_class,
@@ -2491,7 +2522,9 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 "read_background_budget is only available during an active AIOS turn"
             )
-        return self.background_budget_gate.status(now=self._active_turn_time)
+        return self._background_budget_gate_for_subject(
+            self._active_execution_subject_id()
+        ).status(now=self._active_turn_time)
 
     def _create_attention_watch(
         self,
@@ -5546,7 +5579,7 @@ class FusedTurnRuntime:
                 delivery_observation_ref=delivery_observation_ref,
             )
 
-        budget_decision = self.background_budget_gate.evaluate(
+        budget_decision = self._background_budget_gate_for_subject(wake_owner).evaluate(
             wake,
             now=now,
             max_model_rounds=self.cognitive_runtime.max_tool_rounds + 1,
@@ -5609,6 +5642,7 @@ class FusedTurnRuntime:
         model_round_offset = self._background_model_round_offset(
             wake_id=wake.object_id,
             metadata=wake.metadata,
+            subject_id=wake_owner,
         )
         exact_response = self._pending_exact_response(
             work_kind="wake",
@@ -5630,6 +5664,7 @@ class FusedTurnRuntime:
             wake_reason=wake.wake_source.value,
             now=now,
             model_round_offset=model_round_offset,
+            subject_id=wake_owner,
         )
         claim_metadata = budget_decision.reservation_metadata()
         if wake.metadata.get("background_model_attempt_protocol") != "v1":
