@@ -2880,7 +2880,7 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
                     CapabilityCall(
                         name="search_world",
                         arguments={
-                            "query": "synthetic nested claim garbage",
+                            "query": "synthetic read-admission fixture",
                             "limit": 20,
                         },
                     ),
@@ -2900,8 +2900,8 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
     outcome = runtime.run_turn(
         session_id="summary-nested-claim-provenance-restart",
         turn_index=1,
-        user_input="Search synthetic nested claim garbage memory.",
-        current_topic="synthetic nested claim garbage",
+        user_input="Search synthetic read-admission fixture memory.",
+        current_topic="synthetic read-admission fixture",
         occurred_at=DAY + timedelta(days=2),
     )
     assert outcome.runtime.response == "synthetic nested provenance checked"
