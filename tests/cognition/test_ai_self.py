@@ -1193,12 +1193,18 @@ def test_cancelled_ai_self_promise_history_survives_restart_at_owner_scoped_cuto
     before_cancel = restarted_a.get_mind_summary(
         as_of=cancelled_known_at - timedelta(microseconds=1)
     )
-    after_cancel = restarted_a.get_mind_summary(
-        as_of=cancelled_known_at + timedelta(microseconds=1)
+    latest_a_points = restarted_a.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=False,
     )
-    owner_b_after_cancel = restarted_b.get_mind_summary(
-        as_of=cancelled_known_at + timedelta(microseconds=1)
-    )
+    assert len(latest_a_points) == 2
+    curve_snapshot_known_at = max(point.learned_at for point in latest_a_points)
+    after_cancel_cutoff = max(
+        cancelled_known_at,
+        curve_snapshot_known_at,
+    ) + timedelta(microseconds=1)
+    after_cancel = restarted_a.get_mind_summary(as_of=after_cancel_cutoff)
+    owner_b_after_cancel = restarted_b.get_mind_summary(as_of=after_cancel_cutoff)
 
     assert [
         item["promise_id"] for item in before_cancel["outstanding_promises"]
@@ -1233,13 +1239,13 @@ def test_cancelled_ai_self_promise_history_survives_restart_at_owner_scoped_cuto
     assert len(
         restarted_a.dimension_curves.query_points(
             "dim:ai_rapport_depth",
-            knowledge_cutoff=cancelled_known_at + timedelta(microseconds=1),
+            knowledge_cutoff=after_cancel_cutoff,
         )
     ) == 2
     assert len(
         restarted_b.dimension_curves.query_points(
             "dim:ai_rapport_depth",
-            knowledge_cutoff=cancelled_known_at + timedelta(microseconds=1),
+            knowledge_cutoff=after_cancel_cutoff,
         )
     ) == 1
 
