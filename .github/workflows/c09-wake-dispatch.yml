@@ -10,6 +10,7 @@ on:
       - "src/aios_core/runtime/**"
       - "src/aios_core/contracts/enums.py"
       - "tests/integration/test_v3_wake_dispatch.py"
+      - "tests/integration/test_v3_attention_watch.py"
       - ".github/workflows/c09-wake-dispatch.yml"
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - "src/aios_core/runtime/**"
       - "src/aios_core/contracts/enums.py"
       - "tests/integration/test_v3_wake_dispatch.py"
+      - "tests/integration/test_v3_attention_watch.py"
 
 jobs:
   c09:
@@ -32,4 +34,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: C09 wake bus and dispatch closure
         run: |
-          pytest -q             tests/integration/test_v3_wake_dispatch.py             tests/integration/test_v3_execution_world.py             tests/integration/test_v3_periodic_review.py             tests/integration/test_v3_reality_ingest.py             tests/integration/test_v3_fused_turn_runtime.py             tests/runtime/test_cognitive_runtime.py
+          pytest -q \
+            tests/integration/test_v3_wake_dispatch.py \
+            tests/integration/test_v3_attention_watch.py \
+            tests/integration/test_v3_execution_world.py             tests/integration/test_v3_periodic_review.py             tests/integration/test_v3_reality_ingest.py             tests/integration/test_v3_fused_turn_runtime.py             tests/runtime/test_cognitive_runtime.py
