@@ -231,7 +231,11 @@ class CognitionWritebackService:
         # keep reporting the precise isolation violation rather than a generic
         # closure failure.
         for ref in pinned:
-            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            payload = self.store.get_payload(
+                ref.object_id,
+                revision=ref.revision,
+                knowledge_cutoff=learned,
+            )
             evidence_subject = str(payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
                 raise ValueError(
@@ -246,7 +250,11 @@ class CognitionWritebackService:
             )
         )
         for ref in counter_pinned:
-            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            payload = self.store.get_payload(
+                ref.object_id,
+                revision=ref.revision,
+                knowledge_cutoff=learned,
+            )
             evidence_subject = str(payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
                 raise ValueError(
@@ -278,12 +286,17 @@ class CognitionWritebackService:
             if ref.revision is not None
         }
         for object_id, revision in sorted(admission_refs):
-            payload = self.store.get_payload(object_id, revision=revision)
+            payload = self.store.get_payload(
+                object_id,
+                revision=revision,
+                knowledge_cutoff=learned,
+            )
             object_type = str(payload.get("object_type") or "")
             if not self.source_admission.is_admitted(
                 object_id,
                 object_type,
                 payload,
+                knowledge_cutoff=learned,
             ):
                 raise ValueError(
                     "cognition writeback evidence rejected by source admission policy: "

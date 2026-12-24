@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -322,3 +323,133 @@ def test_claim_revision_stales_dependent_summary_then_summary_can_rebuild(tmp_pa
     assert latest["summary_status"] == "current"
     assert latest["status"] == "active"
     assert "咖啡" in latest["content"]
+
+
+def test_historical_writeback_uses_decision_cutoff_after_later_garbage_confirmation(tmp_path):
+    from aios_core.cleaning import GarbageReviewService
+
+    db = tmp_path / "writeback-asof.sqlite"
+    store = SQLiteWorldStore(db)
+    source = _observation("obs_writeback_asof", "transient historical evidence", NOW - timedelta(days=1))
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.writeback_asof",
+            expected_world_revision=0,
+            reason="synthetic historical source",
+            idempotency_key="writeback-asof-seed",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    writer = CognitionWritebackService(store=store, index=index)
+    audit_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="review-only transient source claim",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=0.9,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(hours=2),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=audit_claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        candidate_reason="synthetic transient source",
+        submitted_at=NOW - timedelta(hours=1),
+    )
+    result = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="synthetic later independent confirmation",
+        reviewed_at=NOW,
+        reviewer_id="synthetic-reviewer",
+    )
+    assert result.review_state.value == "confirmed"
+    historical = writer.commit_claim(
+        ClaimWriteRequest(
+            content="historical cognition learned before garbage confirmation",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=0.8,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(minutes=30),
+    )
+    historical_payload = store.get_payload(historical.claim_id)
+    assert historical_payload["status"] == "active"
+    assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
+        historical.claim_id, "claim", historical_payload
+    ) is False
+
+
+def test_historical_revision_uses_decision_cutoff_after_later_garbage_confirmation(tmp_path):
+    from aios_core.cleaning import GarbageReviewService
+
+    db = tmp_path / "revision-asof.sqlite"
+    store = SQLiteWorldStore(db)
+    source = _observation("obs_revision_asof", "transient historical evidence", NOW - timedelta(days=1))
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.revision_asof",
+            expected_world_revision=0,
+            reason="synthetic historical source",
+            idempotency_key="revision-asof-seed",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    writer = CognitionWritebackService(store=store, index=index)
+    audit_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="review-only transient source claim",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=0.9,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(hours=2),
+    )
+    target = writer.commit_claim(
+        ClaimWriteRequest(
+            content="claim to historically revise",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=0.8,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(hours=90),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=audit_claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        candidate_reason="synthetic transient source",
+        submitted_at=NOW - timedelta(hours=1),
+    )
+    result = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="synthetic later independent confirmation",
+        reviewed_at=NOW,
+        reviewer_id="synthetic-reviewer",
+    )
+    assert result.review_state.value == "confirmed"
+    revised = CognitionRevisionService(store=store, index=index).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=target.claim_id, revision=1),
+            mode="revise",
+            reason="historical correction before later garbage review",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            replacement_content="historically revised cognition",
+        ),
+        changed_at=NOW - timedelta(minutes=30),
+    )
+    latest = store.get_payload(target.claim_id)
+    assert revised.new_revision == 2
+    assert latest["status"] == "active"
+    assert latest["content"] == "historically revised cognition"
+    assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
+        target.claim_id, "claim", latest
+    ) is False

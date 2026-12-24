@@ -258,6 +258,7 @@ class CognitionRevisionService:
             evidence_payload = self.store.get_payload(
                 ref.object_id,
                 revision=ref.revision,
+                knowledge_cutoff=changed,
             )
             evidence_subject = str(evidence_payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
@@ -270,6 +271,7 @@ class CognitionRevisionService:
             evidence_payload = self.store.get_payload(
                 ref.object_id,
                 revision=ref.revision,
+                knowledge_cutoff=changed,
             )
             evidence_subject = str(evidence_payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
@@ -298,11 +300,13 @@ class CognitionRevisionService:
                 payload = self.store.get_payload(
                     ref.object_id,
                     revision=ref.revision,
+                    knowledge_cutoff=changed,
                 )
                 if not self.source_admission.is_admitted(
                     ref.object_id,
                     str(payload.get("object_type") or ""),
                     payload,
+                    knowledge_cutoff=changed,
                 ):
                     raise ValueError(
                         "revision positive evidence rejected by source admission policy: "
