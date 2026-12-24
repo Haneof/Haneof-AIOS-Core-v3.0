@@ -362,6 +362,26 @@ class CognitionEvidencePolicy:
             self._record_unresolved(state, ref, "invalid_durable_provenance")
             return
 
+        # Mechanical ingest failures are audit records, not accepted reality.
+        # Their adapter's USER/SENSOR source_class is provenance about the failed
+        # source channel, not permission to ground a Claim or a derived Summary.
+        if (
+            object_type is ObjectType.OBSERVATION
+            and (
+                str(payload.get("source_kind") or "") == "ingest_audit"
+                or (
+                    isinstance(payload.get("metadata"), Mapping)
+                    and payload["metadata"].get("mechanical_ingest_failure") is True
+                )
+            )
+        ):
+            self._record_unresolved(
+                state,
+                ref,
+                "mechanical_ingest_failure_not_cognition_evidence",
+            )
+            return
+
         blocks_grounding = (
             source_class is SourceClass.AI_COGNITION
             and object_type not in _TRANSPARENT_GROUNDING_CONTAINERS
