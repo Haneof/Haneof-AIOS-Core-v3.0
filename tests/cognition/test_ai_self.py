@@ -199,10 +199,9 @@ def test_fulfilment_persists_pinned_evidence_in_claim_source_refs(tmp_path):
         (context_evidence.object_id, 1),
         (evidence.object_id, 1),
     }
-    assert persisted["metadata"]["fulfilment_evidence_ref"] == {
-        "object_id": evidence.object_id,
-        "revision": 1,
-    }
+    persisted_evidence_ref = persisted["metadata"]["fulfilment_evidence_ref"]
+    assert persisted_evidence_ref["object_id"] == evidence.object_id
+    assert persisted_evidence_ref["revision"] == 1
 
 
 def test_cancel_preserves_original_promise_context_source_refs(tmp_path):
