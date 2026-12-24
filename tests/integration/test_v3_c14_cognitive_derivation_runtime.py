@@ -3772,6 +3772,15 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         ),
         learned_at=NOW + timedelta(minutes=11),
     )
+    surviving_claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="This separate active Claim also cites the soon-to-be-excluded advertisement.",
+            evidence_refs=(garbage_source,),
+            confidence=0.98,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=11, seconds=30),
+    )
     review = GarbageReviewService(
         store=store,
         index=index,
@@ -3847,6 +3856,17 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         exact_reader._inspect_world_object(
             garbage_source.object_id,
             revision=garbage_source.revision,
+        )
+    # This Claim remains active and was not itself retracted, but its pinned
+    # EvidenceSet closure cites the source excluded by the independent review.
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._inspect_world_object(
+            surviving_claim.claim_id,
+            revision=1,
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._compare_claims(
+            [{"object_id": surviving_claim.claim_id, "revision": 1}]
         )
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._retrieve_original_observation(
