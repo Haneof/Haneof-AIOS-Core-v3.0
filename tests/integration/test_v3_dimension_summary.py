@@ -4857,6 +4857,7 @@ def test_synthetic_scheduler_day_week_month_revalidates_month_after_week_failure
         for item in latest_month["source_refs"]
     }
     assert (week_initial.object_id, week_initial.revision) not in first_month_sources
+    assert (week_initial.object_id, latest_week["revision"]) not in first_month_sources
     assert (
         day_initial.object_id,
         latest_day["revision"],
@@ -4926,6 +4927,10 @@ def test_synthetic_scheduler_day_week_month_revalidates_month_after_week_failure
     }
     assert (week_initial.object_id, rebuilt_week["revision"]) in final_month_sources
     assert (week_initial.object_id, week_initial.revision) not in final_month_sources
+    assert (
+        week_initial.object_id,
+        week_initial.revision + 1,
+    ) not in final_month_sources
 
     final_dependencies = store.list_payloads(object_type=ObjectType.DEPENDENCY)
     month_current_edges = edges_for(
@@ -5221,6 +5226,7 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         if item.get("dependency_type") == "stale_summary_preserves_source"
     ]
     assert stale_edges
+    assert len({item["object_id"] for item in stale_edges}) == len(stale_edges)
     stale_edge_owners = set()
     for item in stale_edges:
         dependent = store.get_payload(
