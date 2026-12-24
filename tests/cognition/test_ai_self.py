@@ -6,10 +6,13 @@ from aios_core.cognition.ai_self import (
     PromiseStatus,
     SymbioticPosture,
 )
+from aios_core.cleaning import GarbageReviewService
 from aios_core.contracts.enums import ClaimType, KnowledgeState, SourceClass
-from aios_core.contracts.models import Claim, ObjectRef
+from aios_core.contracts.models import Claim, EvidenceSet, Observation, ObjectRef
 from aios_core.contracts.operations import OperationRequest
-from aios_core.contracts.time import TemporalExtent
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
+from aios_core.query.search import WorldSearchIndex
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 NOW = datetime(2026, 10, 19, 10, 0, tzinfo=timezone.utc)
@@ -1108,4 +1111,113 @@ def test_mind_summary_respects_historical_knowledge_cutoff(tmp_path):
     assert after_fulfilment["outstanding_promises"] == []
     assert after_fulfilment["rapport_score"] == 0.6
 
+
+def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_path):
+    db = tmp_path / "ai-self-promise-admission.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    now = datetime.now(timezone.utc)
+    source = Observation(
+        object_id="obs_ai_self_promise_garbage_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:ai_self_promise_admission",
+        source_kind="conversation",
+        modality="text",
+        value="Synthetic one-off advertisement used to test promise evidence admission.",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_ai_self_promise_garbage_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic promise context source",
+            idempotency_key="test:seed_ai_self_promise_garbage_source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    context = EvidenceSet(
+        object_id="evs_ai_self_promise_garbage_context",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="test:ai_self_promise_admission",
+        purpose="Synthetic context for AI-self promise source admission.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.ai_self_promise_admission.v1",
+    )
+    store.commit(
+        [context],
+        OperationRequest(
+            operation_name="test.seed_ai_self_promise_context",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed exact synthetic promise context evidence",
+            idempotency_key="test:seed_ai_self_promise_context",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    promise = tracker.record_promise(
+        description="Synthetic promise whose supporting source will be independently rejected.",
+        context_evidence_refs=(ObjectRef(object_id=context.object_id, revision=1),),
+        committed_at=now,
+    )
+    assert promise.status is PromiseStatus.PROMISED
+    assert any(item.promise_id == promise.promise_id for item in tracker.get_all_promises())
+
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="This synthetic advertisement is not durable memory.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=now + timedelta(seconds=1),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        candidate_reason="synthetic one-off advertisement has no durable value",
+        submitted_at=now + timedelta(seconds=2),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms the source is garbage",
+        reviewed_at=now + timedelta(seconds=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+
+    # Promise remains stored, but its direct source_refs -> EvidenceSet ->
+    # Observation closure is excluded at the current knowledge cut.
+    assert tracker.get_all_promises() == []
+    assert len(tracker.get_all_promises(as_of=now + timedelta(milliseconds=2500))) == 1
+    with pytest.raises(ValueError, match="source admission policy"):
+        tracker.record_promise(
+            description="A second promise must not reuse the rejected source.",
+            context_evidence_refs=(ObjectRef(object_id=context.object_id, revision=1),),
+            committed_at=now + timedelta(seconds=4),
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        tracker.fulfill_promise(
+            promise_id=promise.promise_id,
+            fulfilment_note="This transition must not rely on rejected source memory.",
+            fulfilled_at=now + timedelta(seconds=5),
+        )
 
