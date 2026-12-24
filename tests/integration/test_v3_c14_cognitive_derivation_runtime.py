@@ -3714,6 +3714,14 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         source_class=SourceClass.SENSOR,
         at=NOW,
     )
+    second_garbage_source = _observation(
+        store,
+        "obs_c14_confirmed_garbage_source_running",
+        value="Second synthetic expired advertisement for running-Wake recovery.",
+        dimension="dim:test",
+        source_class=SourceClass.SENSOR,
+        at=NOW + timedelta(minutes=1),
+    )
     summary_ref = _summary(
         store,
         "sum_c14_confirmed_garbage_source",
@@ -3721,12 +3729,25 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         dimension="dim:test",
         at=NOW + timedelta(minutes=10),
     )
+    second_summary_ref = _summary(
+        store,
+        "sum_c14_confirmed_garbage_source_running",
+        (second_garbage_source,),
+        dimension="dim:test",
+        at=NOW + timedelta(minutes=10, seconds=1),
+    )
 
     scheduler = CognitiveDerivationScheduler(store=store, index=index)
     queued = scheduler.ensure(summary_ref)
-    assert queued.eligible is True
-    assert queued.wake is not None
-    assert len(_derivation_wakes(store)) == 1
+    running_queued = scheduler.ensure(second_summary_ref)
+    assert queued.eligible is True and queued.wake is not None
+    assert running_queued.eligible is True and running_queued.wake is not None
+    running_receipt = scheduler.wake_bus.claim(
+        running_queued.wake.wake_id,
+        started_at=NOW + timedelta(minutes=11),
+    )
+    assert running_receipt.state == "running"
+    assert len(_derivation_wakes(store)) == 2
 
     # The two-pass cleaning workflow creates the same durable retraction +
     # pinned evidence/dependency closure used by chat's source-admission gate.
@@ -3738,7 +3759,7 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     claim = writeback.commit_claim(
         ClaimWriteRequest(
             content="A synthetic expired advertisement was not durable memory.",
-            evidence_refs=(garbage_source,),
+            evidence_refs=(garbage_source, second_garbage_source),
             confidence=1.0,
             dimension="dim:test",
         ),
@@ -3751,7 +3772,7 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     )
     candidate_ref = review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
-        record_refs=(garbage_source,),
+        record_refs=(garbage_source, second_garbage_source),
         candidate_reason="synthetic expired advertisement used only for C14 admission regression",
         submitted_at=NOW + timedelta(minutes=12),
     )
@@ -3778,9 +3799,10 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     reconciled = scheduler.reconcile()
     assert reconciled.examined == 1
     assert reconciled.scheduled == ()
-    assert len(_derivation_wakes(store)) == 1
+    assert len(_derivation_wakes(store)) == 2
 
-    # A Wake queued before cleaning is rechecked at the real dispatch boundary.
+    # Both a queued Wake and a RUNNING Wake resumed after a crash are rechecked
+    # at the real dispatch boundary.
     model_calls = []
 
     def model(snapshot):
@@ -3806,7 +3828,25 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     persisted_wake = store.get_payload(queued.wake.wake_id)
     assert persisted_wake["wake_state"] == "suppressed"
     assert "cognition_not_allowed" in persisted_wake["metadata"]["step0_reasons"]
+
+    running_dispatched = runtime.run_wake(
+        wake_ref=ObjectRef(
+            object_id=running_queued.wake.wake_id,
+            revision=running_receipt.revision,
+        ),
+        now=NOW + timedelta(minutes=21),
+    )
+    assert running_dispatched.runtime is None
+    assert running_dispatched.delivery_suppressed is True
+    assert running_dispatched.wake.state == "suppressed"
+    assert model_calls == []
+    running_persisted = store.get_payload(running_queued.wake.wake_id)
+    assert running_persisted["wake_state"] == "suppressed"
+    assert "cognition_not_allowed" in running_persisted["metadata"]["step0_reasons"]
     assert store.get_payload(summary_ref.object_id, revision=summary_ref.revision)[
+        "summary_status"
+    ] == SummaryStatus.CURRENT.value
+    assert store.get_payload(second_summary_ref.object_id, revision=second_summary_ref.revision)[
         "summary_status"
     ] == SummaryStatus.CURRENT.value
 
