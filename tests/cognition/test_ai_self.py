@@ -2874,3 +2874,136 @@ def test_concurrent_peer_tracker_recovery_is_idempotent_and_summary_sources_are_
     }
     assert summary_refs == prepared_refs
     assert summary["metadata"]["ai_self_owner_id"] == "user_1"
+
+
+
+def test_synthetic_promise_advance_between_evidence_and_curve_commits_skips_stale_point(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-ledger-advance-between-rapport-commits.sqlite"
+    store = SQLiteWorldStore(db)
+    writer = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    first_event_at = datetime.now(timezone.utc) - timedelta(minutes=3)
+    second_event_at = first_event_at + timedelta(minutes=1)
+    first_text = (
+        "synthetic_test_only first Promise must not remain the latest Rapport snapshot"
+    )
+    second_text = (
+        "synthetic_test_only second Promise arrives between EvidenceSet and CurvePoint"
+    )
+
+    # Let the peer write only the second Promise. The writer's live read barrier
+    # will later replay both exact knowledge cuts and rebuild their historical curve.
+    monkeypatch.setattr(peer, "record_rapport_snapshot", lambda **_kwargs: None)
+    original_record_point = writer.dimension_curves.record_point
+    advanced = False
+
+    def advance_peer_before_curve_commit(**kwargs):
+        nonlocal advanced
+        if not advanced:
+            advanced = True
+            # The peer was started before the first Promise; establish that its
+            # pre-write cache now matches the first durable revision so this hook
+            # creates only the intended in-between ledger advance.
+            peer._rapport_snapshot_reconciled_fingerprint = (
+                peer._rapport_promise_revision_fingerprint()
+            )
+            peer.record_promise(
+                description=second_text,
+                committed_at=second_event_at,
+            )
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(
+        writer.dimension_curves,
+        "record_point",
+        advance_peer_before_curve_commit,
+    )
+    first_receipt = writer.record_promise(
+        description=first_text,
+        committed_at=first_event_at,
+    )
+
+    assert advanced is True
+    assert first_receipt.status == PromiseStatus.PROMISED
+    # The first EvidenceSet is durable, but the captured World revision is stale
+    # by the time the CurvePoint CAS runs, so no obsolete point is published.
+    assert writer._rapport_snapshot_reconciliation_pending is True
+    assert writer.dimension_curves.query_points("dim:ai_rapport_depth") == []
+
+    current = writer.get_mind_summary()
+    assert {item["desc"] for item in current["outstanding_promises"]} == {
+        first_text,
+        second_text,
+    }
+    assert len(current["rapport_history"]) == 2
+    assert current["rapport_history"][-1]["active_promises"] == 2
+
+    points = writer.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points) == 2
+    latest = points[-1]
+    assert latest.metadata["active_promises"] == 2
+    assert latest.source_evidence_set_ref is not None
+    latest_evidence = store.get_payload(
+        latest.source_evidence_set_ref.object_id,
+        revision=latest.source_evidence_set_ref.revision,
+    )
+    promise_ids = {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id="ai_agent_self",
+        )
+        if item.get("metadata", {}).get("dimension") == "dim:ai_promises_ledger"
+        and item.get("metadata", {}).get("target_user_id") == "user_1"
+    }
+    assert {
+        ref["object_id"] for ref in latest_evidence["member_refs"]
+    } == promise_ids
+
+    # The Summary must select and pin the replayed curve set, not the aborted
+    # in-between snapshot or a partial Promise ledger revision.
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="ai_agent_self",
+        source_subject_ids=("ai_agent_self",),
+        ai_self_owner_id="user_1",
+    )
+    prepared = service.prepare(
+        dimension="dim:ai_rapport_depth",
+        granularity="day",
+        window_start=first_event_at - timedelta(minutes=1),
+        window_end=second_event_at + timedelta(minutes=1),
+    )
+    expected_refs = {(point.object_id, point.revision) for point in points}
+    prepared_refs = {(item.object_id, item.revision) for item in prepared.sources}
+    assert prepared_refs == expected_refs
+    committed = service.commit(
+        prepared,
+        content=(
+            "synthetic_test_only Summary pins both ordered Promise knowledge cuts "
+            "and the latest complete Rapport state."
+        ),
+        generated_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+    summary = store.get_payload(committed.object_id, revision=committed.revision)
+    assert {
+        (item["object_id"], item["revision"])
+        for item in summary["source_refs"]
+    } == expected_refs

@@ -279,7 +279,23 @@ class AISelfMindTracker:
             ):
                 continue
             object_id = str(payload.get("object_id") or "")
-            if not object_id:
+            if not object_id or payload.get("deleted_at") is not None:
+                continue
+            if not self.source_admission.is_admitted(
+                object_id,
+                ObjectType.CLAIM.value,
+                payload,
+            ):
+                continue
+            from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+            if not ai_self_memory_is_owned_by_user(
+                self.store,
+                object_id,
+                ObjectType.CLAIM.value,
+                payload,
+                owner_user_id=self.user_subject_id,
+            ):
                 continue
             fingerprint.append((object_id, int(payload.get("revision") or 1)))
         return tuple(sorted(fingerprint))
@@ -404,14 +420,23 @@ class AISelfMindTracker:
         *,
         known_at: datetime,
         knowledge_cutoff: datetime | None = None,
+        require_current_ledger_match: bool = False,
     ) -> DimensionCurvePointReceipt | None:
-        """Persist an evidence-backed snapshot with separate event and knowledge times."""
+        """Persist an evidence-backed snapshot with separate event and knowledge times.
+
+        Live Promise writes require their pinned snapshot to still match the
+        owner-local ledger at the CurvePoint commit boundary. Historical replay
+        deliberately opts out so older knowledge cuts remain reconstructible.
+        """
         point_time = as_utc(known_at, "known_at")
         cutoff = as_utc(
             knowledge_cutoff or point_time,
             "knowledge_cutoff",
         )
         promises = self.get_all_promises(as_of=cutoff)
+        snapshot_fingerprint = tuple(sorted(
+            (item.promise_id, item.revision) for item in promises
+        ))
         assessment = self.evaluate_rapport(as_of=cutoff)
         try:
             dimension = self.store.get_payload(
@@ -555,6 +580,15 @@ class AISelfMindTracker:
             object_id=evidence_id,
             revision=int(persisted_evidence["revision"]),
         )
+        point_expected_world_revision = None
+        if require_current_ledger_match:
+            # Read the revision first, then fingerprint the owner-local ledger.
+            # A Promise commit before the fingerprint is detected directly; a
+            # commit after it invalidates this revision lease at CurvePoint CAS.
+            point_expected_world_revision = self.store.current_world_revision()
+            if self._rapport_promise_revision_fingerprint() != snapshot_fingerprint:
+                self._rapport_snapshot_reconciliation_pending = True
+                return None
         point_visibility_cutoff = max(snapshot_recorded_at, persisted_snapshot_time)
         for point in self.dimension_curves.query_points(
             "dim:ai_rapport_depth",
@@ -563,9 +597,16 @@ class AISelfMindTracker:
             knowledge_cutoff=point_visibility_cutoff,
         ):
             if point.source_evidence_set_ref == evidence_ref:
+                if require_current_ledger_match:
+                    latest_fingerprint = self._rapport_promise_revision_fingerprint()
+                    if latest_fingerprint == snapshot_fingerprint:
+                        self._rapport_snapshot_reconciled_fingerprint = latest_fingerprint
+                        self._rapport_snapshot_reconciliation_pending = False
+                    else:
+                        self._rapport_snapshot_reconciliation_pending = True
                 return None
         try:
-            return self.dimension_curves.record_point(
+            receipt = self.dimension_curves.record_point(
                 dimension_ref=dimension_ref,
                 point_time=point_time,
                 value=assessment.rapport_score,
@@ -577,6 +618,7 @@ class AISelfMindTracker:
                 learned_at=persisted_snapshot_time,
                 identity_key=evidence_id,
                 knowledge_cutoff=cutoff,
+                expected_world_revision=point_expected_world_revision,
                 metadata={
                     "dimension": "dim:ai_rapport_depth",
                     "ai_self_owner_id": self.user_subject_id,
@@ -587,12 +629,26 @@ class AISelfMindTracker:
                     "fulfilment_rate": assessment.fulfilment_rate,
                 },
             )
+            if require_current_ledger_match:
+                latest_fingerprint = self._rapport_promise_revision_fingerprint()
+                if latest_fingerprint == snapshot_fingerprint:
+                    self._rapport_snapshot_reconciled_fingerprint = latest_fingerprint
+                    self._rapport_snapshot_reconciliation_pending = False
+                else:
+                    self._rapport_snapshot_reconciliation_pending = True
+            return receipt
         except StoreError as commit_exc:
             if commit_exc.code not in {
                 ErrorCode.VERSION_CONFLICT,
                 ErrorCode.IDEMPOTENCY_CONFLICT,
             }:
                 raise
+            if (
+                require_current_ledger_match
+                and self._rapport_promise_revision_fingerprint() != snapshot_fingerprint
+            ):
+                self._rapport_snapshot_reconciliation_pending = True
+                return None
             # A peer tracker may have won the same stable CurvePoint identity
             # after our pre-read. Reuse only the same owner and exact EvidenceSet.
             for point in self.dimension_curves.query_points(
@@ -607,6 +663,13 @@ class AISelfMindTracker:
                     and str(point.metadata.get("ai_self_owner_id") or "user_1")
                     == self.user_subject_id
                 ):
+                    if require_current_ledger_match:
+                        latest_fingerprint = self._rapport_promise_revision_fingerprint()
+                        if latest_fingerprint == snapshot_fingerprint:
+                            self._rapport_snapshot_reconciled_fingerprint = latest_fingerprint
+                            self._rapport_snapshot_reconciliation_pending = False
+                        else:
+                            self._rapport_snapshot_reconciliation_pending = True
                     return None
             raise
 
@@ -883,8 +946,11 @@ class AISelfMindTracker:
         )
         self._rapport_snapshot_reconciliation_pending = True
         commit_res = self.store.commit([claim], op)
-        self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=learned_at)
-        self._rapport_snapshot_reconciliation_pending = False
+        self.record_rapport_snapshot(
+            known_at=dt,
+            knowledge_cutoff=learned_at,
+            require_current_ledger_match=True,
+        )
 
         return PromiseReceipt(
             promise_id=promise_id,
@@ -1034,8 +1100,11 @@ class AISelfMindTracker:
         )
         self._rapport_snapshot_reconciliation_pending = True
         commit_res = self.store.commit([new_claim], op)
-        self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=lrn_at)
-        self._rapport_snapshot_reconciliation_pending = False
+        self.record_rapport_snapshot(
+            known_at=dt,
+            knowledge_cutoff=lrn_at,
+            require_current_ledger_match=True,
+        )
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,

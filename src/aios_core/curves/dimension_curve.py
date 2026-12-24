@@ -217,6 +217,7 @@ class DimensionCurveTracker:
         identity_key: str | None = None,
         metadata: Mapping[str, Any] | None = None,
         knowledge_cutoff: datetime | None = None,
+        expected_world_revision: int | None = None,
     ) -> DimensionCurvePointReceipt:
         """Atomically record a cognitive curve point and calculate its velocity and acceleration."""
         pt = as_utc(point_time, "point_time")
@@ -502,7 +503,11 @@ class DimensionCurveTracker:
                 world_revision=self.store.current_world_revision(),
             )
 
-        expected_rev = self.store.current_world_revision()
+        expected_rev = (
+            self.store.current_world_revision()
+            if expected_world_revision is None
+            else int(expected_world_revision)
+        )
         op = OperationRequest(
             operation_name="curves.record_point",
             expected_world_revision=expected_rev,
