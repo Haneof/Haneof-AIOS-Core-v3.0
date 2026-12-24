@@ -477,3 +477,104 @@ def test_projection_keeps_shared_ai_self_rapport_curves_per_target_user(tmp_path
     assert point_a.object_id in ids_a and point_b.object_id not in ids_a
     assert point_b.object_id in ids_b and point_a.object_id not in ids_b
     assert promise_a.promise_id != promise_b.promise_id
+
+def test_projection_only_annotation_fallback_does_not_swallow_storage_failures(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index = _seed(tmp_path)
+    annotation_id = "annotation_projection_transient_read"
+    hit = SimpleNamespace(
+        object_id=annotation_id,
+        revision=1,
+        object_type="reinterpretation",
+        subject_id="user_1",
+        dimension="dim:work",
+        excerpt="Synthetic retrospective annotation text.",
+        is_annotation=True,
+    )
+    page = SimpleNamespace(
+        index_watermark=index.watermark(),
+        world_revision=store.current_world_revision(),
+        hits=(hit,),
+    )
+    monkeypatch.setattr(index, "search_mind", lambda **_kwargs: page)
+    service = AllDimensionsProjectionService(store=store, index=index)
+    original_get_payload = store.get_payload
+
+    # Both annotation lookup stages may use the synthetic fallback only for the
+    # exact expected case: projection-only annotation IDs have no World payload.
+    calls = {"count": 0}
+
+    def storage_failure_on_first_read(object_id, **kwargs):
+        if object_id == annotation_id:
+            calls["count"] += 1
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic projection annotation read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", storage_failure_on_first_read)
+    with pytest.raises(StoreError) as first_error:
+        service.project(
+            dimensions=["dim:work"],
+            window_start=DAY,
+            window_end=DAY + timedelta(days=1),
+            object_types=("reinterpretation",),
+        )
+    assert first_error.value.code is ErrorCode.STORAGE_FAILURE
+    assert calls["count"] == 1
+
+    calls["count"] = 0
+
+    def missing_then_storage_failure(object_id, **kwargs):
+        if object_id == annotation_id:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise StoreError(
+                    ErrorCode.NOT_FOUND,
+                    "synthetic projection-only annotation has no World payload",
+                    context={"object_id": object_id},
+                )
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic projection annotation second-read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", missing_then_storage_failure)
+    with pytest.raises(StoreError) as second_error:
+        service.project(
+            dimensions=["dim:work"],
+            window_start=DAY,
+            window_end=DAY + timedelta(days=1),
+            object_types=("reinterpretation",),
+        )
+    assert second_error.value.code is ErrorCode.STORAGE_FAILURE
+    assert calls["count"] == 2
+
+    # The intended NOT_FOUND fallback remains operational on both projection passes.
+    def annotation_is_projection_only(object_id, **kwargs):
+        if object_id == annotation_id:
+            raise StoreError(
+                ErrorCode.NOT_FOUND,
+                "synthetic projection-only annotation has no World payload",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", annotation_is_projection_only)
+    projection = service.project(
+        dimensions=["dim:work"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+        object_types=("reinterpretation",),
+    )
+    assert [item.object_id for item in projection.slices[0].items] == [annotation_id]

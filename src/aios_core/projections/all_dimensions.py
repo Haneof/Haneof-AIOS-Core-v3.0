@@ -272,8 +272,11 @@ class AllDimensionsProjectionService:
                             revision=hit.revision,
                             knowledge_cutoff=as_of,
                         )
-                    except StoreError:
-                        if not hit.is_annotation:
+                    except StoreError as exc:
+                        if (
+                            not hit.is_annotation
+                            or exc.code is not ErrorCode.NOT_FOUND
+                        ):
                             raise
                         payload = {
                             "object_type": hit.object_type,
@@ -348,8 +351,11 @@ class AllDimensionsProjectionService:
                         revision=hit.revision,
                         knowledge_cutoff=as_of,
                     )
-                except StoreError:
-                    if not hit.is_annotation:
+                except StoreError as exc:
+                    if (
+                        not hit.is_annotation
+                        or exc.code is not ErrorCode.NOT_FOUND
+                    ):
                         raise
                     # Projection-only retrospective annotations intentionally live
                     # outside object_revisions; only that exact case may fall back.
