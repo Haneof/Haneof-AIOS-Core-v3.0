@@ -14,6 +14,7 @@ from typing import Any, Callable, Sequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.contracts.enums import ErrorCode
 from aios_core.curves.provenance import (
     ai_self_memory_is_owned_by_user,
     dimension_curve_point_is_admissible,
