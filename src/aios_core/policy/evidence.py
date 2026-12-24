@@ -15,6 +15,7 @@ from typing import Any, Mapping, Sequence
 from pydantic import ValidationError
 
 from aios_core.contracts.enums import (
+    ErrorCode,
     ObjectType,
     SourceClass,
 )
@@ -352,7 +353,15 @@ class CognitionEvidencePolicy:
                 revision=ref.revision,
                 knowledge_cutoff=knowledge_cutoff,
             )
-        except (StoreError, TypeError, ValueError):
+        except StoreError as exc:
+            # A genuinely absent pinned revision is a provenance failure and must
+            # fail closed. Infrastructure/storage faults are not evidence about
+            # lineage and must remain visible to the caller for retry/diagnosis.
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+            self._record_unresolved(state, ref, "missing_or_corrupt_ref")
+            return
+        except (TypeError, ValueError):
             self._record_unresolved(state, ref, "missing_or_corrupt_ref")
             return
 

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.cleaning.admission import GarbageSourceAdmission
-from aios_core.contracts.enums import SourceClass
+from aios_core.contracts.enums import ErrorCode, SourceClass
 from aios_core.contracts.models import Dependency, EvidenceCoverage, EvidenceSet, Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -850,6 +850,37 @@ def test_counter_evidence_is_negative_only_and_respects_decision_cutoff(
     assert counter_set["member_refs"] == [
         {"object_id": garbage_counter_source.object_id, "revision": 1}
     ]
+
+
+def test_evidence_policy_propagates_non_not_found_storage_failure(tmp_path, monkeypatch):
+    """A storage outage during lineage traversal must not become a semantic rejection."""
+    store, index, _first, correction, _a, _b = _seed_world(tmp_path)
+    writer = CognitionWritebackService(store=store, index=index)
+    original_record = store.object_revision_record
+
+    def fail_evidence_revision_record(object_id, **kwargs):
+        if object_id == correction.object_id and kwargs.get("revision") == 1:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic evidence-lineage storage outage",
+                context={"object_id": object_id, "revision": 1},
+            )
+        return original_record(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "object_revision_record", fail_evidence_revision_record)
+    world_revision = store.current_world_revision()
+    with pytest.raises(StoreError) as caught:
+        writer.commit_claim(
+            ClaimWriteRequest(
+                content="synthetic test-only Claim must surface lineage storage outage",
+                evidence_refs=(ObjectRef(object_id=correction.object_id, revision=1),),
+                confidence=0.8,
+                dimension="dim:ai_user_understanding",
+            ),
+            learned_at=NOW,
+        )
+    assert caught.value.code is ErrorCode.STORAGE_FAILURE
+    assert store.current_world_revision() == world_revision
 
 
 def test_exact_revision_replay_propagates_dependent_read_storage_failure(
