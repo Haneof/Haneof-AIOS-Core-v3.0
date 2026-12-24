@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from aios_core.cleaning import GarbageReviewService
 from aios_core.contracts.enums import AttentionClass, ObjectType, SourceClass, WakeSource
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -20,6 +21,7 @@ from aios_core.wake import (
     Step0GateInput,
     WakeSignalRequest,
 )
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 
 NOW = datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc)
@@ -1616,3 +1618,114 @@ def test_attention_scheduling_policy_controls_background_window_and_bundle_size(
     remaining = runtime.wake_bus.pending_wakes()
     assert len(remaining) == 1
     assert remaining[0].rule_id == "policy.batch.three"
+
+def test_attention_watch_stops_matching_after_its_reason_source_is_confirmed_garbage(
+    tmp_path,
+):
+    store, index = _world(tmp_path)
+    reason = Observation(
+        object_id="obs_attention_watch_reason_confirmed_garbage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="attention-source-admission-test",
+        source_kind="user_input",
+        modality="text",
+        value="Synthetic transient instruction used only as an attention-watch reason.",
+        metadata={"dimension": "dim:test_attention_admission", "role": "user"},
+    )
+    store.commit(
+        [reason],
+        OperationRequest(
+            operation_name="test.seed.attention.watch.garbage.reason",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed synthetic attention watch reason",
+            idempotency_key="seed-attention-watch-garbage-reason",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    reason_ref = ObjectRef(object_id=reason.object_id, revision=1)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(silence=True),
+    )
+    watch = runtime.attention_watches.create(
+        AttentionWatchRequest(
+            title="Synthetic future attention watch",
+            dimensions=("dim:test_attention_admission",),
+            reason_refs=(reason_ref,),
+            metadata_equals={"state_changed": True},
+            priority=70,
+        ),
+        created_at=NOW + timedelta(seconds=1),
+    )
+    assert watch.state == "waiting_evidence"
+    assert len(runtime.attention_watches.current()) == 1
+    assert len(runtime._list_attention_watches()) == 1
+
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic claim used solely to establish a garbage-review audit.",
+            evidence_refs=(reason_ref,),
+            confidence=0.9,
+            dimension="dim:test_attention_admission",
+        ),
+        learned_at=NOW + timedelta(minutes=1),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(reason_ref,),
+        candidate_reason="synthetic transient attention instruction has no durable value",
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent second pass confirms the source is transient garbage",
+        reviewed_at=NOW + timedelta(minutes=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    index.catch_up()
+
+    # A physically retained watch is no longer a valid future instruction after
+    # its exact pinned reason source has been excluded by the independent audit.
+    assert runtime.attention_watches.current() == ()
+    assert runtime._list_attention_watches() == ()
+
+    future_match = Observation(
+        object_id="obs_attention_watch_future_match_after_garbage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW + timedelta(minutes=4)),
+        learned_at=NOW + timedelta(minutes=4),
+        recorded_at=NOW + timedelta(minutes=4),
+        created_by="attention-source-admission-test",
+        source_kind="system",
+        modality="marker",
+        value={"state_changed": True},
+        metadata={"dimension": "dim:test_attention_admission"},
+    )
+    store.commit(
+        [future_match],
+        OperationRequest(
+            operation_name="test.seed.attention.watch.future.match",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed later matching fact after watch rationale was rejected",
+            idempotency_key="seed-attention-watch-future-match-after-garbage",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    assert runtime.attention_watches.evaluate_observation(
+        ObjectRef(object_id=future_match.object_id, revision=1)
+    ) == ()
+    assert runtime.wake_bus.pending_wakes() == ()
+
