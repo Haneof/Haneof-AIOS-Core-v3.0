@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from aios_core.contracts.enums import ClaimType, ObjectType
+from aios_core.contracts.enums import ClaimType, ErrorCode, ObjectType
 from aios_core.contracts.models import (
     Claim,
     DimensionCurvePoint,
@@ -84,15 +84,20 @@ def ai_self_memory_is_owned_by_user(
             for raw in refs:
                 try:
                     ref = SourceRef.model_validate(raw)
-                    if ref.revision is None:
-                        return False
+                except (TypeError, ValueError, KeyError, AttributeError):
+                    return False
+                if ref.revision is None:
+                    return False
+                try:
                     child = store.get_payload(
                         ref.object_id,
                         revision=ref.revision,
                         knowledge_cutoff=knowledge_cutoff,
                     )
-                except Exception:
-                    return False
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        return False
+                    raise
                 if not ai_self_memory_is_owned_by_user(
                     store,
                     ref.object_id,
@@ -348,5 +353,9 @@ def dimension_curve_point_is_admissible(
             and str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID)
             == expected_owner_id
         )
-    except (StoreError, TypeError, ValueError, KeyError, AttributeError):
+    except StoreError as exc:
+        if exc.code is ErrorCode.NOT_FOUND:
+            return False
+        raise
+    except (TypeError, ValueError, KeyError, AttributeError):
         return False

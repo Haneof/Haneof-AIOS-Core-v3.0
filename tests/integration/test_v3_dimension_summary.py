@@ -2965,3 +2965,101 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     assert payload_b["metadata"]["ai_self_owner_id"] == "user_2"
     assert {(r["object_id"], r["revision"]) for r in payload_a["source_refs"]} == refs_a
     assert {(r["object_id"], r["revision"]) for r in payload_b["source_refs"]} == refs_b
+
+def test_ai_self_owner_provenance_propagates_storage_failures_and_fails_closed_on_missing_source(
+    tmp_path, monkeypatch
+):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.curves.provenance import (
+        ai_self_memory_is_owned_by_user,
+        dimension_curve_point_is_admissible,
+    )
+    from aios_core.storage.sqlite_store import StoreError
+
+    store = SQLiteWorldStore(tmp_path / "ai-self-owner-provenance-read-error.sqlite")
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    promise = tracker.record_promise(
+        description="Owner provenance transient-read regression.",
+        committed_at=DAY + timedelta(days=3, hours=4),
+    )
+    point = tracker.dimension_curves.query_points("dim:ai_rapport_depth")[-1]
+    assert point.source_evidence_set_ref is not None
+    evidence_ref = point.source_evidence_set_ref
+    evidence_payload = store.get_payload(
+        evidence_ref.object_id,
+        revision=evidence_ref.revision,
+    )
+    point_payload = store.get_payload(point.object_id, revision=point.revision)
+    original_get_payload = store.get_payload
+    world_revision = store.current_world_revision()
+
+    def fail_promise_read(object_id, **kwargs):
+        if object_id == promise.promise_id:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic transient AI-self Promise read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_promise_read)
+    with pytest.raises(StoreError) as owner_error:
+        ai_self_memory_is_owned_by_user(
+            store,
+            evidence_ref.object_id,
+            ObjectType.EVIDENCE_SET.value,
+            evidence_payload,
+            owner_user_id="user_1",
+        )
+    assert owner_error.value.code is ErrorCode.STORAGE_FAILURE
+
+    with pytest.raises(StoreError) as point_error:
+        dimension_curve_point_is_admissible(
+            store,
+            point_payload,
+            expected_dimension="dim:ai_rapport_depth",
+            expected_owner_id="user_1",
+        )
+    assert point_error.value.code is ErrorCode.STORAGE_FAILURE
+    assert store.current_world_revision() == world_revision
+
+    # A confirmed missing pinned source still fails closed; it is not a transient
+    # infrastructure failure and must not become model-visible memory.
+    def missing_promise_read(object_id, **kwargs):
+        if object_id == promise.promise_id:
+            raise StoreError(
+                ErrorCode.NOT_FOUND,
+                "synthetic missing AI-self Promise source",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", missing_promise_read)
+    assert not ai_self_memory_is_owned_by_user(
+        store,
+        evidence_ref.object_id,
+        ObjectType.EVIDENCE_SET.value,
+        evidence_payload,
+        owner_user_id="user_1",
+    )
+    assert not dimension_curve_point_is_admissible(
+        store,
+        point_payload,
+        expected_dimension="dim:ai_rapport_depth",
+        expected_owner_id="user_1",
+    )
+
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    assert ai_self_memory_is_owned_by_user(
+        store,
+        evidence_ref.object_id,
+        ObjectType.EVIDENCE_SET.value,
+        evidence_payload,
+        owner_user_id="user_1",
+    )
+    assert dimension_curve_point_is_admissible(
+        store,
+        point_payload,
+        expected_dimension="dim:ai_rapport_depth",
+        expected_owner_id="user_1",
+    )
