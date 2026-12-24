@@ -404,7 +404,13 @@ class DimensionCurveTracker:
                 and existing_point.anomaly_flag == curve_point.anomaly_flag
                 and existing_point.anomaly_description == curve_point.anomaly_description
                 and existing_point.granularity == curve_point.granularity
-                and existing_point.metadata == curve_point.metadata
+                and {
+                    **dict(existing_point.metadata),
+                    "ai_self_owner_id": existing_point.metadata.get("ai_self_owner_id", "user_1"),
+                } == {
+                    **dict(curve_point.metadata),
+                    "ai_self_owner_id": curve_point.metadata.get("ai_self_owner_id", "user_1"),
+                }
             )
             if not same_identity:
                 raise ValueError(
