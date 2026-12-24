@@ -1970,6 +1970,7 @@ def test_reality_retry_recovers_attention_wake_after_post_commit_listener_failur
         "received_at": NOW + timedelta(minutes=2),
         "modality": "marker",
         "value": {"state_changed": True},
+        "provenance": {"state_changed": True},
     }
     original_get_payload = store.get_payload
     failed_once = {"value": False}
