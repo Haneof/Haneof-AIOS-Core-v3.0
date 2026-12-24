@@ -1010,7 +1010,7 @@ def test_rejected_ingest_audit_cannot_ground_claim_recall_or_summary_after_resta
     from aios_core.contracts.models import Dependency, Summary
     from aios_core.contracts.operations import OperationRequest
     from aios_core.contracts.refs import SourceRef
-    from aios_core.contracts.time import TimePrecision
+    from aios_core.contracts.time import TemporalExtent, TimePrecision
 
     summary_id = "sum_bypassed_failed_ingest_audit_001"
     summary_window = TemporalExtent(
