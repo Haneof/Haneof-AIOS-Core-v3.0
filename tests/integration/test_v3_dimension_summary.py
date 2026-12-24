@@ -4741,3 +4741,451 @@ def test_synthetic_scheduler_stales_nested_child_on_failure_then_rebuilds_parent
     assert len({item["object_id"] for item in final_child_stale_edges}) == len(
         final_child_stale_edges
     )
+
+
+
+def test_synthetic_scheduler_day_week_month_revalidates_month_after_week_failure_and_retry(
+    tmp_path,
+):
+    store, index, _ingest = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    week_start = DAY - timedelta(days=6)
+    month_start = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    month_end = datetime(2026, 10, 1, tzinfo=timezone.utc) - timedelta(microseconds=1)
+
+    day_input = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    day_initial = service.commit(
+        day_input,
+        content="synthetic_test_only initial day layer",
+        generated_at=DAY + timedelta(days=1),
+    )
+    week_input = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=week_start,
+        window_end=WINDOW_END,
+        include_summary_sources=True,
+    )
+    week_initial_sources = {
+        (source.object_id, source.revision)
+        for source in week_input.sources
+    }
+    assert (day_initial.object_id, day_initial.revision) in week_initial_sources
+    week_initial = service.commit(
+        week_input,
+        content="synthetic_test_only initial week layer",
+        generated_at=DAY + timedelta(days=1, minutes=1),
+    )
+    month_input = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="month",
+        window_start=month_start,
+        window_end=month_end,
+        include_summary_sources=True,
+    )
+    month_initial_sources = {
+        (source.object_id, source.revision)
+        for source in month_input.sources
+    }
+    assert (week_initial.object_id, week_initial.revision) in month_initial_sources
+    month_initial = service.commit(
+        month_input,
+        content="synthetic_test_only initial month layer",
+        generated_at=DAY + timedelta(days=1, minutes=2),
+    )
+
+    late = _commit_observation(
+        store,
+        object_id="obs_synthetic_day_week_month_late",
+        value="synthetic_test_only late source invalidates all three scales",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    index.catch_up()
+    calls = {"day": 0, "week": 0, "month": 0}
+
+    def fail_week_once(prepared):
+        calls[prepared.granularity] += 1
+        if prepared.granularity == "week" and calls["week"] == 1:
+            raise RuntimeError(
+                "synthetic_test_only injected week Summary generator failure"
+            )
+        return f"synthetic_test_only rebuilt {prepared.granularity} layer"
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=fail_week_once,
+        subject_id="user_1",
+    )
+    now = DAY + timedelta(days=12)
+    first_tick = scheduler.run_due(
+        now=now,
+        scales=(SummaryScale.DAY, SummaryScale.WEEK, SummaryScale.MONTH),
+        max_jobs=8,
+        dimensions=(INTERACTION_DIMENSION,),
+    )
+    assert calls == {"day": 1, "week": 1, "month": 1}
+    assert len(first_tick.failed) == 1
+    assert first_tick.failed[0].job.scale is SummaryScale.WEEK
+    assert "synthetic_test_only injected week Summary generator failure" in (
+        first_tick.failed[0].error
+    )
+
+    latest_day = store.get_payload(day_initial.object_id)
+    latest_week = store.get_payload(week_initial.object_id)
+    latest_month = store.get_payload(month_initial.object_id)
+    assert latest_day["revision"] == day_initial.revision + 2
+    assert latest_day["summary_status"] == "current"
+    assert late.object_id in {
+        (item["object_id"])
+        for item in latest_day["source_refs"]
+    }
+    assert latest_week["revision"] == week_initial.revision + 1
+    assert latest_week["summary_status"] == "stale"
+    assert latest_month["revision"] == month_initial.revision + 2
+    assert latest_month["summary_status"] == "current"
+
+    # A failed week must not remain a source of the current month. The month
+    # rebuild uses the fresh day layer and admissible leaves instead.
+    first_month_sources = {
+        (item["object_id"], item["revision"])
+        for item in latest_month["source_refs"]
+    }
+    assert (week_initial.object_id, week_initial.revision) not in first_month_sources
+    assert (
+        day_initial.object_id,
+        latest_day["revision"],
+    ) in first_month_sources
+    assert (late.object_id, late.revision) in first_month_sources
+
+    stale_week_ref = {
+        "object_id": week_initial.object_id,
+        "revision": latest_week["revision"],
+    }
+    stale_month_ref = {
+        "object_id": month_initial.object_id,
+        "revision": month_initial.revision + 1,
+    }
+    dependencies_after_first_tick = store.list_payloads(
+        object_type=ObjectType.DEPENDENCY
+    )
+
+    def edges_for(dependent_ref, dependency_type, dependencies):
+        return [
+            item for item in dependencies
+            if item.get("dependent_ref") == dependent_ref
+            and item.get("dependency_type") == dependency_type
+        ]
+
+    week_stale_edges = edges_for(
+        stale_week_ref,
+        "stale_summary_preserves_source",
+        dependencies_after_first_tick,
+    )
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in week_stale_edges
+    } == week_initial_sources
+    assert len(week_stale_edges) == len(week_initial_sources)
+    month_stale_edges = edges_for(
+        stale_month_ref,
+        "stale_summary_preserves_source",
+        dependencies_after_first_tick,
+    )
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in month_stale_edges
+    } == month_initial_sources
+    assert len(month_stale_edges) == len(month_initial_sources)
+
+    second_tick = scheduler.run_due(
+        now=now + timedelta(minutes=5),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK, SummaryScale.MONTH),
+        max_jobs=8,
+        dimensions=(INTERACTION_DIMENSION,),
+    )
+    assert second_tick.failed == ()
+    assert calls == {"day": 1, "week": 2, "month": 2}
+
+    rebuilt_day = store.get_payload(day_initial.object_id)
+    rebuilt_week = store.get_payload(week_initial.object_id)
+    rebuilt_month = store.get_payload(month_initial.object_id)
+    assert rebuilt_day["revision"] == day_initial.revision + 2
+    assert rebuilt_week["revision"] == week_initial.revision + 2
+    assert rebuilt_week["summary_status"] == "current"
+    assert rebuilt_month["revision"] == month_initial.revision + 4
+    assert rebuilt_month["summary_status"] == "current"
+    final_month_sources = {
+        (item["object_id"], item["revision"])
+        for item in rebuilt_month["source_refs"]
+    }
+    assert (week_initial.object_id, rebuilt_week["revision"]) in final_month_sources
+    assert (week_initial.object_id, week_initial.revision) not in final_month_sources
+
+    final_dependencies = store.list_payloads(object_type=ObjectType.DEPENDENCY)
+    month_current_edges = edges_for(
+        {
+            "object_id": month_initial.object_id,
+            "revision": rebuilt_month["revision"],
+        },
+        "summary_uses_source",
+        final_dependencies,
+    )
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in month_current_edges
+    } == final_month_sources
+    assert len(month_current_edges) == len(final_month_sources)
+    assert len({item["object_id"] for item in month_current_edges}) == len(
+        month_current_edges
+    )
+    month_stale_edges_after_retry = edges_for(
+        stale_month_ref,
+        "stale_summary_preserves_source",
+        final_dependencies,
+    )
+    assert len(month_stale_edges_after_retry) == len(month_initial_sources)
+
+
+def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_recovery(
+    tmp_path,
+):
+    db = tmp_path / "synthetic-two-ai-self-owners.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    week_start = DAY - timedelta(days=6)
+    owners = ("user_1", "user_2")
+
+    for owner in owners:
+        for suffix, hour in (("first", 8), ("second", 9)):
+            at = DAY + timedelta(hours=hour)
+            observation = Observation(
+                object_id=f"obs_synthetic_two_ai_self_{owner}_{suffix}",
+                subject_id=AI_SELF_SUBJECT_ID,
+                occurred=TemporalExtent.point(at),
+                learned_at=at,
+                recorded_at=at,
+                created_by="synthetic-test-two-ai-self-owners",
+                source_kind="test_external",
+                modality="text",
+                value=f"synthetic_test_only {owner} AI-Self source {suffix}",
+                metadata={
+                    "dimension": AI_SELF_MAINTENANCE_DIMENSION,
+                    "ai_self_owner_id": owner,
+                },
+            )
+            store.commit(
+                [observation],
+                OperationRequest(
+                    operation_name="test.synthetic_two_ai_self_owners.seed",
+                    expected_world_revision=store.current_world_revision(),
+                    reason="seed owner-isolated synthetic AI-Self sources",
+                    idempotency_key=f"synthetic-two-ai-self:{owner}:{suffix}",
+                    source_class=SourceClass.USER,
+                ),
+            )
+    index.rebuild()
+
+    def summary_service(owner):
+        return DimensionSummaryService(
+            store=store,
+            index=index,
+            subject_id=AI_SELF_SUBJECT_ID,
+            source_subject_ids=(AI_SELF_SUBJECT_ID,),
+            admission_subject_ids=(AI_SELF_SUBJECT_ID,),
+            ai_self_owner_id=owner,
+        )
+
+    initial_refs = {}
+    for owner in owners:
+        service = summary_service(owner)
+        day_input = service.prepare(
+            dimension=AI_SELF_MAINTENANCE_DIMENSION,
+            granularity="day",
+            window_start=DAY,
+            window_end=WINDOW_END,
+        )
+        assert day_input.sources
+        day_ref = service.commit(
+            day_input,
+            content=f"synthetic_test_only {owner} initial day Summary",
+            generated_at=DAY + timedelta(days=1),
+        )
+        week_input = service.prepare(
+            dimension=AI_SELF_MAINTENANCE_DIMENSION,
+            granularity="week",
+            window_start=week_start,
+            window_end=WINDOW_END,
+            include_summary_sources=True,
+        )
+        assert (day_ref.object_id, day_ref.revision) in {
+            (source.object_id, source.revision)
+            for source in week_input.sources
+        }
+        week_ref = service.commit(
+            week_input,
+            content=f"synthetic_test_only {owner} initial week Summary",
+            generated_at=DAY + timedelta(days=1, minutes=1),
+        )
+        initial_refs[owner] = (day_ref, week_ref)
+
+    late_at = DAY + timedelta(hours=11)
+    late = Observation(
+        object_id="obs_synthetic_two_ai_self_user_1_late",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(late_at),
+        learned_at=late_at,
+        recorded_at=late_at,
+        created_by="synthetic-test-two-ai-self-owners",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only user_1 late AI-Self source",
+        metadata={
+            "dimension": AI_SELF_MAINTENANCE_DIMENSION,
+            "ai_self_owner_id": "user_1",
+        },
+    )
+    store.commit(
+        [late],
+        OperationRequest(
+            operation_name="test.synthetic_two_ai_self_owners.late",
+            expected_world_revision=store.current_world_revision(),
+            reason="add a late source only to user_1 AI-Self",
+            idempotency_key="synthetic-two-ai-self:user_1:late",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+
+    class NoopDerivationScheduler:
+        def reconcile(self):
+            class Result:
+                examined = 0
+                scheduled = ()
+            return Result()
+
+        def ensure(self, _ref):
+            return None
+
+    def make_scheduler(owner, handler):
+        return MultiScaleSummaryScheduler(
+            store=store,
+            index=index,
+            summary_handler=handler,
+            subject_id=AI_SELF_SUBJECT_ID,
+            source_subject_ids=(AI_SELF_SUBJECT_ID,),
+            ai_self_owner_id=owner,
+            cognitive_derivation_scheduler=NoopDerivationScheduler(),
+        )
+
+    scheduler_user_1 = make_scheduler(
+        "user_1",
+        lambda prepared: (
+            f"synthetic_test_only user_1 rebuilt {prepared.granularity}"
+        ),
+    )
+    scheduler_user_2 = make_scheduler(
+        "user_2",
+        lambda prepared: (
+            f"synthetic_test_only user_2 rebuilt {prepared.granularity}"
+        ),
+    )
+    now = DAY + timedelta(days=8)
+
+    # Owner 2 is reconciled first and must remain untouched by owner 1's later
+    # stale/rebuild cycle, even though both share the same AI_SELF subject ID.
+    stable_user_2 = scheduler_user_2.run_due(
+        now=now,
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
+    )
+    day_2, week_2 = initial_refs["user_2"]
+    assert store.get_payload(day_2.object_id)["revision"] == day_2.revision
+    assert store.get_payload(week_2.object_id)["revision"] == week_2.revision
+    assert stable_user_2.failed == ()
+
+    changed_user_1 = scheduler_user_1.run_due(
+        now=now,
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
+    )
+    day_1, week_1 = initial_refs["user_1"]
+    assert changed_user_1.failed == ()
+    day_1_latest = store.get_payload(day_1.object_id)
+    week_1_latest = store.get_payload(week_1.object_id)
+    assert day_1_latest["revision"] == day_1.revision + 2
+    assert day_1_latest["summary_status"] == "current"
+    assert week_1_latest["revision"] == week_1.revision + 2
+    assert week_1_latest["summary_status"] == "current"
+    assert store.get_payload(day_2.object_id)["revision"] == day_2.revision
+    assert store.get_payload(week_2.object_id)["revision"] == week_2.revision
+
+    current_dependencies = store.list_payloads(object_type=ObjectType.DEPENDENCY)
+    for owner, (day_ref, week_ref) in initial_refs.items():
+        latest_day = store.get_payload(day_ref.object_id)
+        latest_week = store.get_payload(week_ref.object_id)
+        for summary_ref, payload in (
+            (day_ref, latest_day),
+            (week_ref, latest_week),
+        ):
+            if owner == "user_1":
+                assert payload["summary_status"] == "current"
+            else:
+                assert payload["summary_status"] == "current"
+            current_ref = {
+                "object_id": payload["object_id"],
+                "revision": payload["revision"],
+            }
+            current_edges = [
+                item for item in current_dependencies
+                if item.get("dependent_ref") == current_ref
+                and item.get("dependency_type") == "summary_uses_source"
+            ]
+            expected_sources = {
+                (item["object_id"], item["revision"])
+                for item in payload["source_refs"]
+            }
+            assert {
+                (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+                for item in current_edges
+            } == expected_sources
+            assert len(current_edges) == len(expected_sources)
+            assert all(item.get("subject_id") == AI_SELF_SUBJECT_ID for item in current_edges)
+            for item in current_edges:
+                source = store.get_payload(
+                    item["dependency_ref"]["object_id"],
+                    revision=item["dependency_ref"]["revision"],
+                )
+                source_owner = str(
+                    (source.get("metadata") or {}).get("ai_self_owner_id") or "user_1"
+                )
+                assert source_owner == owner
+
+    # Every stale preservation edge created by user_1's cycle must retain only
+    # user_1 source refs; user_2 must have no stale edges at all.
+    stale_edges = [
+        item for item in current_dependencies
+        if item.get("dependency_type") == "stale_summary_preserves_source"
+    ]
+    assert stale_edges
+    for item in stale_edges:
+        dependent = store.get_payload(
+            item["dependent_ref"]["object_id"],
+            revision=item["dependent_ref"]["revision"],
+        )
+        assert (dependent.get("metadata") or {}).get("ai_self_owner_id") == "user_1"
+        source = store.get_payload(
+            item["dependency_ref"]["object_id"],
+            revision=item["dependency_ref"]["revision"],
+        )
+        source_owner = str(
+            (source.get("metadata") or {}).get("ai_self_owner_id") or "user_1"
+        )
+        assert source_owner == "user_1"
