@@ -631,6 +631,12 @@ class RealityIngestService:
                     "id/revision arrived with different fact or adapter semantics"
                 )
             self._catch_up()
+            # The post-commit observer is replayed on exact retries. Its consumer
+            # must be idempotent (the resident attention listener uses deterministic
+            # Wake signal IDs), so a failure after the World commit cannot permanently
+            # lose derived wake/maintenance work.
+            existing_revision = int(existing.get("revision") or 1)
+            self._notify_observation(observation.object_id, existing_revision)
             return IngestReceipt(
                 observation_id=observation.object_id,
                 world_revision=int(self.store.current_world_revision()),
@@ -665,8 +671,10 @@ class RealityIngestService:
             ),
         )
         self._catch_up()
-        if not result.idempotent_replay:
-            self._notify_observation(observation.object_id, 1)
+        # Store-level idempotent replays can win a race after the initial
+        # existence check. Replay the observer for them as well; exact observer
+        # semantics are deduplicated by the downstream consumer.
+        self._notify_observation(observation.object_id, 1)
         return IngestReceipt(
             observation_id=observation.object_id,
             world_revision=result.world_revision,
