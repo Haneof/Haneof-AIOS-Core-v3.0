@@ -4932,6 +4932,23 @@ class FusedTurnRuntime:
             occurred_at=occurred_at,
         )
 
+    def _catch_up_memory_index(self) -> None:
+        """Do not begin ordinary-turn recall until the durable World is fully indexed."""
+        for _attempt in range(128):
+            if self.index.lag() == 0:
+                return
+            applied = self.index.catch_up()
+            remaining = self.index.lag()
+            if remaining == 0:
+                return
+            if applied <= 0:
+                raise RuntimeError(
+                    "search index has durable World lag but catch_up made no progress"
+                )
+        raise RuntimeError(
+            "search index did not reach the current World revision before memory recall"
+        )
+
     def run_turn(
         self,
         *,
@@ -5049,7 +5066,10 @@ class FusedTurnRuntime:
             user_text=user_input,
             occurred_at=occurred_at,
         )
-        self.index.catch_up()
+        # A single catch_up call applies at most 50,000 revisions. A restarted
+        # or rebuilt projection can be further behind; never select memory from
+        # a partial index on the first ordinary turn.
+        self._catch_up_memory_index()
 
         effective_token_budget = (
             self.context_controller.default_token_budget
@@ -5152,7 +5172,7 @@ class FusedTurnRuntime:
                     return selected, after_fingerprint
                 # Reconciliation can have written the missing CurvePoint; refresh
                 # its rebuildable projection before discarding this candidate bundle.
-                self.index.catch_up()
+                self._catch_up_memory_index()
             raise RuntimeError(
                 "AI-self Promise ledger kept changing during ordinary-turn memory recommendation"
             )

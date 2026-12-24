@@ -6485,3 +6485,102 @@ def test_synthetic_summary_unchanged_fast_path_reprepares_after_peer_promise_rac
         }
         for prepared in generated
     )
+
+
+
+def test_synthetic_first_turn_after_restart_recovers_ai_self_memory_and_fully_catches_up_index(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-restart-first-turn-memory-catchup.sqlite"
+    store = SQLiteWorldStore(db)
+    writer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    # Simulate a process crash after the durable Promise commit but before its
+    # separate EvidenceSet/CurvePoint projection commit.
+    monkeypatch.setattr(writer, "record_rapport_snapshot", lambda **_kwargs: None)
+    promise = writer.record_promise(
+        description="synthetic_test_only restart recovery Promise for first ordinary turn",
+        committed_at=datetime.now(timezone.utc) - timedelta(minutes=2),
+    )
+    assert writer._rapport_snapshot_reconciliation_pending is True
+    assert writer.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    ) == []
+
+    prior = ConversationIngestor(store, subject_id="user_1").commit_turn(
+        session_id="synthetic-restart-prior-session",
+        turn_index=1,
+        user_text="synthetic_test_only restart memory anchor: rapport_tier 亲和陪伴",
+        assistant_text="synthetic_test_only prior assistant echo is not a memory source",
+        occurred_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    index = WorldSearchIndex(db, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only first turn recovered durable memory"
+        ),
+        subject_id="user_1",
+    )
+
+    recovered_points = runtime.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(recovered_points) == 1
+    recovered_point = recovered_points[0]
+    assert recovered_point.source_evidence_set_ref is not None
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+
+    # Rebuildable index is deliberately empty while World and recovered CurvePoint
+    # are durable. The first pass only indexes one complete commit; subsequent
+    # catch_up passes must drain the remaining lag before recommendation begins.
+    index.drop_projection()
+    assert index.lag() > 0
+    original_catch_up = index.catch_up
+    catch_up_calls = {"count": 0}
+
+    def partial_first_catch_up(*, max_rows=50_000):
+        catch_up_calls["count"] += 1
+        if catch_up_calls["count"] == 1:
+            applied = original_catch_up(max_rows=1)
+            assert applied > 0
+            assert index.lag() > 0
+            return applied
+        return original_catch_up(max_rows=max_rows)
+
+    monkeypatch.setattr(index, "catch_up", partial_first_catch_up)
+    visible = {}
+
+    def model(snapshot):
+        ids = {card["object_id"] for card in snapshot.cockpit["memory_cards"]}
+        visible["ids"] = ids
+        assert recovered_point.object_id in ids
+        assert prior.user_observation_id in ids
+        assert promise.promise_id
+        return ModelDirective(
+            response="synthetic_test_only first turn recovered durable memory"
+        )
+
+    runtime.cognitive_runtime.model_handler = model
+    result = runtime.run_turn(
+        session_id="synthetic-restart-first-turn-current",
+        turn_index=1,
+        user_input="继续之前关于 rapport_tier 亲和陪伴的讨论",
+        current_topic="rapport_tier 亲和陪伴",
+        occurred_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+
+    assert result.runtime.response == (
+        "synthetic_test_only first turn recovered durable memory"
+    )
+    assert catch_up_calls["count"] >= 2
+    assert index.lag() == 0
+    assert recovered_point.object_id in visible["ids"]
+    assert prior.user_observation_id in visible["ids"]
