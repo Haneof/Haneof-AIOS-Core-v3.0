@@ -1374,6 +1374,124 @@ def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(t
         )
 
 
+@pytest.mark.parametrize(
+    "failure_point",
+    [
+        "evidence_read",
+        "source_read",
+        "evidence_admission",
+        "source_admission",
+    ],
+)
+def test_pinned_promise_context_propagates_non_not_found_storage_failures(
+    tmp_path,
+    monkeypatch,
+    failure_point,
+):
+    """Storage outages in any pinned-context read/admission step must not be hidden."""
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    db = tmp_path / "ai-self-context-storage-failure.sqlite"
+    store = SQLiteWorldStore(db)
+    now = NOW + timedelta(hours=1)
+    source = Observation(
+        object_id="obs_synthetic_test_only_ai_self_storage_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic test-only context storage failure fixture",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic test-only source for storage failure propagation",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.synthetic_ai_self_storage_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="synthetic test-only source for storage failure propagation",
+            idempotency_key="test:synthetic-ai-self-storage-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset_synthetic_test_only_ai_self_storage_context",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic test-only context storage failure fixture",
+        purpose="synthetic test-only pinned AI-self context",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="synthetic_test_only",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed.synthetic_ai_self_storage_context",
+            expected_world_revision=store.current_world_revision(),
+            reason="synthetic test-only EvidenceSet for storage failure propagation",
+            idempotency_key="test:synthetic-ai-self-storage-context",
+            source_class=SourceClass.USER,
+        ),
+    )
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    original_get_payload = store.get_payload
+    original_is_admitted = tracker.source_admission.is_admitted
+    calls = {"admission": 0}
+
+    def failing_get_payload(object_id, *args, **kwargs):
+        if (
+            failure_point == "evidence_read"
+            and object_id == evidence.object_id
+        ) or (
+            failure_point == "source_read"
+            and object_id == source.object_id
+        ):
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic test-only storage backend failure",
+            )
+        return original_get_payload(object_id, *args, **kwargs)
+
+    def failing_admission(object_id, object_type, payload, **kwargs):
+        calls["admission"] += 1
+        should_fail = (
+            failure_point == "evidence_admission" and calls["admission"] == 1
+        ) or (
+            failure_point == "source_admission" and calls["admission"] == 2
+        )
+        if should_fail:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic test-only source admission storage failure",
+            )
+        return original_is_admitted(
+            object_id,
+            object_type,
+            payload,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(store, "get_payload", failing_get_payload)
+    monkeypatch.setattr(tracker.source_admission, "is_admitted", failing_admission)
+
+    with pytest.raises(StoreError) as raised:
+        tracker._validate_pinned_context_evidence(
+            ObjectRef(object_id=evidence.object_id, revision=1),
+            known_at=now,
+        )
+    assert raised.value.code is ErrorCode.STORAGE_FAILURE
+
+
 def test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_restart(tmp_path):
     store = SQLiteWorldStore(tmp_path / "shared-ai-self-world.sqlite")
     event_at = datetime.now(timezone.utc)
