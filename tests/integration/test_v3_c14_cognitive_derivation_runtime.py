@@ -4006,6 +4006,9 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
             contaminated_relation.object_id,
             revision=1,
         )
+    assert exact_reader._follow_relation(
+        object_id=surviving_claim.claim_id,
+    ) == []
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._inspect_world_object(
             surviving_claim.evidence_set_id,
