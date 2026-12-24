@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ClaimType, KnowledgeState, ObjectType
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc
@@ -156,6 +157,11 @@ class AIWorldCognitionService:
             subject_id=user_id,
             allowed_subject_ids=(user_id, ai_subject_id),
         )
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(user_id, ai_subject_id),
+            summary_subject_ids=(user_id, ai_subject_id),
+        )
 
     def _subject_for(self, domain: AIWorldDomain) -> str:
         return self.user_id if domain in _USER_SCOPED_DOMAINS else self.ai_subject_id
@@ -229,6 +235,15 @@ class AIWorldCognitionService:
         if str(payload.get("subject_id") or "") != expected_subject:
             return None
         if str(payload.get("status") or "active") != "active":
+            return None
+        # AI-world claims are model-facing memory, not an alternate trust domain.
+        # Reuse the durable evidence-closure admission policy so a surviving
+        # active Claim cannot outlive a confirmed garbage source in either World.
+        if not self.source_admission.is_admitted(
+            str(payload.get("object_id") or ""),
+            ObjectType.CLAIM.value,
+            dict(payload),
+        ):
             return None
         if clean_scope is not None and metadata.get("scope_key") != clean_scope:
             return None
