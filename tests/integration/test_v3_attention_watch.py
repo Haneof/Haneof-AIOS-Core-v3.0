@@ -1909,3 +1909,132 @@ def test_attention_watch_current_propagates_storage_failures(tmp_path, monkeypat
     with pytest.raises(StoreError) as caught:
         runtime.attention_watches.current()
     assert caught.value.code is ErrorCode.STORAGE_FAILURE
+
+def test_reality_retry_recovers_attention_wake_after_post_commit_listener_failure(
+    tmp_path,
+    monkeypatch,
+):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index = _world(tmp_path)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(silence=True),
+    )
+    reason = Observation(
+        object_id="obs_attention_retry_listener_reason",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="attention-listener-retry-test",
+        source_kind="user_note",
+        modality="text",
+        value="Synthetic reason for the end-to-end listener retry watch.",
+        metadata={"dimension": "dim:listener_retry"},
+    )
+    store.commit(
+        [reason],
+        OperationRequest(
+            operation_name="test.seed.attention.listener.retry.reason",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed synthetic attention listener retry reason",
+            idempotency_key="seed-attention-listener-retry-reason",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    watch = runtime.attention_watches.create(
+        AttentionWatchRequest(
+            title="Synthetic listener retry watch",
+            dimensions=("dim:listener_retry",),
+            reason_refs=(ObjectRef(object_id=reason.object_id, revision=1),),
+            metadata_equals={"state_changed": True},
+            priority=70,
+        ),
+        created_at=NOW + timedelta(minutes=1),
+    )
+    adapter = SourceAdapterSpec(
+        adapter_id="attention.listener.retry.v1",
+        source_kind="system",
+        dimension="dim:listener_retry",
+        source_class=SourceClass.USER,
+        default_modality="marker",
+    )
+    payload = {
+        "external_record_id": "attention-listener-retry-fact",
+        "external_revision": "1",
+        "occurred_at": NOW + timedelta(minutes=2),
+        "received_at": NOW + timedelta(minutes=2),
+        "modality": "marker",
+        "value": {"state_changed": True},
+    }
+    original_get_payload = store.get_payload
+    failed_once = {"value": False}
+
+    def fail_first_watch_read(object_id, **kwargs):
+        if object_id == watch.task_id and not failed_once["value"]:
+            failed_once["value"] = True
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic one-time watch read failure after Observation commit",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_first_watch_read)
+    with pytest.raises(StoreError) as caught:
+        runtime.reality_ingest.ingest_mapping(adapter, payload, failure_time=NOW)
+    assert caught.value.code is ErrorCode.STORAGE_FAILURE
+    assert failed_once["value"] is True
+    assert runtime.wake_bus.pending_wakes() == ()
+
+    persisted = [
+        item for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+        if (item.get("metadata") or {}).get("external_record_id")
+        == payload["external_record_id"]
+    ]
+    assert len(persisted) == 1
+    observation_id = persisted[0]["object_id"]
+    committed_world_revision = store.current_world_revision()
+
+    # The exact retry reuses the committed Observation but replays the
+    # post-commit listener. The transient watch read has recovered, so Wake
+    # creation now completes without writing a failure audit or new fact.
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    retry = runtime.reality_ingest.ingest_mapping(adapter, payload, failure_time=NOW)
+    assert retry.observation_id == observation_id
+    assert retry.reused_existing is True
+    assert store.current_world_revision() > committed_world_revision
+    pending = runtime.wake_bus.pending_wakes()
+    assert len(pending) == 1
+    assert pending[0].wake_source is WakeSource.WATCH_MATCH
+    assert {
+        ref.object_id for ref in pending[0].evidence_refs
+    } == {watch.task_id, observation_id}
+
+    # Replaying again is exact and cannot duplicate the pending Wake or advance
+    # its revision.
+    wake_ref = ObjectRef(object_id=pending[0].object_id, revision=pending[0].revision)
+    after_wake_revision = store.current_world_revision()
+    replay = runtime.reality_ingest.ingest_mapping(adapter, payload, failure_time=NOW)
+    assert replay.reused_existing is True
+    assert store.current_world_revision() == after_wake_revision
+    pending_after_replay = runtime.wake_bus.pending_wakes()
+    assert len(pending_after_replay) == 1
+    assert pending_after_replay[0].object_id == wake_ref.object_id
+    assert pending_after_replay[0].revision == wake_ref.revision
+    assert not [
+        item for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+        if item.get("modality") == "adapter_failure"
+        and (item.get("value") or {}).get("external_record_id")
+        == payload["external_record_id"]
+    ]
