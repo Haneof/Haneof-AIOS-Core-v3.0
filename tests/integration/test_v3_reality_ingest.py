@@ -1026,7 +1026,16 @@ def test_rejected_ingest_audit_cannot_ground_claim_recall_or_summary_after_resta
         for item in store.list_payloads(subject_id="user_1")
     )
 
-    search_query = "raw camera payload rejected camera-raw-blocked-49018"
+    search_query = "camera-raw-blocked-49018"
+    raw_index_candidates = index.recall_candidates(
+        search_query,
+        subject="user_1",
+        object_types=(ObjectType.OBSERVATION.value,),
+        limit=10,
+    )
+    assert receipt.audit_observation_id in {
+        hit.object_id for hit in raw_index_candidates.hits
+    }
 
     def search_model(snapshot):
         if not snapshot.capability_history:
