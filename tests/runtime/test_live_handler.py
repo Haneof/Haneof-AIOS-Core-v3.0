@@ -136,6 +136,38 @@ def test_cli_handler_exposes_provider_durable_fact_extractor(monkeypatch: pytest
     assert calls == [("我长期维护 AIOS。", "我会持续协助维护。")]
 
 
+def test_cli_handler_forwards_current_claims_to_capable_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, tuple[dict[str, object], ...]]] = []
+    current_claims = ({"claim_id": "synthetic-claim-001", "content": "synthetic durable claim"},)
+
+    def extractor(
+        user_input: str,
+        assistant_text: str,
+        *,
+        current_claims: Sequence[Mapping[str, object]],
+    ) -> list[dict[str, object]]:
+        calls.append((user_input, assistant_text, tuple(current_claims)))
+        return [{"domain": "user_understanding", "statement": "synthetic updated claim"}]
+
+    def provider_handler(_snapshot):
+        return None
+
+    provider_handler.extract_durable_facts = extractor  # type: ignore[attr-defined]
+    monkeypatch.setattr(live_handler, "_cached", provider_handler)
+
+    result = live_handler.handler.extract_durable_facts(
+        "synthetic current input",
+        "synthetic assistant response",
+        current_claims=current_claims,
+    )
+    assert result == [
+        {"domain": "user_understanding", "statement": "synthetic updated claim"}
+    ]
+    assert calls == [
+        ("synthetic current input", "synthetic assistant response", current_claims)
+    ]
+
+
 def test_cli_handler_extraction_fails_loudly_when_provider_has_no_extractor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
