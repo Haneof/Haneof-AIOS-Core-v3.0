@@ -15,6 +15,7 @@ from typing import Any, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     ErrorCode,
     MaintenanceClass,
@@ -168,6 +169,11 @@ class ConversationContinuityService:
         self.store = store
         self.index = index
         self.subject_id = subject_id.strip()
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(self.subject_id,),
+            summary_subject_ids=(self.subject_id,),
+        )
 
     def _catch_up(self) -> None:
         if self.index is not None:
@@ -215,6 +221,12 @@ class ConversationContinuityService:
         ):
             metadata = payload.get("metadata") or {}
             if metadata.get("dimension") != INTERACTION_DIMENSION:
+                continue
+            if not self.source_admission.is_admitted(
+                str(payload.get("object_id") or ""),
+                ObjectType.OBSERVATION.value,
+                payload,
+            ):
                 continue
             if str(metadata.get("session_id") or "") != session:
                 continue
@@ -336,6 +348,12 @@ class ConversationContinuityService:
             if str(metadata.get("session_id") or "") != session:
                 continue
             if str(payload.get("summary_status") or "") == SummaryStatus.STALE.value:
+                continue
+            if not self.source_admission.is_admitted(
+                str(payload.get("object_id") or ""),
+                ObjectType.SUMMARY.value,
+                payload,
+            ):
                 continue
             try:
                 turn_start = int(metadata["turn_start"])
@@ -505,6 +523,12 @@ class ConversationContinuityService:
                 raise ValueError("round summary source turn identity changed")
             if str(metadata.get("role") or "") != source.role:
                 raise ValueError("round summary source role identity changed")
+            if not self.source_admission.is_admitted(
+                source.object_id,
+                ObjectType.OBSERVATION.value,
+                payload,
+            ):
+                raise ValueError("round summary source rejected by source admission policy")
 
         object_id = _stable_id(
             "sum_conv_round",
@@ -689,6 +713,12 @@ class ConversationContinuityService:
                 continue
             if str(payload.get("summary_status") or "") == SummaryStatus.STALE.value:
                 continue
+            if not self.source_admission.is_admitted(
+                hit.object_id,
+                ObjectType.SUMMARY.value,
+                payload,
+            ):
+                continue
             result.append(
                 {
                     "object_ref": {
@@ -721,6 +751,12 @@ class ConversationContinuityService:
             raise ValueError("summary belongs to another subject")
         if metadata.get("summary_kind") != ROUND_SUMMARY_KIND:
             raise ValueError("summary is not a conversation round summary")
+        if not self.source_admission.is_admitted(
+            summary_id,
+            ObjectType.SUMMARY.value,
+            payload,
+        ):
+            raise ValueError("conversation summary rejected by source admission policy")
 
         messages: list[ConversationMessage] = []
         for ref in payload.get("source_refs") or []:
@@ -732,6 +768,12 @@ class ConversationContinuityService:
                 raise ValueError(
                     "conversation summary source crosses the continuity subject scope"
                 )
+            if not self.source_admission.is_admitted(
+                str(ref["object_id"]),
+                ObjectType.OBSERVATION.value,
+                raw,
+            ):
+                raise ValueError("conversation raw source rejected by source admission policy")
             raw_meta = raw.get("metadata") or {}
             messages.append(
                 ConversationMessage(
