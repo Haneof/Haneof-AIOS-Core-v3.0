@@ -77,7 +77,7 @@ from aios_core.policy import (
     CognitivePolicyUpdateRequest,
 )
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
-from aios_core.query.search import WorldSearchIndex
+from aios_core.query.search import WorldSearchIndex, derive_dimension
 from aios_core.query.vector_index import WorldVectorIndex
 from aios_core.recommendation.proactive import (
     ProactiveMemoryRecommender,
@@ -3119,8 +3119,11 @@ class FusedTurnRuntime:
         metadata = summary_payload.get("metadata")
         if not isinstance(metadata, Mapping):
             return False
-        dimension = str(metadata.get("dimension") or "").strip()
-        if not dimension:
+        dimension = derive_dimension(
+            dict(summary_payload),
+            ObjectType.SUMMARY.value,
+        ).strip()
+        if not dimension or dimension == "dim_unclassified":
             return False
         summary_time = summary_payload.get("summary_time")
         if not isinstance(summary_time, Mapping):
@@ -3296,7 +3299,10 @@ class FusedTurnRuntime:
                         or source_id == summary_id
                         or source_payload.get("summary_status") != "current"
                         or source_payload.get("status", "active") != "active"
-                        or source_metadata.get("dimension") != dimension
+                        or derive_dimension(
+                            dict(source_payload),
+                            ObjectType.SUMMARY.value,
+                        ) != dimension
                     ):
                         continue
                     child_rank = scale_rank.get(

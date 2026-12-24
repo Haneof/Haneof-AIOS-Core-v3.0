@@ -6859,3 +6859,90 @@ def test_synthetic_summary_freshness_fails_closed_when_large_window_search_page_
         summary_payload,
         as_of=cutoff,
     ) is False
+
+
+
+def test_synthetic_ordinary_turn_recovers_ai_rapport_antecedent_end_to_end_with_owner_isolation(
+    tmp_path,
+):
+    db = tmp_path / "synthetic-ordinary-turn-rapport-antecedent-e2e.sqlite"
+    store = SQLiteWorldStore(db)
+    cutoff = NOW + timedelta(minutes=5)
+    tracker = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    receipt = tracker.record_promise(
+        description=(
+            "synthetic_test_only end-to-end AI-self Rapport continuity anchor "
+            "for a cross-session elliptical follow-up"
+        ),
+        committed_at=cutoff - timedelta(minutes=2),
+    )
+    point = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )[-1]
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    seen = {}
+
+    def model(snapshot):
+        topic_state = snapshot.cockpit["task_context"]["topic_state"]
+        cards = snapshot.cockpit["memory_cards"]
+        seen["topic_state"] = topic_state
+        seen["cards"] = cards
+        assert topic_state["antecedent_recall_needed"] is True
+        assert topic_state["history_may_help"] is True
+        assert any(
+            item["object_id"] == point.object_id
+            and item["match_reason"] == "ai_self_rapport_antecedent"
+            for item in cards
+        )
+        return ModelDirective(
+            response="synthetic_test_only recovered Rapport reached ordinary-turn model"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    result = runtime.run_turn(
+        session_id="synthetic-rapport-cross-session-current",
+        turn_index=1,
+        user_input="继续",
+        current_topic=None,
+        occurred_at=cutoff,
+    )
+
+    assert receipt.promise_id
+    assert result.runtime.response == (
+        "synthetic_test_only recovered Rapport reached ordinary-turn model"
+    )
+    assert any(
+        item["object_id"] == point.object_id
+        for item in result.context.model_dump(mode="python")["memory_cards"]
+    )
+    assert result.recommendation.reason in {
+        "cross_session_antecedent_candidates",
+        "topic_matched_history_with_antecedent_candidates",
+    }
+
+    # AI_SELF_SUBJECT_ID is a shared structural subject; its Rapport projection
+    # must still be owner-scoped to the user whose Promise ledger produced it.
+    other_user_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_2",
+    )
+    point_payload = store.get_payload(point.object_id, revision=point.revision)
+    assert other_user_runtime._recommendation_source_is_admitted(
+        point.object_id,
+        ObjectType.DIMENSION_CURVE_POINT.value,
+        point_payload,
+        knowledge_cutoff=cutoff,
+    ) is False
