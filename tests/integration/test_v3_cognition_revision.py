@@ -650,6 +650,208 @@ def test_historical_revision_does_not_borrow_future_dependency_grounding(tmp_pat
     assert after["revision"] == 1
     assert after["content"] == before["content"]
 
+@pytest.mark.parametrize(
+    "operation_kind",
+    ["writeback", "revision_counter", "revision_retract"],
+)
+@pytest.mark.parametrize(
+    "counter_timing",
+    ["known_then_garbage", "not_yet_known"],
+)
+def test_counter_evidence_is_negative_only_and_respects_decision_cutoff(
+    tmp_path,
+    operation_kind,
+    counter_timing,
+):
+    """Synthetic counter sources may be garbage, but cannot come from the future."""
+    from aios_core.cleaning import GarbageReviewService
+    from aios_core.contracts.enums import ErrorCode
+
+    db = tmp_path / f"counter-cutoff-{operation_kind}-{counter_timing}.sqlite"
+    store = SQLiteWorldStore(db)
+    decision_cutoff = NOW + timedelta(minutes=10)
+
+    def synthetic_observation(object_id, value, learned_at):
+        return Observation(
+            object_id=object_id,
+            subject_id="user_1",
+            occurred=TemporalExtent.point(learned_at),
+            learned_at=learned_at,
+            recorded_at=learned_at,
+            created_by="synthetic test-only counter cutoff fixture",
+            source_kind="conversation",
+            modality="text",
+            value=value,
+            metadata={
+                "dimension": "dim:user_ai_interaction",
+                "synthetic_test_only": True,
+            },
+        )
+
+    clean_source = synthetic_observation(
+        "obs_synthetic_test_only_counter_cutoff_positive",
+        "synthetic test-only positive support known before the decision",
+        NOW - timedelta(hours=3),
+    )
+    garbage_counter_source = synthetic_observation(
+        "obs_synthetic_test_only_counter_cutoff_garbage",
+        "synthetic test-only negative evidence later confirmed as garbage",
+        NOW - timedelta(hours=4),
+    )
+    future_counter_source = synthetic_observation(
+        "obs_synthetic_test_only_counter_cutoff_future",
+        "synthetic test-only counter source learned after the decision",
+        decision_cutoff + timedelta(minutes=5),
+    )
+    store.commit(
+        [clean_source, garbage_counter_source, future_counter_source],
+        OperationRequest(
+            operation_name="test.seed.synthetic_counter_cutoff_sources",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic test-only positive, garbage-counter and future-counter sources",
+            idempotency_key="test:synthetic-counter-cutoff-sources",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    writer = CognitionWritebackService(store=store, index=index)
+    clean_ref = ObjectRef(object_id=clean_source.object_id, revision=1)
+    garbage_counter_ref = ObjectRef(
+        object_id=garbage_counter_source.object_id,
+        revision=1,
+    )
+    future_counter_ref = ObjectRef(
+        object_id=future_counter_source.object_id,
+        revision=1,
+    )
+
+    # Establish a durable audit Claim while its source is still admissible.
+    audit_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="synthetic test-only audit Claim for later garbage confirmation",
+            evidence_refs=(garbage_counter_ref,),
+            confidence=0.9,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW + timedelta(minutes=1),
+    )
+
+    target = None
+    if operation_kind != "writeback":
+        target = writer.commit_claim(
+            ClaimWriteRequest(
+                content="synthetic test-only pre-existing Claim for replacement/retraction",
+                evidence_refs=(clean_ref,),
+                confidence=0.8,
+                dimension="dim:ai_user_understanding",
+            ),
+            learned_at=NOW + timedelta(minutes=2),
+        )
+
+    # The garbage decision is deliberately later than decision_cutoff. It must
+    # not erase a historical negative source, nor authorize a future source.
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=audit_claim.claim_id, revision=1),
+        record_refs=(garbage_counter_ref,),
+        candidate_reason="synthetic test-only transient counter source",
+        submitted_at=decision_cutoff + timedelta(minutes=1),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="synthetic test-only later independent confirmation of garbage",
+        reviewed_at=decision_cutoff + timedelta(minutes=2),
+        reviewer_id="synthetic-test-only-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    ).is_admitted(
+        garbage_counter_source.object_id,
+        "observation",
+        store.get_payload(garbage_counter_source.object_id, revision=1),
+    ) is False
+
+    selected_counter_ref = (
+        garbage_counter_ref
+        if counter_timing == "known_then_garbage"
+        else future_counter_ref
+    )
+    before_world_revision = store.current_world_revision()
+
+    if operation_kind == "writeback":
+        action = lambda: writer.commit_claim(
+            ClaimWriteRequest(
+                content="synthetic test-only Claim with a separately labeled negative source",
+                evidence_refs=(clean_ref,),
+                counter_evidence_refs=(selected_counter_ref,),
+                confidence=0.85,
+                dimension="dim:ai_user_understanding",
+            ),
+            learned_at=decision_cutoff,
+        )
+    elif operation_kind == "revision_counter":
+        action = lambda: CognitionRevisionService(store=store, index=index).apply(
+            ClaimRevisionRequest(
+                target_ref=ObjectRef(object_id=target.claim_id, revision=1),
+                mode="revise",
+                reason="synthetic test-only replacement with separate negative evidence",
+                evidence_refs=(clean_ref,),
+                counter_evidence_refs=(selected_counter_ref,),
+                replacement_content="synthetic test-only replacement supported by clean evidence",
+            ),
+            changed_at=decision_cutoff,
+        )
+    else:
+        # In retract mode evidence_refs are deliberately the negative channel;
+        # rejecting known garbage here would make garbage retraction self-blocking.
+        action = lambda: CognitionRevisionService(store=store, index=index).apply(
+            ClaimRevisionRequest(
+                target_ref=ObjectRef(object_id=target.claim_id, revision=1),
+                mode="retract",
+                reason="synthetic test-only retraction grounded in negative evidence",
+                evidence_refs=(selected_counter_ref,),
+            ),
+            changed_at=decision_cutoff,
+        )
+
+    if counter_timing == "not_yet_known":
+        with pytest.raises(StoreError) as raised:
+            action()
+        assert raised.value.code is ErrorCode.NOT_FOUND
+        assert store.current_world_revision() == before_world_revision
+        if target is not None:
+            assert store.get_payload(target.claim_id)["revision"] == 1
+        return
+
+    receipt = action()
+    if operation_kind == "writeback":
+        persisted_claim = store.get_payload(receipt.claim_id)
+        counter_set_ref = persisted_claim["counter_evidence_set_refs"][0]
+    elif operation_kind == "revision_counter":
+        persisted_claim = store.get_payload(target.claim_id)
+        assert persisted_claim["revision"] == 2
+        counter_set_ref = persisted_claim["counter_evidence_set_refs"][-1]
+    else:
+        persisted_claim = store.get_payload(target.claim_id)
+        assert persisted_claim["revision"] == 2
+        counter_set_ref = persisted_claim["counter_evidence_set_refs"][-1]
+
+    counter_set = store.get_payload(
+        counter_set_ref["object_id"],
+        revision=counter_set_ref["revision"],
+    )
+    assert counter_set["counter_refs"] == [
+        {"object_id": garbage_counter_source.object_id, "revision": 1}
+    ]
+    assert counter_set["member_refs"] == [
+        {"object_id": garbage_counter_source.object_id, "revision": 1}
+    ]
+
+
 def test_exact_revision_replay_propagates_dependent_read_storage_failure(
     tmp_path, monkeypatch
 ):
