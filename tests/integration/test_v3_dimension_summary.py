@@ -3061,6 +3061,74 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
         for item in latest_summary_a["source_refs"]
     }
     assert latest_a_refs == refreshed_a_refs
+
+    # Audit the dependency graph by exact Summary revision. The old CURRENT
+    # revision's original edges remain immutable history; the STALE revision
+    # gets one preservation edge per old source, and the rebuilt CURRENT
+    # revision gets exactly one summary_uses_source edge per refreshed source.
+    dependency_rows = store.list_payloads(object_type=ObjectType.DEPENDENCY)
+    def edges_for(summary_id, revision, edge_type):
+        return [
+            item for item in dependency_rows
+            if item.get("dependency_type") == edge_type
+            and item.get("dependent_ref") == {
+                "object_id": summary_id,
+                "revision": revision,
+            }
+        ]
+
+    stale_edges = edges_for(
+        summary_a.object_id,
+        stale_summary_a["revision"],
+        "stale_summary_preserves_source",
+    )
+    assert len(stale_edges) == len(payload_a["source_refs"])
+    assert {
+        (edge["dependency_ref"]["object_id"], edge["dependency_ref"]["revision"])
+        for edge in stale_edges
+    } == {
+        (ref["object_id"], ref["revision"])
+        for ref in payload_a["source_refs"]
+    }
+    assert len({
+        (edge["dependency_ref"]["object_id"], edge["dependency_ref"]["revision"])
+        for edge in stale_edges
+    }) == len(stale_edges)
+    assert not edges_for(
+        summary_a.object_id,
+        stale_summary_a["revision"],
+        "summary_uses_source",
+    )
+
+    current_edges = edges_for(
+        summary_a.object_id,
+        latest_summary_a["revision"],
+        "summary_uses_source",
+    )
+    assert len(current_edges) == len(latest_a_refs)
+    assert {
+        (edge["dependency_ref"]["object_id"], edge["dependency_ref"]["revision"])
+        for edge in current_edges
+    } == latest_a_refs
+    assert len({
+        (edge["dependency_ref"]["object_id"], edge["dependency_ref"]["revision"])
+        for edge in current_edges
+    }) == len(current_edges)
+    assert not edges_for(
+        summary_a.object_id,
+        latest_summary_a["revision"],
+        "stale_summary_preserves_source",
+    )
+    assert all(
+        edge["subject_id"] == latest_summary_a["subject_id"]
+        for edge in (*stale_edges, *current_edges)
+    )
+    assert not any(
+        (edge["dependency_ref"]["object_id"], edge["dependency_ref"]["revision"])
+        in refs_b
+        for edge in (*stale_edges, *current_edges)
+    )
+
     # User 2's Promise, point and Summary are not rewritten by user 1's offset.
     assert store.get_payload(promise_b.promise_id)["metadata"]["promise_status"] == "promised"
     assert store.get_payload(summary_b.object_id)["revision"] == 1

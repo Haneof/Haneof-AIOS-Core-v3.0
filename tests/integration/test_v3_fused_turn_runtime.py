@@ -6946,3 +6946,81 @@ def test_synthetic_ordinary_turn_recovers_ai_rapport_antecedent_end_to_end_with_
         point_payload,
         knowledge_cutoff=cutoff,
     ) is False
+
+
+
+def test_synthetic_ordinary_turn_reselects_after_non_promise_source_arrives_during_context_assembly(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-final-world-snapshot-fence.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    cutoff = NOW + timedelta(minutes=10)
+    peer_ingestor = ConversationIngestor(store, subject_id="user_1")
+    peer_result = {}
+    assemblies = {"count": 0}
+    model_observed = {"ids": set()}
+
+    def model(snapshot):
+        ids = {
+            item["object_id"]
+            for item in snapshot.cockpit["memory_cards"]
+        }
+        model_observed["ids"].update(ids)
+        assert peer_result["turn"].user_observation_id in ids
+        return ModelDirective(
+            response="synthetic_test_only non-Promise source reached final model handoff"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    original_assemble = runtime.context_controller.assemble
+
+    def commit_peer_after_context_assembly(**kwargs):
+        assembled = original_assemble(**kwargs)
+        assemblies["count"] += 1
+        if assemblies["count"] == 1:
+            # This is a durable Observation write, deliberately not an AI-Self
+            # Promise update. Promise fingerprint alone cannot detect this race.
+            peer_result["turn"] = peer_ingestor.commit_turn(
+                session_id="synthetic-peer-memory-source",
+                turn_index=1,
+                user_text=(
+                    "synthetic_test_only cobalt archive retrieval detail "
+                    "arrived after the first prompt context was assembled"
+                ),
+                assistant_text="synthetic assistant echo is not a memory source",
+                occurred_at=cutoff - timedelta(minutes=1),
+            )
+        return assembled
+
+    monkeypatch.setattr(
+        runtime.context_controller,
+        "assemble",
+        commit_peer_after_context_assembly,
+    )
+    result = runtime.run_turn(
+        session_id="synthetic-current-world-fence",
+        turn_index=1,
+        user_input="我们之前讨论的 cobalt archive retrieval",
+        occurred_at=cutoff,
+    )
+
+    assert result.runtime.response == (
+        "synthetic_test_only non-Promise source reached final model handoff"
+    )
+    assert assemblies["count"] == 2
+    assert (
+        peer_result["turn"].user_observation_id
+        in {
+            item.object_id
+            for item in result.recommendation.cards
+        }
+    )
+    assert peer_result["turn"].user_observation_id in model_observed["ids"]
+    assert index.lag() == 0

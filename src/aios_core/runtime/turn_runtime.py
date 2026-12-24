@@ -5601,17 +5601,28 @@ class FusedTurnRuntime:
         extracted_facts: tuple[dict[str, Any], ...] = ()
         extraction_error: str | None = None
         try:
-            # Context assembly itself can race a peer Promise write. Revalidate at
-            # the last Core boundary before handing memory to the model; if the
-            # token moved, rebuild both recommendation cards and the AI-self identity
-            # snapshot instead of delivering a mixed-generation cockpit.
+            # Context assembly can race any durable memory write, not only a
+            # Promise update. The World revision fences Observation/Claim/Summary
+            # revisions and retractions; the index watermark fences projection lag.
+            # The Promise fingerprint remains necessary because a peer tracker may
+            # need to repair its separate owner-local CurvePoint projection.
             for _attempt in range(3):
                 final_fingerprint = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
-                if final_fingerprint == recommendation_snapshot_fingerprint:
+                final_world_revision = int(self.store.current_world_revision())
+                final_index_watermark = int(self.index.watermark())
+                stable_world_snapshot = (
+                    recommendation.world_revision == final_world_revision
+                    and recommendation.index_watermark == final_index_watermark
+                    and self.index.lag() == 0
+                )
+                if (
+                    final_fingerprint == recommendation_snapshot_fingerprint
+                    and stable_world_snapshot
+                ):
                     break
-                self.index.catch_up()
+                self._catch_up_memory_index()
                 recommendation, recommendation_snapshot_fingerprint = (
                     _select_stable_recommendation()
                 )
@@ -5619,7 +5630,7 @@ class FusedTurnRuntime:
                 context = _assemble_prompt_context()
             else:
                 raise RuntimeError(
-                    "AI-self Promise ledger kept changing before ordinary-turn model delivery"
+                    "memory source World revision kept changing before ordinary-turn model delivery"
                 )
             runtime_result = self.cognitive_runtime.run_turn(
                 user_input,
