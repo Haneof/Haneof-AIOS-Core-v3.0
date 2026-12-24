@@ -35,6 +35,7 @@ already applies.
 
 from __future__ import annotations
 
+import inspect
 import os
 import urllib.parse
 from typing import Any, Callable, Final, Mapping, Sequence
@@ -209,9 +210,27 @@ def _extract_durable_facts(
         raise RuntimeError(
             "configured live model handler does not expose extract_durable_facts"
         )
-    return extractor(
-        user_input, assistant_text, current_claims=current_claims
-    )
+    # New providers may consume current Claim cards, while older provider
+    # adapters intentionally expose the original two-positional-argument
+    # contract. Inspect the callable rather than catching TypeError, so a
+    # TypeError raised inside provider logic is never mistaken for an old API.
+    try:
+        parameters = inspect.signature(extractor).parameters.values()
+        accepts_current_claims = any(
+            parameter.name == "current_claims"
+            or parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+    except (TypeError, ValueError):
+        # Some opaque extension callables do not expose a signature. Preserve
+        # the richer contract for those; any genuine call error must propagate.
+        accepts_current_claims = True
+
+    if accepts_current_claims:
+        return extractor(
+            user_input, assistant_text, current_claims=current_claims
+        )
+    return extractor(user_input, assistant_text)
 
 
 # HeadlessCore discovers optional T2' functionality on the configured callable.
