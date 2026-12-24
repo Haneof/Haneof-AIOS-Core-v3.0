@@ -3815,8 +3815,16 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         second_garbage_source.object_id,
         revision=second_garbage_source.revision,
     )["object_id"] == second_garbage_source.object_id
+    historical_claims = exact_reader._compare_claims(
+        [{"object_id": claim.claim_id, "revision": 1}]
+    )
+    assert historical_claims[0]["claim"]["object_id"] == claim.claim_id
 
     exact_reader._active_turn_time = NOW + timedelta(minutes=20)
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._compare_claims(
+            [{"object_id": claim.claim_id, "revision": 1}]
+        )
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._inspect_world_object(
             garbage_source.object_id,
