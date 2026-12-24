@@ -3099,6 +3099,12 @@ class FusedTurnRuntime:
             )
             if payload.get("object_type") != ObjectType.CLAIM.value:
                 raise ValueError("compare_claims accepts only Claim references")
+            if not self._admit_memory_source(
+                ref.object_id,
+                ObjectType.CLAIM.value,
+                payload,
+            ):
+                raise ValueError("Claim rejected by source admission policy")
             result.append(
                 {
                     "claim": payload,
