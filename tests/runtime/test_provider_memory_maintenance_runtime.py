@@ -999,3 +999,120 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+@pytest.mark.parametrize(
+    ("error_code", "should_raise"),
+    [
+        ("NOT_FOUND", False),
+        ("STORAGE_FAILURE", True),
+    ],
+)
+def test_t2_evidence_preview_only_swallows_missing_pinned_sources(
+    tmp_path,
+    error_code,
+    should_raise,
+):
+    from aios_core.contracts.enums import ErrorCode, SourceClass
+    from aios_core.contracts.models import EvidenceSet, Observation, ObjectRef
+    from aios_core.contracts.operations import OperationRequest
+    from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
+    from aios_core.storage.sqlite_store import StoreError
+
+    learned_at = START + timedelta(hours=3)
+    store = SQLiteWorldStore(tmp_path / f"t2-source-error-{error_code.lower()}.sqlite")
+    index = WorldSearchIndex(store.db_path, store=store)
+    source = Observation(
+        object_id="obs:t2-source-error",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:t2_source_error",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic pinned source for storage error classification",
+        metadata={"dimension": "dim:user_understanding"},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_t2_source_error",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic pinned source",
+            idempotency_key=f"test:t2-source-error:{error_code}",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset:t2-source-error",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:t2_source_error",
+        purpose="synthetic evidence for storage error classification",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=learned_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        support_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.t2_source_error.v1",
+        metadata={"dimension": "dim:user_understanding"},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_t2_source_error_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist synthetic pinned evidence",
+            idempotency_key=f"test:t2-source-error-evidence:{error_code}",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.rebuild()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic source error fixture"),
+        subject_id="user_1",
+    )
+
+    class FailingSourceView:
+        def get_payload(self, object_id, **kwargs):
+            if object_id == source.object_id:
+                raise StoreError(
+                    ErrorCode(error_code),
+                    "synthetic pinned-source read failure",
+                    context={"object_id": object_id},
+                )
+            return store.get_payload(object_id, **kwargs)
+
+    runtime._active_turn_time = learned_at + timedelta(seconds=1)
+    claim_payload = {
+        "subject_id": "user_1",
+        "metadata": {"dimension": "dim:user_understanding"},
+        "support_evidence_set_refs": [
+            {"object_id": evidence.object_id, "revision": 1}
+        ],
+        "counter_evidence_set_refs": [],
+    }
+
+    if should_raise:
+        with pytest.raises(StoreError) as caught:
+            runtime._t2_claim_evidence_context(
+                claim_payload,
+                store=FailingSourceView(),
+            )
+        assert caught.value.code is ErrorCode.STORAGE_FAILURE
+    else:
+        preview = runtime._t2_claim_evidence_context(
+            claim_payload,
+            store=FailingSourceView(),
+        )
+        assert preview == {
+            "support_evidence": [],
+            "counter_evidence": [],
+            "context_evidence": [],
+        }
+
