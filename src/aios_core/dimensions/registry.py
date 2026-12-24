@@ -262,9 +262,30 @@ class DimensionRegistryService:
                 return item
         return None
 
-    def _validate_refs_exist(self, refs: Sequence[ObjectRef]) -> None:
+    def _validate_refs_exist(
+        self,
+        refs: Sequence[ObjectRef],
+        *,
+        known_at: datetime,
+    ) -> None:
+        cutoff = as_utc(known_at, "dimension_evidence.known_at")
         for ref in refs:
-            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            try:
+                # Resolve the exact pinned revision through the same learned-at
+                # cutoff that the resulting EvidenceSet will claim. Today's
+                # existence is not proof it was knowable at the decision time.
+                payload = self.store.get_payload(
+                    ref.object_id,
+                    revision=ref.revision,
+                    knowledge_cutoff=cutoff,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    raise ValueError(
+                        "dimension evidence/reference was not yet known at the "
+                        f"requested knowledge time: {ref.object_id}@{ref.revision}"
+                    ) from exc
+                raise
             ref_subject = str(payload.get("subject_id") or "")
             if ref_subject != self.subject_id:
                 raise ValueError(
@@ -286,7 +307,7 @@ class DimensionRegistryService:
         dimension_key: str,
         mode: str,
     ) -> EvidenceSet:
-        current_world_revision = int(self.store.current_world_revision())
+        current_world_revision = self.store.world_revision_at_knowledge_cutoff(learned_at)
         evidence_id = _stable_id(
             "evs_dim",
             purpose,
@@ -377,7 +398,7 @@ class DimensionRegistryService:
         if self.find_by_key(key) is not None:
             raise ValueError(f"dimension_key already exists: {key}")
 
-        self._validate_refs_exist(request.evidence_refs)
+        self._validate_refs_exist(request.evidence_refs, known_at=proposed)
 
         evidence = self._evidence_set(
             purpose=f"support dimension proposal {key}",
@@ -602,12 +623,21 @@ class DimensionRegistryService:
                 f"{current.lifecycle.value} -> {target.value}"
             )
 
-        self._validate_refs_exist(request.evidence_refs)
+        self._validate_refs_exist(request.evidence_refs, known_at=changed)
         for related_ref in request.related_dimension_refs:
-            related = self.store.get_payload(
-                related_ref.object_id,
-                revision=related_ref.revision,
-            )
+            try:
+                related = self.store.get_payload(
+                    related_ref.object_id,
+                    revision=related_ref.revision,
+                    knowledge_cutoff=changed,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    raise ValueError(
+                        "related dimension was not yet known at the requested "
+                        f"knowledge time: {related_ref.object_id}@{related_ref.revision}"
+                    ) from exc
+                raise
             if related.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
                 raise ValueError("related_dimension_refs must point to dimensions")
             if not self._is_admitted(related_ref.object_id, related):
