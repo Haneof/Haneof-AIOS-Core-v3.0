@@ -808,6 +808,51 @@ class RealityIngestService:
                 "external source identity must have exactly one active current revision"
             )
 
+    def _active_external_identity_payloads(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        external_record_id: str,
+        ai_self_owner_id: str | None,
+    ) -> tuple[dict[str, Any], ...]:
+        active: list[dict[str, Any]] = []
+        for payload in self.store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id=self.subject_id,
+            metadata_equals={
+                "adapter_id": spec.adapter_id,
+                "external_record_id": external_record_id,
+            },
+        ):
+            if str(payload.get("status") or "active").strip().lower() != "active":
+                continue
+            if self.subject_id == AI_SELF_SUBJECT_ID:
+                candidate_owner = self._ai_self_owner_from_metadata(
+                    payload.get("metadata") or {}
+                )
+                if candidate_owner != (ai_self_owner_id or LEGACY_AI_SELF_OWNER_ID):
+                    continue
+            active.append(payload)
+        return tuple(active)
+
+    def _assert_no_active_external_identity(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        external_record_id: str,
+        ai_self_owner_id: str | None,
+    ) -> None:
+        active = self._active_external_identity_payloads(
+            spec,
+            external_record_id=external_record_id,
+            ai_self_owner_id=ai_self_owner_id,
+        )
+        if active:
+            raise ValueError(
+                "an active external revision already exists; set "
+                "supersedes_external_revision to retire it atomically"
+            )
+
     def _commit_source_lifecycle_change(
         self,
         spec: SourceAdapterSpec,
@@ -860,6 +905,19 @@ class RealityIngestService:
         }
         if replacement_ref is not None:
             lifecycle_event["superseded_by_ref"] = replacement_ref.model_dump(mode="json")
+        prior_lifecycle = source.metadata.get("source_lifecycle")
+        prior_lifecycle = (
+            dict(prior_lifecycle) if isinstance(prior_lifecycle, dict) else {}
+        )
+        lifecycle_history = list(prior_lifecycle.get("events") or [])
+        prior_event = {
+            key: value for key, value in prior_lifecycle.items() if key != "events"
+        }
+        if prior_event and prior_event not in lifecycle_history:
+            lifecycle_history.append(prior_event)
+        lifecycle_history.append(dict(lifecycle_event))
+        current_lifecycle = dict(lifecycle_event)
+        current_lifecycle["events"] = lifecycle_history
         retired = Observation.model_validate(
             {
                 **source.model_dump(mode="python", round_trip=True),
@@ -869,7 +927,7 @@ class RealityIngestService:
                 "recorded_at": changed,
                 "metadata": {
                     **dict(source.metadata),
-                    "source_lifecycle": lifecycle_event,
+                    "source_lifecycle": current_lifecycle,
                 },
             }
         )
@@ -1218,13 +1276,22 @@ class RealityIngestService:
                 stale_refs=tuple(invalidation.stale_refs),
             )
 
-        operation_id = _stable_id(
-            "op_reality_record",
+        self._assert_no_active_external_identity(
+            spec,
+            external_record_id=record.external_record_id,
+            ai_self_owner_id=observation.metadata.get("ai_self_owner_id"),
+        )
+        operation_identity = [
             self.subject_id,
             spec.adapter_id,
             record.external_record_id,
             record.external_revision,
-        )
+        ]
+        if self.subject_id == AI_SELF_SUBJECT_ID:
+            operation_identity.append(
+                observation.metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID
+            )
+        operation_id = _stable_id("op_reality_record", *operation_identity)
         result = self.store.commit(
             [observation],
             OperationRequest(
@@ -1232,6 +1299,7 @@ class RealityIngestService:
                 operation_name="ingest.reality.record",
                 arguments={
                     "subject_id": self.subject_id,
+                    "ai_self_owner_id": observation.metadata.get("ai_self_owner_id"),
                     "adapter_id": spec.adapter_id,
                     "external_record_id": record.external_record_id,
                     "external_revision": record.external_revision,
@@ -1472,9 +1540,16 @@ class RealityIngestService:
                 f"{fallback_location}.external_record_id"
             ),
         }
+        safe_message = str(error)
         return ({
-            "location": safe_locations.get(str(error), fallback_location),
-            "type": type(error).__name__,
+            "location": safe_locations.get(safe_message, fallback_location),
+            # These are allow-listed messages emitted by internal mechanical
+            # validators, never source-provided sample values.
+            "type": (
+                safe_message
+                if safe_message in safe_locations
+                else type(error).__name__
+            ),
         },)
 
     def _audit_typed_ingest_failure(

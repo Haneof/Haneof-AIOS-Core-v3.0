@@ -1,4 +1,5 @@
 """Evidence-grounded semantic cleaning and garbage review."""
+from .admission import GarbageSourceAdmission
 from .pipeline import (
     GarbageRetractionService,
     GarbageReviewService,
@@ -6,6 +7,7 @@ from .pipeline import (
 )
 
 __all__ = [
+    "GarbageSourceAdmission",
     "GarbageRetractionService",
     "GarbageReviewService",
     "current_claim_ref",

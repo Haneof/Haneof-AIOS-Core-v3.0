@@ -633,12 +633,12 @@ def test_adapter_requires_explicit_source_dimension_and_nonsemantic_source_class
 
 
 
-def test_invalid_numeric_batches_create_idempotent_ingest_failure_audits(tmp_path):
+def test_synthetic_test_only_invalid_numeric_batches_create_idempotent_ingest_failure_audits(tmp_path):
     store, _, service = _world(tmp_path)
     sensor = SourceAdapterSpec(
-        adapter_id="sensor.numeric.invalid.v1",
-        source_kind="temperature",
-        dimension="dim:temperature",
+        adapter_id="synthetic_test_only.sensor.numeric.invalid.v1",
+        source_kind="synthetic_test_only_temperature",
+        dimension="dim:synthetic_test_only_temperature",
         source_class=SourceClass.SENSOR,
         default_modality="numeric",
     )
@@ -648,19 +648,19 @@ def test_invalid_numeric_batches_create_idempotent_ingest_failure_audits(tmp_pat
         max_gap_seconds=300,
     )
     good = NumericSample(
-        external_record_id="sample-invalid-batch-1",
+        external_record_id="synthetic_test_only_sample_invalid_1",
         occurred_at=NOW,
         value=21.5,
-        source_locator="sensor://temperature/1",
+        source_locator="synthetic_test_only://temperature/1",
     )
     malformed_non_finite = good.model_copy(update={"value": float("nan")})
     duplicate = good.model_copy(
         update={"occurred_at": NOW + timedelta(seconds=1), "value": 21.6}
     )
     cases = (
-        ("numeric-empty-batch-1", (), "samples must not be empty"),
-        ("numeric-duplicate-id-batch-1", (good, duplicate), "duplicate external_record_id"),
-        ("numeric-non-finite-batch-1", (malformed_non_finite,), "finite"),
+        ("synthetic_test_only_numeric_empty_batch_1", (), "samples must not be empty"),
+        ("synthetic_test_only_numeric_duplicate_id_batch_1", (good, duplicate), "duplicate external_record_id"),
+        ("synthetic_test_only_numeric_non_finite_batch_1", (malformed_non_finite,), "finite"),
     )
 
     for series_id, samples, expected_error in cases:
@@ -698,9 +698,9 @@ def test_invalid_numeric_batches_create_idempotent_ingest_failure_audits(tmp_pat
     assert not any(
         item.get("modality") in {"numeric_segment", "numeric_change"}
         and (item.get("metadata") or {}).get("series_id") in {
-            "numeric-empty-batch-1",
-            "numeric-duplicate-id-batch-1",
-            "numeric-non-finite-batch-1",
+            "synthetic_test_only_numeric_empty_batch_1",
+            "synthetic_test_only_numeric_duplicate_id_batch_1",
+            "synthetic_test_only_numeric_non_finite_batch_1",
         }
         for item in store.iter_latest_payloads(
             object_type=ObjectType.OBSERVATION,
@@ -1035,20 +1035,20 @@ def test_numeric_contract_rejects_non_finite_values():
         )
 
 
-def test_public_ingest_boundary_revalidates_model_copy_mutations(tmp_path):
-    _, _, service = _world(tmp_path)
+def test_synthetic_test_only_public_ingest_boundary_revalidates_model_copy_mutations(tmp_path):
+    store, _, service = _world(tmp_path)
     spec = SourceAdapterSpec(
-        adapter_id="notes.v1",
+        adapter_id="synthetic_test_only.notes.v1",
         source_kind="note",
-        dimension="dim:notes",
+        dimension="dim:synthetic_test_only_notes",
         source_class=SourceClass.USER,
         default_modality="text",
     )
     record = RealityRecord(
-        external_record_id="note-1",
+        external_record_id="synthetic_test_only_note_1",
         occurred_at=NOW,
         received_at=NOW,
-        value="合法文本",
+        value="synthetic_test_only valid text",
     )
 
     dirty_spec = spec.model_copy(
@@ -1057,25 +1057,25 @@ def test_public_ingest_boundary_revalidates_model_copy_mutations(tmp_path):
     with pytest.raises(ValueError, match="USER or SENSOR"):
         service.ingest_record(dirty_spec, record)
 
-    dirty_record = record.model_copy(update={"value": b"raw-bytes"})
+    dirty_record = record.model_copy(update={"value": b"synthetic_test_only raw bytes"})
     with pytest.raises(ValueError, match="raw binary payloads"):
         service.ingest_record(spec, dirty_record)
 
     sensor = SourceAdapterSpec(
-        adapter_id="sensor.hr.v1",
-        source_kind="heart_rate",
-        dimension="dim:heart_rate",
+        adapter_id="synthetic_test_only.sensor.hr.v1",
+        source_kind="synthetic_test_only_heart_rate",
+        dimension="dim:synthetic_test_only_heart_rate",
         source_class=SourceClass.SENSOR,
         default_modality="numeric",
     )
     samples = (
         NumericSample(
-            external_record_id="hr-1",
+            external_record_id="synthetic_test_only_hr_1",
             occurred_at=NOW,
             value=70.0,
         ),
         NumericSample(
-            external_record_id="hr-2",
+            external_record_id="synthetic_test_only_hr_2",
             occurred_at=NOW + timedelta(seconds=10),
             value=71.0,
         ),
@@ -1085,15 +1085,29 @@ def test_public_ingest_boundary_revalidates_model_copy_mutations(tmp_path):
         change_threshold=10.0,
         max_gap_seconds=60.0,
     ).model_copy(update={"change_threshold": 0.0})
-    with pytest.raises(ValueError):
-        service.ingest_numeric_series(
-            sensor,
-            series_id="dirty-policy-window",
-            samples=samples,
-            policy=dirty_policy,
-            unit="bpm",
-            received_at=NOW + timedelta(minutes=1),
+    failed_policy = service.ingest_numeric_series(
+        sensor,
+        series_id="synthetic_test_only_dirty_policy_window",
+        samples=samples,
+        policy=dirty_policy,
+        unit="bpm",
+        received_at=NOW + timedelta(minutes=1),
+    )
+    policy_audit = store.get_payload(failed_policy.audit_observation_id, revision=1)
+    assert policy_audit["metadata"]["mechanical_ingest_failure"] is True
+    assert any(
+        item["location"] in {"policy.change_threshold", "change_threshold"}
+        for item in policy_audit["value"]["field_errors"]
+    )
+    assert not any(
+        item.get("modality") in {"numeric_segment", "numeric_change"}
+        and (item.get("metadata") or {}).get("series_id")
+        == "synthetic_test_only_dirty_policy_window"
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
         )
+    )
 
 
 def test_numeric_change_is_not_fabricated_across_unobserved_gap(tmp_path):

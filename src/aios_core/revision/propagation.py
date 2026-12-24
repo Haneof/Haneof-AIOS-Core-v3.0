@@ -15,7 +15,6 @@ from aios_core.contracts.enums import ObjectType, SummaryStatus
 from aios_core.contracts.models import Dependency
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.registry import canonical_model_for_object_type
-from aios_core.dependency.graph import collect_impacted_dependents
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
@@ -84,14 +83,54 @@ def plan_invalidation(
                 continue
         dependencies.append(edge)
 
+    adjacency: dict[tuple[str, int], list[ObjectRef]] = {}
+    for edge in dependencies:
+        if edge.dependency_ref.revision is None or edge.dependent_ref.revision is None:
+            continue
+        dependency_key = (
+            edge.dependency_ref.object_id,
+            int(edge.dependency_ref.revision),
+        )
+        adjacency.setdefault(dependency_key, []).append(edge.dependent_ref)
+
+    root_key = (changed_ref.object_id, int(changed_ref.revision))
+    visited = {root_key}
+    queue = [changed_ref]
+    queue_index = 0
+    causes_by_dependent: dict[tuple[str, int], list[ObjectRef]] = {}
+    while queue_index < len(queue):
+        predecessor = queue[queue_index]
+        queue_index += 1
+        predecessor_key = (predecessor.object_id, int(predecessor.revision))
+        for dependent_ref in adjacency.get(predecessor_key, ()):
+            if dependent_ref.revision is None:
+                continue
+            dependent_key = (
+                dependent_ref.object_id,
+                int(dependent_ref.revision),
+            )
+            if dependent_key == root_key:
+                continue
+            direct_causes = causes_by_dependent.setdefault(dependent_key, [])
+            if not any(
+                item.object_id == predecessor.object_id
+                and item.revision == predecessor.revision
+                for item in direct_causes
+            ):
+                direct_causes.append(predecessor)
+            if dependent_key not in visited:
+                visited.add(dependent_key)
+                queue.append(dependent_ref)
+
     objects: list[WorldObject] = []
     stale, skipped = [], []
-    for ref in collect_impacted_dependents(dependencies, changed_ref, transitive=True):
-        latest = payload(ObjectRef(object_id=ref.object_id))
-        key = (ref.object_id, int(ref.revision))
-        if latest["revision"] != ref.revision or latest["subject_id"] not in allowed:
+    for key, direct_causes in causes_by_dependent.items():
+        object_id, old_revision = key
+        latest = payload(ObjectRef(object_id=object_id))
+        if latest["revision"] != old_revision or latest["subject_id"] not in allowed:
             skipped.append(key)
             continue
+        ref = ObjectRef(object_id=object_id, revision=old_revision)
         kind = ObjectType(latest["object_type"])
         if (
             kind is ObjectType.GARBAGE_REVIEW_CANDIDATE
@@ -114,9 +153,18 @@ def plan_invalidation(
                     recorded_at=changed_at, status="stale_review_required")
         metadata = dict(data.get("metadata") or {})
         markers = list(metadata.get("stale_due_to_refs") or [])
-        marker = changed_ref.model_dump(mode="json")
-        if marker not in markers:
-            markers.append(marker)
+        causal_refs: list[ObjectRef] = [changed_ref]
+        for direct_cause in direct_causes:
+            if not any(
+                item.object_id == direct_cause.object_id
+                and item.revision == direct_cause.revision
+                for item in causal_refs
+            ):
+                causal_refs.append(direct_cause)
+        for causal_ref in causal_refs:
+            marker = causal_ref.model_dump(mode="json")
+            if marker not in markers:
+                markers.append(marker)
         metadata.update(stale_due_to_refs=markers, stale_reason=reason,
                         stale_at=changed_at.isoformat())
         data["metadata"] = metadata
@@ -133,14 +181,22 @@ def plan_invalidation(
         obj = canonical_model_for_object_type(kind).model_validate(data)
         objects.append(obj)
         stale.append(key)
-        identity = [obj.object_id, obj.revision, changed_ref.object_id, changed_ref.revision]
-        suffix = hashlib.sha256(canonical_json_dumps(identity).encode()).hexdigest()[:24]
-        objects.append(Dependency(
-            object_id=f"dep_stale_{suffix}", subject_id=obj.subject_id,
-            learned_at=changed_at, recorded_at=changed_at,
-            created_by="cognition_revision:propagation",
-            dependent_ref=ObjectRef(object_id=obj.object_id, revision=obj.revision),
-            dependency_ref=changed_ref,
-            dependency_type=stale_dependency_type,
-        ))
+        for causal_ref in direct_causes:
+            identity = [
+                obj.object_id,
+                obj.revision,
+                causal_ref.object_id,
+                causal_ref.revision,
+            ]
+            suffix = hashlib.sha256(
+                canonical_json_dumps(identity).encode()
+            ).hexdigest()[:24]
+            objects.append(Dependency(
+                object_id=f"dep_stale_{suffix}", subject_id=obj.subject_id,
+                learned_at=changed_at, recorded_at=changed_at,
+                created_by="cognition_revision:propagation",
+                dependent_ref=ObjectRef(object_id=obj.object_id, revision=obj.revision),
+                dependency_ref=causal_ref,
+                dependency_type=stale_dependency_type,
+            ))
     return InvalidationPlan(tuple(objects), tuple(stale), tuple(skipped))

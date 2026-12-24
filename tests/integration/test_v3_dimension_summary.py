@@ -868,12 +868,6 @@ def test_synthetic_claim_revision_invalidates_nested_summary_chat_recall(tmp_pat
     assert recovered_week.revision == week.revision + 2
     assert store.get_payload(recovered_week.object_id)["summary_status"] == "current"
 
-    after_recovery = chat_search(
-        session_id="synthetic-claim-revision-chat-after-recovery",
-        occurred_at=NOW + timedelta(minutes=4),
-    )
-    assert recovered_day.object_id in after_recovery
-    assert recovered_week.object_id in after_recovery
     recovered_runtime = FusedTurnRuntime(
         store=store,
         index=index,
@@ -882,14 +876,34 @@ def test_synthetic_claim_revision_invalidates_nested_summary_chat_recall(tmp_pat
         ),
         subject_id="user_1",
     )
+    recovered_day_payload = store.get_payload(recovered_day.object_id)
+    recovered_week_payload = store.get_payload(recovered_week.object_id)
     assert recovered_runtime._summary_source_snapshot_is_fresh(
-        store.get_payload(recovered_day.object_id),
+        recovered_day_payload,
         as_of=NOW + timedelta(minutes=4),
     ) is True
+    assert recovered_runtime._recommendation_source_is_admitted(
+        recovered_day.object_id,
+        ObjectType.SUMMARY.value,
+        recovered_day_payload,
+        knowledge_cutoff=NOW + timedelta(minutes=4),
+    ) is True
     assert recovered_runtime._summary_source_snapshot_is_fresh(
-        store.get_payload(recovered_week.object_id),
+        recovered_week_payload,
         as_of=NOW + timedelta(minutes=4),
     ) is True
+    assert recovered_runtime._recommendation_source_is_admitted(
+        recovered_week.object_id,
+        ObjectType.SUMMARY.value,
+        recovered_week_payload,
+        knowledge_cutoff=NOW + timedelta(minutes=4),
+    ) is True
+    after_recovery = chat_search(
+        session_id="synthetic-claim-revision-chat-after-recovery",
+        occurred_at=NOW + timedelta(minutes=4),
+    )
+    assert recovered_day.object_id in after_recovery
+    assert recovered_week.object_id in after_recovery
 
 
 def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
@@ -5248,6 +5262,20 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
             content=f"synthetic_test_only {owner} initial day Summary",
             generated_at=DAY + timedelta(days=1),
         )
+        stored_day_payload = store.get_payload(day_ref.object_id)
+        assert service._source_is_admitted(
+            day_ref.object_id,
+            ObjectType.SUMMARY.value,
+            stored_day_payload,
+        ) is True
+        assert service._summary_source_snapshot_is_fresh(stored_day_payload) is True
+        search_page = index.search_mind(
+            subject=AI_SELF_SUBJECT_ID,
+            dimension=AI_SELF_MAINTENANCE_DIMENSION,
+            time_range=(week_start, WINDOW_END),
+            limit=100,
+        )
+        assert any(hit.object_id == day_ref.object_id for hit in search_page.hits)
         week_input = service.prepare(
             dimension=AI_SELF_MAINTENANCE_DIMENSION,
             granularity="week",
