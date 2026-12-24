@@ -6,7 +6,13 @@ from aios_core.cleaning import GarbageReviewService
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
 from aios_core.cleaning.admission import GarbageSourceAdmission
-from aios_core.contracts.enums import MaintenanceClass, ObjectType, SourceClass
+from aios_core.contracts.enums import DimensionLifecycle, MaintenanceClass, ObjectType, SourceClass
+from aios_core.dimensions import (
+    DimensionProposalRequest,
+    DimensionRegistryService,
+    DimensionTransitionRequest,
+)
+from aios_core.ingest import AUDIT_DIMENSION, RealityIngestService, RealityRecord, SourceAdapterSpec
 from aios_core.contracts.models import Dependency, Observation, Summary
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
@@ -2485,3 +2491,242 @@ def test_source_admission_storage_failures_propagate_through_evidence_and_claim_
     assert claim_admission._claim_exclusion_cache[
         (receipt.claim_id, claim_payload["revision"])
     ] is False
+
+def test_reality_ingest_to_dimension_review_summary_and_post_restart_chat_recall(tmp_path):
+    """Synthetic vertical closure from adapter boundary to a later chat read."""
+    db = tmp_path / "reality-dimension-summary-chat.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    dimension = "dim:synthetic_reality_summary_e2e"
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic ingestion runtime"),
+        dimension_summary_handler=lambda prepared: (
+            f"synthetic durable summary for {prepared.dimension}: "
+            + " ".join(source.text for source in prepared.sources)
+        ),
+        subject_id="user_1",
+    )
+    adapter = SourceAdapterSpec(
+        adapter_id="synthetic.reality.summary.e2e.v1",
+        source_kind="project_note",
+        dimension=dimension,
+        source_class=SourceClass.USER,
+        default_modality="text",
+        schema_version="synthetic-v1",
+    )
+
+    anchor = runtime.reality_ingest.ingest_record(
+        adapter,
+        RealityRecord(
+            external_record_id="dimension-anchor-001",
+            occurred_at=DAY + timedelta(hours=8),
+            received_at=DAY + timedelta(hours=8),
+            value="synthetic dimension registration anchor 8d4c",
+        ),
+    )
+    anchor_ref = ObjectRef(object_id=anchor.observation_id, revision=1)
+
+    registry = DimensionRegistryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    proposal = registry.propose(
+        DimensionProposalRequest(
+            dimension_key=dimension,
+            name="Synthetic Reality summary E2E dimension",
+            description="A test-only registered axis fed by the Reality adapter.",
+            data_shape="evidence_grounded_temporal_observations",
+            evidence_refs=(anchor_ref,),
+            why_existing_dimensions_are_insufficient=(
+                "The test needs a distinct registered axis to exercise lifecycle-gated summaries."
+            ),
+            continuity_rationale=(
+                "Subsequent Reality records extend this exact synthetic observation track."
+            ),
+            user_value_rationale=(
+                "The integration test verifies that valid source memory reaches later chat."
+            ),
+            maintenance_cost_rationale=(
+                "Only a single closed daily summary is generated for this test window."
+            ),
+            confidence=0.9,
+        ),
+        proposed_at=DAY + timedelta(hours=8, minutes=1),
+    )
+    assert proposal.lifecycle == DimensionLifecycle.CANDIDATE.value
+
+    transition = registry.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposal.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="Synthetic integration fixture enables summary maintenance.",
+            evidence_refs=(anchor_ref,),
+        ),
+        changed_at=DAY + timedelta(hours=8, minutes=2),
+    )
+    assert transition.new_lifecycle == DimensionLifecycle.TRIAL.value
+
+    valid = runtime.reality_ingest.ingest_record(
+        adapter,
+        RealityRecord(
+            external_record_id="valid-memory-001",
+            occurred_at=DAY + timedelta(hours=9),
+            received_at=DAY + timedelta(hours=9),
+            value="synthetic_reality_good_anchor_7fa valid durable project fact",
+        ),
+    )
+    valid_ref = ObjectRef(object_id=valid.observation_id, revision=1)
+    noise = runtime.reality_ingest.ingest_record(
+        adapter,
+        RealityRecord(
+            external_record_id="transient-noise-001",
+            occurred_at=DAY + timedelta(hours=10),
+            received_at=DAY + timedelta(hours=10),
+            value="synthetic_reality_noise_beacon_82f transient expired promotion",
+        ),
+    )
+    noise_ref = ObjectRef(object_id=noise.observation_id, revision=1)
+
+    # Invalid adapter payloads create an auditable failure Observation but do
+    # not become facts in the registered dimension or summary source closure.
+    invalid = runtime.reality_ingest.ingest_mapping(
+        adapter,
+        {
+            "external_record_id": "invalid-binary-001",
+            "external_revision": "1",
+            "occurred_at": DAY + timedelta(hours=11),
+            "received_at": DAY + timedelta(hours=11),
+            "value": b"synthetic-invalid-binary-payload",
+        },
+        failure_time=DAY + timedelta(hours=11),
+    )
+    assert invalid.audit_observation_id
+    invalid_audit = store.get_payload(invalid.audit_observation_id, revision=1)
+    assert invalid_audit["metadata"]["dimension"] == AUDIT_DIMENSION
+    assert invalid_audit["metadata"]["source_dimension"] == dimension
+    assert invalid_audit["modality"] == "adapter_failure"
+
+    # The noise is a valid fact at ingestion time. An evidence-backed Claim and
+    # an independent garbage review later exclude only that exact source ref.
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic transient promotion was not durable memory.",
+            evidence_refs=(noise_ref,),
+            confidence=0.94,
+            dimension=dimension,
+        ),
+        learned_at=DAY + timedelta(hours=10, minutes=1),
+    )
+    garbage = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate_ref = garbage.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(noise_ref,),
+        candidate_reason="Synthetic one-off expired promotion has no durable value.",
+        submitted_at=DAY + timedelta(hours=12),
+    )
+    decision = garbage.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="Independent synthetic review confirms transient non-durable noise.",
+        reviewed_at=DAY + timedelta(hours=13),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert decision.review_state.value == "confirmed"
+    assert store.get_payload(noise.observation_id, revision=1)["value"].startswith(
+        "synthetic_reality_noise_beacon_82f"
+    )
+    assert store.get_payload(invalid.audit_observation_id, revision=1)["metadata"][
+        "dimension"
+    ] == AUDIT_DIMENSION
+
+    # Real runtime scheduler reads the registered dimension, rechecks source
+    # admission, and persists a Summary with only admitted pinned source refs.
+    scheduled = runtime.run_due_dimension_summaries(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    assert scheduled.commits
+    summaries = [
+        store.get_payload(item.object_id, revision=item.revision)
+        for item in scheduled.commits
+    ]
+    user_summary = next(
+        item for item in summaries
+        if item["subject_id"] == "user_1"
+        and item["metadata"].get("dimension") == dimension
+    )
+    summary_refs = {
+        (item["object_id"], item["revision"])
+        for item in user_summary["source_refs"]
+    }
+    assert (anchor_ref.object_id, anchor_ref.revision) in summary_refs
+    assert (valid_ref.object_id, valid_ref.revision) in summary_refs
+    assert (noise_ref.object_id, noise_ref.revision) not in summary_refs
+    assert not any(
+        item["object_id"] == invalid.audit_observation_id
+        for item in user_summary["source_refs"]
+    )
+    assert "synthetic_reality_good_anchor_7fa" in user_summary["content"]
+    assert "synthetic_reality_noise_beacon_82f" not in user_summary["content"]
+
+    # Re-open the durable World and index, then prove that an ordinary later
+    # chat tool invocation can retrieve the current Summary while excluding the
+    # reviewed source and the mechanical invalid-input audit.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    observed_searches: list[list[dict]] = []
+
+    def chat_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={
+                            "query": "synthetic_reality_good_anchor_7fa",
+                            "limit": 20,
+                        },
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.ok is True
+        observed_searches.append(list(result.data))
+        return ModelDirective(response="synthetic post-restart memory recall completed")
+
+    chat_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=chat_model,
+        dimension_summary_handler=lambda _prepared: "unused synthetic chat scheduler",
+        subject_id="user_1",
+    )
+    chat = chat_runtime.run_turn(
+        session_id="synthetic-reality-summary-post-restart-chat",
+        turn_index=1,
+        user_input="Please retrieve synthetic_reality_good_anchor_7fa from durable memory.",
+        current_topic=dimension,
+        occurred_at=DAY + timedelta(days=3),
+    )
+    assert chat.runtime.response == "synthetic post-restart memory recall completed"
+    assert len(observed_searches) == 1
+    retrieved_ids = {item["object_id"] for item in observed_searches[0]}
+    assert user_summary["object_id"] in retrieved_ids
+    assert noise.observation_id not in retrieved_ids
+    assert invalid.audit_observation_id not in retrieved_ids
+    assert reopened_store.get_payload(user_summary["object_id"], revision=1)[
+        "summary_status"
+    ] == "current"
