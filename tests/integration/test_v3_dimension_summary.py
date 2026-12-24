@@ -2931,8 +2931,8 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     event_at = datetime.now(timezone.utc)
     tracker_a = AISelfMindTracker(store=store, ai_subject_id="ai_agent_self", user_subject_id="user_1")
     tracker_b = AISelfMindTracker(store=store, ai_subject_id="ai_agent_self", user_subject_id="user_2")
-    tracker_a.record_promise(description="Summary owner A.", committed_at=event_at)
-    tracker_b.record_promise(description="Summary owner B.", committed_at=event_at)
+    promise_a = tracker_a.record_promise(description="synthetic test-only Summary owner A promise.", committed_at=event_at)
+    promise_b = tracker_b.record_promise(description="synthetic test-only Summary owner B promise.", committed_at=event_at)
     index.catch_up()
     window = {
         "dimension": "dim:ai_rapport_depth",
@@ -2956,8 +2956,8 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     refs_b = {(item.object_id, item.revision) for item in prepared_b.sources}
     assert refs_a == {(point_a.object_id, point_a.revision)}
     assert refs_b == {(point_b.object_id, point_b.revision)}
-    summary_a = service_a.commit(prepared_a, content="Only user_1 rapport summary.", generated_at=datetime.now(timezone.utc))
-    summary_b = service_b.commit(prepared_b, content="Only user_2 rapport summary.", generated_at=datetime.now(timezone.utc))
+    summary_a = service_a.commit(prepared_a, content="synthetic test-only shared rapport summary marker; user_1 promise currently active.", generated_at=datetime.now(timezone.utc))
+    summary_b = service_b.commit(prepared_b, content="synthetic test-only shared rapport summary marker; user_2 promise remains active.", generated_at=datetime.now(timezone.utc))
     assert summary_a.object_id != summary_b.object_id
     payload_a = store.get_payload(summary_a.object_id)
     payload_b = store.get_payload(summary_b.object_id)
@@ -2965,6 +2965,127 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     assert payload_b["metadata"]["ai_self_owner_id"] == "user_2"
     assert {(r["object_id"], r["revision"]) for r in payload_a["source_refs"]} == refs_a
     assert {(r["object_id"], r["revision"]) for r in payload_b["source_refs"]} == refs_b
+
+    # Cancel only user_1's Promise. The old curve point remains a valid
+    # historical snapshot, while a new owner-pinned point records the offset.
+    cancelled = tracker_a.cancel_promise(
+        promise_id=promise_a.promise_id,
+        cancellation_reason="synthetic test-only owner A Promise cancellation",
+        cancelled_at=event_at + timedelta(minutes=1),
+    )
+    assert cancelled.revision == 2
+    assert cancelled.status.value == "cancelled"
+    assert store.get_payload(promise_b.promise_id)["revision"] == 1
+    index.catch_up()
+
+    refreshed_a = service_a.prepare(**window)
+    refreshed_a_refs = {(item.object_id, item.revision) for item in refreshed_a.sources}
+    refreshed_a_point_ids = {item.object_id for item in refreshed_a.sources}
+    assert (point_a.object_id, point_a.revision) in refreshed_a_refs
+    assert len(refreshed_a_refs) == 2
+    cancelled_points = [
+        item for item in refreshed_a.sources
+        if item.object_id != point_a.object_id
+    ]
+    assert len(cancelled_points) == 1
+    cancelled_point_payload = store.get_payload(
+        cancelled_points[0].object_id,
+        revision=cancelled_points[0].revision,
+    )
+    assert cancelled_point_payload["metadata"]["ai_self_owner_id"] == "user_1"
+    assert cancelled_point_payload["metadata"]["active_promises"] == 0
+
+    refreshed_summary_a = service_a.commit(
+        refreshed_a,
+        content=(
+            "synthetic test-only shared rapport summary marker; "
+            "user_1 Promise cancellation reflected with zero active promises."
+        ),
+        generated_at=datetime.now(timezone.utc),
+    )
+    assert refreshed_summary_a.object_id == summary_a.object_id
+    assert refreshed_summary_a.revision == 2
+    latest_summary_a = store.get_payload(summary_a.object_id)
+    assert latest_summary_a["summary_status"] == "current"
+    latest_a_refs = {
+        (item["object_id"], item["revision"])
+        for item in latest_summary_a["source_refs"]
+    }
+    assert latest_a_refs == refreshed_a_refs
+    # User 2's Promise, point and Summary are not rewritten by user 1's offset.
+    assert store.get_payload(promise_b.promise_id)["metadata"]["promise_status"] == "promised"
+    assert store.get_payload(summary_b.object_id)["revision"] == 1
+    assert {
+        (item["object_id"], item["revision"])
+        for item in store.get_payload(summary_b.object_id)["source_refs"]
+    } == refs_b
+
+    # Restart before actual chat retrieval. The model must see each owner's
+    # latest current Summary only, despite both summaries sharing one marker.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    recall_at = datetime.now(timezone.utc) + timedelta(minutes=1)
+
+    def recall_owner(owner, own_summary_id, foreign_summary_id, expected_revision):
+        observed = {"card_ids": set(), "search_ids": set(), "search_revisions": {}}
+
+        def model(snapshot):
+            observed["card_ids"].update(
+                card["object_id"] for card in snapshot.cockpit["memory_cards"]
+            )
+            if not snapshot.capability_history:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="search_world",
+                            arguments={
+                                "query": "synthetic test-only shared rapport summary marker",
+                                "limit": 30,
+                            },
+                        ),
+                    )
+                )
+            assert len(snapshot.capability_history) == 1
+            search = snapshot.capability_history[0]
+            assert search.ok is True
+            observed["search_ids"] = {item["object_id"] for item in search.data}
+            observed["search_revisions"] = {
+                item["object_id"]: item["revision"] for item in search.data
+            }
+            assert own_summary_id in observed["search_ids"]
+            assert foreign_summary_id not in observed["search_ids"]
+            assert observed["search_revisions"][own_summary_id] == expected_revision
+            return ModelDirective(
+                response="synthetic test-only cancelled Promise Summary recall isolated"
+            )
+
+        runtime = FusedTurnRuntime(
+            store=reopened_store,
+            index=reopened_index,
+            model_handler=model,
+            subject_id=owner,
+        )
+        result = runtime.run_turn(
+            session_id=f"synthetic-cancelled-rapport-summary-recall-{owner}",
+            turn_index=1,
+            user_input="synthetic test-only retrieve the shared rapport summary marker",
+            current_topic="synthetic test-only shared rapport summary marker",
+            occurred_at=recall_at,
+        )
+        assert result.runtime.termination_reason == "responded"
+        assert foreign_summary_id not in observed["card_ids"]
+        return observed
+
+    owner_a_recall = recall_owner(
+        "user_1", summary_a.object_id, summary_b.object_id, 2
+    )
+    owner_b_recall = recall_owner(
+        "user_2", summary_b.object_id, summary_a.object_id, 1
+    )
+    assert owner_a_recall["search_revisions"][summary_a.object_id] == 2
+    assert owner_b_recall["search_revisions"][summary_b.object_id] == 1
+
 
     # Reopen the durable World and derived index before model-facing recall.
     reopened_store = SQLiteWorldStore(db)
