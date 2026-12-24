@@ -746,20 +746,44 @@ class GarbageSourceAdmission:
         if not source_refs:
             self._evidence_exclusion_cache[key] = True
             return True
-        refs = (
-            *source_refs,
-            *(
-                evidence.selector.dimension_refs
-                if evidence.selector is not None
-                else ()
-            ),
+        selector_dimension_refs = (
+            evidence.selector.dimension_refs
+            if evidence.selector is not None
+            else ()
         )
 
         visiting.add(key)
         excluded = False
         try:
+            # Selector dimension refs identify registered axes; they are not
+            # observations or other evidence members. Validate their object
+            # type separately instead of silently treating them as source facts.
+            for dimension_ref in selector_dimension_refs:
+                if dimension_ref.revision is None:
+                    excluded = True
+                    break
+                try:
+                    dimension_payload = self.store.get_payload(
+                        dimension_ref.object_id,
+                        revision=dimension_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except Exception:
+                    excluded = True
+                    break
+                if (
+                    str(dimension_payload.get("object_type") or "")
+                    != ObjectType.DIMENSION_DEFINITION.value
+                    or str(dimension_payload.get("subject_id") or "")
+                    not in self.subject_ids
+                ):
+                    excluded = True
+                    break
+
             seen: set[tuple[str, int]] = set()
-            for ref in refs:
+            for ref in source_refs:
+                if excluded:
+                    break
                 if ref.revision is None:
                     excluded = True
                     break
