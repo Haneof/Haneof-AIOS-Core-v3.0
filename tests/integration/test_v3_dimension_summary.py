@@ -3275,3 +3275,286 @@ def test_ai_self_owner_provenance_propagates_storage_failures_and_fails_closed_o
         expected_dimension="dim:ai_rapport_depth",
         expected_owner_id="user_1",
     )
+
+def test_imported_summary_rejects_garbage_through_generic_world_container_evidence_set_after_restart(tmp_path):
+    """Synthetic Summary->World container->EvidenceSet closure stays quarantined after restart."""
+    db = tmp_path / "summary-generic-container-evidence-closure.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    dimension = "dim:synthetic_generic_container_summary_closure"
+    event_at = DAY + timedelta(hours=8)
+    summary_marker = "synthetic test-only generic-container summary closure marker"
+
+    # The leaf is an ordinary synthetic Observation. A separate review Claim
+    # will confirm it as garbage after the imported Summary is fully linked.
+    noise = Observation(
+        object_id="obs_synthetic_generic_container_garbage_leaf",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(event_at),
+        learned_at=event_at,
+        recorded_at=event_at,
+        created_by="test.synthetic_summary_generic_container_closure",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic test-only transient leaf later confirmed as garbage",
+        metadata={"dimension": dimension, "synthetic_test_only": True},
+    )
+    store.commit(
+        [noise],
+        OperationRequest(
+            operation_name="test.seed.synthetic_generic_container_garbage_leaf",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a synthetic test-only provenance leaf",
+            idempotency_key="test:synthetic-generic-container-garbage-leaf",
+            source_class=SourceClass.USER,
+        ),
+    )
+    noise_ref = ObjectRef(object_id=noise.object_id, revision=1)
+
+    # This EvidenceSet is nested under a generic WorldObject's inherited
+    # source_refs, not directly pinned by the Summary or by a Claim.
+    evidence_at = event_at + timedelta(minutes=1)
+    nested_evidence = EvidenceSet(
+        object_id="evs_synthetic_generic_container_garbage_leaf",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(evidence_at),
+        learned_at=evidence_at,
+        recorded_at=evidence_at,
+        created_by="test.synthetic_summary_generic_container_closure",
+        purpose="synthetic test-only nested evidence for generic World container",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=evidence_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[noise_ref],
+        selection_method="test.synthetic_generic_container_summary_closure.v1",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [nested_evidence],
+        OperationRequest(
+            operation_name="test.seed.synthetic_generic_container_nested_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist a pinned synthetic test-only EvidenceSet",
+            idempotency_key="test:synthetic-generic-container-nested-evidence",
+            source_class=SourceClass.PLATFORM,
+        ),
+    )
+
+    wrapper_at = event_at + timedelta(minutes=2)
+    wrapper = Observation(
+        object_id="obs_synthetic_generic_container_wrapper",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(wrapper_at),
+        learned_at=wrapper_at,
+        recorded_at=wrapper_at,
+        created_by="test.synthetic_summary_generic_container_closure",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic test-only generic World container wrapping EvidenceSet",
+        source_refs=[
+            SourceRef(
+                object_id=nested_evidence.object_id,
+                revision=nested_evidence.revision,
+            )
+        ],
+        metadata={"dimension": dimension, "synthetic_test_only": True},
+    )
+    store.commit(
+        [wrapper],
+        OperationRequest(
+            operation_name="test.seed.synthetic_generic_world_container",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist a synthetic generic World container with pinned EvidenceSet",
+            idempotency_key="test:synthetic-generic-world-container",
+            source_class=SourceClass.USER,
+        ),
+    )
+    wrapper_ref = ObjectRef(object_id=wrapper.object_id, revision=1)
+
+    summary_at = event_at + timedelta(minutes=3)
+    summary_extent = TemporalExtent(
+        start=DAY,
+        end=WINDOW_END,
+        precision=TimePrecision.DAY,
+    )
+    summary_world_revision = store.current_world_revision()
+    imported_summary = Summary(
+        object_id="sum_synthetic_generic_container_nested_evidence",
+        subject_id="user_1",
+        occurred=summary_extent,
+        learned_at=summary_at,
+        recorded_at=summary_at,
+        source_refs=[
+            SourceRef(
+                object_id=wrapper_ref.object_id,
+                revision=wrapper_ref.revision,
+            )
+        ],
+        created_by="test.synthetic_summary_generic_container_closure",
+        summary_time=summary_extent,
+        granularity="day",
+        content=summary_marker,
+        source_world_revision=summary_world_revision,
+        coverage={
+            "dimension": dimension,
+            "source_count": 1,
+            "truncated": False,
+        },
+        metadata={
+            "dimension": dimension,
+            "summary_kind": "single_dimension_temporal",
+            "synthetic_test_only": True,
+        },
+    )
+    direct_dependency = Dependency(
+        object_id="dep_synthetic_generic_container_summary_source",
+        subject_id="user_1",
+        learned_at=summary_at,
+        recorded_at=summary_at,
+        created_by="test.synthetic_summary_generic_container_closure",
+        dependent_ref=ObjectRef(
+            object_id=imported_summary.object_id,
+            revision=imported_summary.revision,
+        ),
+        dependency_ref=wrapper_ref,
+        dependency_type="summary_uses_source",
+    )
+    store.commit(
+        [imported_summary, direct_dependency],
+        OperationRequest(
+            operation_name="test.import.synthetic_summary_via_generic_container",
+            expected_world_revision=summary_world_revision,
+            reason="import a fully linked synthetic Summary for recursive read-admission",
+            idempotency_key="test:synthetic-summary-generic-container-import",
+            source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+        ),
+    )
+
+    # Before the later garbage decision, the provenance path is valid and the
+    # derived index can find the Summary. This prevents a vacuous chat negative.
+    admission_before = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    )
+    before_payload = store.get_payload(imported_summary.object_id)
+    assert admission_before.is_admitted(
+        imported_summary.object_id,
+        ObjectType.SUMMARY.value,
+        before_payload,
+    ) is True
+    index.rebuild()
+    indexed_before = index.search_mind(
+        keywords=(summary_marker,),
+        subject="user_1",
+        object_types=(ObjectType.SUMMARY.value,),
+        limit=20,
+    )
+    assert imported_summary.object_id in {hit.object_id for hit in indexed_before.hits}
+
+    # Confirm the same leaf as garbage through the real two-pass review path.
+    audit_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="synthetic test-only audit Claim for generic container leaf",
+            evidence_refs=(noise_ref,),
+            confidence=0.95,
+            dimension=dimension,
+        ),
+        learned_at=event_at + timedelta(minutes=4),
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=audit_claim.claim_id, revision=1),
+        record_refs=(noise_ref,),
+        candidate_reason="synthetic test-only transient source has no durable value",
+        submitted_at=event_at + timedelta(minutes=5),
+    )
+    result = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="synthetic test-only independent second pass confirms the transient leaf",
+        reviewed_at=event_at + timedelta(minutes=6),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert result.review_state.value == "confirmed"
+    assert store.get_payload(noise.object_id, revision=1)["value"].startswith(
+        "synthetic test-only transient leaf"
+    )
+
+    # The generic container must dispatch its nested EvidenceSet to the typed
+    # admission validator; merely walking the container's own fields is not enough.
+    index.rebuild()
+    restarted_store = SQLiteWorldStore(db)
+    restarted_admission = GarbageSourceAdmission(
+        store=restarted_store,
+        subject_ids=("user_1",),
+    )
+    restarted_payload = restarted_store.get_payload(imported_summary.object_id)
+    assert restarted_admission.is_admitted(
+        imported_summary.object_id,
+        ObjectType.SUMMARY.value,
+        restarted_payload,
+    ) is False
+
+    # The derived keyword index still contains the active imported Summary,
+    # but ordinary model-facing search_world must reject it after restart.
+    restarted_index = WorldSearchIndex(db, store=restarted_store)
+    restarted_index.rebuild()
+    indexed_after = restarted_index.search_mind(
+        keywords=(summary_marker,),
+        subject="user_1",
+        object_types=(ObjectType.SUMMARY.value,),
+        limit=20,
+    )
+    assert imported_summary.object_id in {hit.object_id for hit in indexed_after.hits}
+
+    observed = {"results": None, "card_ids": set(), "card_text": []}
+
+    def model(snapshot):
+        for card in snapshot.cockpit["memory_cards"]:
+            observed["card_ids"].add(card["object_id"])
+            observed["card_text"].append(str(card.get("excerpt") or ""))
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": summary_marker, "limit": 20},
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.ok is True
+        observed["results"] = [dict(item) for item in search.data]
+        return ModelDirective(response="synthetic test-only nested generic closure rejected")
+
+    runtime = FusedTurnRuntime(
+        store=restarted_store,
+        index=restarted_index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    outcome = runtime.run_turn(
+        session_id="synthetic-generic-container-summary-restart",
+        turn_index=1,
+        user_input="synthetic test-only search for generic container summary closure",
+        current_topic=summary_marker,
+        occurred_at=event_at + timedelta(hours=2),
+    )
+    assert outcome.runtime.response == "synthetic test-only nested generic closure rejected"
+    assert observed["results"] is not None
+    assert imported_summary.object_id not in {
+        item["object_id"] for item in observed["results"]
+    }
+    assert imported_summary.object_id not in observed["card_ids"]
+    assert summary_marker not in "\\n".join(observed["card_text"])
+
