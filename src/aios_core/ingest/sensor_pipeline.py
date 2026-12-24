@@ -52,6 +52,7 @@ def _canonical_source_time(value: datetime, field_name: str) -> str:
     """Match the UTC Z shape used by durable TemporalExtent JSON."""
     return as_utc(value, field_name).isoformat().replace("+00:00", "Z")
 
+
 @dataclass(frozen=True, slots=True)
 class SensorIngestSummary:
     """Audit summary for a wearable sensor stream ingestion batch."""
