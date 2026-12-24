@@ -57,6 +57,7 @@ def test_vertical_slice_proactively_remembers_then_writes_new_turn(tmp_path):
         return ModelDirective(response="接着之前的方案：索引继续作为公共能力。")
 
     runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
+    world_revision_before_turn = store.current_world_revision()
     result = runtime.run_turn(
         session_id="current",
         turn_index=1,
@@ -67,9 +68,18 @@ def test_vertical_slice_proactively_remembers_then_writes_new_turn(tmp_path):
 
     assert result.runtime.termination_reason == "responded"
     assert result.recommendation.cards
-    assert result.conversation_commit.user_world_revision == 2
-    assert result.conversation_commit.assistant_world_revision == 3
-    assert result.conversation_commit.world_revision == 3
+    # TurnExecution admission is a separate durable commit before the
+    # conversation pair. Assert the stable ordering, not a global revision
+    # number that changes when pre-turn maintenance records are added.
+    assert result.conversation_commit.user_world_revision > world_revision_before_turn
+    assert (
+        result.conversation_commit.assistant_world_revision
+        == result.conversation_commit.user_world_revision + 1
+    )
+    assert (
+        result.conversation_commit.world_revision
+        == result.conversation_commit.assistant_world_revision
+    )
 
     page = index.recall_candidates("继续这个方案")
     assert any(hit.object_id == result.conversation_commit.user_observation_id for hit in page.hits)
