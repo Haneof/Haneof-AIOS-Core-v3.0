@@ -682,6 +682,153 @@ def test_claim_revision_invalidates_nested_dimension_summaries_transitively(tmp_
         "revision": 1,
     } in week_latest["metadata"]["stale_due_to_refs"]
 
+
+def test_synthetic_claim_revision_invalidates_nested_summary_chat_recall(tmp_path):
+    """A revised source Claim must stop reaching chat through child and parent Summaries."""
+    store, _index, _ingest = _seed(tmp_path)
+    dimension = "dim:synthetic_claim_revision_chat_gate"
+    source_at = NOW - timedelta(days=10)
+    claim_at = source_at + timedelta(hours=1)
+    correction_at = NOW
+    original_observation = _commit_observation(
+        store,
+        object_id="obs_synthetic_claim_revision_chat_original",
+        value="synthetic_test_only claim revision chat marker: prior preference",
+        occurred_at=source_at,
+        metadata={"dimension": dimension, "synthetic_test_only": True},
+    )
+    correction_observation = _commit_observation(
+        store,
+        object_id="obs_synthetic_claim_revision_chat_correction",
+        value="synthetic_test_only claim revision chat marker: corrected preference",
+        occurred_at=correction_at,
+        metadata={"dimension": dimension, "synthetic_test_only": True},
+    )
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    original_claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only claim revision chat marker: prior preference Claim",
+            evidence_refs=(ObjectRef(object_id=original_observation.object_id, revision=1),),
+            confidence=0.85,
+            dimension=dimension,
+        ),
+        learned_at=claim_at,
+    )
+
+    summaries = DimensionSummaryService(store=store, index=index)
+    day_start = source_at
+    day_end = source_at + timedelta(days=1) - timedelta(microseconds=1)
+    week_end = source_at + timedelta(days=7) - timedelta(microseconds=1)
+    day_input = summaries.prepare(
+        dimension=dimension,
+        granularity="day",
+        window_start=day_start,
+        window_end=day_end,
+    )
+    assert any(
+        item.object_id == original_claim.claim_id and item.revision == 1
+        for item in day_input.sources
+    )
+    day = summaries.commit(
+        day_input,
+        content="synthetic_test_only claim revision chat marker in day Summary",
+        generated_at=source_at + timedelta(days=1),
+    )
+    week_input = summaries.prepare(
+        dimension=dimension,
+        granularity="week",
+        window_start=day_start,
+        window_end=week_end,
+        include_summary_sources=True,
+    )
+    assert any(
+        item.object_id == day.object_id and item.revision == day.revision
+        for item in week_input.sources
+    )
+    week = summaries.commit(
+        week_input,
+        content="synthetic_test_only claim revision chat marker in week Summary",
+        generated_at=source_at + timedelta(days=7),
+    )
+
+    def chat_search(*, session_id: str, occurred_at: datetime) -> set[str]:
+        observed: list[list[dict]] = []
+
+        def model(snapshot):
+            if not snapshot.capability_history:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="search_world",
+                            arguments={
+                                "query": "synthetic claim revision chat marker",
+                                "limit": 50,
+                            },
+                        ),
+                    )
+                )
+            result = snapshot.capability_history[-1]
+            assert result.ok is True
+            observed.append(list(result.data))
+            return ModelDirective(response="synthetic_test_only chat recall boundary checked")
+
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=model,
+            subject_id="user_1",
+        )
+        outcome = runtime.run_turn(
+            session_id=session_id,
+            turn_index=1,
+            user_input="synthetic_test_only search claim revision chat marker",
+            current_topic="synthetic claim revision chat marker",
+            occurred_at=occurred_at,
+        )
+        assert outcome.runtime.response == "synthetic_test_only chat recall boundary checked"
+        assert len(observed) == 1
+        return {item["object_id"] for item in observed[0]}
+
+    before_revision = chat_search(
+        session_id="synthetic-claim-revision-chat-before",
+        occurred_at=NOW - timedelta(minutes=1),
+    )
+    assert day.object_id in before_revision
+    assert week.object_id in before_revision
+
+    CognitionRevisionService(store=store, index=index).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=original_claim.claim_id, revision=1),
+            mode="revise",
+            reason="synthetic_test_only source Claim revision changes admitted snapshot",
+            evidence_refs=(
+                ObjectRef(object_id=correction_observation.object_id, revision=1),
+            ),
+            replacement_content="synthetic_test_only claim revision chat marker: corrected preference Claim",
+            confidence=0.9,
+        ),
+        changed_at=correction_at,
+    )
+    index.catch_up()
+
+    latest_day = store.get_payload(day.object_id)
+    latest_week = store.get_payload(week.object_id)
+    assert latest_day["summary_status"] == "stale"
+    assert latest_week["summary_status"] == "stale"
+    after_revision = chat_search(
+        session_id="synthetic-claim-revision-chat-after",
+        occurred_at=NOW + timedelta(minutes=1),
+    )
+    assert day.object_id not in after_revision
+    assert week.object_id not in after_revision
+
+
 def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     store = SQLiteWorldStore(tmp_path / "ai-self-world.db")
     tracker = AISelfMindTracker(store=store)
