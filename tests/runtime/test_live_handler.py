@@ -144,7 +144,7 @@ def test_cli_handler_forwards_current_claims_to_capable_provider(monkeypatch: py
         user_input: str,
         assistant_text: str,
         *,
-        current_claims: Sequence[Mapping[str, object]],
+        current_claims: tuple[dict[str, object], ...],
     ) -> list[dict[str, object]]:
         calls.append((user_input, assistant_text, tuple(current_claims)))
         return [{"domain": "user_understanding", "statement": "synthetic updated claim"}]
