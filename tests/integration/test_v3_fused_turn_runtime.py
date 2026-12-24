@@ -7098,3 +7098,87 @@ def test_synthetic_ordinary_turn_ignores_non_promise_source_learned_after_cutoff
     assert peer_result["turn"].user_observation_id not in observed["ids"]
     assert result.recommendation.world_revision == observed["cutoff_revision"]
     assert result.recommendation.world_revision == store.world_revision_at_knowledge_cutoff(cutoff)
+
+
+
+def test_synthetic_ordinary_turn_detects_in_cutoff_write_between_final_revision_and_index_samples(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-double-collect-cutoff-fence.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    cutoff = NOW + timedelta(minutes=30)
+    peer_ingestor = ConversationIngestor(store, subject_id="user_1")
+    peer_result = {}
+    context_state = {"assembled": False, "assemblies": 0}
+    injected = {"done": False}
+    original_assemble = None
+    original_cutoff_revision = store.world_revision_at_knowledge_cutoff
+
+    def model(snapshot):
+        cards = snapshot.cockpit["memory_cards"]
+        assert any(
+            card["object_id"] == peer_result["turn"].user_observation_id
+            for card in cards
+        )
+        return ModelDirective(
+            response="synthetic_test_only double-collected cutoff source reached model"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    original_assemble = runtime.context_controller.assemble
+
+    def mark_context_assembled(**kwargs):
+        value = original_assemble(**kwargs)
+        context_state["assembled"] = True
+        context_state["assemblies"] += 1
+        return value
+
+    def inject_after_first_final_cutoff_sample(value):
+        revision = original_cutoff_revision(value)
+        if context_state["assembled"] and not injected["done"]:
+            injected["done"] = True
+            peer_result["turn"] = peer_ingestor.commit_turn(
+                session_id="synthetic-in-cutoff-peer-session",
+                turn_index=1,
+                user_text=(
+                    "synthetic_test_only in-cutoff memory written between "
+                    "the final World revision and index-watermark samples"
+                ),
+                assistant_text="synthetic peer echo is not a memory source",
+                occurred_at=cutoff - timedelta(minutes=1),
+            )
+        return revision
+
+    monkeypatch.setattr(runtime.context_controller, "assemble", mark_context_assembled)
+    monkeypatch.setattr(
+        store,
+        "world_revision_at_knowledge_cutoff",
+        inject_after_first_final_cutoff_sample,
+    )
+
+    result = runtime.run_turn(
+        session_id="synthetic-double-collect-current-session",
+        turn_index=1,
+        user_input="Recall the in-cutoff synthetic memory",
+        current_topic="in-cutoff synthetic memory",
+        occurred_at=cutoff,
+    )
+
+    assert injected["done"] is True
+    assert context_state["assemblies"] == 2
+    assert result.runtime.response == (
+        "synthetic_test_only double-collected cutoff source reached model"
+    )
+    assert any(
+        card.object_id == peer_result["turn"].user_observation_id
+        for card in result.recommendation.cards
+    )
+    assert result.recommendation.world_revision == original_cutoff_revision(cutoff)
+    assert index.watermark() >= result.recommendation.world_revision

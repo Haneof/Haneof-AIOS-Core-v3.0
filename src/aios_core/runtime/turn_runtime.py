@@ -5607,27 +5607,41 @@ class FusedTurnRuntime:
             # The Promise fingerprint remains necessary because a peer tracker may
             # need to repair its separate owner-local CurvePoint projection.
             for _attempt in range(3):
-                final_fingerprint = (
+                # Double-collect the knowledge cut around the index watermark.
+                # A peer write can otherwise land after the revision read but
+                # before the projection check, letting a mixed snapshot pass.
+                fingerprint_before = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
-                final_world_revision = int(
+                world_revision_before = int(
                     self.store.world_revision_at_knowledge_cutoff(occurred_at)
                 )
-                final_index_watermark = int(self.index.watermark())
-                # The projection may be ahead of this historical cut because it
-                # also contains later-learned objects. Only require that both the
-                # selected page and live projection cover every revision visible
-                # at this turn's cutoff; do not compare their global watermarks for
-                # equality or let future knowledge starve a past turn.
-                stable_world_snapshot = (
-                    recommendation.world_revision == final_world_revision
-                    and recommendation.index_watermark >= final_world_revision
-                    and final_index_watermark >= final_world_revision
+                index_watermark_before = int(self.index.watermark())
+
+                fingerprint_after = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
-                if (
-                    final_fingerprint == recommendation_snapshot_fingerprint
-                    and stable_world_snapshot
-                ):
+                world_revision_after = int(
+                    self.store.world_revision_at_knowledge_cutoff(occurred_at)
+                )
+                index_watermark_after = int(self.index.watermark())
+
+                # The projection may be ahead because it also contains later-
+                # learned objects. Require only coverage of this turn's cutoff.
+                # Both samples must be stable and the selected page must describe
+                # the same cutoff revision; future knowledge cannot starve history.
+                stable_world_snapshot = (
+                    world_revision_before == world_revision_after
+                    and recommendation.world_revision == world_revision_after
+                    and index_watermark_before >= world_revision_after
+                    and index_watermark_after >= world_revision_after
+                )
+                stable_rapport_snapshot = (
+                    fingerprint_before
+                    == fingerprint_after
+                    == recommendation_snapshot_fingerprint
+                )
+                if stable_rapport_snapshot and stable_world_snapshot:
                     break
                 self._catch_up_memory_index()
                 recommendation, recommendation_snapshot_fingerprint = (
