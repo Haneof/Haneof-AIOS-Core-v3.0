@@ -732,13 +732,45 @@ class GarbageSourceAdmission:
                 if int(latest_source.get("revision") or 0) != source_revision:
                     excluded = True
                     break
-                if self._summary_is_excluded(
-                    object_id=source_id,
-                    revision=source_revision,
-                    payload=source,
-                    visiting=visiting,
-                    knowledge_cutoff=knowledge_cutoff,
-                ):
+                if source_type == ObjectType.SUMMARY.value:
+                    child_excluded = self._summary_is_excluded(
+                        object_id=source_id,
+                        revision=source_revision,
+                        payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                elif source_type == ObjectType.CLAIM.value:
+                    child_excluded = self._claim_is_excluded(
+                        object_id=source_id,
+                        revision=source_revision,
+                        payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                elif source_type == ObjectType.EVIDENCE_SET.value:
+                    child_excluded = self._evidence_set_is_excluded(
+                        object_id=source_id,
+                        revision=source_revision,
+                        payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                else:
+                    source_key = (source_id, source_revision)
+                    if source_key in visiting:
+                        child_excluded = True
+                    else:
+                        visiting.add(source_key)
+                        try:
+                            child_excluded = self._referenced_objects_are_excluded(
+                                payload=source,
+                                visiting=visiting,
+                                knowledge_cutoff=knowledge_cutoff,
+                            )
+                        finally:
+                            visiting.discard(source_key)
+                if child_excluded:
                     excluded = True
                     break
             if is_conversation_round and not excluded:

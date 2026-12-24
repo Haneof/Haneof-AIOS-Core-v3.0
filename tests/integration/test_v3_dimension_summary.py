@@ -2788,3 +2788,79 @@ def test_reality_ingest_to_dimension_review_summary_and_post_restart_chat_recall
     assert reopened_store.get_payload(user_summary["object_id"], revision=1)[
         "summary_status"
     ] == "current"
+
+
+def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_after_rebuild(tmp_path):
+    db = tmp_path / "summary-nested-claim-provenance.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    noise = _commit_read_admission_observation(
+        store,
+        object_id="obs_nested_summary_garbage_source",
+        subject_id="user_1",
+        dimension="dim:nested_summary_claim_closure",
+        value="synthetic one-off noise later confirmed as garbage",
+    )
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="A still-active Claim whose pinned support is later rejected.",
+            evidence_refs=(noise,),
+            confidence=0.95,
+            dimension="dim:nested_summary_claim_closure",
+        ),
+        learned_at=DAY + timedelta(hours=1),
+    )
+    forged = _commit_read_admission_summary(
+        store,
+        object_id="sum_imported_nested_claim_garbage",
+        subject_id="user_1",
+        dimension="dim:nested_summary_claim_closure",
+        granularity="day",
+        source_refs=(ObjectRef(object_id=claim.claim_id, revision=1),),
+        generated_at=DAY + timedelta(hours=2),
+    )
+
+    # Confirm the source as garbage through the real two-pass audit/retraction path.
+    from aios_core.cleaning import GarbageReviewService
+
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(noise,),
+        candidate_reason="synthetic transient source used only for this adversarial test",
+        submitted_at=DAY + timedelta(hours=3),
+    )
+    result = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent synthetic second pass confirms non-durable noise",
+        reviewed_at=DAY + timedelta(hours=4),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert result.review_state.value == "confirmed"
+    assert store.get_payload(claim.claim_id)["status"] == "active"
+    assert store.get_payload(noise.object_id, revision=1)["value"].startswith(
+        "synthetic one-off noise"
+    )
+
+    # The forged Summary has a complete direct dependency edge and a current
+    # revision, but its nested Claim->EvidenceSet->Observation closure is tainted.
+    index.rebuild()
+    summary_payload = store.get_payload(forged.object_id, revision=forged.revision)
+    admission = GarbageSourceAdmission(
+        store=SQLiteWorldStore(db),
+        subject_ids=("user_1",),
+    )
+    assert admission.is_admitted(
+        forged.object_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    ) is False
