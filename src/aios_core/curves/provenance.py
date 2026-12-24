@@ -112,6 +112,21 @@ def ai_self_memory_is_owned_by_user(
             path.discard(key)
         return True
 
+    # AI-self is a shared World subject. For generic objects in one of the
+    # per-user Promise/Rapport dimensions, subject_id alone is insufficient:
+    # enforce the same owner tag used by the dedicated Claim/CurvePoint paths.
+    # This also applies when such an object is reached recursively from an
+    # owner-pinned Rapport EvidenceSet or Summary.
+    if (
+        subject == AI_SELF_SUBJECT_ID
+        and dimension in AI_SELF_OWNER_SCOPED_DIMENSIONS
+        and kind != ObjectType.SUMMARY.value
+    ):
+        return (
+            str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID)
+            == owner
+        )
+
     if kind == ObjectType.SUMMARY.value:
         refs = payload.get("source_refs")
         scoped = (

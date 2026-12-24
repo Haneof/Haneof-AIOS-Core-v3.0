@@ -2933,6 +2933,32 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     tracker_b = AISelfMindTracker(store=store, ai_subject_id="ai_agent_self", user_subject_id="user_2")
     promise_a = tracker_a.record_promise(description="synthetic test-only Summary owner A promise.", committed_at=event_at)
     promise_b = tracker_b.record_promise(description="synthetic test-only Summary owner B promise.", committed_at=event_at)
+    owner_b_observation = Observation(
+        object_id="obs_synthetic_owner_b_rapport_dimension",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(event_at + timedelta(seconds=1)),
+        learned_at=event_at + timedelta(seconds=1),
+        recorded_at=event_at + timedelta(seconds=1),
+        created_by="synthetic_test_only_owner_isolation",
+        source_kind="ai_self_cognition",
+        modality="text",
+        value="synthetic test-only user_2 Rapport observation must stay owner-scoped",
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "ai_self_owner_id": "user_2",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [owner_b_observation],
+        OperationRequest(
+            operation_name="test.seed.owner_b_rapport_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic user_2-only observation in shared AI-self subject",
+            idempotency_key="test:owner-b-rapport-observation",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
     index.catch_up()
     window = {
         "dimension": "dim:ai_rapport_depth",
@@ -2955,7 +2981,10 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     refs_a = {(item.object_id, item.revision) for item in prepared_a.sources}
     refs_b = {(item.object_id, item.revision) for item in prepared_b.sources}
     assert refs_a == {(point_a.object_id, point_a.revision)}
-    assert refs_b == {(point_b.object_id, point_b.revision)}
+    assert refs_b == {
+        (point_b.object_id, point_b.revision),
+        (owner_b_observation.object_id, 1),
+    }
     summary_a = service_a.commit(prepared_a, content="synthetic test-only shared rapport summary marker; user_1 promise currently active.", generated_at=datetime.now(timezone.utc))
     summary_b = service_b.commit(prepared_b, content="synthetic test-only shared rapport summary marker; user_2 promise remains active.", generated_at=datetime.now(timezone.utc))
     assert summary_a.object_id != summary_b.object_id

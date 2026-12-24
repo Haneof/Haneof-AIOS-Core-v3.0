@@ -5351,3 +5351,87 @@ def test_hybrid_recall_propagates_vector_projection_storage_failures(
             subject="user_1",
             limit=10,
         )
+
+
+def test_chat_recall_excludes_foreign_owner_rapport_observation_from_shared_ai_self_subject(
+    tmp_path,
+):
+    db = tmp_path / "shared-ai-self-rapport-observation-recall.sqlite"
+    store = SQLiteWorldStore(db)
+    learned_at = NOW - timedelta(hours=1)
+    marker = "synthetic owner two Rapport observation recall marker"
+    foreign = Observation(
+        object_id="obs_synthetic_user_2_rapport_chat_recall",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="synthetic_test_only_owner_isolation",
+        source_kind="ai_self_cognition",
+        modality="text",
+        value=marker,
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "ai_self_owner_id": "user_2",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [foreign],
+        OperationRequest(
+            operation_name="test.seed.foreign_rapport_chat_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a user_2-only AI-self Rapport observation",
+            idempotency_key="test:foreign-rapport-chat-observation",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    raw_candidates = index.recall_candidates(
+        marker,
+        subject=AI_SELF_SUBJECT_ID,
+        dimension="dim:ai_rapport_depth",
+        object_types=("observation",),
+        limit=10,
+    )
+    assert foreign.object_id in {hit.object_id for hit in raw_candidates.hits}
+
+    def model(snapshot):
+        card_ids = {card["object_id"] for card in snapshot.cockpit["memory_cards"]}
+        assert foreign.object_id not in card_ids
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": marker, "limit": 10},
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.ok is True
+        assert foreign.object_id not in {
+            item["object_id"] for item in search.data
+        }
+        return ModelDirective(response="owner-scoped recall isolated")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    result = runtime.run_turn(
+        session_id="synthetic-owner-isolation-chat",
+        turn_index=1,
+        user_input="synthetic test-only: retrieve the Rapport observation marker",
+        current_topic=marker,
+        occurred_at=NOW,
+    )
+    assert result.runtime.response == "owner-scoped recall isolated"
+    assert [item.name for item in result.runtime.capability_history] == [
+        "search_world"
+    ]
+
+

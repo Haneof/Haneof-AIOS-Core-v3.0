@@ -480,6 +480,63 @@ def test_projection_keeps_shared_ai_self_rapport_curves_per_target_user(tmp_path
     assert point_b.object_id in ids_b and point_a.object_id not in ids_b
     assert promise_a.promise_id != promise_b.promise_id
 
+def test_projection_scopes_generic_ai_self_rapport_observations_to_target_user(tmp_path):
+    store, index = _seed(tmp_path)
+    learned_at = DAY + timedelta(hours=10)
+    foreign = Observation(
+        object_id="obs_synthetic_user_2_rapport_projection",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="synthetic_test_only_owner_isolation",
+        source_kind="ai_self_cognition",
+        modality="text",
+        value="synthetic test-only user_2 Rapport projection marker",
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "ai_self_owner_id": "user_2",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [foreign],
+        OperationRequest(
+            operation_name="test.seed.foreign_rapport_projection_observation",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a user_2-only AI-self Rapport Observation",
+            idempotency_key="test:foreign-rapport-projection-observation",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    index.catch_up()
+
+    common = {
+        "dimensions": ["dim:ai_rapport_depth"],
+        "window_start": DAY,
+        "window_end": DAY + timedelta(days=1),
+    }
+    owner_a = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        ai_self_owner_id="user_1",
+        allowed_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    )
+    owner_b = AllDimensionsProjectionService(
+        store=store,
+        index=index,
+        subject_id="user_2",
+        ai_self_owner_id="user_2",
+        allowed_subject_ids=("user_2", AI_SELF_SUBJECT_ID),
+    )
+
+    ids_a = {item.object_id for item in owner_a.project(**common).slices[0].items}
+    ids_b = {item.object_id for item in owner_b.project(**common).slices[0].items}
+    assert foreign.object_id not in ids_a
+    assert foreign.object_id in ids_b
+
+
 def test_projection_only_annotation_fallback_does_not_swallow_storage_failures(
     tmp_path, monkeypatch
 ):
