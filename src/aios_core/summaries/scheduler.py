@@ -584,6 +584,36 @@ class MultiScaleSummaryScheduler:
             "AI-self Promise ledger kept changing during Summary source selection"
         )
 
+    def _unchanged_with_snapshot_guard(
+        self,
+        service: DimensionSummaryService,
+        prepared: DimensionSummaryInput,
+        source_snapshot_fingerprint: object | None,
+        **prepare_kwargs,
+    ) -> tuple[bool, DimensionSummaryInput, object | None]:
+        """Skip only when the source identity and its guarded ledger token agree.
+
+        The post-comparison token read closes the race where a peer Promise write
+        lands after prepare() but while _unchanged() reads the current Summary.
+        A changed token forces a fresh source selection before the skip decision.
+        """
+        for _attempt in range(3):
+            if not self._unchanged(prepared):
+                return False, prepared, source_snapshot_fingerprint
+            current_fingerprint = (
+                self.source_snapshot_guard()
+                if self.source_snapshot_guard is not None
+                else source_snapshot_fingerprint
+            )
+            if current_fingerprint == source_snapshot_fingerprint:
+                return True, prepared, source_snapshot_fingerprint
+            prepared, source_snapshot_fingerprint = (
+                self._prepare_with_snapshot_guard(service, **prepare_kwargs)
+            )
+        raise RuntimeError(
+            "AI-self Promise ledger kept changing during unchanged Summary check"
+        )
+
     def run_due(
         self,
         *,
@@ -658,6 +688,21 @@ class MultiScaleSummaryScheduler:
                                 max_source_objects=self.dimension_source_caps.get(dimension),
                             )
                         )
+                        unchanged = False
+                        if prepared.sources and not prepared.truncated:
+                            unchanged, prepared, source_snapshot_fingerprint = (
+                                self._unchanged_with_snapshot_guard(
+                                    service,
+                                    prepared,
+                                    source_snapshot_fingerprint,
+                                    dimension=dimension,
+                                    granularity=scale.value,
+                                    window_start=start,
+                                    window_end=end,
+                                    include_summary_sources=(scale is not SummaryScale.DAY),
+                                    max_source_objects=self.dimension_source_caps.get(dimension),
+                                )
+                            )
                         job = ScheduledSummaryJob(
                             dimension=dimension,
                             scale=scale,
@@ -683,7 +728,7 @@ class MultiScaleSummaryScheduler:
                             )
                             truncated = True
                             continue
-                        if self._unchanged(prepared):
+                        if unchanged:
                             skipped_unchanged.append(job)
                             continue
                         service.mark_stale_if_present(
@@ -731,25 +776,61 @@ class MultiScaleSummaryScheduler:
                             window_end=job.window_end,
                             source_count=len(prepared.sources),
                         )
-                        if not prepared.sources:
-                            service.mark_stale_if_present(
-                                prepared,
-                                changed_at=current,
-                                reason="summary source window has no current admissible sources",
-                            )
-                            skipped_empty.append(job)
-                            continue
-                        if prepared.truncated:
-                            service.mark_stale_if_present(
-                                prepared,
-                                changed_at=current,
-                                reason="summary source window exceeds completeness cap",
-                            )
-                            truncated = True
-                            continue
-                        if self._unchanged(prepared):
-                            skipped_unchanged.append(job)
-                            continue
+                    if not prepared.sources:
+                        service.mark_stale_if_present(
+                            prepared,
+                            changed_at=current,
+                            reason="summary source window has no current admissible sources",
+                        )
+                        skipped_empty.append(job)
+                        continue
+                    if prepared.truncated:
+                        service.mark_stale_if_present(
+                            prepared,
+                            changed_at=current,
+                            reason="summary source window exceeds completeness cap",
+                        )
+                        truncated = True
+                        continue
+                    unchanged, prepared, prepared_snapshot_fingerprint = (
+                        self._unchanged_with_snapshot_guard(
+                            service,
+                            prepared,
+                            prepared_snapshot_fingerprint,
+                            dimension=job.dimension,
+                            granularity=job.scale.value,
+                            window_start=job.window_start,
+                            window_end=job.window_end,
+                            include_summary_sources=(job.scale is not SummaryScale.DAY),
+                            max_source_objects=self.dimension_source_caps.get(job.dimension),
+                        )
+                    )
+                    job = ScheduledSummaryJob(
+                        dimension=job.dimension,
+                        scale=job.scale,
+                        window_start=job.window_start,
+                        window_end=job.window_end,
+                        source_count=len(prepared.sources),
+                    )
+                    if not prepared.sources:
+                        service.mark_stale_if_present(
+                            prepared,
+                            changed_at=current,
+                            reason="summary source window has no current admissible sources",
+                        )
+                        skipped_empty.append(job)
+                        continue
+                    if prepared.truncated:
+                        service.mark_stale_if_present(
+                            prepared,
+                            changed_at=current,
+                            reason="summary source window exceeds completeness cap",
+                        )
+                        truncated = True
+                        continue
+                    if unchanged:
+                        skipped_unchanged.append(job)
+                        continue
                     content = self.summary_handler(prepared)
                 except Exception as exc:  # noqa: BLE001
                     failed.append(

@@ -6402,3 +6402,86 @@ def test_synthetic_ordinary_turn_rechecks_promise_snapshot_after_context_assembl
     assert peer_receipt["promise"].promise_id
     assert assembly_calls["count"] == 2
     assert selection_calls["count"] == 2
+
+
+
+def test_synthetic_summary_unchanged_fast_path_reprepares_after_peer_promise_race(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-summary-unchanged-fast-path-race.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    promise_event_at = datetime.now(timezone.utc) - timedelta(days=4)
+    now = datetime.now(timezone.utc) + timedelta(days=1)
+    summaries_generated = []
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+        dimension_summary_handler=lambda prepared: (
+            summaries_generated.append(prepared)
+            or "synthetic_test_only Summary generated from guarded sources"
+        ),
+    )
+    runtime.ai_self_tracker.record_promise(
+        description="synthetic_test_only original Promise for stable Summary",
+        committed_at=promise_event_at,
+    )
+    initial = runtime.run_due_dimension_summaries(
+        now=now,
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=8,
+    )
+    assert initial.commits
+
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    scheduler = runtime.dimension_summary_scheduler
+    original_unchanged = scheduler._unchanged
+    race = {"injected": False}
+
+    def advance_peer_during_unchanged(prepared):
+        was_unchanged = original_unchanged(prepared)
+        if not race["injected"]:
+            race["injected"] = True
+            peer.record_promise(
+                description="synthetic_test_only peer Promise arrives inside unchanged Summary check",
+                committed_at=promise_event_at + timedelta(minutes=1),
+            )
+        return was_unchanged
+
+    monkeypatch.setattr(scheduler, "_unchanged", advance_peer_during_unchanged)
+    summaries_before = len(summaries_generated)
+    result = runtime.run_due_dimension_summaries(
+        now=now,
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=8,
+    )
+
+    assert race["injected"] is True
+    assert result.failed == ()
+    assert result.commits
+    assert not result.skipped_unchanged
+    generated = summaries_generated[summaries_before:]
+    assert generated
+    current_points = runtime.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert current_points[-1].metadata["active_promises"] == 2
+    refreshed_ref = (current_points[-1].object_id, current_points[-1].revision)
+    assert any(
+        refreshed_ref in {
+            (source.object_id, source.revision)
+            for source in prepared.sources
+        }
+        for prepared in generated
+    )
