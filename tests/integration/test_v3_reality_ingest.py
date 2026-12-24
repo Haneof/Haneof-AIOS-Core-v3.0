@@ -944,3 +944,158 @@ def test_mapping_ingest_surfaces_mutated_source_identity_without_failure_audit(t
         and item.get("value", {}).get("external_record_id") == "mapped-note-17"
         for item in payloads
     )
+
+
+
+def test_rejected_ingest_audit_cannot_ground_claim_recall_or_summary_after_restart(
+    tmp_path,
+):
+    """Failed-source audit stays inspectable but cannot re-enter memory cognition."""
+    from aios_core.cleaning import GarbageSourceAdmission
+    from aios_core.contracts.refs import ObjectRef
+    from aios_core.runtime.capabilities import CapabilityCall
+    from aios_core.runtime.cognitive_runtime import ModelDirective
+    from aios_core.runtime.turn_runtime import FusedTurnRuntime
+    from aios_core.writeback.cognition import (
+        ClaimWriteRequest,
+        CognitionWritebackService,
+    )
+
+    db = tmp_path / "rejected-ingest-audit-quarantine.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    camera = SourceAdapterSpec(
+        adapter_id="camera.raw.quarantine.v1",
+        source_kind="camera",
+        dimension="dim:camera_visual",
+        source_class=SourceClass.SENSOR,
+        default_modality="image",
+    )
+    receipt = service.ingest_mapping(
+        camera,
+        {
+            "external_record_id": "camera-raw-blocked-49018",
+            "external_revision": "1",
+            "occurred_at": NOW,
+            "received_at": NOW,
+            "value": b"rejected raw camera bytes must never become cognition",
+            "source_locator": "media://camera/raw-blocked-49018",
+        },
+        failure_time=NOW,
+    )
+    audit = store.get_payload(receipt.audit_observation_id, revision=1)
+    audit_ref = ObjectRef(object_id=receipt.audit_observation_id, revision=1)
+
+    # Preserve the rejected input and its deterministic audit explanation.
+    assert audit["source_kind"] == "ingest_audit"
+    assert audit["metadata"]["dimension"] == AUDIT_DIMENSION
+    assert audit["metadata"]["mechanical_ingest_failure"] is True
+    assert audit["value"]["external_record_id"] == "camera-raw-blocked-49018"
+    assert "raw_bytes" not in audit
+    assert GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    ).is_admitted(
+        audit_ref.object_id,
+        ObjectType.OBSERVATION.value,
+        audit,
+    ) is False
+
+    # SourceClass.SENSOR is retained as adapter provenance, but the mechanical
+    # failure marker prevents direct Claim writeback from treating the audit as
+    # accepted reality evidence.
+    with pytest.raises(ValueError, match="leaf-grounded evidence closure rejected"):
+        CognitionWritebackService(
+            store=store,
+            index=index,
+            subject_id="user_1",
+        ).commit_claim(
+            ClaimWriteRequest(
+                content="不应从一条录入失败审计推断长期事实。",
+                evidence_refs=(audit_ref,),
+                confidence=0.99,
+                dimension="dim:camera_visual",
+            ),
+            learned_at=NOW + timedelta(minutes=1),
+        )
+    assert not any(
+        item.get("object_type") == "claim"
+        and item.get("content") == "不应从一条录入失败审计推断长期事实。"
+        for item in store.list_payloads(subject_id="user_1")
+    )
+
+    search_query = "raw camera payload rejected camera-raw-blocked-49018"
+
+    def search_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": search_query, "limit": 10},
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.name == "search_world"
+        assert result.ok is True
+        assert receipt.audit_observation_id not in {
+            item["object_id"] for item in result.data
+        }
+        return ModelDirective(response="录入失败审计已隔离，不进入聊天记忆。")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=search_model,
+        dimension_summary_handler=lambda _prepared: "不应生成失败审计总结",
+    )
+    first_chat = runtime.run_turn(
+        session_id="rejected-audit-search-before-restart",
+        turn_index=1,
+        user_input="请判断之前那条外部输入是否可作为长期记忆。",
+        occurred_at=NOW + timedelta(minutes=2),
+    )
+    assert first_chat.runtime.response == "录入失败审计已隔离，不进入聊天记忆。"
+
+    # Even the normal dimension-summary scheduler must not consume the audit.
+    scheduled = runtime.run_due_dimension_summaries(
+        now=NOW + timedelta(days=2),
+        scales=("day",),
+        dimensions=(AUDIT_DIMENSION,),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    assert scheduled.commits == ()
+    assert not any(
+        item.get("object_type") == "summary"
+        and item.get("metadata", {}).get("dimension") == AUDIT_DIMENSION
+        and item.get("summary_status") == "current"
+        for item in store.list_payloads(subject_id="user_1")
+    )
+
+    # The audit remains directly readable for operations, while a fresh runtime
+    # after restart applies the same admission boundary to an ordinary chat query.
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    persisted_audit = reopened.get_payload(
+        receipt.audit_observation_id,
+        revision=1,
+    )
+    assert persisted_audit["metadata"]["mechanical_ingest_failure"] is True
+    restarted = FusedTurnRuntime(
+        store=reopened,
+        index=reopened_index,
+        model_handler=search_model,
+        dimension_summary_handler=lambda _prepared: "不应生成失败审计总结",
+    )
+    second_chat = restarted.run_turn(
+        session_id="rejected-audit-search-after-restart",
+        turn_index=1,
+        user_input="继续检查此前那项输入的处理结果。",
+        occurred_at=NOW + timedelta(days=2, minutes=5),
+    )
+    assert second_chat.runtime.response == "录入失败审计已隔离，不进入聊天记忆。"
