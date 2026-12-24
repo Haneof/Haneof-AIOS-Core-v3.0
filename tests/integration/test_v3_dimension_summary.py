@@ -4029,3 +4029,109 @@ def test_synthetic_summary_failure_retry_recovers_current_without_duplicate_stal
         }
         for item in store.list_payloads(object_type=ObjectType.DEPENDENCY)
     )
+
+
+
+def test_synthetic_multiscale_summary_rejects_child_window_spilling_parent_for_writer_and_reader(
+    tmp_path,
+):
+    store, index, _ingest = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+
+    parent_start = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    parent_end = datetime(2026, 9, 30, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    child_start = datetime(2026, 9, 28, tzinfo=timezone.utc)
+    child_end = datetime(2026, 10, 4, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    inside = _commit_observation(
+        store,
+        object_id="obs_synthetic_parent_month_inside",
+        value="synthetic_test_only parent month source",
+        occurred_at=datetime(2026, 9, 29, 9, tzinfo=timezone.utc),
+    )
+    outside = _commit_observation(
+        store,
+        object_id="obs_synthetic_child_week_outside_parent",
+        value="synthetic_test_only child week spills into next month",
+        occurred_at=datetime(2026, 10, 2, 9, tzinfo=timezone.utc),
+    )
+    index.catch_up()
+
+    child_prepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=child_start,
+        window_end=child_end,
+        include_summary_sources=False,
+    )
+    child_source_ids = {
+        source.object_id for source in child_prepared.sources
+    }
+    assert inside.object_id in child_source_ids
+    assert outside.object_id in child_source_ids
+    child_receipt = service.commit(
+        child_prepared,
+        content="synthetic_test_only weekly child Summary crosses month boundary",
+        generated_at=child_end + timedelta(minutes=1),
+    )
+    child_payload = store.get_payload(
+        child_receipt.object_id,
+        revision=child_receipt.revision,
+    )
+    assert child_payload["summary_time"]["start"] == child_start.isoformat()
+    assert child_payload["summary_time"]["end"] == child_end.isoformat()
+
+    parent_prepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="month",
+        window_start=parent_start,
+        window_end=parent_end,
+        include_summary_sources=True,
+    )
+    parent_source_refs = {
+        (source.object_id, source.revision)
+        for source in parent_prepared.sources
+    }
+    assert (inside.object_id, inside.revision) in parent_source_refs
+    assert (child_receipt.object_id, child_receipt.revision) not in parent_source_refs
+
+    # Simulate a previously published CURRENT parent produced before the containment
+    # fence existed. Its refs include the indexed child Summary whose start is in
+    # September but whose complete week extends into October.
+    legacy_parent_payload = {
+        "object_id": "sum_synthetic_legacy_parent_with_spilling_child",
+        "subject_id": "user_1",
+        "object_type": ObjectType.SUMMARY.value,
+        "metadata": {"dimension": INTERACTION_DIMENSION},
+        "granularity": "month",
+        "summary_time": {
+            "start": parent_start.isoformat(),
+            "end": parent_end.isoformat(),
+        },
+        "coverage": {"max_source_objects": parent_prepared.max_source_objects},
+        "summary_status": "current",
+        "status": "active",
+        "source_refs": [
+            {
+                "object_id": source.object_id,
+                "revision": source.revision,
+            }
+            for source in parent_prepared.sources
+        ] + [
+            {
+                "object_id": child_receipt.object_id,
+                "revision": child_receipt.revision,
+            }
+        ],
+    }
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic no-op"
+        ),
+        subject_id="user_1",
+    )
+    assert runtime._summary_source_snapshot_is_fresh(
+        legacy_parent_payload,
+        as_of=child_end + timedelta(minutes=2),
+    ) is False

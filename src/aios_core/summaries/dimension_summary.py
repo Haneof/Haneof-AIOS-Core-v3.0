@@ -11,7 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -188,6 +188,35 @@ _SUMMARY_SCALE_RANK = {
     "multi_year_5y": 7,
     "decade": 8,
 }
+
+def summary_window_is_within(
+    summary_payload: Mapping[str, Any],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+) -> bool:
+    """Return whether a child Summary's complete extent fits its parent window."""
+    extent = summary_payload.get("summary_time")
+    if not isinstance(extent, Mapping):
+        return False
+    raw_start, raw_end = extent.get("start"), extent.get("end")
+    if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+        return False
+    try:
+        child_start = as_utc(
+            datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+            "child_summary.start",
+        )
+        child_end = as_utc(
+            datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+            "child_summary.end",
+        )
+        parent_start = as_utc(window_start, "parent_summary.start")
+        parent_end = as_utc(window_end, "parent_summary.end")
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return parent_start <= child_start <= child_end <= parent_end
+
 
 _PRECISION = {
     "day": TimePrecision.DAY,
@@ -512,6 +541,11 @@ class DimensionSummaryService:
                     target_rank is None
                     or source_rank is None
                     or source_rank >= target_rank
+                    or not summary_window_is_within(
+                        payload,
+                        window_start=start,
+                        window_end=end,
+                    )
                 ):
                     continue
             if (
@@ -561,24 +595,11 @@ class DimensionSummaryService:
                     source_rank = _SUMMARY_SCALE_RANK.get(source_granularity)
                     if source_rank is None or source_rank >= target_rank:
                         continue
-                    extent = payload.get("summary_time")
-                    if not isinstance(extent, dict):
-                        continue
-                    raw_start, raw_end = extent.get("start"), extent.get("end")
-                    if not isinstance(raw_start, str) or not isinstance(raw_end, str):
-                        continue
-                    try:
-                        summary_start = as_utc(
-                            datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
-                            "summary_time.start",
-                        )
-                        summary_end = as_utc(
-                            datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
-                            "summary_time.end",
-                        )
-                    except ValueError:
-                        continue
-                    if summary_start < start or summary_end > end:
+                    if not summary_window_is_within(
+                        payload,
+                        window_start=start,
+                        window_end=end,
+                    ):
                         continue
                     if not self._source_is_admitted(
                         summary_id, ObjectType.SUMMARY.value, payload

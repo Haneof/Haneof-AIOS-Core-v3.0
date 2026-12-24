@@ -100,6 +100,7 @@ from aios_core.summaries import (
     SummaryScale,
     SummaryScheduleResult,
 )
+from aios_core.summaries.dimension_summary import summary_window_is_within
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc, canonical_utc_iso
@@ -3244,7 +3245,15 @@ class FusedTurnRuntime:
                     child_rank = scale_rank.get(
                         str(source_payload.get("granularity") or "")
                     )
-                    if child_rank is None or child_rank >= target_rank:
+                    if (
+                        child_rank is None
+                        or child_rank >= target_rank
+                        or not summary_window_is_within(
+                            source_payload,
+                            window_start=window_start,
+                            window_end=window_end,
+                        )
+                    ):
                         continue
                     if not self._summary_source_snapshot_is_fresh(
                         source_payload,
@@ -3310,26 +3319,10 @@ class FusedTurnRuntime:
                     )
                     if child_rank is None or child_rank >= target_rank:
                         continue
-                    extent = source_payload.get("summary_time")
-                    if not isinstance(extent, Mapping):
-                        continue
-                    child_start, child_end = extent.get("start"), extent.get("end")
-                    if not isinstance(child_start, str) or not isinstance(child_end, str):
-                        continue
-                    try:
-                        child_window_start = as_utc(
-                            datetime.fromisoformat(child_start.replace("Z", "+00:00")),
-                            "child_summary.start",
-                        )
-                        child_window_end = as_utc(
-                            datetime.fromisoformat(child_end.replace("Z", "+00:00")),
-                            "child_summary.end",
-                        )
-                    except (TypeError, ValueError):
-                        continue
-                    if (
-                        child_window_start < window_start
-                        or child_window_end > window_end
+                    if not summary_window_is_within(
+                        source_payload,
+                        window_start=window_start,
+                        window_end=window_end,
                     ):
                         continue
                     if not self._summary_source_snapshot_is_fresh(
