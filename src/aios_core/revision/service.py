@@ -286,11 +286,13 @@ class CognitionRevisionService:
         self.evidence_policy.validate(
             request.evidence_refs,
             operation=f"cognition_revision.{request.mode}",
+            knowledge_cutoff=changed,
         )
         if request.counter_evidence_refs:
             self.evidence_policy.validate(
                 request.counter_evidence_refs,
                 operation=f"cognition_revision.{request.mode}:counter_evidence",
+                knowledge_cutoff=changed,
             )
 
         # Only revise.evidence_refs become positive support for the new Claim.

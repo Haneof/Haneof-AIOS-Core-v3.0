@@ -4,10 +4,11 @@ import pytest
 
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import SourceClass
-from aios_core.contracts.models import Observation
+from aios_core.contracts.models import Dependency, EvidenceCoverage, EvidenceSet, Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
-from aios_core.contracts.time import TemporalExtent
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
+from aios_core.policy.evidence import CognitionEvidencePolicy
 from aios_core.query.search import WorldSearchIndex
 from aios_core.revision.service import (
     ClaimRevisionRequest,
@@ -500,3 +501,151 @@ def test_revision_rejects_target_not_yet_known_at_decision_cutoff(tmp_path):
         )
 
     assert store.get_payload(target.claim_id)["revision"] == 1
+
+
+def _seed_future_dependency_evidence_graph(tmp_path, *, target_claim: bool):
+    db = tmp_path / ("future-dependency-revision.sqlite" if target_claim else "future-dependency-writeback.sqlite")
+    store = SQLiteWorldStore(db)
+    decision_cutoff = NOW - timedelta(hours=1)
+    assistant = _observation(
+        "obs_future_dependency_ai",
+        "assistant-side evidence with no reality grounding yet",
+        NOW - timedelta(hours=3),
+    )
+    user_source = _observation(
+        "obs_future_dependency_user",
+        "user-side reality evidence",
+        NOW - timedelta(hours=3),
+    )
+    store.commit(
+        [assistant],
+        OperationRequest(
+            operation_name="test.seed.future_dependency_ai",
+            expected_world_revision=0,
+            reason="synthetic AI cognition source",
+            idempotency_key="future-dependency-ai-seed",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    store.commit(
+        [user_source],
+        OperationRequest(
+            operation_name="test.seed.future_dependency_user",
+            expected_world_revision=store.current_world_revision(),
+            reason="synthetic user reality source",
+            idempotency_key="future-dependency-user-seed",
+            source_class=SourceClass.USER,
+        ),
+    )
+    assistant_ref = ObjectRef(object_id=assistant.object_id, revision=1)
+    user_ref = ObjectRef(object_id=user_source.object_id, revision=1)
+    evidence_set = EvidenceSet(
+        object_id="evs_future_dependency_graph",
+        subject_id="user_1",
+        learned_at=NOW - timedelta(hours=2),
+        recorded_at=NOW - timedelta(hours=2),
+        created_by="test.future_dependency_evidence",
+        purpose="synthetic pre-decision evidence container",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=NOW - timedelta(hours=2),
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[assistant_ref],
+        support_refs=[assistant_ref],
+        selection_method="synthetic_pinned_member",
+        coverage=EvidenceCoverage(
+            expected_count=1,
+            observed_count=1,
+            coverage_ratio=1.0,
+        ),
+    )
+    store.commit(
+        [evidence_set],
+        OperationRequest(
+            operation_name="test.seed.future_dependency_evidence_set",
+            expected_world_revision=store.current_world_revision(),
+            reason="pre-decision evidence container without grounding edge",
+            idempotency_key="future-dependency-evidence-set-seed",
+            source_class=SourceClass.MAINTENANCE,
+        ),
+    )
+    evidence_ref = ObjectRef(object_id=evidence_set.object_id, revision=1)
+    target = None
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    if target_claim:
+        target = CognitionWritebackService(store=store, index=index).commit_claim(
+            ClaimWriteRequest(
+                content="pre-existing target Claim for historical revision",
+                evidence_refs=(user_ref,),
+                confidence=0.8,
+                dimension="dim:ai_user_understanding",
+            ),
+            learned_at=NOW - timedelta(minutes=90),
+        )
+    dependency = Dependency(
+        object_id="dep_future_grounding_edge",
+        subject_id="user_1",
+        learned_at=NOW - timedelta(minutes=30),
+        recorded_at=NOW - timedelta(minutes=30),
+        created_by="test.future_dependency_edge",
+        dependent_ref=evidence_ref,
+        dependency_ref=user_ref,
+        dependency_type="evidence_set_contains_source",
+    )
+    store.commit(
+        [dependency],
+        OperationRequest(
+            operation_name="test.add.future_dependency_grounding",
+            expected_world_revision=store.current_world_revision(),
+            reason="dependency becomes known after historical decision cutoff",
+            idempotency_key="future-dependency-grounding-edge",
+            source_class=SourceClass.MAINTENANCE,
+        ),
+    )
+    return store, index, evidence_ref, target, decision_cutoff
+
+
+def test_historical_writeback_does_not_borrow_future_dependency_grounding(tmp_path):
+    store, index, evidence_ref, _target, decision_cutoff = _seed_future_dependency_evidence_graph(
+        tmp_path,
+        target_claim=False,
+    )
+    policy = CognitionEvidencePolicy(store=store)
+    assert policy.validate((evidence_ref,)).grounding_leaf_refs
+    with pytest.raises(ValueError, match="leaf-grounded evidence closure rejected"):
+        CognitionWritebackService(store=store, index=index).commit_claim(
+            ClaimWriteRequest(
+                content="historical Claim must not borrow future dependency edges",
+                evidence_refs=(evidence_ref,),
+                confidence=0.8,
+                dimension="dim:ai_user_understanding",
+            ),
+            learned_at=decision_cutoff,
+        )
+
+
+def test_historical_revision_does_not_borrow_future_dependency_grounding(tmp_path):
+    store, index, evidence_ref, target, decision_cutoff = _seed_future_dependency_evidence_graph(
+        tmp_path,
+        target_claim=True,
+    )
+    assert target is not None
+    policy = CognitionEvidencePolicy(store=store)
+    assert policy.validate((evidence_ref,)).grounding_leaf_refs
+    before = store.get_payload(target.claim_id)
+    assert before["revision"] == 1
+    with pytest.raises(ValueError, match="leaf-grounded evidence closure rejected"):
+        CognitionRevisionService(store=store, index=index).apply(
+            ClaimRevisionRequest(
+                target_ref=ObjectRef(object_id=target.claim_id, revision=1),
+                mode="revise",
+                reason="historical revision must not borrow future dependency edges",
+                evidence_refs=(evidence_ref,),
+                replacement_content="must not be written",
+            ),
+            changed_at=decision_cutoff,
+        )
+    after = store.get_payload(target.claim_id)
+    assert after["revision"] == 1
+    assert after["content"] == before["content"]

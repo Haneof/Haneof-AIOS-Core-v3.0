@@ -549,7 +549,13 @@ class SQLiteWorldStore:
             ).fetchone()
             return None if row is None else str(row["source_class"])
 
-    def object_revision_record(self, object_id: str, *, revision: int) -> dict:
+    def object_revision_record(
+        self,
+        object_id: str,
+        *,
+        revision: int,
+        knowledge_cutoff: datetime | None = None,
+    ) -> dict:
         """Return durable mechanical provenance for one exact object revision.
 
         C14 uses this read surface to derive routing lineage from the existing
@@ -558,9 +564,20 @@ class SQLiteWorldStore:
         """
 
         revision = _normalize_query_integer(revision, "revision")
+        cutoff_clause = ""
+        latest_cutoff_clause = ""
+        params: list[object] = []
+        if knowledge_cutoff is not None:
+            cutoff = _normalize_query_cutoff(knowledge_cutoff)
+            latest_cutoff_clause = " AND o2.learned_at<=?"
+            params.append(cutoff)
+            cutoff_clause = " AND o.learned_at<=?"
+        params.extend((object_id, revision))
+        if knowledge_cutoff is not None:
+            params.append(cutoff)
         with self._connection() as conn:
             row = conn.execute(
-                """
+                f"""
                 SELECT
                     o.object_id,
                     o.revision,
@@ -572,13 +589,13 @@ class SQLiteWorldStore:
                     (
                         SELECT MAX(o2.revision)
                         FROM object_revisions o2
-                        WHERE o2.object_id=o.object_id
+                        WHERE o2.object_id=o.object_id{latest_cutoff_clause}
                     ) AS latest_revision
                 FROM object_revisions o
                 JOIN world_commits c ON c.world_revision=o.world_revision
-                WHERE o.object_id=? AND o.revision=?
+                WHERE o.object_id=? AND o.revision=?{cutoff_clause}
                 """,
-                (object_id, revision),
+                tuple(params),
             ).fetchone()
         if row is None:
             raise StoreError(

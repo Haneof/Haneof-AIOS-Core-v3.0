@@ -265,12 +265,14 @@ class CognitionWritebackService:
         support_lineage = self.evidence_policy.validate(
             pinned,
             operation="cognition_writeback.commit_claim",
+            knowledge_cutoff=learned,
         )
         counter_lineage = None
         if counter_pinned:
             counter_lineage = self.evidence_policy.validate(
                 counter_pinned,
                 operation="cognition_writeback.commit_claim:counter_evidence",
+                knowledge_cutoff=learned,
             )
 
         # EvidencePolicy proves structural grounding; it does not decide whether
