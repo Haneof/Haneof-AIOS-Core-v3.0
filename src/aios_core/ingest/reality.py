@@ -867,13 +867,96 @@ class RealityIngestService:
             error_type=error_type,
         )
 
+    @staticmethod
+    def _validation_failure_fields(
+        error: Exception,
+        *,
+        fallback_location: str,
+    ) -> tuple[dict[str, str], ...]:
+        if isinstance(error, ValidationError):
+            return tuple(
+                {
+                    "location": ".".join(str(part) for part in item.get("loc", ())),
+                    "type": str(item.get("type") or "validation_error"),
+                }
+                for item in error.errors(include_input=False)
+            )
+        return ({"location": fallback_location, "type": type(error).__name__},)
+
+    def _audit_typed_ingest_failure(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        external_record_id: str,
+        external_revision: str,
+        source_locator: str | None,
+        failure_time: datetime,
+        error: Exception,
+        fallback_location: str,
+    ) -> IngestFailureReceipt:
+        """Persist a rejected typed-adapter input without creating a fact Observation."""
+        return self.record_failure(
+            spec,
+            external_record_id=external_record_id,
+            external_revision=external_revision,
+            occurred_at=failure_time,
+            source_locator=source_locator,
+            error_type=type(error).__name__,
+            field_errors=self._validation_failure_fields(
+                error,
+                fallback_location=fallback_location,
+            ),
+        )
+
     def ingest_media_descriptor(
         self,
         spec: SourceAdapterSpec,
         record: MediaDescriptorRecord,
-    ) -> IngestReceipt:
+    ) -> IngestReceipt | IngestFailureReceipt:
         spec = self._validated_spec(spec)
-        record = self._validated_media_record(record)
+        try:
+            record = self._validated_media_record(record)
+        except ValidationError as exc:
+            raw_id = getattr(record, "external_record_id", None)
+            external_id = (
+                raw_id.strip()
+                if isinstance(raw_id, str) and raw_id.strip()
+                else _stable_id(
+                    "invalid_media_descriptor",
+                    spec.adapter_id,
+                    type(record).__name__,
+                )
+            )
+            raw_revision = getattr(record, "external_revision", "1")
+            external_revision = (
+                raw_revision.strip()
+                if isinstance(raw_revision, str) and raw_revision.strip()
+                else "<invalid>"
+            )
+            raw_locator = getattr(record, "source_locator", None)
+            source_locator = (
+                raw_locator.strip()
+                if isinstance(raw_locator, str) and raw_locator.strip()
+                else None
+            )
+            raw_received_at = getattr(record, "received_at", None)
+            try:
+                failure_at = (
+                    as_utc(raw_received_at, "received_at")
+                    if isinstance(raw_received_at, datetime)
+                    else datetime.now(timezone.utc)
+                )
+            except (TypeError, ValueError):
+                failure_at = datetime.now(timezone.utc)
+            return self._audit_typed_ingest_failure(
+                spec,
+                external_record_id=external_id,
+                external_revision=external_revision,
+                source_locator=source_locator,
+                failure_time=failure_at,
+                error=exc,
+                fallback_location="media_descriptor",
+            )
         value = record.descriptor.strip()
         if record.object_facts:
             value = value + "\n" + "\n".join(
