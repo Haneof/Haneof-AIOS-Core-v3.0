@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from aios_core.cleaning import GarbageReviewService
 from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION
 from aios_core.ai_world import (
     AI_SELF_SUBJECT_ID,
@@ -3699,3 +3700,113 @@ def test_c14_wakes_follow_dynamic_dimension_lifecycle_and_suppress_stale_queue(
     assert persisted_wake["wake_state"] == "suppressed"
     assert persisted_wake["metadata"]["suppression_reason"] == "step0_model_block"
     assert "cognition_not_allowed" in persisted_wake["metadata"]["step0_reasons"]
+
+
+def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wake(
+    tmp_path,
+):
+    store, index = _world(tmp_path)
+    garbage_source = _observation(
+        store,
+        "obs_c14_confirmed_garbage_source",
+        value="Synthetic expired advertisement must not trigger cognition.",
+        dimension="dim:test",
+        source_class=SourceClass.SENSOR,
+        at=NOW,
+    )
+    summary_ref = _summary(
+        store,
+        "sum_c14_confirmed_garbage_source",
+        (garbage_source,),
+        dimension="dim:test",
+        at=NOW + timedelta(minutes=10),
+    )
+
+    scheduler = CognitiveDerivationScheduler(store=store, index=index)
+    queued = scheduler.ensure(summary_ref)
+    assert queued.eligible is True
+    assert queued.wake is not None
+    assert len(_derivation_wakes(store)) == 1
+
+    # The two-pass cleaning workflow creates the same durable retraction +
+    # pinned evidence/dependency closure used by chat's source-admission gate.
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="A synthetic expired advertisement was not durable memory.",
+            evidence_refs=(garbage_source,),
+            confidence=1.0,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=11),
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(garbage_source,),
+        candidate_reason="synthetic expired advertisement used only for C14 admission regression",
+        submitted_at=NOW + timedelta(minutes=12),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="independent synthetic second pass confirms the source is garbage",
+        reviewed_at=NOW + timedelta(minutes=13),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert confirmed.retraction_claim_ref == ObjectRef(
+        object_id=claim.claim_id,
+        revision=2,
+    )
+    index.catch_up()
+
+    # New scheduling and restart reconciliation must use the same admission
+    # decision as chat; a still-CURRENT historical Summary is not a C14 input.
+    rejected = scheduler.ensure(summary_ref)
+    assert rejected.eligible is False
+    assert rejected.reason == "summary_source_not_admitted"
+    assert rejected.wake is None
+    reconciled = scheduler.reconcile()
+    assert reconciled.examined == 1
+    assert reconciled.scheduled == ()
+    assert len(_derivation_wakes(store)) == 1
+
+    # A Wake queued before cleaning is rechecked at the real dispatch boundary.
+    model_calls = []
+
+    def model(snapshot):
+        model_calls.append(snapshot)
+        return ModelDirective(response="must not run on a garbage-backed summary")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+    )
+    dispatched = runtime.run_wake(
+        wake_ref=ObjectRef(
+            object_id=queued.wake.wake_id,
+            revision=queued.wake.revision,
+        ),
+        now=NOW + timedelta(minutes=20),
+    )
+    assert dispatched.runtime is None
+    assert dispatched.delivery_suppressed is True
+    assert dispatched.wake.state == "suppressed"
+    assert model_calls == []
+    persisted_wake = store.get_payload(queued.wake.wake_id)
+    assert persisted_wake["wake_state"] == "suppressed"
+    assert "cognition_not_allowed" in persisted_wake["metadata"]["step0_reasons"]
+    assert store.get_payload(summary_ref.object_id, revision=summary_ref.revision)[
+        "summary_status"
+    ] == SummaryStatus.CURRENT.value
+
