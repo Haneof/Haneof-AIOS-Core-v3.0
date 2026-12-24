@@ -1179,3 +1179,72 @@ def test_rejected_ingest_audit_cannot_ground_claim_recall_or_summary_after_resta
         occurred_at=NOW + timedelta(days=2, minutes=5),
     )
     assert second_chat.runtime.response == "录入失败审计已隔离，不进入聊天记忆。"
+
+@pytest.mark.parametrize("failure_stage", ["index_catch_up", "observation_listener"])
+def test_post_commit_reality_errors_are_not_recorded_as_invalid_input_audits(
+    tmp_path,
+    monkeypatch,
+    failure_stage,
+):
+    store, index, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="notes.post-commit.v1",
+        source_kind="note",
+        dimension="dim:notes",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    payload = {
+        "external_record_id": f"note-post-commit-{failure_stage}",
+        "external_revision": "1",
+        "occurred_at": NOW,
+        "received_at": NOW,
+        "value": "valid source record committed before a post-commit failure",
+    }
+    original_catch_up = index.catch_up
+
+    if failure_stage == "index_catch_up":
+        def fail_catch_up(*args, **kwargs):
+            raise ValueError("synthetic index catch-up failure after World commit")
+
+        monkeypatch.setattr(index, "catch_up", fail_catch_up)
+    else:
+        def fail_listener(_ref):
+            raise ValueError("synthetic observation listener failure after World commit")
+
+        service.observation_listener = fail_listener
+
+    with pytest.raises(ValueError, match="synthetic .* failure after World commit"):
+        service.ingest_mapping(spec, payload, failure_time=NOW)
+
+    observations = list(
+        store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
+    persisted = [
+        item for item in observations
+        if (item.get("metadata") or {}).get("external_record_id")
+        == payload["external_record_id"]
+    ]
+    assert len(persisted) == 1
+    persisted_id = persisted[0]["object_id"]
+    assert persisted[0]["metadata"].get("mechanical_ingest_failure") is not True
+
+    failure_audits = [
+        item for item in observations
+        if item.get("modality") == "adapter_failure"
+        and (item.get("value") or {}).get("external_record_id")
+        == payload["external_record_id"]
+    ]
+    assert failure_audits == []
+
+    # Recovery/retry must reuse the committed source identity, not create a
+    # second fact or a misleading mechanical failure audit.
+    monkeypatch.setattr(index, "catch_up", original_catch_up)
+    service.observation_listener = None
+    retry = service.ingest_mapping(spec, payload, failure_time=NOW)
+    assert retry.observation_id == persisted_id
+    assert retry.reused_existing is True
+    assert store.current_world_revision() == persisted[0]["world_revision"]
