@@ -360,6 +360,18 @@ class WorldSearchIndex:
         finally:
             conn.close()
 
+    @staticmethod
+    def _raise_index_read_failure(exc: sqlite3.Error, *, operation: str) -> None:
+        """Do not turn an unavailable search projection into an empty memory result."""
+        raise StoreError(
+            ErrorCode.STORAGE_FAILURE,
+            "search index read failed; retry recall from a rebuilt/current projection",
+            context={
+                "operation": operation,
+                "reason": "search_index_read_failure",
+            },
+        ) from exc
+
     def _ensure_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(
@@ -1002,8 +1014,11 @@ class WorldSearchIndex:
                     "FROM search_annotations WHERE annotation_id=?",
                     (annotation_id,),
                 ).fetchone()
-        except Exception:  # noqa: BLE001 - projection read is a trust boundary
-            return None
+        except sqlite3.Error as exc:
+            self._raise_index_read_failure(
+                exc,
+                operation="get_annotation_target_payload",
+            )
         if annotation is None:
             return None
         created_raw = annotation["created_at"]
@@ -1097,8 +1112,11 @@ class WorldSearchIndex:
                     "FROM search_annotations WHERE annotation_id=?",
                     (object_id,),
                 ).fetchone()
-        except Exception:  # noqa: BLE001 - a prompt safety boundary
-            return PromptCardCheck(ok=False, reason="guard_error:annotation_lookup")
+        except sqlite3.Error as exc:
+            self._raise_index_read_failure(
+                exc,
+                operation="check_prompt_card.annotation_lookup",
+            )
 
         if annotation is not None:
             if object_type != "reinterpretation":
@@ -1125,8 +1143,6 @@ class WorldSearchIndex:
                 if exc.code is ErrorCode.NOT_FOUND:
                     return PromptCardCheck(ok=False, reason="not_found")
                 raise
-            except Exception:  # noqa: BLE001 - fail closed if World cannot be read
-                return PromptCardCheck(ok=False, reason="unreadable")
             if target.get("object_type") != str(annotation["target_object_type"] or ""):
                 return PromptCardCheck(ok=False, reason="annotation_target_type_mismatch")
             if subject_scope is not None and target.get("subject_id") not in subject_scope:
@@ -1155,10 +1171,10 @@ class WorldSearchIndex:
                         # marker. Other invalidations still make this target unsafe.
                         exclude_annotation_id=object_id,
                     )
-            except Exception:  # noqa: BLE001 - a prompt safety boundary
-                return PromptCardCheck(
-                    ok=False,
-                    reason="guard_error:annotation_target_visibility",
+            except sqlite3.Error as exc:
+                self._raise_index_read_failure(
+                    exc,
+                    operation="check_prompt_card.annotation_target_visibility",
                 )
             if invalidated:
                 return PromptCardCheck(
@@ -1174,8 +1190,11 @@ class WorldSearchIndex:
                         "SELECT 1 FROM search_tombstones WHERE object_id=?",
                         (object_id,),
                     ).fetchone() is not None
-            except Exception:  # noqa: BLE001 - fail closed on guard lookup errors
-                return PromptCardCheck(ok=False, reason="guard_error:tombstone_lookup")
+            except sqlite3.Error as exc:
+                self._raise_index_read_failure(
+                    exc,
+                    operation="check_prompt_card.tombstone_lookup",
+                )
             if tombstoned:
                 return PromptCardCheck(ok=False, reason="tombstoned")
 
@@ -1185,8 +1204,6 @@ class WorldSearchIndex:
             if exc.code is ErrorCode.NOT_FOUND:
                 return PromptCardCheck(ok=False, reason="not_found")
             raise
-        except Exception:  # noqa: BLE001 - fail closed if World cannot be read
-            return PromptCardCheck(ok=False, reason="unreadable")
 
         if payload.get("object_type") != object_type:
             return PromptCardCheck(ok=False, reason="type_mismatch")
@@ -1204,8 +1221,11 @@ class WorldSearchIndex:
                     object_id,
                     as_of=cutoff,
                 )
-        except Exception:  # noqa: BLE001 - fail closed on invalidation lookup errors
-            return PromptCardCheck(ok=False, reason="guard_error:invalidation_lookup")
+        except sqlite3.Error as exc:
+            self._raise_index_read_failure(
+                exc,
+                operation="check_prompt_card.invalidation_lookup",
+            )
         if invalidated:
             return PromptCardCheck(
                 ok=False,

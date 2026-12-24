@@ -4875,3 +4875,98 @@ def test_prompt_card_guard_propagates_transient_world_read_failures(tmp_path, mo
         allowed_subject_ids=("user_1",),
         as_of=NOW,
     ).ok is True
+
+def test_prompt_card_search_index_read_failures_are_not_empty_memory_results(
+    tmp_path, monkeypatch
+):
+    import sqlite3
+    from contextlib import contextmanager
+
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    db = tmp_path / "prompt-card-index-read-failure.sqlite"
+    store = SQLiteWorldStore(db)
+    observation = Observation(
+        object_id="obs_prompt_card_index_read_failure",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=NOW,
+        recorded_at=NOW,
+        created_by="test:prompt_card_index_read_failure",
+        source_kind="test_external",
+        modality="text",
+        value="Synthetic prompt-card source whose projection must be checked.",
+        metadata={"dimension": "dim:prompt_card_index_read_failure"},
+    )
+    store.commit(
+        [observation],
+        OperationRequest(
+            operation_name="test.seed_prompt_card_index_read_failure",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed one synthetic source for search-index read failure propagation",
+            idempotency_key="test:prompt-card-index-read-failure",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    annotation_id = "annotation_prompt_card_index_read_failure"
+    with index._connect() as conn:
+        conn.execute(
+            "INSERT INTO search_annotations("
+            "annotation_id, target_object_id, target_object_type, "
+            "reinterpretation_claim, is_invalidating, created_at, created_by, dimension"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                annotation_id,
+                observation.object_id,
+                ObjectType.OBSERVATION.value,
+                "synthetic projection-only annotation",
+                0,
+                NOW.isoformat(),
+                "test:prompt_card_index_read_failure",
+                "dim:prompt_card_index_read_failure",
+            ),
+        )
+
+    original_connect = index._connect
+
+    @contextmanager
+    def broken_connect():
+        raise sqlite3.OperationalError("synthetic search-index read failure")
+        yield  # pragma: no cover - keeps this a context manager
+
+    monkeypatch.setattr(index, "_connect", broken_connect)
+    with pytest.raises(StoreError) as annotation_read:
+        index.get_annotation_target_payload(annotation_id, as_of=NOW)
+    assert annotation_read.value.code is ErrorCode.STORAGE_FAILURE
+
+    with pytest.raises(StoreError) as prompt_guard:
+        index.check_prompt_card(
+            annotation_id,
+            1,
+            "reinterpretation",
+            allowed_subject_ids=("user_1",),
+            as_of=NOW,
+        )
+    assert prompt_guard.value.code is ErrorCode.STORAGE_FAILURE
+
+    with pytest.raises(StoreError) as direct_guard:
+        index.check_prompt_card(
+            observation.object_id,
+            1,
+            ObjectType.OBSERVATION.value,
+            allowed_subject_ids=("user_1",),
+        )
+    assert direct_guard.value.code is ErrorCode.STORAGE_FAILURE
+
+    monkeypatch.setattr(index, "_connect", original_connect)
+    assert index.get_annotation_target_payload(annotation_id, as_of=NOW) is not None
+    assert index.check_prompt_card(
+        observation.object_id,
+        1,
+        ObjectType.OBSERVATION.value,
+        allowed_subject_ids=("user_1",),
+        as_of=NOW,
+    ).ok is True
