@@ -992,6 +992,95 @@ class RealityIngestService:
         policy: MechanicalSeriesPolicy,
         unit: str | None = None,
         received_at: datetime | None = None,
+    ) -> MechanicalSeriesReceipt | IngestFailureReceipt:
+        """Validate a numeric batch and durably audit rejected input before compression."""
+        spec = self._validated_spec(spec)
+        try:
+            validated_policy = self._validated_policy(policy)
+            validated_samples = tuple(
+                self._validated_sample(sample) for sample in samples
+            )
+            if spec.source_class is not SourceClass.SENSOR:
+                raise ValueError(
+                    "numeric stream compression requires SENSOR source_class"
+                )
+            if not isinstance(series_id, str) or not series_id.strip():
+                raise ValueError("series_id must not be blank")
+            canonical_series_id = series_id.strip()
+            if unit is not None:
+                if not isinstance(unit, str) or not unit.strip():
+                    raise ValueError("unit must not be blank")
+                unit = unit.strip()
+            if not validated_samples:
+                raise ValueError("samples must not be empty")
+            ordered = sorted(
+                validated_samples,
+                key=lambda item: (
+                    as_utc(item.occurred_at, "occurred_at"),
+                    item.external_record_id,
+                ),
+            )
+            seen_ids: set[str] = set()
+            for sample in ordered:
+                if sample.external_record_id in seen_ids:
+                    raise ValueError(
+                        "duplicate external_record_id inside numeric batch"
+                    )
+                seen_ids.add(sample.external_record_id)
+        except (ValidationError, ValueError, TypeError) as exc:
+            raw_series_id = (
+                series_id.strip()
+                if isinstance(series_id, str) and series_id.strip()
+                else _stable_id(
+                    "invalid_numeric_series",
+                    spec.adapter_id,
+                    len(samples) if isinstance(samples, Sequence) else "unknown",
+                )
+            )
+            raw_locator = next(
+                (
+                    item.source_locator
+                    for item in samples
+                    if isinstance(item, NumericSample) and item.source_locator
+                ),
+                None,
+            ) if isinstance(samples, Sequence) else None
+            try:
+                failure_at = (
+                    as_utc(received_at, "received_at")
+                    if isinstance(received_at, datetime)
+                    else datetime.now(timezone.utc)
+                )
+            except (TypeError, ValueError):
+                failure_at = datetime.now(timezone.utc)
+            return self._audit_typed_ingest_failure(
+                spec,
+                external_record_id=raw_series_id,
+                external_revision="1",
+                source_locator=raw_locator,
+                failure_time=failure_at,
+                error=exc,
+                fallback_location="numeric_series",
+            )
+
+        return self._ingest_numeric_series_validated(
+            spec,
+            series_id=canonical_series_id,
+            samples=validated_samples,
+            policy=validated_policy,
+            unit=unit,
+            received_at=received_at,
+        )
+
+    def _ingest_numeric_series_validated(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        series_id: str,
+        samples: Sequence[NumericSample],
+        policy: MechanicalSeriesPolicy,
+        unit: str | None = None,
+        received_at: datetime | None = None,
     ) -> MechanicalSeriesReceipt:
         """Compress one immutable numeric batch identified by series_id.
 
