@@ -257,6 +257,15 @@ class PeriodicReviewService:
         self.store = store
         self.index = index
         self.subject_id = subject_id.strip()
+        # Keep review experience writes on the same durable source admission path
+        # as Claim writeback, Summary preparation, and chat retrieval.
+        from aios_core.cleaning.admission import GarbageSourceAdmission
+
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(self.subject_id,),
+            summary_subject_ids=(self.subject_id,),
+        )
 
     def _catch_up(self) -> None:
         if self.index is not None:
@@ -1368,6 +1377,16 @@ class PeriodicReviewService:
                     raise ValueError(
                         "assistant observation cannot be used as real result evidence"
                     )
+
+            if not self.source_admission.is_admitted(
+                ref.object_id,
+                object_type.value,
+                payload,
+            ):
+                raise ValueError(
+                    "operation experience case evidence rejected by source admission policy: "
+                    f"{ref.object_id}@{ref.revision}"
+                )
 
         experience_id = _stable_id(
             "opexp",
