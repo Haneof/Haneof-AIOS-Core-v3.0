@@ -3505,7 +3505,7 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
             confidence=0.95,
             dimension=dimension,
         ),
-        learned_at=event_at + timedelta(minutes=4),
+        learned_at=event_at + timedelta(minutes=5),
     )
     review = GarbageReviewService(
         store=store,
@@ -3516,13 +3516,13 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         claim_ref=ObjectRef(object_id=audit_claim.claim_id, revision=1),
         record_refs=(noise_ref,),
         candidate_reason="synthetic test-only transient source has no durable value",
-        submitted_at=event_at + timedelta(minutes=5),
+        submitted_at=event_at + timedelta(minutes=6),
     )
     result = review.review_candidate(
         candidate_ref=candidate,
         decision="confirm",
         reason="synthetic test-only independent second pass confirms the transient leaf",
-        reviewed_at=event_at + timedelta(minutes=6),
+        reviewed_at=event_at + timedelta(minutes=7),
         reviewer_id="synthetic-independent-reviewer",
     )
     assert result.review_state.value == "confirmed"
