@@ -75,6 +75,14 @@ class CommunicationExperienceService:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        # Lazy import keeps cleaning/revision package initialization acyclic.
+        from aios_core.cleaning.admission import GarbageSourceAdmission
+
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(self.subject_id,),
+            summary_subject_ids=(self.subject_id,),
+        )
 
     def _validate_real_feedback(self, refs: Sequence[ObjectRef]) -> None:
         saw_real_feedback = False
@@ -108,7 +116,15 @@ class CommunicationExperienceService:
         recorded_at: datetime,
     ) -> CommunicationExperienceReceipt:
         recorded = as_utc(recorded_at, "recorded_at")
-        all_refs = tuple(dict.fromkeys((*request.evidence_refs, *request.counterexample_refs)))
+        all_refs = tuple(
+            dict.fromkeys(
+                (
+                    *request.evidence_refs,
+                    *request.counterexample_refs,
+                    *((request.action_ref,) if request.action_ref is not None else ()),
+                )
+            )
+        )
         self._validate_real_feedback(request.evidence_refs)
         if request.action_ref is not None:
             action_payload = self.store.get_payload(
@@ -124,6 +140,15 @@ class CommunicationExperienceService:
             if str(payload.get("subject_id") or "") != self.subject_id:
                 raise ValueError(
                     "communication reference crosses the runtime subject scope"
+                )
+            if not self.source_admission.is_admitted(
+                ref.object_id,
+                str(payload.get("object_type") or ""),
+                payload,
+            ):
+                raise ValueError(
+                    "communication experience evidence rejected by source admission policy: "
+                    f"{ref.object_id}@{ref.revision}"
                 )
 
         experience_id = _stable_id(
@@ -214,16 +239,30 @@ class CommunicationExperienceService:
             self.index.catch_up()
         return CommunicationExperienceReceipt(experience_id, 1, result.world_revision)
 
-    def current(self, *, scenario: str | None = None, limit: int = 100) -> tuple[CommunicationExperience, ...]:
-        items = [
-            CommunicationExperience.model_validate(payload)
-            for payload in self.store.list_payloads(
-                object_type=ObjectType.COMMUNICATION_EXPERIENCE,
-                subject_id=self.subject_id,
-            )
-        ]
-        if scenario is not None:
-            clean = scenario.strip()
-            items = [item for item in items if item.scenario == clean]
+    def current(
+        self,
+        *,
+        scenario: str | None = None,
+        limit: int | None = 100,
+    ) -> tuple[CommunicationExperience, ...]:
+        items: list[CommunicationExperience] = []
+        for payload in self.store.list_payloads(
+            object_type=ObjectType.COMMUNICATION_EXPERIENCE,
+            subject_id=self.subject_id,
+        ):
+            if payload.get("deleted_at") is not None:
+                continue
+            if not self.source_admission.is_admitted(
+                str(payload.get("object_id") or ""),
+                ObjectType.COMMUNICATION_EXPERIENCE.value,
+                dict(payload),
+            ):
+                continue
+            experience = CommunicationExperience.model_validate(payload)
+            if scenario is not None and experience.scenario != scenario.strip():
+                continue
+            items.append(experience)
         items.sort(key=lambda item: (-item.recorded_at.timestamp(), item.object_id))
-        return tuple(items[: max(0, int(limit))])
+        if limit is not None:
+            items = items[: max(0, int(limit))]
+        return tuple(items)
