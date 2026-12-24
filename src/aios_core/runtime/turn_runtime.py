@@ -4421,6 +4421,8 @@ class FusedTurnRuntime:
         call_kind: str,
         usage: ModelUsage | None,
         provenance: ModelCallProvenance | None,
+        *,
+        subject_id: str | None = None,
     ) -> None:
         """Record non-turn provider calls without writing provenance into World."""
         # A provider call remains an auditable call even when it reports neither
@@ -4432,8 +4434,13 @@ class FusedTurnRuntime:
                 f"auxiliary model call {call_kind!r} has no active metering timestamp"
             )
         active_wake = self._active_wake_id is not None
+        owner = str(subject_id or self._active_execution_subject_id())
+        if owner not in self._wake_buses:
+            raise ValueError(
+                f"auxiliary model-call owner is outside runtime scope: {owner!r}"
+            )
         self.metering.record_model_call(
-            subject_id=self._active_execution_subject_id(),
+            subject_id=owner,
             world_revision=int(self.store.current_world_revision()),
             recorded_at=recorded_at,
             execution_class=(
