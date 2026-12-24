@@ -15,6 +15,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Repeated characters are deliberately non-secret; synthetic test-only placeholder.
+SYNTHETIC_NVAPI_PLACEHOLDER = "nvapi-" + ("X" * 32)  # synthetic test-only placeholder
+
 CHECK_BASELINE = Path(__file__).resolve().parents[2] / "tools" / "governance" / "check_baseline.py"
 
 BASELINE_TEMPLATE = {
@@ -27,6 +30,7 @@ BASELINE_TEMPLATE = {
     "protected_paths": ["src/", "tests/", "tools/"],
     "secret_scan_paths": ["governance/", "reviews/", "docs/", "src/"],
     "require_trailer": True,
+    "task_scopes": {"T1": ["src/"]},
 }
 
 
@@ -93,11 +97,23 @@ def _make_base(repo: Path, src_files: dict[str, str]) -> str:
     return _commit(repo, "base: seed baseline + src")
 
 
-def _pin_baseline(repo: Path, pinned_sha: str, *, allowlist: list[dict] | None = None) -> None:
+def _pin_baseline(
+    repo: Path,
+    pinned_sha: str,
+    *,
+    allowlist: list[dict] | None = None,
+    task_ids: list[str] | None = None,
+    task_scopes: dict[str, list[str]] | None = None,
+) -> None:
     baseline = dict(BASELINE_TEMPLATE)
+    baseline["task_scopes"] = dict(BASELINE_TEMPLATE.get("task_scopes", {}))
     baseline["pinned_sha"] = pinned_sha
     if allowlist is not None:
         baseline["secret_allowlist"] = allowlist
+    if task_ids is not None:
+        baseline["task_id"] = task_ids
+    if task_scopes is not None:
+        baseline["task_scopes"] = task_scopes
     _write(repo, "governance/baseline.json", json.dumps(baseline, indent=2))
     _commit(repo, "governance: pin baseline (governance-only change)")
 
@@ -131,7 +147,7 @@ def test_nvapi_key_detected_in_src_without_allowlist(tmp_path):
     pinned = _make_base(repo, {"src/a.py": "x = 1\n"})
     _pin_baseline(repo, pinned)
 
-    _write(repo, "src/a.py", 'KEY = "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"\n')
+    _write(repo, "src/a.py", f'KEY = "{SYNTHETIC_NVAPI_PLACEHOLDER}"\n')
     _commit(repo, "feat: add key\n\nAuthorized-Task: T1")
 
     proc = _run_check(repo)
@@ -157,7 +173,7 @@ def test_nvapi_key_allowlisted_in_src(tmp_path):
         ],
     )
 
-    _write(repo, "src/a.py", 'KEY = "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"\n')
+    _write(repo, "src/a.py", f'KEY = "{SYNTHETIC_NVAPI_PLACEHOLDER}"\n')
     _commit(repo, "feat: add key\n\nAuthorized-Task: T1")
 
     report = _report(repo)
@@ -198,3 +214,76 @@ def test_authorized_path_passes_when_trailer_touches_it(tmp_path):
     report = _report(repo)
     assert report["verdict"] == "PASS", report
     assert report["authorized_protected_changes"] == ["src/a.py"]
+
+
+def test_same_path_trailerless_commit_cannot_borrow_prior_commit_authorization(tmp_path):
+    repo = _init_repo(tmp_path)
+    pinned = _make_base(repo, {"src/a.py": "value = 1\n"})
+    _pin_baseline(repo, pinned)
+    _write(repo, "src/a.py", "value = 2\n")
+    _commit(repo, "feat: authorized first change\n\nAuthorized-Task: T1")
+    _write(repo, "src/a.py", "value = 3\n")
+    untrailed_sha = _commit(repo, "fix: second change to the same path (no trailer)")
+    report = _report(repo)
+    matching = [
+        entry for entry in report["unauthorized_protected_changes"]
+        if entry["commit_sha"] == untrailed_sha and entry["file"] == "src/a.py"
+    ]
+    assert report["verdict"] == "FAIL", report
+    assert len(matching) == 1
+    assert matching[0]["reason"] == "missing Authorized-Task trailer on this commit"
+
+
+def test_registered_task_cannot_authorize_a_path_outside_its_declared_scope(tmp_path):
+    repo = _init_repo(tmp_path)
+    pinned = _make_base(repo, {"src/a.py": "value = 1\n"})
+    _pin_baseline(
+        repo, pinned, task_ids=["T1", "T2"],
+        task_scopes={"T1": ["src/"], "T2": ["tests/"]},
+    )
+    _write(repo, "src/a.py", "value = 2\n")
+    commit_sha = _commit(repo, "feat: out-of-scope task\n\nAuthorized-Task: T2")
+    report = _report(repo)
+    matching = [
+        entry for entry in report["unauthorized_protected_changes"]
+        if entry["commit_sha"] == commit_sha and entry["file"] == "src/a.py"
+    ]
+    assert report["verdict"] == "FAIL", report
+    assert len(matching) == 1
+    assert matching[0]["reason"] == (
+        "changed path is outside every registered trailer task's declared file scope"
+    )
+
+
+def test_registered_task_without_declared_scope_fails_closed(tmp_path):
+    repo = _init_repo(tmp_path)
+    pinned = _make_base(repo, {"src/a.py": "value = 1\n"})
+    _pin_baseline(
+        repo, pinned, task_ids=["T1", "T2"], task_scopes={"T1": ["src/"]},
+    )
+    _write(repo, "src/a.py", "value = 2\n")
+    commit_sha = _commit(repo, "feat: unknown scope\n\nAuthorized-Task: T2")
+    report = _report(repo)
+    matching = [
+        entry for entry in report["unauthorized_protected_changes"]
+        if entry["commit_sha"] == commit_sha and entry["file"] == "src/a.py"
+    ]
+    assert report["verdict"] == "FAIL", report
+    assert len(matching) == 1
+    assert "no explicit file scope" in matching[0]["reason"]
+
+
+def test_registered_task_scope_can_be_loaded_from_explicit_task_board_dispatch(tmp_path):
+    repo = _init_repo(tmp_path)
+    pinned = _make_base(repo, {"src/a.py": "value = 1\n"})
+    _pin_baseline(repo, pinned, task_scopes={})
+    _write(
+        repo, "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+        "## Task T1\n\n- Exact protected implementation scope: only src/a.py.\n",
+    )
+    _commit(repo, "governance: record task scope")
+    _write(repo, "src/a.py", "value = 2\n")
+    _commit(repo, "feat: task-board scoped path\n\nAuthorized-Task: T1")
+    report = _report(repo)
+    assert report["verdict"] == "PASS", report
+    assert report["task_file_scopes"]["T1"] == ["src/a.py"]
