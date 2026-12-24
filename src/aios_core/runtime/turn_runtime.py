@@ -5613,18 +5613,21 @@ class FusedTurnRuntime:
                 fingerprint_before = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
+                index_watermark_before = int(self.index.watermark())
                 world_revision_before = int(
                     self.store.world_revision_at_knowledge_cutoff(occurred_at)
                 )
-                index_watermark_before = int(self.index.watermark())
 
                 fingerprint_after = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
+                index_watermark_after = int(self.index.watermark())
+                # The second cutoff revision is deliberately the final sample:
+                # writes landing during the final index-watermark read are visible
+                # here and cannot pass behind a stale cutoff revision.
                 world_revision_after = int(
                     self.store.world_revision_at_knowledge_cutoff(occurred_at)
                 )
-                index_watermark_after = int(self.index.watermark())
 
                 # The projection may be ahead because it also contains later-
                 # learned objects. Require only coverage of this turn's cutoff.
