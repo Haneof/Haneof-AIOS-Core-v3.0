@@ -98,7 +98,7 @@ from aios_core.summaries import (
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc, canonical_utc_iso
-from aios_core.contracts.enums import AttentionClass, ObjectType, PolicyClass, UserReaction, WakeSource
+from aios_core.contracts.enums import AttentionClass, ErrorCode, ObjectType, PolicyClass, UserReaction, WakeSource
 from aios_core.wake import (
     AttentionRouter,
     AttentionSchedulingPolicy,
@@ -2290,7 +2290,9 @@ class FusedTurnRuntime:
                     anchor.object_ref.object_id,
                     revision=anchor.object_ref.revision,
                 )
-            except StoreError:
+            except StoreError as exc:
+                if exc.code is not ErrorCode.NOT_FOUND:
+                    raise
                 continue
             if not self._admit_memory_source_at(
                 anchor.object_ref.object_id,
@@ -4034,9 +4036,11 @@ class FusedTurnRuntime:
                             member.object_id,
                             revision=member.revision,
                         )
-                    except StoreError:
-                        # A pinned source missing at this knowledge cutoff is not
-                        # prompt material. The durable ref remains in the audit graph.
+                    except StoreError as exc:
+                        if exc.code is not ErrorCode.NOT_FOUND:
+                            raise
+                        # A missing pinned source is not prompt material. The
+                        # durable ref remains in the audit graph.
                         continue
                     source_subject = str(source.get("subject_id") or "")
                     if source_subject not in allowed_subjects:
