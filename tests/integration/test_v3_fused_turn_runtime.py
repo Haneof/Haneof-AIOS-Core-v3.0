@@ -4318,7 +4318,7 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
         result = runtime.run_turn(
             session_id=session_id,
             turn_index=1,
-            user_input="请检索 Aurora desk lamp 订单 49018 的送达信息。",
+            user_input="请查一下之前那笔订单的详情。",
             occurred_at=at,
         )
         assert result.runtime.response == "有效订单记忆已召回，噪声和外部 owner 均已排除。"
