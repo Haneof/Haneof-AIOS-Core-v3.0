@@ -6324,3 +6324,81 @@ def test_synthetic_ordinary_turn_retries_recommendation_after_peer_ledger_advanc
     assert calls["count"] == 2
     assert result.recommendation.world_revision <= store.current_world_revision()
     assert (peer_receipt["promise"].promise_id in observed["card_ids"]) is cutoff_is_after_peer_write
+
+
+
+def test_synthetic_ordinary_turn_rechecks_promise_snapshot_after_context_assembly(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-final-prompt-snapshot-fence.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    cutoff = datetime.now(timezone.utc) + timedelta(days=1)
+    peer_description = (
+        "synthetic_test_only peer Promise committed between context assembly and model delivery"
+    )
+    peer_receipt = {}
+    assembly_calls = {"count": 0}
+    selection_calls = {"count": 0}
+
+    def model(snapshot):
+        promises = snapshot.cockpit["ai_identity"]["outstanding_promises"]
+        assert any(item["desc"] == peer_description for item in promises)
+        return ModelDirective(
+            response="synthetic_test_only final prompt snapshot fence completed"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    original_assemble = runtime.context_controller.assemble
+
+    def advance_peer_after_first_context(**kwargs):
+        assembled = original_assemble(**kwargs)
+        assembly_calls["count"] += 1
+        if assembly_calls["count"] == 1:
+            peer_receipt["promise"] = peer.record_promise(
+                description=peer_description,
+                committed_at=cutoff - timedelta(minutes=1),
+            )
+        return assembled
+
+    monkeypatch.setattr(
+        runtime.context_controller,
+        "assemble",
+        advance_peer_after_first_context,
+    )
+    original_recommend = ProactiveMemoryRecommender.recommend
+
+    def count_recommendation_selection(recommender, **kwargs):
+        selection_calls["count"] += 1
+        return original_recommend(recommender, **kwargs)
+
+    monkeypatch.setattr(
+        ProactiveMemoryRecommender,
+        "recommend",
+        count_recommendation_selection,
+    )
+    result = runtime.run_turn(
+        session_id="synthetic-final-prompt-snapshot-fence",
+        turn_index=1,
+        user_input="继续之前的 synthetic peer Promise 记忆",
+        current_topic="synthetic peer Promise memory",
+        occurred_at=cutoff,
+    )
+
+    assert result.runtime.response == (
+        "synthetic_test_only final prompt snapshot fence completed"
+    )
+    assert peer_receipt["promise"].promise_id
+    assert assembly_calls["count"] == 2
+    assert selection_calls["count"] == 2

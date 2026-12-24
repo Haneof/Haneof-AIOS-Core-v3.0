@@ -5125,63 +5125,80 @@ class FusedTurnRuntime:
                 )
             ),
         )
-        recommendation = None
-        for _attempt in range(3):
-            # The earlier turn-entry barrier precedes user ingest, index catch-up,
-            # and topic resolution. Peer trackers can advance the owner-local ledger
-            # during that work, so fence the actual recommendation source selection.
-            before_fingerprint = (
-                self.ai_self_tracker.reconcile_pending_rapport_snapshot()
-            )
-            recommendation = recommender.recommend(
-                current_topic=topic_state.topic,
-                subject_id=self.subject_id,
-                source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
-                exclude_session_id=session,
-                limit=effective_recommendation_limit,
-                history_needed=topic_state.history_may_help,
-                antecedent_fallback=topic_state.antecedent_recall_needed,
-                memory_directive_reference=topic_state.memory_directive_reference,
-                current_utterance=user_input,
-                as_of=occurred_at,
-            )
-            after_fingerprint = (
-                self.ai_self_tracker.reconcile_pending_rapport_snapshot()
-            )
-            if before_fingerprint == after_fingerprint:
-                break
-            # Reconciliation can have written the missing CurvePoint; refresh its
-            # rebuildable projection before throwing away this candidate bundle.
-            self.index.catch_up()
-        else:
+        def _select_stable_recommendation():
+            for _attempt in range(3):
+                # The earlier turn-entry barrier precedes user ingest, index catch-up,
+                # and topic resolution. Peer trackers can advance the owner-local ledger
+                # during that work, so fence the actual recommendation source selection.
+                before_fingerprint = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                selected = recommender.recommend(
+                    current_topic=topic_state.topic,
+                    subject_id=self.subject_id,
+                    source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+                    exclude_session_id=session,
+                    limit=effective_recommendation_limit,
+                    history_needed=topic_state.history_may_help,
+                    antecedent_fallback=topic_state.antecedent_recall_needed,
+                    memory_directive_reference=topic_state.memory_directive_reference,
+                    current_utterance=user_input,
+                    as_of=occurred_at,
+                )
+                after_fingerprint = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                if before_fingerprint == after_fingerprint:
+                    return selected, after_fingerprint
+                # Reconciliation can have written the missing CurvePoint; refresh
+                # its rebuildable projection before discarding this candidate bundle.
+                self.index.catch_up()
             raise RuntimeError(
                 "AI-self Promise ledger kept changing during ordinary-turn memory recommendation"
             )
 
-        continuity_context = (
-            dict(ai_identity)
-            if ai_identity is not None
-            else self._ai_world_core_context(occurred_at, per_domain=3)
+        recommendation, recommendation_snapshot_fingerprint = (
+            _select_stable_recommendation()
         )
-        mind_summary = self.ai_self_tracker.get_mind_summary(as_of=occurred_at)
-        continuity_context.setdefault("symbiotic_posture", mind_summary["posture"])
-        continuity_context.setdefault("rapport_score", mind_summary["rapport_score"])
-        continuity_context.setdefault("rapport_tier", mind_summary["rapport_tier"])
-        continuity_context.setdefault(
-            "rapport_history", list(mind_summary["rapport_history"])
-        )
-        continuity_context.setdefault(
-            "active_promise_count", len(mind_summary["outstanding_promises"])
-        )
-        # Open promises and invariant constraints are part of the identity anchor,
-        # not bookkeeping: they are how a resumed conversation knows what this
-        # assistant already committed to and what it will not become.
-        continuity_context.setdefault(
-            "outstanding_promises", list(mind_summary["outstanding_promises"])
-        )
-        continuity_context.setdefault(
-            "ethical_invariants", list(mind_summary["ethical_invariants"])
-        )
+
+        def _build_continuity_context():
+            current_identity = (
+                dict(ai_identity)
+                if ai_identity is not None
+                else self._ai_world_core_context(occurred_at, per_domain=3)
+            )
+            current_mind_summary = self.ai_self_tracker.get_mind_summary(
+                as_of=occurred_at
+            )
+            current_identity.setdefault(
+                "symbiotic_posture", current_mind_summary["posture"]
+            )
+            current_identity.setdefault(
+                "rapport_score", current_mind_summary["rapport_score"]
+            )
+            current_identity.setdefault(
+                "rapport_tier", current_mind_summary["rapport_tier"]
+            )
+            current_identity.setdefault(
+                "rapport_history", list(current_mind_summary["rapport_history"])
+            )
+            current_identity.setdefault(
+                "active_promise_count",
+                len(current_mind_summary["outstanding_promises"]),
+            )
+            # Open promises and invariant constraints are part of the identity
+            # anchor, not bookkeeping.
+            current_identity.setdefault(
+                "outstanding_promises",
+                list(current_mind_summary["outstanding_promises"]),
+            )
+            current_identity.setdefault(
+                "ethical_invariants",
+                list(current_mind_summary["ethical_invariants"]),
+            )
+            return current_identity
+
+        continuity_context = _build_continuity_context()
 
         current_task_context = dict(task_context or {})
         current_task_context["topic_state"] = topic_state.model_dump(mode="json")
@@ -5236,20 +5253,22 @@ class FusedTurnRuntime:
                 as_of=occurred_at,
             )
 
-        context = self.context_controller.assemble(
-            user_input=user_input,
-            current_topic=topic_state.topic,
-            recommendation=recommendation,
-            recent_turns=continuity_snapshot.recent_turns,
-            conversation_summaries=continuity_snapshot.round_summaries,
-            ai_identity=continuity_context,
-            world_map=self._world_map_context(occurred_at),
-            task_context=current_task_context,
-            capability_catalog=self._cockpit_capability_catalog(),
-            token_budget=token_budget,
+        def _assemble_prompt_context():
+            return self.context_controller.assemble(
+                user_input=user_input,
+                current_topic=topic_state.topic,
+                recommendation=recommendation,
+                recent_turns=continuity_snapshot.recent_turns,
+                conversation_summaries=continuity_snapshot.round_summaries,
+                ai_identity=continuity_context,
+                world_map=self._world_map_context(occurred_at),
+                task_context=current_task_context,
+                capability_catalog=self._cockpit_capability_catalog(),
+                token_budget=token_budget,
+                card_guard=_prompt_card_guard,
+            )
 
-            card_guard=_prompt_card_guard,
-        )
+        context = _assemble_prompt_context()
 
         self._active_turn_time = occurred_at
         self._active_meter_time = occurred_at
@@ -5259,6 +5278,26 @@ class FusedTurnRuntime:
         extracted_facts: tuple[dict[str, Any], ...] = ()
         extraction_error: str | None = None
         try:
+            # Context assembly itself can race a peer Promise write. Revalidate at
+            # the last Core boundary before handing memory to the model; if the
+            # token moved, rebuild both recommendation cards and the AI-self identity
+            # snapshot instead of delivering a mixed-generation cockpit.
+            for _attempt in range(3):
+                final_fingerprint = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                if final_fingerprint == recommendation_snapshot_fingerprint:
+                    break
+                self.index.catch_up()
+                recommendation, recommendation_snapshot_fingerprint = (
+                    _select_stable_recommendation()
+                )
+                continuity_context = _build_continuity_context()
+                context = _assemble_prompt_context()
+            else:
+                raise RuntimeError(
+                    "AI-self Promise ledger kept changing before ordinary-turn model delivery"
+                )
             runtime_result = self.cognitive_runtime.run_turn(
                 user_input,
                 wake_reason="user_interaction",
