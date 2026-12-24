@@ -618,6 +618,22 @@ class GarbageSourceAdmission:
         *,
         knowledge_cutoff: datetime | None = None,
     ) -> bool:
+        # A rejected adapter payload is kept only as a mechanical audit trail.
+        # It must never re-enter normal memory recall, summaries, or projections
+        # merely because its audit Observation inherited USER/SENSOR provenance.
+        metadata = payload.get("metadata")
+        if (
+            str(object_type) == ObjectType.OBSERVATION.value
+            and (
+                str(payload.get("source_kind") or "") == "ingest_audit"
+                or (
+                    isinstance(metadata, dict)
+                    and metadata.get("mechanical_ingest_failure") is True
+                )
+            )
+        ):
+            return False
+
         cutoff = (
             None
             if knowledge_cutoff is None
