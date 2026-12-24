@@ -3580,9 +3580,11 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
             search = snapshot.capability_history[-1]
             assert search.ok is True
             positive_chat["results"] = [dict(item) for item in search.data]
-            assert imported_summary.object_id in {
-                item["object_id"] for item in positive_chat["results"]
-            }
+            positive_ids = {item["object_id"] for item in positive_chat["results"]}
+            assert {
+                imported_summary.object_id,
+                claim_summary.object_id,
+            }.issubset(positive_ids)
             return ModelDirective(
                 capability_calls=(
                     CapabilityCall(
@@ -3594,9 +3596,24 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
                     ),
                 )
             )
+        if len(snapshot.capability_history) == 2:
+            exact = snapshot.capability_history[-1]
+            assert exact.ok is True
+            assert exact.data["object_id"] == imported_summary.object_id
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="inspect_world_object",
+                        arguments={
+                            "object_id": claim_summary.object_id,
+                            "revision": claim_summary.revision,
+                        },
+                    ),
+                )
+            )
         exact = snapshot.capability_history[-1]
         assert exact.ok is True
-        assert exact.data["object_id"] == imported_summary.object_id
+        assert exact.data["object_id"] == claim_summary.object_id
         return ModelDirective(response="synthetic test-only summary readable before review")
 
     positive_runtime = FusedTurnRuntime(
@@ -3616,9 +3633,10 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         "synthetic test-only summary readable before review"
     )
     assert positive_chat["results"] is not None
-    assert imported_summary.object_id in {
-        item["object_id"] for item in positive_chat["results"]
-    }
+    assert {
+        imported_summary.object_id,
+        claim_summary.object_id,
+    }.issubset({item["object_id"] for item in positive_chat["results"]})
 
     # Confirm the same leaf as garbage through the real two-pass review path.
     audit_claim = CognitionWritebackService(
@@ -3687,7 +3705,9 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         object_types=(ObjectType.SUMMARY.value,),
         limit=20,
     )
-    assert imported_summary.object_id in {hit.object_id for hit in indexed_after.hits}
+    indexed_after_ids = {hit.object_id for hit in indexed_after.hits}
+    assert imported_summary.object_id in indexed_after_ids
+    assert claim_summary.object_id in indexed_after_ids
 
     observed = {"results": None, "card_ids": set(), "card_text": []}
 
@@ -3708,9 +3728,9 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
             search = snapshot.capability_history[-1]
             assert search.ok is True
             observed["results"] = [dict(item) for item in search.data]
-            assert imported_summary.object_id not in {
-                item["object_id"] for item in observed["results"]
-            }
+            recalled_ids = {item["object_id"] for item in observed["results"]}
+            assert imported_summary.object_id not in recalled_ids
+            assert claim_summary.object_id not in recalled_ids
             return ModelDirective(
                 capability_calls=(
                     CapabilityCall(
@@ -3718,6 +3738,20 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
                         arguments={
                             "object_id": imported_summary.object_id,
                             "revision": imported_summary.revision,
+                        },
+                    ),
+                )
+            )
+        if len(snapshot.capability_history) == 2:
+            exact = snapshot.capability_history[-1]
+            assert exact.ok is False
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="inspect_world_object",
+                        arguments={
+                            "object_id": claim_summary.object_id,
+                            "revision": claim_summary.revision,
                         },
                     ),
                 )
@@ -3742,10 +3776,11 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
     )
     assert outcome.runtime.response == "synthetic test-only nested generic closure rejected"
     assert observed["results"] is not None
-    assert imported_summary.object_id not in {
-        item["object_id"] for item in observed["results"]
-    }
+    recalled_ids = {item["object_id"] for item in observed["results"]}
+    assert imported_summary.object_id not in recalled_ids
+    assert claim_summary.object_id not in recalled_ids
     assert observed.get("exact_read_rejected") is True
     assert imported_summary.object_id not in observed["card_ids"]
+    assert claim_summary.object_id not in observed["card_ids"]
     assert summary_marker not in "\n".join(observed["card_text"])
 
