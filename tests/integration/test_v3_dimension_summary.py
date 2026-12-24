@@ -2370,3 +2370,118 @@ def test_source_admission_missing_pinned_source_still_fails_closed(tmp_path, mon
     assert admission._summary_exclusion_cache[
         (committed.object_id, committed.revision)
     ] is True
+
+def test_source_admission_storage_failures_propagate_through_evidence_and_claim_closures(
+    tmp_path,
+    monkeypatch,
+):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index, _ = _seed(tmp_path)
+    source = _commit_observation(
+        store,
+        object_id="obs_admission_nested_storage_failure",
+        value="Synthetic source for nested EvidenceSet and Claim admission.",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    receipt = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic Claim grounded in a pinned EvidenceSet.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=0.91,
+            dimension=INTERACTION_DIMENSION,
+        ),
+        learned_at=DAY + timedelta(hours=11, minutes=1),
+    )
+    claim_payload = store.get_payload(receipt.claim_id)
+    evidence_ref = claim_payload["support_evidence_set_refs"][0]
+    evidence_payload = store.get_payload(
+        evidence_ref["object_id"],
+        revision=evidence_ref["revision"],
+    )
+    original_get_payload = store.get_payload
+    world_revision = store.current_world_revision()
+
+    # Exercise the EvidenceSet branch: a temporary source read failure must
+    # propagate and must not be cached as a permanently excluded EvidenceSet.
+    evidence_admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    )
+
+    def fail_observation(object_id, **kwargs):
+        if object_id == source.object_id:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic nested EvidenceSet source read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_observation)
+    with pytest.raises(StoreError) as evidence_error:
+        evidence_admission.is_admitted(
+            evidence_ref["object_id"],
+            ObjectType.EVIDENCE_SET.value,
+            evidence_payload,
+        )
+    assert evidence_error.value.code is ErrorCode.STORAGE_FAILURE
+    assert (
+        evidence_ref["object_id"],
+        evidence_ref["revision"],
+    ) not in evidence_admission._evidence_exclusion_cache
+    assert store.current_world_revision() == world_revision
+
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    assert evidence_admission.is_admitted(
+        evidence_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        evidence_payload,
+    )
+    assert evidence_admission._evidence_exclusion_cache[
+        (evidence_ref["object_id"], evidence_ref["revision"])
+    ] is False
+
+    # Exercise the Claim branch independently: failing while following its
+    # support_evidence_set_refs must not poison the Claim exclusion cache.
+    claim_admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+    )
+
+    def fail_evidence_set(object_id, **kwargs):
+        if object_id == evidence_ref["object_id"]:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic Claim support EvidenceSet read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_evidence_set)
+    with pytest.raises(StoreError) as claim_error:
+        claim_admission.is_admitted(
+            receipt.claim_id,
+            ObjectType.CLAIM.value,
+            claim_payload,
+        )
+    assert claim_error.value.code is ErrorCode.STORAGE_FAILURE
+    assert (receipt.claim_id, claim_payload["revision"]) not in (
+        claim_admission._claim_exclusion_cache
+    )
+    assert store.current_world_revision() == world_revision
+
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    assert claim_admission.is_admitted(
+        receipt.claim_id,
+        ObjectType.CLAIM.value,
+        claim_payload,
+    )
+    assert claim_admission._claim_exclusion_cache[
+        (receipt.claim_id, claim_payload["revision"])
+    ] is False
