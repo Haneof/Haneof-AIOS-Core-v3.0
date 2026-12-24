@@ -4734,6 +4734,104 @@ def test_continuity_summary_and_drilldown_share_durable_garbage_admission(tmp_pa
     )
 
 
+def test_search_world_labels_cancelled_ai_self_promise_and_hides_old_revision(
+    tmp_path,
+):
+    """Old Promise topics remain findable, but only as the current cancelled revision."""
+    db = tmp_path / "synthetic-cancelled-ai-self-promise-search.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    event_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    marker = "synthetic test-only cancelled promise recall marker"
+
+    writer_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic test-only Promise writer initialized"
+        ),
+        subject_id="user_1",
+    )
+    promise = writer_runtime.ai_self_tracker.record_promise(
+        description=marker,
+        committed_at=event_at,
+    )
+    original = store.get_payload(promise.promise_id, revision=1)
+    assert original["metadata"]["promise_status"] == "promised"
+
+    cancelled = writer_runtime.ai_self_tracker.cancel_promise(
+        promise_id=promise.promise_id,
+        cancellation_reason="synthetic test-only cancellation for chat recall status regression",
+        cancelled_at=datetime.now(timezone.utc),
+    )
+    current = store.get_payload(promise.promise_id, revision=cancelled.revision)
+    assert cancelled.revision == 2
+    assert current["metadata"]["promise_status"] == "cancelled"
+
+    # Reopen the World and rebuild the index: only the current revision may
+    # enter default ordinary chat search, while its state must be explicit.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    observed = {"results": None, "cards": []}
+
+    def model(snapshot):
+        observed["cards"].extend(
+            dict(card) for card in snapshot.cockpit["memory_cards"]
+        )
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": marker, "limit": 30},
+                    ),
+                )
+            )
+
+        assert len(snapshot.capability_history) == 1
+        search = snapshot.capability_history[0]
+        assert search.ok is True
+        observed["results"] = [dict(item) for item in search.data]
+        matches = [
+            item for item in observed["results"]
+            if item["object_id"] == promise.promise_id
+        ]
+        assert len(matches) == 1
+        recalled = matches[0]
+        assert recalled["revision"] == 2
+        assert recalled["promise_status"] == "cancelled"
+        assert recalled["promise_state_changed_at"] == current["metadata"]["cancelled_at"]
+        assert recalled["excerpt"] == marker
+        assert not any(
+            item["object_id"] == promise.promise_id and item["revision"] == 1
+            for item in observed["results"]
+        )
+        return ModelDirective(
+            response="synthetic test-only cancelled Promise status was explicit"
+        )
+
+    chat_runtime = FusedTurnRuntime(
+        store=reopened_store,
+        index=reopened_index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    result = chat_runtime.run_turn(
+        session_id="synthetic-cancelled-promise-search-session",
+        turn_index=1,
+        user_input="synthetic test-only find the old Promise topic and report its present status",
+        current_topic=marker,
+        occurred_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+    )
+    assert result.runtime.termination_reason == "responded"
+    assert result.runtime.response == (
+        "synthetic test-only cancelled Promise status was explicit"
+    )
+    assert observed["results"] is not None
+
+
 def test_chat_recall_excludes_other_users_ai_self_promises_after_restart(tmp_path):
     """Keep synthetic AI Self Promise chat recall owner-scoped across a clean restart."""
     db = tmp_path / "synthetic-ai-self-promise-chat-owner-isolation.sqlite"
