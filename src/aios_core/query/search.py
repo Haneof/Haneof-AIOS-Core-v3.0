@@ -30,6 +30,7 @@ FTS5 仍是可替换适配器（第 18 条反教条）：对外只暴露 ``co_se
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from collections.abc import Iterator
