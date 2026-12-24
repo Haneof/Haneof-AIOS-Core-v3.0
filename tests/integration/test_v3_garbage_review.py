@@ -30,6 +30,7 @@ from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex
+from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
@@ -971,3 +972,67 @@ def test_garbage_candidate_accepts_only_explicit_support_role_not_other_members(
         submitted_at=NOW + timedelta(minutes=2),
     )
     assert service.get_candidate(accepted).record_refs == [support_ref]
+
+
+def test_synthetic_two_pass_garbage_confirmation_is_reflected_in_projection(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    store, index, service, claim_ref, record_ref = _scenario(tmp_path)
+    projection = AllDimensionsProjectionService(
+        store=store, index=index, subject_id="user_1",
+        allowed_subject_ids=("user_1",),
+    )
+    start = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    window = {
+        "dimensions": [INTERACTION_DIMENSION],
+        "window_start": start,
+        "window_end": start + timedelta(days=1) - timedelta(microseconds=1),
+        "object_types": ("observation",),
+    }
+    def projected():
+        return {
+            item.object_id
+            for item in projection.project(**window).slices[0].items
+        }
+
+    assert record_ref.object_id in projected()
+    candidate_ref = _submit(service, claim_ref, record_ref)
+    assert service.get_candidate(candidate_ref).review_state is GarbageReviewState.PENDING
+    assert record_ref.object_id in projected()
+
+    original_service = cleaning_pipeline.GarbageRetractionService
+    class CrashAfterDurableRetraction:
+        def __init__(self, **kwargs):
+            self.inner = original_service(**kwargs)
+        def retract(self, **kwargs):
+            self.inner.retract(**kwargs)
+            raise RuntimeError("synthetic_test_only interrupted after retraction")
+    monkeypatch.setattr(cleaning_pipeline, "GarbageRetractionService", CrashAfterDurableRetraction)
+    calls = []
+    def reviewer(_payload):
+        calls.append(True)
+        return {
+            "decision": "confirm",
+            "reason": "synthetic_test_only independent second pass confirms this exact source",
+        }
+    with pytest.raises(RuntimeError, match="synthetic_test_only interrupted"):
+        service.review_candidate_with_model(
+            candidate_ref=candidate_ref,
+            reviewer=reviewer,
+            reviewed_at=NOW + timedelta(minutes=3),
+            reviewer_id="synthetic_test_only_reviewer",
+        )
+    assert service.get_candidate(candidate_ref).review_state is GarbageReviewState.CONFIRMING
+    assert record_ref.object_id in projected()
+
+    monkeypatch.setattr(cleaning_pipeline, "GarbageRetractionService", original_service)
+    confirmed = service.review_candidate_with_model(
+        candidate_ref=candidate_ref,
+        reviewer=reviewer,
+        reviewed_at=NOW + timedelta(minutes=4),
+        reviewer_id="synthetic_test_only_reviewer",
+    )
+    assert confirmed.review_state is GarbageReviewState.CONFIRMED
+    assert calls == [True]
+    assert record_ref.object_id not in projected()

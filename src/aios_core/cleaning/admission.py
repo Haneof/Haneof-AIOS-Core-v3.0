@@ -111,6 +111,45 @@ class GarbageSourceAdmission:
                 return None
             raise
 
+    _INACTIVE_SOURCE_STATUSES = frozenset({
+        "retracted",
+        "superseded",
+        "stale_review_required",
+        "stale",
+        "archived",
+        "rejected",
+        "merged",
+        "split",
+    })
+
+    def _source_ref_is_current_and_active(
+        self,
+        object_id: str,
+        revision: int,
+        *,
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Check the latest durable revision at a knowledge cut, not just its pin."""
+        latest = self._read_payload_for_admission(
+            object_id,
+            knowledge_cutoff=knowledge_cutoff,
+        )
+        if latest is None or int(latest.get("revision") or 0) != int(revision):
+            return False
+        if str(latest.get("status") or "active").strip().lower() in self._INACTIVE_SOURCE_STATUSES:
+            return False
+        if (
+            str(latest.get("object_type") or "") == ObjectType.SUMMARY.value
+            and str(latest.get("summary_status") or "current").strip().lower() == "stale"
+        ):
+            return False
+        if (
+            str(latest.get("object_type") or "") == ObjectType.EVIDENCE_SET.value
+            and bool(latest.get("stale"))
+        ):
+            return False
+        return True
+
     def _dependencies(
         self,
         *,
@@ -490,6 +529,11 @@ class GarbageSourceAdmission:
         key = (object_id, revision)
         if key in self._excluded:
             return True
+        if not self._source_ref_is_current_and_active(
+            object_id, revision, knowledge_cutoff=knowledge_cutoff
+        ):
+            self._summary_exclusion_cache[key] = True
+            return True
         cached = self._summary_exclusion_cache.get(key)
         if cached is not None:
             return cached
@@ -802,6 +846,11 @@ class GarbageSourceAdmission:
         key = (object_id, revision)
         if key in self._excluded:
             return True
+        if not self._source_ref_is_current_and_active(
+            object_id, revision, knowledge_cutoff=knowledge_cutoff
+        ):
+            self._evidence_exclusion_cache[key] = True
+            return True
         cached = self._evidence_exclusion_cache.get(key)
         if cached is not None:
             return cached
@@ -891,6 +940,10 @@ class GarbageSourceAdmission:
                     source_subject not in self.subject_ids
                     or self._is_mechanical_ingest_failure(source_type, source)
                     or ref_key in self._excluded
+                    or not self._source_ref_is_current_and_active(
+                        ref.object_id, ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
                 ):
                     excluded = True
                     break
@@ -942,6 +995,11 @@ class GarbageSourceAdmission:
         """Reject Claims whose pinned evidence/source closure contains excluded sources."""
         key = (object_id, revision)
         if key in self._excluded:
+            return True
+        if not self._source_ref_is_current_and_active(
+            object_id, revision, knowledge_cutoff=knowledge_cutoff
+        ):
+            self._claim_exclusion_cache[key] = True
             return True
         cached = self._claim_exclusion_cache.get(key)
         if cached is not None:
@@ -1028,6 +1086,10 @@ class GarbageSourceAdmission:
                 source_subject not in self.subject_ids
                 or self._is_mechanical_ingest_failure(source_type, source_payload)
                 or source_key in self._excluded
+                or not self._source_ref_is_current_and_active(
+                    source_ref.object_id, source_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
             ):
                 return True
             if source_type == ObjectType.SUMMARY.value:
@@ -1084,6 +1146,10 @@ class GarbageSourceAdmission:
                     evidence_payload.get("object_type") != ObjectType.EVIDENCE_SET.value
                     or evidence.subject_id not in self.subject_ids
                     or evidence.stale
+                    or not self._source_ref_is_current_and_active(
+                        evidence_ref.object_id, evidence_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
                 ):
                     excluded = True
                     break
@@ -1211,6 +1277,10 @@ class GarbageSourceAdmission:
             if (
                 source_subject not in self.subject_ids
                 or self._is_mechanical_ingest_failure(source_type, source)
+                or not self._source_ref_is_current_and_active(
+                    parsed.object_id, parsed.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
             ):
                 return True
 
@@ -1283,6 +1353,13 @@ class GarbageSourceAdmission:
         source_revision = int(payload.get("revision") or 0)
         if (object_id, source_revision) in self._excluded:
             return False
+        # Durable World objects (unlike projection-only annotations) must be the
+        # latest visible revision for this exact knowledge cutoff.
+        if object_type in {kind.value for kind in ObjectType}:
+            if not self._source_ref_is_current_and_active(
+                object_id, source_revision, knowledge_cutoff=cutoff
+            ):
+                return False
         if str(object_type) == ObjectType.SUMMARY.value:
             return not self._summary_is_excluded(
                 object_id=object_id,

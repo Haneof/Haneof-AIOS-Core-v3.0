@@ -30,6 +30,8 @@ class InvalidationPlan:
 def plan_invalidation(
     store: SQLiteWorldStore, *, changed_ref: ObjectRef,
     changed_at: datetime, reason: str, subject_ids: Sequence[str],
+    stale_dependency_type: str = "stale_due_to_superseded_cognition",
+    ai_self_owner_id: str | None = None,
 ) -> InvalidationPlan:
     allowed = frozenset(subject_ids)
     payloads: dict[tuple[str, int | None], dict] = {}
@@ -42,6 +44,16 @@ def plan_invalidation(
 
     if changed_ref.revision is None or payload(changed_ref)["subject_id"] not in allowed:
         raise ValueError("invalidation root must be pinned within the private-world scope")
+    root_payload = payload(changed_ref)
+    if root_payload["subject_id"] == "ai_agent_self" and ai_self_owner_id is None:
+        root_metadata = root_payload.get("metadata") or {}
+        ai_self_owner_id = str(root_metadata.get("ai_self_owner_id") or "").strip() or None
+        if ai_self_owner_id is None:
+            raise ValueError("AI-Self source invalidation requires an explicit owner tag")
+    if ai_self_owner_id is not None:
+        root_metadata = root_payload.get("metadata") or {}
+        if root_metadata.get("ai_self_owner_id") != ai_self_owner_id:
+            raise ValueError("invalidation root does not belong to the requested AI-Self owner")
     dependencies = []
     for raw in store.list_payloads(object_type=ObjectType.DEPENDENCY):
         if raw["subject_id"] not in allowed:
@@ -52,6 +64,15 @@ def plan_invalidation(
         if any(payload(ref)["subject_id"] not in allowed for ref in
                (edge.dependent_ref, edge.dependency_ref)):
             continue
+        if ai_self_owner_id is not None:
+            endpoint_payloads = (payload(edge.dependent_ref), payload(edge.dependency_ref))
+            owner_tags = [
+                (item.get("metadata") or {}).get("ai_self_owner_id")
+                for item in endpoint_payloads
+                if item["subject_id"] == "ai_agent_self"
+            ]
+            if any(tag is not None and tag != ai_self_owner_id for tag in owner_tags):
+                continue
         dependencies.append(edge)
 
     objects: list[WorldObject] = []
@@ -111,6 +132,6 @@ def plan_invalidation(
             created_by="cognition_revision:propagation",
             dependent_ref=ObjectRef(object_id=obj.object_id, revision=obj.revision),
             dependency_ref=changed_ref,
-            dependency_type="stale_due_to_superseded_cognition",
+            dependency_type=stale_dependency_type,
         ))
     return InvalidationPlan(tuple(objects), tuple(stale), tuple(skipped))

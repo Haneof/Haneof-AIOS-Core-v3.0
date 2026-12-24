@@ -2,7 +2,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from aios_core.ai_world import AI_SELF_SUBJECT_ID
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ErrorCode, ObjectType, SourceClass
+from aios_core.contracts.refs import ObjectRef
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.ingest import (
     AUDIT_DIMENSION,
     MechanicalSeriesPolicy,
@@ -14,6 +18,7 @@ from aios_core.ingest import (
     SourceAdapterSpec,
 )
 from aios_core.query.search import WorldSearchIndex
+from aios_core.summaries.dimension_summary import DimensionSummaryService
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 
@@ -1636,3 +1641,206 @@ def test_post_commit_reality_errors_are_not_recorded_as_invalid_input_audits(
     assert observed_notifications[0].object_id == persisted_id
     assert observed_notifications[0].revision == 1
     assert store.current_world_revision() == committed_world_revision
+
+
+def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_path):
+    store, index, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.lifecycle.v1",
+        source_kind="synthetic_test_only_reality",
+        dimension="dim:synthetic_test_only_reality",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    first = service.ingest_record(
+        spec,
+        RealityRecord(
+            external_record_id="synthetic_test_only_external_1",
+            external_revision="1",
+            occurred_at=NOW,
+            received_at=NOW,
+            value="synthetic_test_only prior revision fact",
+            provenance={"fixture": "synthetic_test_only"},
+        ),
+    )
+    claim = CognitionWritebackService(
+        store=store, index=index, subject_id="user_1"
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only claim based on old source",
+            evidence_refs=(ObjectRef(object_id=first.observation_id, revision=1),),
+            confidence=0.9,
+            dimension="dim:synthetic_test_only_reality",
+            metadata={"synthetic_test_only": True},
+        ),
+        learned_at=NOW + timedelta(minutes=1),
+    )
+    day_start = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    summaries = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        admission_subject_ids=("user_1",),
+    )
+    prepared = summaries.prepare(
+        dimension="dim:synthetic_test_only_reality",
+        granularity="day",
+        window_start=day_start,
+        window_end=day_start + timedelta(days=1) - timedelta(microseconds=1),
+    )
+    summary = summaries.commit(
+        prepared,
+        content="synthetic_test_only summary of prior source",
+        generated_at=NOW + timedelta(minutes=2),
+    )
+    changed_at = NOW + timedelta(minutes=5)
+    replacement = service.ingest_record(
+        spec,
+        RealityRecord(
+            external_record_id="synthetic_test_only_external_1",
+            external_revision="2",
+            supersedes_external_revision="1",
+            occurred_at=NOW,
+            received_at=changed_at,
+            value="synthetic_test_only corrected replacement fact",
+            provenance={"fixture": "synthetic_test_only"},
+        ),
+    )
+    assert replacement.superseded_ref == ObjectRef(object_id=first.observation_id, revision=1)
+    assert store.get_payload(first.observation_id)["status"] == "superseded"
+    assert store.get_payload(replacement.observation_id)["status"] == "active"
+    assert store.get_payload(claim.claim_id)["status"] == "stale_review_required"
+    assert store.get_payload(claim.evidence_set_id)["stale"] is True
+    assert store.get_payload(summary.object_id)["summary_status"] == "stale"
+    assert store.get_payload(summary.object_id)["status"] == "stale_review_required"
+
+    before = index.recall_candidates(
+        "synthetic_test_only prior revision fact",
+        subject="user_1",
+        dimension="dim:synthetic_test_only_reality",
+        object_types=("observation",),
+        as_of=NOW + timedelta(minutes=4),
+    )
+    after = index.recall_candidates(
+        "synthetic_test_only corrected replacement fact",
+        subject="user_1",
+        dimension="dim:synthetic_test_only_reality",
+        object_types=("observation",),
+        as_of=changed_at,
+    )
+    assert first.observation_id in {hit.object_id for hit in before.hits}
+    assert replacement.observation_id in {hit.object_id for hit in after.hits}
+    assert first.observation_id not in {hit.object_id for hit in after.hits}
+
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    original = store.get_payload(first.observation_id, revision=1)
+    assert admission.is_admitted(
+        first.observation_id, ObjectType.OBSERVATION.value, original,
+        knowledge_cutoff=NOW + timedelta(minutes=4),
+    )
+    assert not admission.is_admitted(
+        first.observation_id, ObjectType.OBSERVATION.value, original,
+        knowledge_cutoff=changed_at,
+    )
+    historical_summary = store.get_payload(summary.object_id, knowledge_cutoff=NOW + timedelta(minutes=4))
+    assert historical_summary["summary_status"] == "current"
+
+
+def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revision(tmp_path):
+    store, index, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.withdrawal.v1",
+        source_kind="synthetic_test_only_withdrawal",
+        dimension="dim:synthetic_test_only_withdrawal",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    first = service.ingest_record(
+        spec,
+        RealityRecord(
+            external_record_id="synthetic_test_only_withdrawal_1",
+            occurred_at=NOW,
+            received_at=NOW,
+            value="synthetic_test_only withdraw me",
+            provenance={"fixture": "synthetic_test_only"},
+        ),
+    )
+    result = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_withdrawal_1",
+        external_revision="1",
+        withdrawn_at=NOW + timedelta(minutes=3),
+        reason="synthetic_test_only adapter source was withdrawn upstream",
+    )
+    assert result.world_revision > first.world_revision
+    assert store.get_payload(first.observation_id, revision=1)["status"] == "active"
+    assert store.get_payload(first.observation_id)["status"] == "retracted"
+    assert store.get_payload(first.observation_id)["metadata"]["source_lifecycle"]["action"] == "withdrawn"
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    assert not admission.is_admitted(
+        first.observation_id,
+        ObjectType.OBSERVATION.value,
+        store.get_payload(first.observation_id),
+    )
+
+
+def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
+    db = tmp_path / "synthetic_test_only_owner_lifecycle.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index, subject_id=AI_SELF_SUBJECT_ID)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.ai_self_lifecycle.v1",
+        source_kind="synthetic_test_only_ai_self",
+        dimension="dim:ai_self_maintenance",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    cognition = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        evidence_subject_ids=(AI_SELF_SUBJECT_ID,),
+    )
+    source_by_owner = {}
+    claim_by_owner = {}
+    for owner in ("user_1", "user_2"):
+        external_id = f"synthetic_test_only_owner_source_{owner}"
+        source = service.ingest_record(
+            spec,
+            RealityRecord(
+                external_record_id=external_id,
+                occurred_at=NOW,
+                received_at=NOW,
+                value=f"synthetic_test_only owner {owner} source",
+                provenance={"ai_self_owner_id": owner, "fixture": "synthetic_test_only"},
+            ),
+        )
+        source_by_owner[owner] = source
+        claim_by_owner[owner] = cognition.commit_claim(
+            ClaimWriteRequest(
+                content=f"synthetic_test_only owner {owner} claim",
+                evidence_refs=(ObjectRef(object_id=source.observation_id, revision=1),),
+                confidence=0.9,
+                dimension="dim:ai_self_maintenance",
+                metadata={"ai_self_owner_id": owner, "synthetic_test_only": True},
+            ),
+            learned_at=NOW + timedelta(minutes=1),
+        )
+    service.ingest_record(
+        spec,
+        RealityRecord(
+            external_record_id="synthetic_test_only_owner_source_user_1",
+            external_revision="2",
+            supersedes_external_revision="1",
+            occurred_at=NOW,
+            received_at=NOW + timedelta(minutes=3),
+            value="synthetic_test_only owner user_1 corrected source",
+            provenance={"ai_self_owner_id": "user_1", "fixture": "synthetic_test_only"},
+        ),
+    )
+    assert store.get_payload(claim_by_owner["user_1"].claim_id)["status"] == "stale_review_required"
+    assert store.get_payload(claim_by_owner["user_2"].claim_id)["revision"] == 1
+    assert store.get_payload(claim_by_owner["user_2"].claim_id)["status"] == "active"

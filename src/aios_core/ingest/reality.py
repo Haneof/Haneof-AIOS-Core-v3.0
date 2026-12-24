@@ -29,6 +29,7 @@ from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import WorldSearchIndex
+from aios_core.revision.propagation import plan_invalidation
 from aios_core.storage.idempotency import canonical_json_dumps, canonical_json_value
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -400,10 +401,15 @@ class RealityRecord(BaseModel):
     source_locator: str | None = None
     received_at: datetime | None = None
     external_revision: str = "1"
+    # The adapter must identify the exact active revision being replaced.
+    supersedes_external_revision: str | None = None
     data_quality: dict[str, Any] = Field(default_factory=dict)
     provenance: dict[str, Any] = Field(default_factory=dict)
 
-    @field_validator("external_record_id", "external_revision", mode="before")
+    @field_validator(
+        "external_record_id", "external_revision", "supersedes_external_revision",
+        mode="before",
+    )
     @classmethod
     def normalize_identity_text(cls, value: Any) -> Any:
         return value.strip() if isinstance(value, str) else value
@@ -427,7 +433,15 @@ class RealityRecord(BaseModel):
             raise ValueError("source_locator must not be blank")
         if not self.external_revision:
             raise ValueError("external_revision must not be blank")
-        for name in ("external_record_id", "external_revision", "modality", "unit", "source_locator"):
+        if self.supersedes_external_revision is not None:
+            if not self.supersedes_external_revision:
+                raise ValueError("supersedes_external_revision must not be blank")
+            if self.supersedes_external_revision == self.external_revision:
+                raise ValueError("a source revision cannot supersede itself")
+        for name in (
+            "external_record_id", "external_revision", "supersedes_external_revision",
+            "modality", "unit", "source_locator",
+        ):
             value = getattr(self, name)
             if value is not None and not _is_valid_utf8_text(value):
                 raise ValueError(f"{name} must be valid UTF-8 text")
@@ -587,6 +601,8 @@ class IngestReceipt:
     observation_id: str
     world_revision: int
     reused_existing: bool
+    superseded_ref: ObjectRef | None = None
+    stale_refs: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -709,6 +725,184 @@ class RealityIngestService:
                 return None
             raise
 
+
+    def _get_latest_payload_if_exists(self, object_id: str) -> dict[str, Any] | None:
+        try:
+            return self.store.get_payload(object_id)
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return None
+            raise
+
+    def _assert_unique_active_external_identity(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        external_record_id: str,
+        expected_object_id: str,
+    ) -> None:
+        active = [
+            payload
+            for payload in self.store.iter_latest_payloads(
+                object_type=ObjectType.OBSERVATION,
+                subject_id=self.subject_id,
+                metadata_equals={
+                    "adapter_id": spec.adapter_id,
+                    "external_record_id": external_record_id,
+                },
+            )
+            if str(payload.get("status") or "active").strip().lower() == "active"
+        ]
+        if len(active) != 1 or active[0].get("object_id") != expected_object_id:
+            raise ValueError(
+                "external source identity must have exactly one active current revision"
+            )
+
+    def _commit_source_lifecycle_change(
+        self,
+        spec: SourceAdapterSpec,
+        source_payload: dict[str, Any],
+        *,
+        changed_at: datetime,
+        transition: str,
+        reason: str,
+        replacement: Observation | None = None,
+    ):
+        """Atomically retire one exact source revision and invalidate its consumers."""
+        source = Observation.model_validate(source_payload)
+        if transition not in {"supersede", "withdraw"}:
+            raise ValueError("unsupported source lifecycle transition")
+        if source.status != "active":
+            raise ValueError("only an active current source may be superseded or withdrawn")
+        changed = as_utc(changed_at, "changed_at")
+        if changed < as_utc(source.learned_at, "source.learned_at"):
+            raise ValueError("source lifecycle change cannot predate the current source revision")
+        cleaned_reason = reason.strip()
+        if not cleaned_reason or not _is_valid_utf8_text(cleaned_reason):
+            raise ValueError("source lifecycle reason must be non-blank valid UTF-8 text")
+
+        source_ref = ObjectRef(object_id=source.object_id, revision=source.revision)
+        replacement_ref = (
+            ObjectRef(object_id=replacement.object_id, revision=replacement.revision)
+            if replacement is not None
+            else None
+        )
+        invalidation = plan_invalidation(
+            self.store,
+            changed_ref=source_ref,
+            changed_at=changed,
+            reason=f"source {transition}: {cleaned_reason}",
+            subject_ids=(self.subject_id,),
+            stale_dependency_type="stale_due_to_source_lifecycle",
+        )
+
+        lifecycle_event = {
+            "action": "superseded" if transition == "supersede" else "withdrawn",
+            "changed_at": changed.isoformat(),
+            "reason": cleaned_reason,
+        }
+        if replacement_ref is not None:
+            lifecycle_event["superseded_by_ref"] = replacement_ref.model_dump(mode="json")
+        retired = Observation.model_validate(
+            {
+                **source.model_dump(mode="python", round_trip=True),
+                "revision": source.revision + 1,
+                "status": "superseded" if transition == "supersede" else "retracted",
+                "learned_at": changed,
+                "recorded_at": changed,
+                "metadata": {
+                    **dict(source.metadata),
+                    "source_lifecycle": lifecycle_event,
+                },
+            }
+        )
+
+        objects = []
+        if replacement is not None:
+            objects.append(replacement)
+        objects.append(retired)
+        objects.extend(invalidation.objects)
+        operation_id = _stable_id(
+            "op_reality_source_lifecycle",
+            self.subject_id,
+            source.object_id,
+            source.revision,
+            transition,
+            replacement.object_id if replacement is not None else None,
+            changed.isoformat(),
+            cleaned_reason,
+        )
+        operation = OperationRequest(
+            operation_id=operation_id,
+            operation_name=f"ingest.reality.{transition}",
+            arguments={
+                "subject_id": self.subject_id,
+                "source_ref": source_ref.model_dump(mode="json"),
+                "replacement_ref": (
+                    replacement_ref.model_dump(mode="json")
+                    if replacement_ref is not None
+                    else None
+                ),
+                "reason": cleaned_reason,
+            },
+            expected_world_revision=int(self.store.current_world_revision()),
+            reason=f"retire exact Reality source revision via {transition}",
+            idempotency_key=f"reality-lifecycle:{operation_id}",
+            source_class=spec.source_class,
+        )
+        result = self.store.commit(objects, operation)
+        self._catch_up()
+        if replacement is not None:
+            self._notify_observation(replacement.object_id, replacement.revision)
+        return result, invalidation
+
+    def withdraw_record(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        external_record_id: str,
+        external_revision: str,
+        withdrawn_at: datetime,
+        reason: str,
+    ):
+        """Withdraw an exact external source identity without deleting its history."""
+        spec = self._validated_spec(spec)
+        for name, value in (
+            ("external_record_id", external_record_id),
+            ("external_revision", external_revision),
+            ("reason", reason),
+        ):
+            if not _is_valid_utf8_text(value) or not value.strip():
+                raise ValueError(f"{name} must be non-blank valid UTF-8 text")
+        source_id = _stable_id(
+            "obs_src", self.subject_id, spec.adapter_id,
+            external_record_id.strip(), external_revision.strip(),
+        )
+        source_payload = self._get_latest_payload_if_exists(source_id)
+        if source_payload is None:
+            raise ValueError("withdrawal target does not exist for the exact external identity")
+        source = Observation.model_validate(source_payload)
+        if (
+            source.subject_id != self.subject_id
+            or source.metadata.get("adapter_id") != spec.adapter_id
+            or source.metadata.get("external_record_id") != external_record_id.strip()
+            or source.metadata.get("external_revision") != external_revision.strip()
+        ):
+            raise ValueError("withdrawal target identity does not match the adapter request")
+        self._assert_unique_active_external_identity(
+            spec,
+            external_record_id=external_record_id.strip(),
+            expected_object_id=source_id,
+        )
+        result, _invalidation = self._commit_source_lifecycle_change(
+            spec,
+            source_payload,
+            changed_at=withdrawn_at,
+            transition="withdraw",
+            reason=reason,
+        )
+        return result
+
     def _expected_revision_for_retry(self, operation_id: str) -> int:
         expected = int(self.store.current_world_revision())
         try:
@@ -776,6 +970,7 @@ class RealityIngestService:
                 "adapter": adapter_identity,
                 "external_record_id": record.external_record_id,
                 "external_revision": record.external_revision,
+                "supersedes_external_revision": record.supersedes_external_revision,
                 "occurred_at": occurred.isoformat(),
                 "occurred_end_at": (
                     occurred_end.isoformat() if occurred_end is not None else None
@@ -803,6 +998,7 @@ class RealityIngestService:
             "source_class": spec.source_class.value,
             "external_record_id": record.external_record_id,
             "external_revision": record.external_revision,
+            "supersedes_external_revision": record.supersedes_external_revision,
             "source_digest": source_digest,
             "occurred_at_original": occurred_original,
             "provenance": dict(record.provenance),
@@ -835,28 +1031,113 @@ class RealityIngestService:
         spec = self._validated_spec(spec)
         record = self._validated_record(record)
         observation = self._observation_from_record(spec, record)
+
+        # Exact retries are resolved before checking the predecessor: it is already
+        # retired after the first atomic commit of the replacement.
         existing = self._get_payload_if_exists(observation.object_id)
         if existing is not None:
             existing_digest = (
                 existing.get("metadata") or {}
             ).get("source_digest")
-            new_digest = observation.metadata["source_digest"]
-            if existing_digest != new_digest:
+            if existing_digest != observation.metadata["source_digest"]:
                 raise SourceIdentityConflict(
                     "source record identity conflict: same subject/adapter/external "
                     "id/revision arrived with different fact or adapter semantics"
                 )
+            superseded_ref = None
+            if record.supersedes_external_revision is not None:
+                lifecycle = (existing.get("metadata") or {}).get("source_lifecycle")
+                raw_ref = lifecycle.get("supersedes_ref") if isinstance(lifecycle, dict) else None
+                expected_id = _stable_id(
+                    "obs_src",
+                    self.subject_id,
+                    spec.adapter_id,
+                    record.external_record_id,
+                    record.supersedes_external_revision,
+                )
+                if not isinstance(raw_ref, dict) or raw_ref.get("object_id") != expected_id:
+                    raise SourceIdentityConflict(
+                        "exact retry does not match the committed supersession relation"
+                    )
+                superseded_ref = ObjectRef.model_validate(raw_ref)
             self._catch_up()
-            # The post-commit observer is replayed on exact retries. Its consumer
-            # must be idempotent (the resident attention listener uses deterministic
-            # Wake signal IDs), so a failure after the World commit cannot permanently
-            # lose derived wake/maintenance work.
             existing_revision = int(existing.get("revision") or 1)
             self._notify_observation(observation.object_id, existing_revision)
             return IngestReceipt(
                 observation_id=observation.object_id,
                 world_revision=int(self.store.current_world_revision()),
                 reused_existing=True,
+                superseded_ref=superseded_ref,
+            )
+
+        if record.supersedes_external_revision is not None:
+            predecessor_id = _stable_id(
+                "obs_src",
+                self.subject_id,
+                spec.adapter_id,
+                record.external_record_id,
+                record.supersedes_external_revision,
+            )
+            predecessor = self._get_latest_payload_if_exists(predecessor_id)
+            if predecessor is None:
+                raise ValueError(
+                    "supersedes_external_revision must identify an existing exact source"
+                )
+            predecessor_observation = Observation.model_validate(predecessor)
+            predecessor_metadata = predecessor_observation.metadata
+            if (
+                predecessor_observation.subject_id != self.subject_id
+                or predecessor_metadata.get("adapter_id") != spec.adapter_id
+                or predecessor_metadata.get("external_record_id") != record.external_record_id
+                or predecessor_metadata.get("external_revision") != record.supersedes_external_revision
+            ):
+                raise ValueError("superseded source identity does not match the replacement record")
+            self._assert_unique_active_external_identity(
+                spec,
+                external_record_id=record.external_record_id,
+                expected_object_id=predecessor_id,
+            )
+            if predecessor_observation.status != "active":
+                raise ValueError("superseded source must be the current active external revision")
+            if (
+                predecessor_metadata.get("ai_self_owner_id")
+                != observation.metadata.get("ai_self_owner_id")
+            ):
+                raise ValueError("source supersession cannot cross AI-Self owner boundaries")
+
+            superseded_ref = ObjectRef(
+                object_id=predecessor_observation.object_id,
+                revision=predecessor_observation.revision,
+            )
+            observation = Observation.model_validate(
+                {
+                    **observation.model_dump(mode="python", round_trip=True),
+                    "metadata": {
+                        **dict(observation.metadata),
+                        "source_lifecycle": {
+                            "action": "supersedes",
+                            "supersedes_ref": superseded_ref.model_dump(mode="json"),
+                        },
+                    },
+                }
+            )
+            result, invalidation = self._commit_source_lifecycle_change(
+                spec,
+                predecessor,
+                changed_at=observation.learned_at,
+                transition="supersede",
+                reason=(
+                    f"external revision {record.external_revision} replaces "
+                    f"{record.supersedes_external_revision}"
+                ),
+                replacement=observation,
+            )
+            return IngestReceipt(
+                observation_id=observation.object_id,
+                world_revision=result.world_revision,
+                reused_existing=result.idempotent_replay,
+                superseded_ref=superseded_ref,
+                stale_refs=tuple(invalidation.stale_refs),
             )
 
         operation_id = _stable_id(
@@ -887,9 +1168,6 @@ class RealityIngestService:
             ),
         )
         self._catch_up()
-        # Store-level idempotent replays can win a race after the initial
-        # existence check. Replay the observer for them as well; exact observer
-        # semantics are deduplicated by the downstream consumer.
         self._notify_observation(observation.object_id, 1)
         return IngestReceipt(
             observation_id=observation.object_id,
