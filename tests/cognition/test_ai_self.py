@@ -2357,3 +2357,103 @@ def test_persisted_ai_self_promise_with_foreign_source_closure_is_filtered_after
         }
         assert corrupt_id not in member_ids
         assert foreign_promise.promise_id not in member_ids
+
+
+
+def test_same_tracker_retry_repairs_interrupted_promise_rapport_projection(tmp_path, monkeypatch):
+    store = SQLiteWorldStore(tmp_path / "same-tracker-promise-retry.sqlite")
+    tracker = AISelfMindTracker(store=store)
+    original_record_point = tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption after durable Promise and EvidenceSet")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(tracker.dimension_curves, "record_point", fail_curve_write_once)
+    committed_at = datetime.now(timezone.utc)
+    description = "Synthetic Promise repaired by same-process idempotent retry."
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        tracker.record_promise(description=description, committed_at=committed_at)
+
+    persisted = store.list_payloads(
+        object_type=ObjectType.CLAIM,
+        subject_id="ai_agent_self",
+    )
+    assert len([item for item in persisted if item.get("content") == description]) == 1
+    assert tracker.dimension_curves.query_points("dim:ai_rapport_depth") == []
+
+    replay = tracker.record_promise(description=description, committed_at=committed_at)
+    assert replay.revision == 1
+    points = tracker.dimension_curves.query_points("dim:ai_rapport_depth")
+    assert len(points) == 1
+    point = points[0]
+    assert point.point_time == committed_at
+    assert point.source_evidence_set_ref is not None
+    evidence = store.get_payload(
+        point.source_evidence_set_ref.object_id,
+        revision=point.source_evidence_set_ref.revision,
+    )
+    assert {(ref["object_id"], ref["revision"]) for ref in evidence["member_refs"]} == {
+        (replay.promise_id, 1)
+    }
+
+
+def test_same_tracker_fulfilment_retry_repairs_interrupted_rapport_revision(tmp_path, monkeypatch):
+    store = SQLiteWorldStore(tmp_path / "same-tracker-fulfil-retry.sqlite")
+    tracker = AISelfMindTracker(store=store)
+    event_at = datetime.now(timezone.utc)
+    promise = tracker.record_promise(
+        description="Synthetic Promise whose fulfilment projection is interrupted.",
+        committed_at=event_at,
+    )
+    original_record_point = tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption after durable fulfilment revision")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(tracker.dimension_curves, "record_point", fail_curve_write_once)
+    fulfilled_at = event_at + timedelta(minutes=5)
+    note = "Synthetic fulfilment completed before projection retry."
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        tracker.fulfill_promise(
+            promise_id=promise.promise_id,
+            fulfilment_note=note,
+            fulfilled_at=fulfilled_at,
+        )
+
+    persisted = store.get_payload(promise.promise_id)
+    assert persisted["revision"] == 2
+    assert persisted["metadata"]["promise_status"] == PromiseStatus.FULFILLED.value
+    assert len(tracker.dimension_curves.query_points("dim:ai_rapport_depth")) == 1
+
+    replay = tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_note=note,
+        fulfilled_at=fulfilled_at,
+    )
+    assert replay.revision == 2
+    assert replay.status is PromiseStatus.FULFILLED
+    points = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points) == 2
+    assert points[0].point_time == event_at
+    assert points[1].point_time == fulfilled_at
+    assert points[1].source_evidence_set_ref is not None
+    evidence = store.get_payload(
+        points[1].source_evidence_set_ref.object_id,
+        revision=points[1].source_evidence_set_ref.revision,
+    )
+    assert {(ref["object_id"], ref["revision"]) for ref in evidence["member_refs"]} == {
+        (promise.promise_id, 2)
+    }

@@ -115,6 +115,11 @@ class AISelfMindTracker:
             admission_subject_ids=(ai_subject_id, user_subject_id),
             ai_self_owner_id=user_subject_id,
         )
+        # A durable Promise revision and its Rapport projection are separate
+        # commits. Keep same-process retries able to repair the projection if
+        # the second commit is interrupted; startup reconciliation remains the
+        # crash-recovery path.
+        self._rapport_snapshot_reconciliation_pending = False
         # AI-Self dimensions are part of the resident model's baseline WORLD MAP,
         # not a side effect that should wait for the first promise write.
         # This also repairs pre-existing worlds as soon as the tracker is attached.
@@ -335,6 +340,13 @@ class AISelfMindTracker:
                 known_at=latest_state_time,
                 knowledge_cutoff=datetime.now(timezone.utc),
             )
+
+    def _reconcile_pending_rapport_snapshot(self) -> None:
+        """Repair a Promise-to-Rapport write interrupted in this tracker process."""
+        if not self._rapport_snapshot_reconciliation_pending:
+            return
+        self._reconcile_latest_rapport_snapshot()
+        self._rapport_snapshot_reconciliation_pending = False
 
     def record_rapport_snapshot(
         self,
@@ -646,6 +658,7 @@ class AISelfMindTracker:
         if not clean_desc:
             raise ValueError("Promise description must not be blank")
         self._ensure_ai_dimensions()
+        self._reconcile_pending_rapport_snapshot()
 
         dt = as_utc(committed_at or datetime.now(timezone.utc), "committed_at")
         due_dt = as_utc(due_time, "due_time") if due_time is not None else None
@@ -771,8 +784,10 @@ class AISelfMindTracker:
             idempotency_key=f"record_promise_{promise_id}_{expected_rev}",
             source_class=SourceClass.AI_COGNITION,
         )
+        self._rapport_snapshot_reconciliation_pending = True
         commit_res = self.store.commit([claim], op)
         self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=learned_at)
+        self._rapport_snapshot_reconciliation_pending = False
 
         return PromiseReceipt(
             promise_id=promise_id,
@@ -825,9 +840,45 @@ class AISelfMindTracker:
         fulfilled_at: datetime | None = None,
     ) -> PromiseReceipt:
         """Record credit red-line offset (贷方红字冲销): Marks promise as FULFILLED."""
+        self._reconcile_pending_rapport_snapshot()
         old_claim = self._load_promise_claim(promise_id)
         cur_status = old_claim.metadata.get("promise_status")
         if cur_status != PromiseStatus.PROMISED.value:
+            metadata = old_claim.metadata
+            stored_time = metadata.get("fulfilled_at")
+            same_time = bool(stored_time) if fulfilled_at is None else False
+            if fulfilled_at is not None and stored_time:
+                same_time = as_utc(fulfilled_at, "fulfilled_at") == as_utc(
+                    datetime.fromisoformat(str(stored_time).replace("Z", "+00:00")),
+                    "stored_fulfilled_at",
+                )
+            stored_evidence = metadata.get("fulfilment_evidence_ref")
+            same_evidence = (
+                stored_evidence is None
+                if fulfilment_evidence_ref is None
+                else (
+                    isinstance(stored_evidence, dict)
+                    and stored_evidence.get("object_id") == fulfilment_evidence_ref.object_id
+                    and stored_evidence.get("revision") == fulfilment_evidence_ref.revision
+                )
+            )
+            if (
+                cur_status == PromiseStatus.FULFILLED.value
+                and metadata.get("fulfilment_note") == fulfilment_note
+                and same_time
+                and same_evidence
+            ):
+                revision_record = self.store.object_revision_record(
+                    old_claim.object_id,
+                    revision=old_claim.revision,
+                )
+                return PromiseReceipt(
+                    promise_id=old_claim.object_id,
+                    revision=old_claim.revision,
+                    status=PromiseStatus.FULFILLED,
+                    description=old_claim.content,
+                    world_revision=int(revision_record["world_revision"]),
+                )
             raise ValueError(f"Cannot fulfill promise in status {cur_status}")
 
         dt = as_utc(fulfilled_at or datetime.now(timezone.utc), "fulfilled_at")
@@ -884,8 +935,10 @@ class AISelfMindTracker:
             idempotency_key=f"fulfill_promise_{promise_id}_{new_claim.revision}_{expected_rev}",
             source_class=SourceClass.AI_COGNITION,
         )
+        self._rapport_snapshot_reconciliation_pending = True
         commit_res = self.store.commit([new_claim], op)
         self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=lrn_at)
+        self._rapport_snapshot_reconciliation_pending = False
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
@@ -903,9 +956,34 @@ class AISelfMindTracker:
         cancelled_at: datetime | None = None,
     ) -> PromiseReceipt:
         """Cancel promise due to user instruction or environmental change (credit offset)."""
+        self._reconcile_pending_rapport_snapshot()
         old_claim = self._load_promise_claim(promise_id)
         cur_status = old_claim.metadata.get("promise_status")
         if cur_status != PromiseStatus.PROMISED.value:
+            metadata = old_claim.metadata
+            stored_time = metadata.get("cancelled_at")
+            same_time = bool(stored_time) if cancelled_at is None else False
+            if cancelled_at is not None and stored_time:
+                same_time = as_utc(cancelled_at, "cancelled_at") == as_utc(
+                    datetime.fromisoformat(str(stored_time).replace("Z", "+00:00")),
+                    "stored_cancelled_at",
+                )
+            if (
+                cur_status == PromiseStatus.CANCELLED.value
+                and metadata.get("cancellation_reason") == cancellation_reason
+                and same_time
+            ):
+                revision_record = self.store.object_revision_record(
+                    old_claim.object_id,
+                    revision=old_claim.revision,
+                )
+                return PromiseReceipt(
+                    promise_id=old_claim.object_id,
+                    revision=old_claim.revision,
+                    status=PromiseStatus.CANCELLED,
+                    description=old_claim.content,
+                    world_revision=int(revision_record["world_revision"]),
+                )
             raise ValueError(f"Cannot cancel promise in status {cur_status}")
 
         dt = as_utc(cancelled_at or datetime.now(timezone.utc), "cancelled_at")
@@ -952,8 +1030,10 @@ class AISelfMindTracker:
             idempotency_key=f"cancel_promise_{promise_id}_{new_claim.revision}_{expected_rev}",
             source_class=SourceClass.AI_COGNITION,
         )
+        self._rapport_snapshot_reconciliation_pending = True
         commit_res = self.store.commit([new_claim], op)
         self.record_rapport_snapshot(known_at=dt, knowledge_cutoff=lrn_at)
+        self._rapport_snapshot_reconciliation_pending = False
 
         return PromiseReceipt(
             promise_id=new_claim.object_id,
