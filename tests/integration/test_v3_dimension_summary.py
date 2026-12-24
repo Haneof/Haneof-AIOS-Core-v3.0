@@ -2278,3 +2278,60 @@ def test_summary_scheduler_respects_dynamic_dimension_lifecycle_on_default_and_e
             window_start=DAY,
             window_end=DAY + timedelta(days=1) - timedelta(microseconds=1),
         )
+
+def test_source_admission_storage_failure_does_not_poison_same_revision_cache(
+    tmp_path,
+    monkeypatch,
+):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index, _ = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    prepared = _summary_window(service)
+    committed = service.commit(
+        prepared,
+        content="Synthetic summary with a complete durable provenance closure.",
+        generated_at=DAY + timedelta(hours=23),
+    )
+    summary_payload = store.get_payload(committed.object_id)
+    source_ref = summary_payload["source_refs"][0]
+    source_id = source_ref["object_id"]
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    world_revision = store.current_world_revision()
+    original_get_payload = store.get_payload
+
+    def fail_one_source(object_id, **kwargs):
+        if object_id == source_id:
+            raise StoreError(
+                ErrorCode.STORAGE_FAILURE,
+                "synthetic transient SQLite read failure",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", fail_one_source)
+    with pytest.raises(StoreError) as caught:
+        admission.is_admitted(
+            committed.object_id,
+            ObjectType.SUMMARY.value,
+            summary_payload,
+        )
+    assert caught.value.code is ErrorCode.STORAGE_FAILURE
+    assert store.current_world_revision() == world_revision
+    assert (committed.object_id, committed.revision) not in (
+        admission._summary_exclusion_cache
+    )
+
+    # Restore reads without advancing the World revision. The same admission
+    # instance must re-evaluate the closure instead of replaying a cached reject.
+    monkeypatch.setattr(store, "get_payload", original_get_payload)
+    assert admission.is_admitted(
+        committed.object_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    )
+    assert admission._world_revision == world_revision
+    assert admission._summary_exclusion_cache[
+        (committed.object_id, committed.revision)
+    ] is False
