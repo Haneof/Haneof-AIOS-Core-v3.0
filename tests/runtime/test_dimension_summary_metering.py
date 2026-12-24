@@ -817,5 +817,43 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
     assert record.reasoning_tokens == 4
     assert record.cached_input_tokens == 8
     assert record.world_revision == before
-    # The summary and C14 Wake may advance World; the auxiliary ledger itself does not.
-    assert store.get_payload(summary["object_id"])["revision"] == 1
+
+    # A fresh process must recover the owner-attributed usage/provenance and
+    # retrieve the exact AI Self Summary from the rebuilt searchable projection.
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    reopened_ledger = ModelMeteringLedger(reopened)
+    reopened_self_records = [
+        item
+        for item in reopened_ledger.list_model_calls(subject_id=AI_SELF_SUBJECT_ID)
+        if item.provider_request_id == "ai-self-summary-owner-request-001"
+    ]
+    reopened_user_records = [
+        item
+        for item in reopened_ledger.list_model_calls(subject_id="user_1")
+        if item.provider_request_id == "ai-self-summary-owner-request-001"
+    ]
+    assert len(reopened_self_records) == 1
+    assert reopened_user_records == ()
+    reopened_record = reopened_self_records[0]
+    assert reopened_record.subject_id == AI_SELF_SUBJECT_ID
+    assert reopened_record.usage_source == "provider_reported"
+    assert reopened_record.input_tokens == 43
+    assert reopened_record.output_tokens == 17
+    assert reopened_record.total_tokens == 60
+    assert reopened_record.reasoning_tokens == 4
+    assert reopened_record.cached_input_tokens == 8
+
+    self_search = reopened_index.search_mind(
+        subject=AI_SELF_SUBJECT_ID,
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        object_types=("summary",),
+        time_range=(DAY - timedelta(days=7), DAY + timedelta(days=7)),
+        limit=20,
+    )
+    assert any(
+        item.object_id == summary["object_id"]
+        and item.revision == summary["revision"]
+        for item in self_search.hits
+    )
