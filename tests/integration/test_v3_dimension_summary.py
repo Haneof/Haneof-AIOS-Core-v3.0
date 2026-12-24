@@ -2966,6 +2966,84 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     assert {(r["object_id"], r["revision"]) for r in payload_a["source_refs"]} == refs_a
     assert {(r["object_id"], r["revision"]) for r in payload_b["source_refs"]} == refs_b
 
+    # Reopen the durable World and derived index before model-facing recall.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    recall_at = datetime.now(timezone.utc) + timedelta(minutes=1)
+
+    def recall_for_owner(owner, own_summary_id, foreign_summary_id):
+        observed = {"card_ids": set(), "search_ids": set()}
+
+        def model(snapshot):
+            observed["card_ids"].update(
+                card["object_id"]
+                for card in snapshot.cockpit["memory_cards"]
+            )
+            if not snapshot.capability_history:
+                return ModelDirective(
+                    capability_calls=(
+                        CapabilityCall(
+                            name="search_world",
+                            arguments={
+                                "query": "synthetic test-only shared rapport summary marker",
+                                "limit": 30,
+                            },
+                        ),
+                    )
+                )
+
+            assert len(snapshot.capability_history) == 1
+            search = snapshot.capability_history[0]
+            assert search.ok is True
+            observed["search_ids"] = {
+                item["object_id"] for item in search.data
+            }
+            assert own_summary_id in observed["search_ids"]
+            assert foreign_summary_id not in observed["search_ids"]
+            return ModelDirective(
+                response="synthetic test-only AI Self summary owner recall isolated"
+            )
+
+        runtime = FusedTurnRuntime(
+            store=reopened_store,
+            index=reopened_index,
+            model_handler=model,
+            subject_id=owner,
+        )
+        result = runtime.run_turn(
+            session_id=f"synthetic-ai-self-summary-owner-recall-{owner}",
+            turn_index=1,
+            user_input=(
+                "synthetic test-only request: retrieve the shared rapport summary marker"
+            ),
+            current_topic="synthetic test-only shared rapport summary marker",
+            occurred_at=recall_at,
+        )
+        assert result.runtime.termination_reason == "responded"
+        assert result.runtime.response == (
+            "synthetic test-only AI Self summary owner recall isolated"
+        )
+        assert foreign_summary_id not in observed["card_ids"]
+        return observed
+
+    # Both summaries contain the same searchable marker; only the explicit
+    # target-user provenance should decide which one reaches each model.
+    owner_a_recall = recall_for_owner(
+        "user_1",
+        summary_a.object_id,
+        summary_b.object_id,
+    )
+    owner_b_recall = recall_for_owner(
+        "user_2",
+        summary_b.object_id,
+        summary_a.object_id,
+    )
+    assert summary_a.object_id in owner_a_recall["search_ids"]
+    assert summary_b.object_id in owner_b_recall["search_ids"]
+    assert summary_b.object_id not in owner_a_recall["search_ids"]
+    assert summary_a.object_id not in owner_b_recall["search_ids"]
+
 def test_ai_self_owner_provenance_propagates_storage_failures_and_fails_closed_on_missing_source(
     tmp_path, monkeypatch
 ):
