@@ -3432,6 +3432,110 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         ),
     )
 
+    # Exercise the other typed generic-container dispatch: the wrapper points
+    # to a still-current Claim whose own EvidenceSet is grounded in the same
+    # synthetic leaf. It must remain readable until that leaf is later confirmed
+    # as garbage, even though the Summary does not directly point to the Claim.
+    dependent_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="synthetic test-only still-current Claim behind generic container",
+            evidence_refs=(noise_ref,),
+            confidence=0.9,
+            dimension=dimension,
+        ),
+        learned_at=event_at + timedelta(minutes=2, seconds=10),
+    )
+    claim_wrapper_at = event_at + timedelta(minutes=2, seconds=30)
+    claim_wrapper = Observation(
+        object_id="obs_synthetic_generic_container_claim_wrapper",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(claim_wrapper_at),
+        learned_at=claim_wrapper_at,
+        recorded_at=claim_wrapper_at,
+        created_by="test.synthetic_summary_generic_container_closure",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic test-only generic World container wrapping a current Claim",
+        source_refs=[
+            SourceRef(
+                object_id=dependent_claim.claim_id,
+                revision=1,
+            )
+        ],
+        metadata={"dimension": dimension, "synthetic_test_only": True},
+    )
+    store.commit(
+        [claim_wrapper],
+        OperationRequest(
+            operation_name="test.seed.synthetic_generic_container_claim_wrapper",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist a synthetic generic World container with a pinned Claim ref",
+            idempotency_key="test:synthetic-generic-container-claim-wrapper",
+            source_class=SourceClass.USER,
+        ),
+    )
+    claim_summary_at = event_at + timedelta(minutes=3, seconds=30)
+    claim_summary_world_revision = store.current_world_revision()
+    claim_summary = Summary(
+        object_id="sum_synthetic_generic_container_nested_claim",
+        subject_id="user_1",
+        occurred=summary_extent,
+        learned_at=claim_summary_at,
+        recorded_at=claim_summary_at,
+        source_refs=[
+            SourceRef(
+                object_id=claim_wrapper.object_id,
+                revision=claim_wrapper.revision,
+            )
+        ],
+        created_by="test.synthetic_summary_generic_container_closure",
+        summary_time=summary_extent,
+        granularity="day",
+        content=summary_marker + " synthetic generic Claim branch",
+        source_world_revision=claim_summary_world_revision,
+        coverage={
+            "dimension": dimension,
+            "source_count": 1,
+            "truncated": False,
+        },
+        metadata={
+            "dimension": dimension,
+            "summary_kind": "single_dimension_temporal",
+            "synthetic_test_only": True,
+        },
+    )
+    claim_summary_dependency = Dependency(
+        object_id="dep_synthetic_generic_container_claim_summary_source",
+        subject_id="user_1",
+        learned_at=claim_summary_at,
+        recorded_at=claim_summary_at,
+        created_by="test.synthetic_summary_generic_container_closure",
+        dependent_ref=ObjectRef(
+            object_id=claim_summary.object_id,
+            revision=claim_summary.revision,
+        ),
+        dependency_ref=ObjectRef(
+            object_id=claim_wrapper.object_id,
+            revision=claim_wrapper.revision,
+        ),
+        dependency_type="summary_uses_source",
+    )
+    store.commit(
+        [claim_summary, claim_summary_dependency],
+        OperationRequest(
+            operation_name="test.import.synthetic_summary_via_generic_claim_container",
+            expected_world_revision=claim_summary_world_revision,
+            reason="import a fully linked synthetic Summary through a generic Claim container",
+            idempotency_key="test:synthetic-summary-generic-claim-container-import",
+            source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+        ),
+    )
+
     # Before the later garbage decision, the provenance path is valid and the
     # derived index can find the Summary. This prevents a vacuous chat negative.
     admission_before = GarbageSourceAdmission(
@@ -3443,6 +3547,11 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         imported_summary.object_id,
         ObjectType.SUMMARY.value,
         before_payload,
+    ) is True
+    assert admission_before.is_admitted(
+        claim_summary.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(claim_summary.object_id),
     ) is True
     index.rebuild()
     indexed_before = index.search_mind(
@@ -3561,6 +3670,11 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         imported_summary.object_id,
         ObjectType.SUMMARY.value,
         restarted_payload,
+    ) is False
+    assert restarted_admission.is_admitted(
+        claim_summary.object_id,
+        ObjectType.SUMMARY.value,
+        restarted_store.get_payload(claim_summary.object_id),
     ) is False
 
     # The derived keyword index still contains the active imported Summary,
