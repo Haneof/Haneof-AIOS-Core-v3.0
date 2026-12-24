@@ -2444,6 +2444,13 @@ class FusedTurnRuntime:
             subject_id=self.subject_id,
             knowledge_cutoff=as_of,
         ):
+            if not self._admit_memory_source_at(
+                str(definition.get("object_id") or ""),
+                ObjectType.DIMENSION_DEFINITION.value,
+                definition,
+                knowledge_cutoff=as_of,
+            ):
+                continue
             metadata = definition.get("metadata")
             if not isinstance(metadata, Mapping):
                 metadata = {}
@@ -2628,8 +2635,15 @@ class FusedTurnRuntime:
                 object_type=ObjectType.DIMENSION_DEFINITION,
                 subject_id=self.subject_id,
             )
-            if bool(include_terminal)
-            or str(payload.get("lifecycle") or "") not in terminal_lifecycles
+            if self._admit_memory_source(
+                str(payload.get("object_id") or ""),
+                ObjectType.DIMENSION_DEFINITION.value,
+                payload,
+            )
+            and (
+                bool(include_terminal)
+                or str(payload.get("lifecycle") or "") not in terminal_lifecycles
+            )
         ]
 
     def _read_execution_world(self) -> dict[str, Any]:
