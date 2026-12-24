@@ -84,6 +84,7 @@ class GarbageSourceAdmission:
         self._excluded: frozenset[tuple[str, int]] = frozenset()
         self._summary_exclusion_cache: dict[tuple[str, int], bool] = {}
         self._claim_exclusion_cache: dict[tuple[str, int], bool] = {}
+        self._evidence_exclusion_cache: dict[tuple[str, int], bool] = {}
 
     def _dependencies(
         self,
@@ -406,6 +407,7 @@ class GarbageSourceAdmission:
         self._excluded = frozenset(excluded)
         self._summary_exclusion_cache.clear()
         self._claim_exclusion_cache.clear()
+        self._evidence_exclusion_cache.clear()
         self._world_revision = world_revision
         self._knowledge_cutoff = knowledge_cutoff
 
@@ -700,6 +702,120 @@ class GarbageSourceAdmission:
         self._summary_exclusion_cache[key] = excluded
         return excluded
 
+    def _evidence_set_is_excluded(
+        self,
+        *,
+        object_id: str,
+        revision: int,
+        payload: dict[str, Any],
+        visiting: set[tuple[str, int]],
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Reject EvidenceSets with missing, cross-owner, stale, or excluded closure."""
+        key = (object_id, revision)
+        if key in self._excluded:
+            return True
+        cached = self._evidence_exclusion_cache.get(key)
+        if cached is not None:
+            return cached
+        if key in visiting:
+            self._evidence_exclusion_cache[key] = True
+            return True
+        try:
+            evidence = EvidenceSet.model_validate(payload)
+        except Exception:
+            self._evidence_exclusion_cache[key] = True
+            return True
+        if (
+            str(payload.get("object_type") or "") != ObjectType.EVIDENCE_SET.value
+            or evidence.subject_id not in self.subject_ids
+            or evidence.stale
+        ):
+            self._evidence_exclusion_cache[key] = True
+            return True
+
+        refs = (
+            *evidence.member_refs,
+            *evidence.support_refs,
+            *evidence.counter_refs,
+            *evidence.context_refs,
+            *(
+                evidence.selector.dimension_refs
+                if evidence.selector is not None
+                else ()
+            ),
+        )
+        # An unresolvable selector is not a durable, inspectable evidence closure.
+        if not refs:
+            self._evidence_exclusion_cache[key] = True
+            return True
+
+        visiting.add(key)
+        excluded = False
+        try:
+            seen: set[tuple[str, int]] = set()
+            for ref in refs:
+                if ref.revision is None:
+                    excluded = True
+                    break
+                ref_key = (ref.object_id, ref.revision)
+                if ref_key in seen:
+                    continue
+                seen.add(ref_key)
+                try:
+                    source = self.store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except Exception:
+                    excluded = True
+                    break
+                source_type = str(source.get("object_type") or "")
+                source_subject = str(source.get("subject_id") or "")
+                if (
+                    source_subject not in self.subject_ids
+                    or self._is_mechanical_ingest_failure(source_type, source)
+                    or ref_key in self._excluded
+                ):
+                    excluded = True
+                    break
+                if source_type == ObjectType.EVIDENCE_SET.value:
+                    if self._evidence_set_is_excluded(
+                        object_id=ref.object_id,
+                        revision=ref.revision,
+                        payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    ):
+                        excluded = True
+                        break
+                elif source_type == ObjectType.SUMMARY.value:
+                    if self._summary_is_excluded(
+                        object_id=ref.object_id,
+                        revision=ref.revision,
+                        payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    ):
+                        excluded = True
+                        break
+                elif source_type == ObjectType.CLAIM.value:
+                    if self._claim_is_excluded(
+                        object_id=ref.object_id,
+                        revision=ref.revision,
+                        payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    ):
+                        excluded = True
+                        break
+        finally:
+            visiting.discard(key)
+
+        self._evidence_exclusion_cache[key] = excluded
+        return excluded
+
     def _claim_is_excluded(
         self,
         *,
@@ -911,6 +1027,14 @@ class GarbageSourceAdmission:
             )
         if str(object_type) == ObjectType.CLAIM.value:
             return not self._claim_is_excluded(
+                object_id=object_id,
+                revision=source_revision,
+                payload=payload,
+                visiting=set(),
+                knowledge_cutoff=cutoff,
+            )
+        if str(object_type) == ObjectType.EVIDENCE_SET.value:
+            return not self._evidence_set_is_excluded(
                 object_id=object_id,
                 revision=source_revision,
                 payload=payload,
