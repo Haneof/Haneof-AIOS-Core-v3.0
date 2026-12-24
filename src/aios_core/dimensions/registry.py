@@ -204,10 +204,29 @@ class DimensionRegistryService:
         store: SQLiteWorldStore,
         index: WorldSearchIndex | None = None,
         subject_id: str = "user_1",
+        source_admission: Any | None = None,
     ) -> None:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        if source_admission is None:
+            # Lazy import avoids a package initialization cycle through cleaning
+            # pipeline -> cognition revision -> dimension registry.
+            from aios_core.cleaning.admission import GarbageSourceAdmission
+
+            source_admission = GarbageSourceAdmission(
+                store=store,
+                subject_ids=(self.subject_id,),
+                summary_subject_ids=(self.subject_id,),
+            )
+        self.source_admission = source_admission
+
+    def _is_admitted(self, object_id: str, payload: Mapping[str, Any]) -> bool:
+        return self.source_admission.is_admitted(
+            object_id,
+            str(payload.get("object_type") or ""),
+            dict(payload),
+        )
 
     def current_dimensions(
         self,
@@ -219,6 +238,11 @@ class DimensionRegistryService:
             object_type=ObjectType.DIMENSION_DEFINITION,
             subject_id=self.subject_id,
         ):
+            if not self._is_admitted(
+                str(payload.get("object_id") or ""),
+                payload,
+            ):
+                continue
             item = DimensionDefinition.model_validate(payload)
             if not include_terminal and item.lifecycle in _TERMINAL:
                 continue
@@ -246,6 +270,11 @@ class DimensionRegistryService:
                 raise ValueError(
                     "dimension evidence/reference crosses the runtime subject scope: "
                     f"{ref.object_id}@{ref.revision} belongs to {ref_subject!r}"
+                )
+            if not self._is_admitted(ref.object_id, payload):
+                raise ValueError(
+                    "dimension evidence/reference rejected by source admission policy: "
+                    f"{ref.object_id}@{ref.revision}"
                 )
 
     def _evidence_set(
@@ -491,6 +520,10 @@ class DimensionRegistryService:
         )
         if payload.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
             raise ValueError("dimension_ref must point to DimensionDefinition")
+        if not self._is_admitted(request.dimension_ref.object_id, payload):
+            raise ValueError(
+                "dimension transition target rejected by source admission policy"
+            )
 
         # Resolve the durable operation identity from the PINNED revision only,
         # so an identical recovered replay keeps the original identity even
@@ -570,6 +603,10 @@ class DimensionRegistryService:
             )
             if related.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
                 raise ValueError("related_dimension_refs must point to dimensions")
+            if not self._is_admitted(related_ref.object_id, related):
+                raise ValueError(
+                    "related dimension rejected by source admission policy"
+                )
 
         key = str(current.metadata.get("dimension_key") or "").strip()
         if not key:
