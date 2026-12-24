@@ -682,24 +682,19 @@ class RealityIngestService:
     ) -> IngestReceipt | IngestFailureReceipt:
         try:
             record = RealityRecord.model_validate(dict(payload))
-            return self.ingest_record(spec, record)
-        except SourceIdentityConflict:
-            # A replay under the same external identity is not a malformed
-            # input record. Surface it to the adapter caller; do not disguise
-            # a data-integrity conflict as an ordinary ingest-failure audit.
-            raise
-        except (ValidationError, ValueError) as exc:
-            errors: list[dict[str, str]] =
-            if isinstance(exc, ValidationError):
-                for error in exc.errors(include_input=False):
-                    errors.append(
-                        {
-                            "location": ".".join(str(x) for x in error.get("loc", ())),
-                            "type": str(error.get("type") or "validation_error"),
-                        }
-                    )
-            else:
-                errors.append({"location": "", "type": type(exc).__name__})
+        except ValidationError as exc:
+            # Only failures while parsing the untrusted adapter payload become
+            # mechanical ingest-failure Observations. Once a validated record is
+            # handed to ingest_record(), storage commit, index catch-up, and
+            # post-ingest listener errors must propagate as operational failures;
+            # they must never be misreported as malformed source data.
+            errors = [
+                {
+                    "location": ".".join(str(x) for x in error.get("loc", ())),
+                    "type": str(error.get("type") or "validation_error"),
+                }
+                for error in exc.errors(include_input=False)
+            ]
             raw_external_id = payload.get("external_record_id")
             external_id = (
                 raw_external_id.strip()
@@ -731,6 +726,10 @@ class RealityIngestService:
                 field_errors=errors,
             )
 
+        # Deliberately outside the validation handler: SourceIdentityConflict,
+        # storage failures, optimistic-concurrency errors, index failures and
+        # listener failures are not invalid input records.
+        return self.ingest_record(spec, record)
     def record_failure(
         self,
         spec: SourceAdapterSpec,
