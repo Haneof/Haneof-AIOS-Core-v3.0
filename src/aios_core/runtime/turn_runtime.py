@@ -3221,7 +3221,10 @@ class FusedTurnRuntime:
                         source_payload,
                         expected_dimension=dimension,
                         knowledge_cutoff=as_of,
-                        expected_owner_id=self.subject_id,
+                        expected_owner_id=str(
+                            summary_payload.get("metadata", {}).get("ai_self_owner_id")
+                            or self.subject_id
+                        ),
                     ):
                         continue
                 if not self._admit_memory_source_at(
