@@ -3453,6 +3453,46 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
     )
     assert imported_summary.object_id in {hit.object_id for hit in indexed_before.hits}
 
+    # Positive control through the ordinary model-facing chat capability: before
+    # the real garbage decision, the Summary must be readable by search_world.
+    positive_chat = {"results": None}
+
+    def positive_model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": summary_marker, "limit": 20},
+                    ),
+                )
+            )
+        search = snapshot.capability_history[-1]
+        assert search.ok is True
+        positive_chat["results"] = [dict(item) for item in search.data]
+        return ModelDirective(response="synthetic test-only summary readable before review")
+
+    positive_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=positive_model,
+        subject_id="user_1",
+    )
+    positive_outcome = positive_runtime.run_turn(
+        session_id="synthetic-generic-container-summary-before-review",
+        turn_index=1,
+        user_input="synthetic test-only retrieve the generic-container summary",
+        current_topic=summary_marker,
+        occurred_at=event_at + timedelta(minutes=4),
+    )
+    assert positive_outcome.runtime.response == (
+        "synthetic test-only summary readable before review"
+    )
+    assert positive_chat["results"] is not None
+    assert imported_summary.object_id in {
+        item["object_id"] for item in positive_chat["results"]
+    }
+
     # Confirm the same leaf as garbage through the real two-pass review path.
     audit_claim = CognitionWritebackService(
         store=store,
@@ -3556,5 +3596,5 @@ def test_imported_summary_rejects_garbage_through_generic_world_container_eviden
         item["object_id"] for item in observed["results"]
     }
     assert imported_summary.object_id not in observed["card_ids"]
-    assert summary_marker not in "\\n".join(observed["card_text"])
+    assert summary_marker not in "\n".join(observed["card_text"])
 
