@@ -339,7 +339,9 @@ class MultiScaleSummaryScheduler:
     def active_dimensions(self) -> tuple[str, ...]:
         payloads = self._source_payloads()
         terminal = {"merged", "split", "rejected", "archived"}
+        not_yet_operational = {"candidate", "revised"}
         terminal_owners: set[tuple[str, str]] = set()
+        not_ready_owners: set[tuple[str, str]] = set()
         dimensions: set[str] = set()
 
         for payload in payloads:
@@ -352,9 +354,15 @@ class MultiScaleSummaryScheduler:
             owner = str(payload.get("subject_id") or "")
             if not owner:
                 continue
+            identity = (owner, key.strip())
             lifecycle = str(payload.get("lifecycle") or "").strip().lower()
             if lifecycle in terminal:
-                terminal_owners.add((owner, key.strip()))
+                terminal_owners.add(identity)
+            elif lifecycle in not_yet_operational:
+                # A proposal/revision is not an operating observation axis. Raw
+                # facts that happen to carry this key must wait until the AI moves
+                # the definition into Trial or Active before summary maintenance.
+                not_ready_owners.add(identity)
             else:
                 dimensions.add(key.strip())
 
@@ -369,6 +377,7 @@ class MultiScaleSummaryScheduler:
                 and dimension != "dim_unclassified"
                 and dimension != DIGEST_DIMENSION
                 and (owner, dimension) not in terminal_owners
+                and (owner, dimension) not in not_ready_owners
             ):
                 dimensions.add(dimension)
         return tuple(sorted(dimensions))
