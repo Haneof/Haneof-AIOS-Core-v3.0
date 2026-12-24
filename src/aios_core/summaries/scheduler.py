@@ -339,7 +339,7 @@ class MultiScaleSummaryScheduler:
     def active_dimensions(self) -> tuple[str, ...]:
         payloads = self._source_payloads()
         terminal = {"merged", "split", "rejected", "archived"}
-        not_yet_operational = {"candidate", "revised"}
+        operational = {"trial", "active", "low_activity"}
         terminal_owners: set[tuple[str, str]] = set()
         not_ready_owners: set[tuple[str, str]] = set()
         dimensions: set[str] = set()
@@ -358,13 +358,13 @@ class MultiScaleSummaryScheduler:
             lifecycle = str(payload.get("lifecycle") or "").strip().lower()
             if lifecycle in terminal:
                 terminal_owners.add(identity)
-            elif lifecycle in not_yet_operational:
-                # A proposal/revision is not an operating observation axis. Raw
-                # facts that happen to carry this key must wait until the AI moves
-                # the definition into Trial or Active before summary maintenance.
-                not_ready_owners.add(identity)
-            else:
+            elif lifecycle in operational:
                 dimensions.add(key.strip())
+            else:
+                # Candidate/REVISED/REACTIVATED/DORMANT are not currently
+                # maintained dimensions. Raw facts wait for an explicit Trial or
+                # Active transition before the summary ladder resumes.
+                not_ready_owners.add(identity)
 
         for payload in payloads:
             object_type = str(payload.get("object_type") or "")
