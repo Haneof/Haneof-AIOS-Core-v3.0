@@ -803,25 +803,44 @@ def test_rapport_history_respects_knowledge_cutoff(tmp_path):
         evidence_ref.object_id,
         revision=evidence_ref.revision,
     )
-    learned_at = datetime.fromisoformat(
+    promise_payload = store.get_payload(promise.promise_id, revision=1)
+    promise_learned_at = datetime.fromisoformat(
+        promise_payload["learned_at"].replace("Z", "+00:00")
+    )
+    snapshot_learned_at = datetime.fromisoformat(
         evidence["learned_at"].replace("Z", "+00:00")
     )
+    assert snapshot_learned_at >= promise_learned_at
 
-    before_knowledge = tracker.get_mind_summary(
-        as_of=learned_at - timedelta(microseconds=1)
+    # Before the Promise Claim itself was learned, neither the liability nor
+    # its derived rapport curve may be visible.
+    before_promise = tracker.get_mind_summary(
+        as_of=promise_learned_at - timedelta(microseconds=1)
     )
-    assert before_knowledge["outstanding_promises"] == []
-    assert before_knowledge["rapport_history"] == []
+    assert before_promise["outstanding_promises"] == []
+    assert before_promise["rapport_history"] == []
 
-    after_knowledge = tracker.get_mind_summary(
-        as_of=learned_at + timedelta(microseconds=1)
+    # The Promise is durable before its derived EvidenceSet/curve snapshot.
+    # Between those two knowledge times, expose the liability but not a
+    # rapport point whose evidence has not yet entered the World.
+    between_promise_and_snapshot = tracker.get_mind_summary(
+        as_of=snapshot_learned_at - timedelta(microseconds=1)
     )
-    assert [item["promise_id"] for item in after_knowledge["outstanding_promises"]] == [
+    assert [
+        item["promise_id"]
+        for item in between_promise_and_snapshot["outstanding_promises"]
+    ] == [promise.promise_id]
+    assert between_promise_and_snapshot["rapport_history"] == []
+
+    after_snapshot = tracker.get_mind_summary(
+        as_of=snapshot_learned_at + timedelta(microseconds=1)
+    )
+    assert [item["promise_id"] for item in after_snapshot["outstanding_promises"]] == [
         promise.promise_id
     ]
-    assert len(after_knowledge["rapport_history"]) == 1
-    assert after_knowledge["rapport_history"][0]["score"] == pytest.approx(0.45)
-    assert after_knowledge["rapport_history"][0]["observed_at"] == committed_at.isoformat()
+    assert len(after_snapshot["rapport_history"]) == 1
+    assert after_snapshot["rapport_history"][0]["score"] == pytest.approx(0.45)
+    assert after_snapshot["rapport_history"][0]["observed_at"] == committed_at.isoformat()
 
 
 def test_tracker_reconciles_interrupted_rapport_snapshot_after_restart(tmp_path):
