@@ -587,6 +587,39 @@ def test_voiceprint_registry_rehydrates_ttl_and_ignores_late_contact():
     assert replayed == after_boundary
     assert delayed == after_boundary
 
+    tombstone = restored_tombstone().get(voiceprint_id)
+    assert tombstone is not None
+
+    # Restoring an older ACTIVE snapshot cannot erase a durable tombstone.
+    stale_restore = VoiceprintTTLRegistry(ttl_days=180)
+    stale_restore.restore(tombstone)
+    stale_active = profile.model_copy(
+        update={"last_contact_at": expiry - timedelta(microseconds=1), "is_tombstone": False}
+    )
+    merged_stale = stale_restore.restore(stale_active)
+    assert merged_stale.is_tombstone is True
+    assert merged_stale.last_contact_at == first_seen
+
+    # A genuinely post-expiry ACTIVE snapshot may win, but a pre-expiry
+    # delayed contact cannot move the tombstone's expiry anchor forward.
+    revived_restore = VoiceprintTTLRegistry(ttl_days=180)
+    revived_restore.restore(tombstone)
+    valid_active = profile.model_copy(
+        update={"last_contact_at": expiry, "is_tombstone": False}
+    )
+    merged_valid = revived_restore.restore(valid_active)
+    assert merged_valid.is_tombstone is False
+    assert merged_valid.last_contact_at == expiry
+
+    tombstone_wins = VoiceprintTTLRegistry(ttl_days=180)
+    newer_tombstone = tombstone.model_copy(
+        update={"last_contact_at": expiry - timedelta(days=1), "is_tombstone": True}
+    )
+    tombstone_wins.restore(profile)
+    merged_tombstone = tombstone_wins.restore(newer_tombstone)
+    assert merged_tombstone.is_tombstone is True
+    assert merged_tombstone.last_contact_at == newer_tombstone.last_contact_at
+
 
 def test_voiceprint_rejects_zero_vector_before_persisting_audio(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
