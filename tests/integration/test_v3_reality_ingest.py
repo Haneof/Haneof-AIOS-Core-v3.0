@@ -1239,6 +1239,7 @@ def test_post_commit_reality_errors_are_not_recorded_as_invalid_input_audits(
         == payload["external_record_id"]
     ]
     assert failure_audits == []
+    committed_world_revision = store.current_world_revision()
 
     # Recovery/retry must reuse the committed source identity, not create a
     # second fact or a misleading mechanical failure audit.
@@ -1247,4 +1248,4 @@ def test_post_commit_reality_errors_are_not_recorded_as_invalid_input_audits(
     retry = service.ingest_mapping(spec, payload, failure_time=NOW)
     assert retry.observation_id == persisted_id
     assert retry.reused_existing is True
-    assert store.current_world_revision() == persisted[0]["world_revision"]
+    assert store.current_world_revision() == committed_world_revision
