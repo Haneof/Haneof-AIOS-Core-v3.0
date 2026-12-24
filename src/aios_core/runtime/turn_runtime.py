@@ -5458,7 +5458,13 @@ class FusedTurnRuntime:
         # A delivery fact may already exist if the process failed after persisting
         # the user-facing assistant output but before making the Wake terminal.
         # Recover from that durable boundary without invoking the model again.
-        persisted_delivery = self.ingestor.assistant_delivery_payload(wake.object_id)
+        # Assistant delivery observations belong to the user's interaction World.
+        # An AI-self-owned Wake must not be read through the user-scoped ingestor.
+        persisted_delivery = (
+            self.ingestor.assistant_delivery_payload(wake.object_id)
+            if wake_owner == self.subject_id
+            else None
+        )
         if persisted_delivery is not None:
             metadata = persisted_delivery.get("metadata")
             if not isinstance(metadata, Mapping):
@@ -6007,6 +6013,7 @@ class FusedTurnRuntime:
 
         delivery_allowed = (
             gate_result.delivery_allowed
+            and wake_owner == self.subject_id
             and effective_wake_source is not WakeSource.COGNITIVE_DERIVATION
         )
         delivery_response = (
