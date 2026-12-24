@@ -35,6 +35,8 @@ from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 
 AUDIT_DIMENSION = "dim:system_ingest_audit"
+AI_SELF_SUBJECT_ID = "ai_agent_self"
+LEGACY_AI_SELF_OWNER_ID = "user_1"
 
 
 def _stable_id(prefix: str, *parts: object) -> str:
@@ -734,25 +736,73 @@ class RealityIngestService:
                 return None
             raise
 
+    def _ai_self_owner_from_metadata(self, metadata: Mapping[str, Any]) -> str | None:
+        if self.subject_id != AI_SELF_SUBJECT_ID:
+            return None
+        raw_owner = metadata.get("ai_self_owner_id")
+        if raw_owner is None:
+            raw_owner = metadata.get("target_user_id")
+        if raw_owner is None:
+            return LEGACY_AI_SELF_OWNER_ID
+        if not isinstance(raw_owner, str) or not _is_valid_utf8_text(raw_owner):
+            raise ValueError("AI-Self owner id must be valid UTF-8 text")
+        owner = raw_owner.strip()
+        if not owner:
+            raise ValueError("AI-Self owner id must not be blank")
+        return owner
+
+    def _source_object_id(
+        self,
+        spec: SourceAdapterSpec,
+        *,
+        external_record_id: str,
+        external_revision: str,
+        ai_self_owner_id: str | None = None,
+    ) -> str:
+        identity: tuple[object, ...] = (
+            self.subject_id,
+            spec.adapter_id,
+            external_record_id,
+            external_revision,
+        )
+        owner = ai_self_owner_id or LEGACY_AI_SELF_OWNER_ID
+        if self.subject_id == AI_SELF_SUBJECT_ID and owner != LEGACY_AI_SELF_OWNER_ID:
+            identity = (
+                self.subject_id,
+                owner,
+                spec.adapter_id,
+                external_record_id,
+                external_revision,
+            )
+        return _stable_id("obs_src", *identity)
+
     def _assert_unique_active_external_identity(
         self,
         spec: SourceAdapterSpec,
         *,
         external_record_id: str,
         expected_object_id: str,
+        ai_self_owner_id: str | None = None,
     ) -> None:
-        active = [
-            payload
-            for payload in self.store.iter_latest_payloads(
-                object_type=ObjectType.OBSERVATION,
-                subject_id=self.subject_id,
-                metadata_equals={
-                    "adapter_id": spec.adapter_id,
-                    "external_record_id": external_record_id,
-                },
-            )
-            if str(payload.get("status") or "active").strip().lower() == "active"
-        ]
+        active = []
+        for payload in self.store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id=self.subject_id,
+            metadata_equals={
+                "adapter_id": spec.adapter_id,
+                "external_record_id": external_record_id,
+            },
+        ):
+            if str(payload.get("status") or "active").strip().lower() != "active":
+                continue
+            if self.subject_id == AI_SELF_SUBJECT_ID:
+                candidate_owner = self._ai_self_owner_from_metadata(
+                    payload.get("metadata") or {}
+                )
+                expected_owner = ai_self_owner_id or LEGACY_AI_SELF_OWNER_ID
+                if candidate_owner != expected_owner:
+                    continue
+            active.append(payload)
         if len(active) != 1 or active[0].get("object_id") != expected_object_id:
             raise ValueError(
                 "external source identity must have exactly one active current revision"
@@ -787,13 +837,20 @@ class RealityIngestService:
             if replacement is not None
             else None
         )
+        ai_self_owner_id = self._ai_self_owner_from_metadata(source.metadata)
+        invalidation_subject_ids = (
+            (self.subject_id, ai_self_owner_id)
+            if ai_self_owner_id is not None
+            else (self.subject_id,)
+        )
         invalidation = plan_invalidation(
             self.store,
             changed_ref=source_ref,
             changed_at=changed,
             reason=f"source {transition}: {cleaned_reason}",
-            subject_ids=(self.subject_id,),
+            subject_ids=invalidation_subject_ids,
             stale_dependency_type="stale_due_to_source_lifecycle",
+            ai_self_owner_id=ai_self_owner_id,
         )
 
         lifecycle_event = {
@@ -837,6 +894,7 @@ class RealityIngestService:
             operation_name=f"ingest.reality.{transition}",
             arguments={
                 "subject_id": self.subject_id,
+                "ai_self_owner_id": ai_self_owner_id,
                 "source_ref": source_ref.model_dump(mode="json"),
                 "replacement_ref": (
                     replacement_ref.model_dump(mode="json")
@@ -864,6 +922,7 @@ class RealityIngestService:
         external_revision: str,
         withdrawn_at: datetime,
         reason: str,
+        ai_self_owner_id: str | None = None,
     ):
         """Withdraw an exact external source identity without deleting its history."""
         spec = self._validated_spec(spec)
@@ -874,9 +933,18 @@ class RealityIngestService:
         ):
             if not _is_valid_utf8_text(value) or not value.strip():
                 raise ValueError(f"{name} must be non-blank valid UTF-8 text")
-        source_id = _stable_id(
-            "obs_src", self.subject_id, spec.adapter_id,
-            external_record_id.strip(), external_revision.strip(),
+        if self.subject_id == AI_SELF_SUBJECT_ID:
+            owner = ai_self_owner_id or LEGACY_AI_SELF_OWNER_ID
+            if not isinstance(owner, str) or not _is_valid_utf8_text(owner) or not owner.strip():
+                raise ValueError("AI-Self withdrawal requires a valid owner id")
+            ai_self_owner_id = owner.strip()
+        elif ai_self_owner_id is not None:
+            raise ValueError("ai_self_owner_id is only valid for AI-Self sources")
+        source_id = self._source_object_id(
+            spec,
+            external_record_id=external_record_id.strip(),
+            external_revision=external_revision.strip(),
+            ai_self_owner_id=ai_self_owner_id,
         )
         source_payload = self._get_latest_payload_if_exists(source_id)
         if source_payload is None:
@@ -887,12 +955,17 @@ class RealityIngestService:
             or source.metadata.get("adapter_id") != spec.adapter_id
             or source.metadata.get("external_record_id") != external_record_id.strip()
             or source.metadata.get("external_revision") != external_revision.strip()
+            or (
+                self.subject_id == AI_SELF_SUBJECT_ID
+                and self._ai_self_owner_from_metadata(source.metadata) != ai_self_owner_id
+            )
         ):
             raise ValueError("withdrawal target identity does not match the adapter request")
         self._assert_unique_active_external_identity(
             spec,
             external_record_id=external_record_id.strip(),
             expected_object_id=source_id,
+            ai_self_owner_id=ai_self_owner_id,
         )
         result, _invalidation = self._commit_source_lifecycle_change(
             spec,
@@ -983,12 +1056,12 @@ class RealityIngestService:
                 "source_locator": locator,
             }
         )
-        object_id = _stable_id(
-            "obs_src",
-            self.subject_id,
-            spec.adapter_id,
-            record.external_record_id,
-            record.external_revision,
+        ai_self_owner_id = self._ai_self_owner_from_metadata(record.provenance)
+        object_id = self._source_object_id(
+            spec,
+            external_record_id=record.external_record_id,
+            external_revision=record.external_revision,
+            ai_self_owner_id=ai_self_owner_id,
         )
         metadata = {
             **dict(record.provenance),
@@ -1004,6 +1077,8 @@ class RealityIngestService:
             "provenance": dict(record.provenance),
             "mechanical_ingest": True,
         }
+        if ai_self_owner_id is not None:
+            metadata["ai_self_owner_id"] = ai_self_owner_id
         if record.occurred_end_at is not None:
             metadata["occurred_end_at_original"] = record.occurred_end_at.isoformat()
 
@@ -1048,12 +1123,11 @@ class RealityIngestService:
             if record.supersedes_external_revision is not None:
                 lifecycle = (existing.get("metadata") or {}).get("source_lifecycle")
                 raw_ref = lifecycle.get("supersedes_ref") if isinstance(lifecycle, dict) else None
-                expected_id = _stable_id(
-                    "obs_src",
-                    self.subject_id,
-                    spec.adapter_id,
-                    record.external_record_id,
-                    record.supersedes_external_revision,
+                expected_id = self._source_object_id(
+                    spec,
+                    external_record_id=record.external_record_id,
+                    external_revision=record.supersedes_external_revision,
+                    ai_self_owner_id=observation.metadata.get("ai_self_owner_id"),
                 )
                 if not isinstance(raw_ref, dict) or raw_ref.get("object_id") != expected_id:
                     raise SourceIdentityConflict(
@@ -1061,8 +1135,12 @@ class RealityIngestService:
                     )
                 superseded_ref = ObjectRef.model_validate(raw_ref)
             self._catch_up()
-            existing_revision = int(existing.get("revision") or 1)
-            self._notify_observation(observation.object_id, existing_revision)
+            latest_existing = self._get_latest_payload_if_exists(observation.object_id)
+            if latest_existing is not None and str(latest_existing.get("status") or "active") == "active":
+                self._notify_observation(
+                    observation.object_id,
+                    int(latest_existing.get("revision") or 1),
+                )
             return IngestReceipt(
                 observation_id=observation.object_id,
                 world_revision=int(self.store.current_world_revision()),
@@ -1071,12 +1149,11 @@ class RealityIngestService:
             )
 
         if record.supersedes_external_revision is not None:
-            predecessor_id = _stable_id(
-                "obs_src",
-                self.subject_id,
-                spec.adapter_id,
-                record.external_record_id,
-                record.supersedes_external_revision,
+            predecessor_id = self._source_object_id(
+                spec,
+                external_record_id=record.external_record_id,
+                external_revision=record.supersedes_external_revision,
+                ai_self_owner_id=observation.metadata.get("ai_self_owner_id"),
             )
             predecessor = self._get_latest_payload_if_exists(predecessor_id)
             if predecessor is None:
@@ -1096,12 +1173,13 @@ class RealityIngestService:
                 spec,
                 external_record_id=record.external_record_id,
                 expected_object_id=predecessor_id,
+                ai_self_owner_id=observation.metadata.get("ai_self_owner_id"),
             )
             if predecessor_observation.status != "active":
                 raise ValueError("superseded source must be the current active external revision")
             if (
-                predecessor_metadata.get("ai_self_owner_id")
-                != observation.metadata.get("ai_self_owner_id")
+                self._ai_self_owner_from_metadata(predecessor_metadata)
+                != self._ai_self_owner_from_metadata(observation.metadata)
             ):
                 raise ValueError("source supersession cannot cross AI-Self owner boundaries")
 

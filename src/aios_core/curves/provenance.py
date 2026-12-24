@@ -81,15 +81,16 @@ def ai_self_memory_is_owned_by_user(
         # Revalidate the full pinned closure on reads and transitions rather
         # than trusting the Claim's target_user_id tag alone.
         raw_refs = [
-            *(
-                payload.get(field_name)
-                if isinstance(payload.get(field_name), list)
-                else []
-            )
+            ref
             for field_name in (
                 "source_refs",
                 "support_evidence_set_refs",
                 "counter_evidence_set_refs",
+            )
+            for ref in (
+                payload.get(field_name)
+                if isinstance(payload.get(field_name), list)
+                else []
             )
         ]
         fulfilment_ref = metadata.get("fulfilment_evidence_ref")
@@ -221,12 +222,13 @@ def ai_self_memory_is_owned_by_user(
     # ai_agent_self subject cannot launder another user's target_user_id.
     if kind == ObjectType.EVIDENCE_SET.value:
         raw_refs = [
-            *(
+            ref
+            for field_name in ("member_refs", "support_refs", "counter_refs", "context_refs")
+            for ref in (
                 payload.get(field_name)
                 if isinstance(payload.get(field_name), list)
                 else []
             )
-            for field_name in ("member_refs", "support_refs", "counter_refs", "context_refs")
         ]
         selector = payload.get("selector")
         if isinstance(selector, dict):

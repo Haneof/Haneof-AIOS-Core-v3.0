@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.ai_world import AI_SELF_SUBJECT_ID
-from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION, GarbageSourceAdmission
 from aios_core.contracts.enums import ErrorCode, ObjectType, SourceClass
 from aios_core.contracts.refs import ObjectRef
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
@@ -18,6 +18,9 @@ from aios_core.ingest import (
     SourceAdapterSpec,
 )
 from aios_core.query.search import WorldSearchIndex
+from aios_core.runtime.capabilities import CapabilityCall
+from aios_core.runtime.cognitive_runtime import ModelDirective
+from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.summaries.dimension_summary import DimensionSummaryService
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -1734,17 +1737,71 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
     assert first.observation_id not in {hit.object_id for hit in after.hits}
 
     admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    historical_cutoff = NOW + timedelta(minutes=4)
     original = store.get_payload(first.observation_id, revision=1)
+    original_claim = store.get_payload(claim.claim_id, revision=1)
+    original_evidence_set = store.get_payload(claim.evidence_set_id, revision=1)
     assert admission.is_admitted(
         first.observation_id, ObjectType.OBSERVATION.value, original,
-        knowledge_cutoff=NOW + timedelta(minutes=4),
+        knowledge_cutoff=historical_cutoff,
+    )
+    assert admission.is_admitted(
+        claim.claim_id, ObjectType.CLAIM.value, original_claim,
+        knowledge_cutoff=historical_cutoff,
+    )
+    assert admission.is_admitted(
+        claim.evidence_set_id, ObjectType.EVIDENCE_SET.value, original_evidence_set,
+        knowledge_cutoff=historical_cutoff,
     )
     assert not admission.is_admitted(
         first.observation_id, ObjectType.OBSERVATION.value, original,
         knowledge_cutoff=changed_at,
     )
-    historical_summary = store.get_payload(summary.object_id, knowledge_cutoff=NOW + timedelta(minutes=4))
+    assert not admission.is_admitted(
+        claim.claim_id, ObjectType.CLAIM.value, original_claim,
+        knowledge_cutoff=changed_at,
+    )
+    assert not admission.is_admitted(
+        claim.evidence_set_id, ObjectType.EVIDENCE_SET.value, original_evidence_set,
+        knowledge_cutoff=changed_at,
+    )
+    historical_summary = store.get_payload(summary.object_id, knowledge_cutoff=historical_cutoff)
     assert historical_summary["summary_status"] == "current"
+
+    recalled = []
+
+    def model_handler(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": "synthetic_test_only", "limit": 50},
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.ok is True
+        recalled.extend(result.data)
+        return ModelDirective(response="synthetic_test_only source lifecycle chat recall completed")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model_handler,
+        subject_id="user_1",
+    )
+    outcome = runtime.run_turn(
+        session_id="synthetic_test_only_source_lifecycle_recall",
+        turn_index=1,
+        user_input="Search synthetic_test_only source memory.",
+        current_topic="synthetic_test_only source memory",
+        occurred_at=changed_at + timedelta(minutes=1),
+    )
+    assert outcome.runtime.response == "synthetic_test_only source lifecycle chat recall completed"
+    recalled_ids = {item["object_id"] for item in recalled}
+    assert replacement.observation_id in recalled_ids
+    assert first.observation_id not in recalled_ids
 
 
 def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revision(tmp_path):
@@ -1804,10 +1861,21 @@ def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
         subject_id=AI_SELF_SUBJECT_ID,
         evidence_subject_ids=(AI_SELF_SUBJECT_ID,),
     )
+    with pytest.raises(ValueError, match="AI-Self owner id must not be blank"):
+        service.ingest_record(
+            spec,
+            RealityRecord(
+                external_record_id="synthetic_test_only_blank_owner_rejected",
+                occurred_at=NOW,
+                received_at=NOW,
+                value="synthetic_test_only blank owner must be rejected",
+                provenance={"ai_self_owner_id": " ", "fixture": "synthetic_test_only"},
+            ),
+        )
     source_by_owner = {}
     claim_by_owner = {}
     for owner in ("user_1", "user_2"):
-        external_id = f"synthetic_test_only_owner_source_{owner}"
+        external_id = "synthetic_test_only_shared_external_owner_identity"
         source = service.ingest_record(
             spec,
             RealityRecord(
@@ -1829,10 +1897,37 @@ def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
             ),
             learned_at=NOW + timedelta(minutes=1),
         )
+    summaries_by_owner = {}
+    day_start = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1) - timedelta(microseconds=1)
+    for owner in ("user_1", "user_2"):
+        summary_service = DimensionSummaryService(
+            store=store,
+            index=index,
+            subject_id=owner,
+            source_subject_ids=(AI_SELF_SUBJECT_ID,),
+            admission_subject_ids=(AI_SELF_SUBJECT_ID, owner),
+            ai_self_owner_id=owner,
+        )
+        prepared = summary_service.prepare(
+            dimension=AI_SELF_MAINTENANCE_DIMENSION,
+            granularity="day",
+            window_start=day_start,
+            window_end=day_end,
+        )
+        assert source_by_owner[owner].observation_id in {
+            source.object_id for source in prepared.sources
+        }
+        summaries_by_owner[owner] = summary_service.commit(
+            prepared,
+            content=f"synthetic_test_only {owner} AI-Self owner day summary",
+            generated_at=NOW + timedelta(minutes=2),
+        )
+
     service.ingest_record(
         spec,
         RealityRecord(
-            external_record_id="synthetic_test_only_owner_source_user_1",
+            external_record_id="synthetic_test_only_shared_external_owner_identity",
             external_revision="2",
             supersedes_external_revision="1",
             occurred_at=NOW,
@@ -1844,3 +1939,8 @@ def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
     assert store.get_payload(claim_by_owner["user_1"].claim_id)["status"] == "stale_review_required"
     assert store.get_payload(claim_by_owner["user_2"].claim_id)["revision"] == 1
     assert store.get_payload(claim_by_owner["user_2"].claim_id)["status"] == "active"
+    assert store.get_payload(summaries_by_owner["user_1"].object_id)["summary_status"] == "stale"
+    assert store.get_payload(summaries_by_owner["user_2"].object_id)["summary_status"] == "current"
+    assert store.get_payload(source_by_owner["user_1"].observation_id)["status"] == "superseded"
+    assert store.get_payload(source_by_owner["user_2"].observation_id)["status"] == "active"
+    assert source_by_owner["user_1"].observation_id != source_by_owner["user_2"].observation_id

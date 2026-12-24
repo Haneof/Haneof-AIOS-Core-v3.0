@@ -38,15 +38,27 @@ from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackS
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
 
-def _scenario(tmp_path):
-    db = tmp_path / "world.sqlite"
+def _scenario(tmp_path, *, synthetic_test_only=False):
+    db = tmp_path / ("synthetic_test_only_world.sqlite" if synthetic_test_only else "world.sqlite")
     store = SQLiteWorldStore(db)
     ingestor = ConversationIngestor(store)
     turn = ingestor.commit_turn(
-        session_id="garbage-review-source",
+        session_id=(
+            "synthetic_test_only-garbage-review-source"
+            if synthetic_test_only
+            else "garbage-review-source"
+        ),
         turn_index=1,
-        user_text="屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。",
-        assistant_text="我会保留原始来源，只在证据充分时修订认知。",
+        user_text=(
+            "synthetic_test_only 一次性过期提示广告噪声"
+            if synthetic_test_only
+            else "屏幕短暂弹出一条已过期的随机促销提示：优惠已经失效。"
+        ),
+        assistant_text=(
+            "synthetic_test_only 保留原始来源并等待两阶段确认"
+            if synthetic_test_only
+            else "我会保留原始来源，只在证据充分时修订认知。"
+        ),
         occurred_at=NOW,
     )
     index = WorldSearchIndex(db, store=store)
@@ -57,10 +69,15 @@ def _scenario(tmp_path):
         subject_id="user_1",
     ).commit_claim(
         ClaimWriteRequest(
-            content="用户收到了一条已过期的随机促销提示。",
+            content=(
+                "synthetic_test_only 用户收到了一条已过期提示广告噪声。"
+                if synthetic_test_only
+                else "用户收到了一条已过期的随机促销提示。"
+            ),
             evidence_refs=(ObjectRef(object_id=turn.user_observation_id, revision=1),),
             confidence=0.94,
             dimension=INTERACTION_DIMENSION,
+            metadata=({"synthetic_test_only": True} if synthetic_test_only else {}),
         ),
         learned_at=NOW + timedelta(minutes=1),
     )
@@ -70,11 +87,15 @@ def _scenario(tmp_path):
     return store, index, service, claim_ref, record_ref
 
 
-def _submit(service, claim_ref, record_ref):
+def _submit(service, claim_ref, record_ref, *, synthetic_test_only=False):
     return service.submit_candidate(
         claim_ref=claim_ref,
         record_refs=(record_ref,),
-        candidate_reason="第一遍语义审核认为该认知可能只是一次性通知。",
+        candidate_reason=(
+            "synthetic_test_only 第一阶段判断此来源可能是一次性广告噪声"
+            if synthetic_test_only
+            else "第一遍语义审核认为该认知可能只是一次性通知。"
+        ),
         submitted_at=NOW + timedelta(minutes=2),
     )
 
@@ -978,7 +999,9 @@ def test_synthetic_two_pass_garbage_confirmation_is_reflected_in_projection(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    store, index, service, claim_ref, record_ref = _scenario(tmp_path)
+    store, index, service, claim_ref, record_ref = _scenario(
+        tmp_path, synthetic_test_only=True
+    )
     projection = AllDimensionsProjectionService(
         store=store, index=index, subject_id="user_1",
         allowed_subject_ids=("user_1",),
@@ -997,7 +1020,9 @@ def test_synthetic_two_pass_garbage_confirmation_is_reflected_in_projection(
         }
 
     assert record_ref.object_id in projected()
-    candidate_ref = _submit(service, claim_ref, record_ref)
+    candidate_ref = _submit(
+        service, claim_ref, record_ref, synthetic_test_only=True
+    )
     assert service.get_candidate(candidate_ref).review_state is GarbageReviewState.PENDING
     assert record_ref.object_id in projected()
 

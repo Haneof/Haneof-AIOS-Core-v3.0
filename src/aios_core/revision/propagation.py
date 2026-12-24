@@ -20,6 +20,19 @@ from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
+def _ai_self_owner(payload: dict) -> str | None:
+    metadata = payload.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    raw_owner = metadata.get("ai_self_owner_id")
+    if raw_owner is None:
+        raw_owner = metadata.get("target_user_id")
+    if raw_owner is None:
+        return "user_1" if payload.get("subject_id") == "ai_agent_self" else None
+    if not isinstance(raw_owner, str) or not raw_owner.strip():
+        raise ValueError("AI-Self dependency endpoint has an invalid owner tag")
+    return raw_owner.strip()
+
+
 @dataclass(frozen=True)
 class InvalidationPlan:
     objects: tuple[WorldObject, ...]
@@ -46,13 +59,9 @@ def plan_invalidation(
         raise ValueError("invalidation root must be pinned within the private-world scope")
     root_payload = payload(changed_ref)
     if root_payload["subject_id"] == "ai_agent_self" and ai_self_owner_id is None:
-        root_metadata = root_payload.get("metadata") or {}
-        ai_self_owner_id = str(root_metadata.get("ai_self_owner_id") or "").strip() or None
-        if ai_self_owner_id is None:
-            raise ValueError("AI-Self source invalidation requires an explicit owner tag")
+        ai_self_owner_id = _ai_self_owner(root_payload) or "user_1"
     if ai_self_owner_id is not None:
-        root_metadata = root_payload.get("metadata") or {}
-        if root_metadata.get("ai_self_owner_id") != ai_self_owner_id:
+        if _ai_self_owner(root_payload) not in {None, ai_self_owner_id}:
             raise ValueError("invalidation root does not belong to the requested AI-Self owner")
     dependencies = []
     for raw in store.list_payloads(object_type=ObjectType.DEPENDENCY):
@@ -67,7 +76,7 @@ def plan_invalidation(
         if ai_self_owner_id is not None:
             endpoint_payloads = (payload(edge.dependent_ref), payload(edge.dependency_ref))
             owner_tags = [
-                (item.get("metadata") or {}).get("ai_self_owner_id")
+                _ai_self_owner(item)
                 for item in endpoint_payloads
                 if item["subject_id"] == "ai_agent_self"
             ]

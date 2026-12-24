@@ -138,9 +138,11 @@ class GarbageSourceAdmission:
             return False
         if str(latest.get("status") or "active").strip().lower() in self._INACTIVE_SOURCE_STATUSES:
             return False
+        if latest.get("event_status") in {"rejected", "merged", "split"}:
+            return False
         if (
             str(latest.get("object_type") or "") == ObjectType.SUMMARY.value
-            and str(latest.get("summary_status") or "current").strip().lower() == "stale"
+            and str(latest.get("summary_status") or "current").strip().lower() != "current"
         ):
             return False
         if (
@@ -669,7 +671,13 @@ class GarbageSourceAdmission:
                 if source is None:
                     excluded = True
                     break
-                if str(source.get("subject_id") or "") not in allowed_source_subjects:
+                if (
+                    str(source.get("subject_id") or "") not in allowed_source_subjects
+                    or not self._source_ref_is_current_and_active(
+                        source_id, source_revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                ):
                     excluded = True
                     break
                 # A confirmed garbage audit excludes the exact source revision
