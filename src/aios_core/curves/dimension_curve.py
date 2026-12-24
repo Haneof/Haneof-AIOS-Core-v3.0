@@ -245,6 +245,25 @@ class DimensionCurveTracker:
                 knowledge_cutoff=cutoff,
             ):
                 raise ValueError("curve source Summary rejected by source admission policy")
+            if dimension_ref.object_id == "dim:ai_rapport_depth":
+                from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+                summary_metadata = summary_payload.get("metadata")
+                if (
+                    summary_payload.get("object_type") != ObjectType.SUMMARY.value
+                    or str(summary_payload.get("subject_id") or "") != self.subject_id
+                    or not isinstance(summary_metadata, dict)
+                    or summary_metadata.get("dimension") != "dim:ai_rapport_depth"
+                    or not ai_self_memory_is_owned_by_user(
+                        self.store,
+                        source_summary_ref.object_id,
+                        ObjectType.SUMMARY.value,
+                        summary_payload,
+                        owner_user_id=self.ai_self_owner_id,
+                        knowledge_cutoff=cutoff,
+                    )
+                ):
+                    raise ValueError("rapport source Summary belongs to another user owner or dimension")
 
         if source_evidence_set_ref is not None:
             if source_evidence_set_ref.revision is None or source_evidence_set_ref.revision < 1:

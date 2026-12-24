@@ -1968,3 +1968,129 @@ def test_ai_self_rapport_restart_replays_intermediate_revisions_per_owner(tmp_pa
     assert [point.object_id for point in again_b.dimension_curves.query_points("dim:ai_rapport_depth", ascending=True)] == [
         point.object_id for point in points_b
     ]
+
+
+def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and_read(tmp_path):
+    """A Rapport point cannot smuggle another user's Summary through an optional source edge."""
+    from aios_core.contracts.enums import ObjectType
+    from aios_core.contracts.models import DimensionCurvePoint, Summary
+    from aios_core.contracts.refs import SourceRef
+    from aios_core.curves.provenance import (
+        ai_self_memory_is_owned_by_user,
+        dimension_curve_point_is_admissible,
+    )
+
+    store = SQLiteWorldStore(tmp_path / "rapport-foreign-summary-source.sqlite")
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    event_at = datetime.now(timezone.utc) + timedelta(seconds=3)
+    promise_a = tracker_a.record_promise(
+        description="Synthetic owner A Rapport source.",
+        committed_at=event_at,
+    )
+    promise_b = tracker_b.record_promise(
+        description="Synthetic owner B Rapport source.",
+        committed_at=event_at,
+    )
+    point_a = next(
+        point for point in tracker_a.dimension_curves.query_points(
+            "dim:ai_rapport_depth", ascending=True
+        )
+        if point.point_time == event_at
+    )
+    summary_b = Summary(
+        object_id="sum_synthetic_owner_b_rapport_source",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(event_at),
+        learned_at=datetime.now(timezone.utc),
+        recorded_at=datetime.now(timezone.utc),
+        created_by="synthetic_test_only:foreign_rapport_summary_source",
+        source_refs=[SourceRef(object_id=promise_b.promise_id, revision=1)],
+        summary_time=TemporalExtent.point(event_at),
+        granularity="day",
+        content="synthetic_test_only: user_2 private Rapport summary source",
+        source_world_revision=store.current_world_revision(),
+        metadata={
+            "dimension": "dim:ai_rapport_depth",
+            "ai_self_owner_id": "user_2",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [summary_b],
+        OperationRequest(
+            operation_name="test.seed_foreign_owner_rapport_summary",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic user_2-only AI-self Rapport Summary",
+            idempotency_key="test:foreign-owner-rapport-summary",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    summary_payload = store.get_payload(summary_b.object_id, revision=1)
+
+    # Generic garbage admission accepts a valid shared-subject Summary; the
+    # owner-aware provenance gate, not subject_id alone, must reject it for A.
+    assert tracker_a.dimension_curves._is_admitted(
+        summary_b.object_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    ) is True
+    with pytest.raises(ValueError, match="belongs to another user owner or dimension"):
+        tracker_a.dimension_curves.record_point(
+            dimension_ref=point_a.dimension_ref,
+            point_time=point_a.point_time,
+            value=point_a.value,
+            confidence=point_a.confidence,
+            granularity=point_a.granularity,
+            source_summary_ref=ObjectRef(object_id=summary_b.object_id, revision=1),
+            source_evidence_set_ref=point_a.source_evidence_set_ref,
+            created_by="synthetic_test_only:foreign_summary_curve_source",
+            recorded_at=point_a.learned_at,
+            learned_at=point_a.learned_at,
+            identity_key="synthetic-foreign-summary-source-link",
+            knowledge_cutoff=None,
+            metadata=dict(point_a.metadata),
+        )
+
+    # Model a malformed/legacy durable row that predates the new write guard.
+    # Every read consumer shares this owner/provenance helper, so it must fail closed.
+    forged_point = DimensionCurvePoint.model_validate(
+        {
+            **point_a.model_dump(mode="python"),
+            "object_id": "dcp_synthetic_user_1_point_with_user_2_summary",
+            "source_summary_ref": ObjectRef(
+                object_id=summary_b.object_id,
+                revision=1,
+            ),
+        }
+    )
+    store.commit(
+        [forged_point],
+        OperationRequest(
+            operation_name="test.seed_forged_foreign_summary_curve_link",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic pre-fix cross-owner Summary provenance link",
+            idempotency_key="test:forged-foreign-summary-curve-link",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    forged_payload = store.get_payload(forged_point.object_id, revision=1)
+    assert not ai_self_memory_is_owned_by_user(
+        store,
+        forged_point.object_id,
+        ObjectType.DIMENSION_CURVE_POINT.value,
+        forged_payload,
+        owner_user_id="user_1",
+    )
+    assert not dimension_curve_point_is_admissible(
+        store,
+        forged_payload,
+        expected_dimension="dim:ai_rapport_depth",
+        expected_owner_id="user_1",
+    )
+    visible_a = {
+        point.object_id
+        for point in tracker_a.dimension_curves.query_points("dim:ai_rapport_depth")
+    }
+    assert forged_point.object_id not in visible_a
+    assert point_a.object_id in visible_a

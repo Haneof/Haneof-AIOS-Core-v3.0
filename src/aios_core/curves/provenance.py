@@ -67,7 +67,48 @@ def ai_self_memory_is_owned_by_user(
     if kind == ObjectType.CLAIM.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_PROMISES_DIMENSION:
         return str(metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID) == owner
     if kind == ObjectType.DIMENSION_CURVE_POINT.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_RAPPORT_DIMENSION:
-        return str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) == owner
+        if str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
+            return False
+        raw_summary_ref = payload.get("source_summary_ref")
+        if raw_summary_ref is None:
+            return True
+        try:
+            summary_ref = SourceRef.model_validate(raw_summary_ref)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return False
+        if summary_ref.revision is None:
+            return False
+        try:
+            summary_payload = store.get_payload(
+                summary_ref.object_id,
+                revision=summary_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return False
+            raise
+        summary_metadata = summary_payload.get("metadata")
+        if (
+            summary_payload.get("object_type") != ObjectType.SUMMARY.value
+            or str(summary_payload.get("subject_id") or "") != subject
+            or not isinstance(summary_metadata, dict)
+            or summary_metadata.get("dimension") != AI_RAPPORT_DIMENSION
+        ):
+            return False
+        path.add(key)
+        try:
+            return ai_self_memory_is_owned_by_user(
+                store,
+                summary_ref.object_id,
+                ObjectType.SUMMARY.value,
+                summary_payload,
+                owner_user_id=owner,
+                knowledge_cutoff=knowledge_cutoff,
+                visiting=path,
+            )
+        finally:
+            path.discard(key)
 
     is_rapport_evidence = (
         kind == ObjectType.EVIDENCE_SET.value
@@ -207,6 +248,18 @@ def dimension_curve_point_is_admissible(
         # Non-rapport curves still require a real pinned dimension definition.
         if expected_dimension != AI_RAPPORT_DIMENSION:
             return True
+
+        # Summary is an optional second provenance edge. It must be a same-owner,
+        # same-subject Rapport summary on every read path, not merely at write time.
+        if not ai_self_memory_is_owned_by_user(
+            store,
+            point.object_id,
+            ObjectType.DIMENSION_CURVE_POINT.value,
+            payload,
+            owner_user_id=expected_owner_id,
+            knowledge_cutoff=knowledge_cutoff,
+        ):
+            return False
 
         evidence_ref = point.source_evidence_set_ref
         if evidence_ref is None or evidence_ref.revision is None:
