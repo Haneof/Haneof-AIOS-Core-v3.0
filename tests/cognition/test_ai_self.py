@@ -1765,3 +1765,116 @@ def test_ai_self_rapport_curve_identity_is_scoped_when_users_reuse_event_key(tmp
     ids_b = {p.object_id for p in tracker_b.dimension_curves.query_points("dim:ai_rapport_depth")}
     assert receipt_a.point_id in ids_a and receipt_b.point_id not in ids_a
     assert receipt_b.point_id in ids_b and receipt_a.point_id not in ids_b
+
+    # Owner-aware IDs remain readable after close/reopen and startup reconciliation.
+    reopened_a = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_1")
+    reopened_b = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_2")
+    reopened_ids_a = {
+        point.object_id for point in reopened_a.dimension_curves.query_points("dim:ai_rapport_depth")
+    }
+    reopened_ids_b = {
+        point.object_id for point in reopened_b.dimension_curves.query_points("dim:ai_rapport_depth")
+    }
+    assert receipt_a.point_id in reopened_ids_a and receipt_b.point_id not in reopened_ids_a
+    assert receipt_b.point_id in reopened_ids_b and receipt_a.point_id not in reopened_ids_b
+    historical_a = {
+        point.object_id for point in reopened_a.dimension_curves.query_points(
+            "dim:ai_rapport_depth", knowledge_cutoff=point_a.learned_at
+        )
+    }
+    historical_b = {
+        point.object_id for point in reopened_b.dimension_curves.query_points(
+            "dim:ai_rapport_depth", knowledge_cutoff=point_b.learned_at
+        )
+    }
+    assert receipt_a.point_id in historical_a and receipt_b.point_id not in historical_a
+    assert receipt_b.point_id in historical_b and receipt_a.point_id not in historical_b
+
+def test_ai_self_rapport_legacy_point_id_is_reused_only_for_matching_owner(tmp_path):
+    """Synthetic migration regression: an old shared ID can only be reused by its owner."""
+    from aios_core.contracts.models import DimensionCurvePoint
+    from aios_core.curves.dimension_curve import _stable_id
+
+    store = SQLiteWorldStore(tmp_path / "legacy-rapport-point-owner.sqlite")
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    event_at = datetime.now(timezone.utc) + timedelta(seconds=2)
+    tracker_a.record_promise(description="Synthetic legacy owner A.", committed_at=event_at)
+    tracker_b.record_promise(description="Synthetic legacy owner B.", committed_at=event_at)
+
+    def event_point(tracker):
+        matches = [
+            point for point in tracker.dimension_curves.query_points("dim:ai_rapport_depth")
+            if point.point_time == event_at
+        ]
+        assert len(matches) == 1
+        return matches[0]
+
+    point_a, point_b = event_point(tracker_a), event_point(tracker_b)
+    legacy_key = "synthetic-legacy-shared-key"
+    legacy_id = _stable_id(
+        "dcp", "dim:ai_rapport_depth", event_at.isoformat(), "hour", legacy_key
+    )
+    legacy_payload = point_a.model_dump(mode="python")
+    legacy_payload["object_id"] = legacy_id
+    legacy_point = DimensionCurvePoint.model_validate(legacy_payload)
+    store.commit(
+        [legacy_point],
+        OperationRequest(
+            operation_name="test.seed.legacy_ai_rapport_curve_point",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a pre-owner-scoped synthetic Rapport point ID",
+            idempotency_key="test:legacy-ai-rapport-point-id",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    # Owner A's scoped ID misses; the old ID can be reused because its
+    # persisted owner and pinned evidence match this tracker.
+    reused = tracker_a.dimension_curves.record_point(
+        dimension_ref=point_a.dimension_ref,
+        point_time=event_at,
+        value=point_a.value,
+        confidence=point_a.confidence,
+        granularity="hour",
+        source_evidence_set_ref=point_a.source_evidence_set_ref,
+        created_by="synthetic_test_only:legacy_rapport_id_compatibility",
+        recorded_at=point_a.learned_at,
+        learned_at=point_a.learned_at,
+        identity_key=legacy_key,
+        knowledge_cutoff=point_a.learned_at,
+        metadata=dict(point_a.metadata),
+    )
+    assert reused.point_id == legacy_id
+    assert store.get_payload(legacy_id)["metadata"]["ai_self_owner_id"] == "user_1"
+
+    # Owner B presents the exact same legacy identity. It must not adopt A's
+    # row; it must persist a distinct owner-scoped point instead.
+    isolated = tracker_b.dimension_curves.record_point(
+        dimension_ref=point_b.dimension_ref,
+        point_time=event_at,
+        value=point_b.value,
+        confidence=point_b.confidence,
+        granularity="hour",
+        source_evidence_set_ref=point_b.source_evidence_set_ref,
+        created_by="synthetic_test_only:legacy_rapport_id_compatibility",
+        recorded_at=point_b.learned_at,
+        learned_at=point_b.learned_at,
+        identity_key=legacy_key,
+        knowledge_cutoff=point_b.learned_at,
+        metadata=dict(point_b.metadata),
+    )
+    assert isolated.point_id != legacy_id
+    assert store.get_payload(isolated.point_id)["metadata"]["ai_self_owner_id"] == "user_2"
+    ids_a = {p.object_id for p in tracker_a.dimension_curves.query_points("dim:ai_rapport_depth")}
+    ids_b = {p.object_id for p in tracker_b.dimension_curves.query_points("dim:ai_rapport_depth")}
+    assert legacy_id in ids_a and legacy_id not in ids_b
+    assert isolated.point_id in ids_b and isolated.point_id not in ids_a
+
+    restarted_a = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_1")
+    restarted_b = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_2")
+    restarted_ids_a = {p.object_id for p in restarted_a.dimension_curves.query_points("dim:ai_rapport_depth")}
+    restarted_ids_b = {p.object_id for p in restarted_b.dimension_curves.query_points("dim:ai_rapport_depth")}
+    assert legacy_id in restarted_ids_a and isolated.point_id not in restarted_ids_a
+    assert isolated.point_id in restarted_ids_b and legacy_id not in restarted_ids_b
+
