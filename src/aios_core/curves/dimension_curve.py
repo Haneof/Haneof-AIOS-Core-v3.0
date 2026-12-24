@@ -229,20 +229,46 @@ class DimensionCurveTracker:
             dimension_ref,
             knowledge_cutoff=cutoff,
         )
+        dim_learned_str = str(dim_payload.get("learned_at") or "")
+        dim_learned = (
+            datetime.fromisoformat(dim_learned_str.replace("Z", "+00:00"))
+            if dim_learned_str
+            else pt
+        )
+        learned_dt = (
+            max(as_utc(learned_at, "learned_at"), as_utc(dim_learned, "dimension.learned_at"))
+            if learned_at is not None
+            else max(pt, as_utc(dim_learned, "dimension.learned_at"))
+        )
+        # The historical cutoff selects the promise revisions inside a Rapport
+        # EvidenceSet. The EvidenceSet itself is a newly persisted container and
+        # becomes visible only at the point's actual learned_at. Keep those two
+        # clocks separate: otherwise a just-written container is invisible to
+        # its own CurvePoint write.
+        is_ai_rapport = dimension_ref.object_id == "dim:ai_rapport_depth"
+        point_known_at = max(
+            learned_dt,
+            cutoff if cutoff is not None else learned_dt,
+        )
 
         if source_summary_ref is not None:
             if source_summary_ref.revision is None or source_summary_ref.revision < 1:
                 raise ValueError("source_summary_ref requires pinned revision")
+            summary_cutoff = (
+                point_known_at
+                if is_ai_rapport and source_summary_ref is not None
+                else cutoff
+            )
             summary_payload = self.store.get_payload(
                 source_summary_ref.object_id,
                 revision=source_summary_ref.revision,
-                knowledge_cutoff=cutoff,
+                knowledge_cutoff=summary_cutoff,
             )
             if not self._is_admitted(
                 source_summary_ref.object_id,
                 str(summary_payload.get("object_type") or ""),
                 summary_payload,
-                knowledge_cutoff=cutoff,
+                knowledge_cutoff=summary_cutoff,
             ):
                 raise ValueError("curve source Summary rejected by source admission policy")
             if dimension_ref.object_id == "dim:ai_rapport_depth":
@@ -260,7 +286,7 @@ class DimensionCurveTracker:
                         ObjectType.SUMMARY.value,
                         summary_payload,
                         owner_user_id=self.ai_self_owner_id,
-                        knowledge_cutoff=cutoff,
+                        knowledge_cutoff=summary_cutoff,
                     )
                 ):
                     raise ValueError("rapport source Summary belongs to another user owner or dimension")
@@ -268,36 +294,58 @@ class DimensionCurveTracker:
         if source_evidence_set_ref is not None:
             if source_evidence_set_ref.revision is None or source_evidence_set_ref.revision < 1:
                 raise ValueError("source_evidence_set_ref requires pinned revision")
+            evidence_container_cutoff = (
+                point_known_at if is_ai_rapport else cutoff
+            )
             evidence_payload = self.store.get_payload(
                 source_evidence_set_ref.object_id,
                 revision=source_evidence_set_ref.revision,
-                knowledge_cutoff=cutoff,
+                knowledge_cutoff=evidence_container_cutoff,
             )
             if not self._is_admitted(
                 source_evidence_set_ref.object_id,
                 str(evidence_payload.get("object_type") or ""),
                 evidence_payload,
-                knowledge_cutoff=cutoff,
+                knowledge_cutoff=evidence_container_cutoff,
             ):
                 raise ValueError("curve source EvidenceSet rejected by source admission policy")
-            if dimension_ref.object_id == "dim:ai_rapport_depth":
-                from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+            if is_ai_rapport:
+                from aios_core.contracts.models import EvidenceSet
+                from aios_core.curves.provenance import (
+                    AI_RAPPORT_SELECTION_METHOD,
+                    ai_self_memory_is_owned_by_user,
+                )
 
+                evidence = EvidenceSet.model_validate(evidence_payload)
+                evidence_cutoff = as_utc(
+                    evidence.knowledge_window.knowledge_cutoff,
+                    "rapport_evidence.knowledge_cutoff",
+                )
+                if (
+                    evidence.selection_method != AI_RAPPORT_SELECTION_METHOD
+                    or (cutoff is not None and evidence_cutoff > cutoff)
+                ):
+                    raise ValueError(
+                        "rapport EvidenceSet must pin a snapshot no later than the requested knowledge cutoff"
+                    )
                 if not ai_self_memory_is_owned_by_user(
                     self.store,
                     source_evidence_set_ref.object_id,
-                    str(evidence_payload.get("object_type") or ""),
+                    ObjectType.EVIDENCE_SET.value,
                     evidence_payload,
                     owner_user_id=self.ai_self_owner_id,
-                    knowledge_cutoff=cutoff,
+                    knowledge_cutoff=evidence_cutoff,
                 ):
                     raise ValueError("rapport EvidenceSet belongs to another user owner")
 
-        # Historical points for calculating derivatives
+        # Derivatives use prior points known when this point became durable.
+        # For AI Rapport the container is persisted after its historical source
+        # cutoff, so querying at that older cutoff would hide all replayed points.
+        history_cutoff = point_known_at if is_ai_rapport else cutoff
         existing_points = self.query_points(
             dimension_ref.object_id,
             ascending=True,
-            knowledge_cutoff=cutoff,
+            knowledge_cutoff=history_cutoff,
         )
 
         prev_point: DimensionCurvePoint | None = None
@@ -338,21 +386,6 @@ class DimensionCurveTracker:
         if final_anomaly_flag and not (final_anomaly_desc or "").strip():
             final_anomaly_desc = "Cognitive derivative anomaly detected by tracker"
 
-        # Keep event/point time separate from the time the system learned the
-        # derivative. This matters when a historical state is repaired after a
-        # restart: the point may belong to an older event but must not be visible
-        # before the recovery snapshot was actually persisted.
-        dim_learned_str = str(dim_payload.get("learned_at") or "")
-        dim_learned = (
-            datetime.fromisoformat(dim_learned_str.replace("Z", "+00:00"))
-            if dim_learned_str
-            else pt
-        )
-        learned_dt = (
-            max(as_utc(learned_at, "learned_at"), as_utc(dim_learned, "dimension.learned_at"))
-            if learned_at is not None
-            else max(pt, as_utc(dim_learned, "dimension.learned_at"))
-        )
         if recorded_at is not None:
             rec = max(as_utc(recorded_at, "recorded_at"), learned_dt)
         else:
@@ -361,7 +394,6 @@ class DimensionCurveTracker:
         if identity_key is not None and not identity_key.strip():
             raise ValueError("identity_key must not be blank when supplied")
         effective_identity_key = identity_key
-        is_ai_rapport = dimension_ref.object_id == "dim:ai_rapport_depth"
         if is_ai_rapport and effective_identity_key is None:
             effective_identity_key = f"owner:{self.ai_self_owner_id}"
         # Preserve the pre-owner-scoped ID for compatible replay, but make every

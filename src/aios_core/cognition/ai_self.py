@@ -486,7 +486,7 @@ class AISelfMindTracker:
             "dim:ai_rapport_depth",
             start_time=point_time,
             end_time=point_time,
-            knowledge_cutoff=cutoff,
+            knowledge_cutoff=snapshot_recorded_at,
         ):
             if point.source_evidence_set_ref == evidence_ref:
                 return None

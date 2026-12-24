@@ -2565,3 +2565,66 @@ def test_same_tracker_cancellation_retry_repairs_interrupted_rapport_revision(tm
     assert {(ref["object_id"], ref["revision"]) for ref in evidence["member_refs"]} == {
         (promise.promise_id, 2)
     }
+
+
+def test_rapport_curve_write_separates_container_visibility_from_promise_cutoff(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "rapport-container-vs-source-cutoff.sqlite")
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    event_at = datetime.now(timezone.utc) - timedelta(hours=2)
+
+    first = tracker.record_promise(
+        description="Synthetic first promise for historical cutoff and live container visibility.",
+        committed_at=event_at,
+    )
+    first_claim = store.get_payload(first.promise_id, revision=first.revision)
+    first_known_at = datetime.fromisoformat(first_claim["learned_at"].replace("Z", "+00:00"))
+    first_point = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )[0]
+    first_evidence = store.get_payload(
+        first_point.source_evidence_set_ref.object_id,
+        revision=first_point.source_evidence_set_ref.revision,
+    )
+    first_evidence_cutoff = datetime.fromisoformat(
+        first_evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+    )
+    first_evidence_learned_at = datetime.fromisoformat(
+        first_evidence["learned_at"].replace("Z", "+00:00")
+    )
+
+    assert first_evidence_cutoff == first_known_at
+    assert first_evidence_learned_at == first_point.learned_at
+    assert first_evidence_learned_at > first_evidence_cutoff
+    assert tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=first_evidence_learned_at,
+    )[0].point_id == first_point.point_id
+    assert tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=first_evidence_cutoff,
+    ) == []
+
+    second = tracker.record_promise(
+        description="Synthetic second promise proves replayed curve history is visible to derivatives.",
+        committed_at=event_at + timedelta(hours=1),
+    )
+    second_points = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(second_points) == 2
+    assert second_points[1].source_evidence_set_ref is not None
+    assert second_points[1].velocity is not None
+    second_evidence = store.get_payload(
+        second_points[1].source_evidence_set_ref.object_id,
+        revision=second_points[1].source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in second_evidence["member_refs"]
+    } == {
+        (first.promise_id, first.revision),
+        (second.promise_id, second.revision),
+    }
+    assert second.revision == 1
