@@ -20,6 +20,7 @@ import hashlib
 import json
 from typing import Any, Sequence
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     ClaimType,
     ErrorCode,
@@ -103,6 +104,11 @@ class AISelfMindTracker:
         self.store = store
         self.ai_subject_id = ai_subject_id
         self.user_subject_id = user_subject_id
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(ai_subject_id, user_subject_id),
+            summary_subject_ids=(ai_subject_id, user_subject_id),
+        )
         self.dimension_curves = DimensionCurveTracker(
             store=store,
             subject_id=ai_subject_id,
@@ -482,6 +488,12 @@ class AISelfMindTracker:
             revision=context_ref.revision,
         )
         source_evidence = EvidenceSet.model_validate(source_payload)
+        if not self.source_admission.is_admitted(
+            context_ref.object_id,
+            ObjectType.EVIDENCE_SET.value,
+            source_payload,
+        ):
+            raise ValueError("context evidence rejected by source admission policy")
         allowed_subjects = {self.ai_subject_id, self.user_subject_id}
         if source_evidence.subject_id not in allowed_subjects:
             raise ValueError("context evidence crosses AI-self/user subject boundary")
@@ -524,6 +536,12 @@ class AISelfMindTracker:
                 raise ValueError(
                     "context evidence contains a source outside AI-self/user subjects"
                 )
+            if not self.source_admission.is_admitted(
+                evidence_ref.object_id,
+                str(referenced_payload.get("object_type") or ""),
+                referenced_payload,
+            ):
+                raise ValueError("context evidence source rejected by source admission policy")
             referenced_learned_at = as_utc(
                 datetime.fromisoformat(
                     str(referenced_payload["learned_at"]).replace("Z", "+00:00")
@@ -672,6 +690,12 @@ class AISelfMindTracker:
         if str(payload.get("subject_id") or "") != self.ai_subject_id:
             raise ValueError(f"{promise_id} crosses runtime subject scope")
         claim = Claim.model_validate(payload)
+        if not self.source_admission.is_admitted(
+            promise_id,
+            ObjectType.CLAIM.value,
+            payload,
+        ):
+            raise ValueError("promise evidence rejected by source admission policy")
         if (
             claim.claim_type is not ClaimType.PROMISE
             or claim.metadata.get("dimension") != "dim:ai_promises_ledger"
@@ -884,6 +908,13 @@ class AISelfMindTracker:
                 continue
             meta = p.get("metadata") or {}
             if meta.get("dimension") != "dim:ai_promises_ledger":
+                continue
+            if not self.source_admission.is_admitted(
+                str(p.get("object_id") or ""),
+                ObjectType.CLAIM.value,
+                p,
+                knowledge_cutoff=as_of,
+            ):
                 continue
 
             entries.append(self._promise_entry_from_payload(p))
