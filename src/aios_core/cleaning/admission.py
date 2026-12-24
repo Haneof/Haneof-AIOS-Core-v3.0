@@ -562,6 +562,7 @@ class GarbageSourceAdmission:
 
         visiting.add(key)
         excluded = False
+        conversation_turn_roles: dict[int, set[str]] = {}
         try:
             for source_id, source_revision in declared_refs:
                 try:
@@ -651,6 +652,15 @@ class GarbageSourceAdmission:
                         if not (turn_start <= source_turn <= turn_end):
                             excluded = True
                             break
+                        role = str(source_metadata.get("role") or "")
+                        roles_for_turn = conversation_turn_roles.setdefault(
+                            source_turn,
+                            set(),
+                        )
+                        if role in roles_for_turn:
+                            excluded = True
+                            break
+                        roles_for_turn.add(role)
                 # The full nested provenance closure is checked below after
                 # confirming this pinned source is still its owner's current revision.
                 # A source must still be the latest revision at this knowledge cut.
@@ -674,6 +684,16 @@ class GarbageSourceAdmission:
                 ):
                     excluded = True
                     break
+            if is_conversation_round and not excluded:
+                expected_turns = set(range(turn_start, turn_end + 1))
+                if (
+                    set(conversation_turn_roles) != expected_turns
+                    or any(
+                        roles != {"user", "assistant"}
+                        for roles in conversation_turn_roles.values()
+                    )
+                ):
+                    excluded = True
         finally:
             visiting.discard(key)
 
