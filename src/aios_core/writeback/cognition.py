@@ -266,16 +266,14 @@ class CognitionWritebackService:
             )
 
         # EvidencePolicy proves structural grounding; it does not decide whether
-        # an exact source revision was later confirmed as garbage. Recheck every
-        # pinned root and every resolved atomic leaf against the durable audit
-        # chain at the current World knowledge cut before minting a new Claim.
+        # an exact positive support revision was later confirmed as garbage.
+        # Recheck support roots and support leaves against the durable audit chain.
+        # Counter evidence remains a separately labeled negative/audit channel.
         admission_refs = {
             (ref.object_id, int(ref.revision)): ref
             for ref in (
                 *pinned,
-                *counter_pinned,
                 *support_lineage.leaf_refs,
-                *(() if counter_lineage is None else counter_lineage.leaf_refs),
             )
             if ref.revision is not None
         }
