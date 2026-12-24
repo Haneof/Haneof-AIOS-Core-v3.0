@@ -4277,3 +4277,161 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
         retracted_claim,
     )
 
+
+def test_confirmed_garbage_can_remain_explicit_counter_evidence_without_resurfacing(
+    tmp_path,
+):
+    store, index = _world(tmp_path)
+    garbage_source = _observation(
+        store,
+        "obs_c14_garbage_used_only_as_counter_evidence",
+        value="Synthetic expired advertisement later confirmed as garbage.",
+        dimension="dim:test",
+        source_class=SourceClass.SENSOR,
+        at=NOW,
+    )
+    clean_source = _observation(
+        store,
+        "obs_c14_clean_support_after_garbage_review",
+        value="A separate valid source supports the corrected preference.",
+        dimension="dim:test",
+        source_class=SourceClass.SENSOR,
+        at=NOW + timedelta(minutes=1),
+    )
+    writer = CognitionWritebackService(store=store, index=index, subject_id="user_1")
+    garbage_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="A synthetic claim supported by the expired advertisement.",
+            evidence_refs=(garbage_source,),
+            confidence=0.92,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
+        record_refs=(garbage_source,),
+        candidate_reason="one-off expired synthetic advertisement",
+        submitted_at=NOW + timedelta(minutes=3),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent review confirms this source is not durable memory",
+        reviewed_at=NOW + timedelta(minutes=4),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    index.catch_up()
+
+    # The garbage Observation cannot be used as positive support again.
+    with pytest.raises(ValueError, match="source admission policy"):
+        writer.commit_claim(
+            ClaimWriteRequest(
+                content="This must not resurrect the discarded advertisement.",
+                evidence_refs=(garbage_source,),
+                confidence=0.99,
+                dimension="dim:test",
+            ),
+            learned_at=NOW + timedelta(minutes=5),
+        )
+
+    # It can be retained explicitly as counter evidence alongside independent
+    # clean support. The counter set stays in the negative/audit channel.
+    counter_supported = writer.commit_claim(
+        ClaimWriteRequest(
+            content="The old advertisement is excluded; this separate source supports the current understanding.",
+            evidence_refs=(clean_source,),
+            counter_evidence_refs=(garbage_source,),
+            confidence=0.98,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=6),
+    )
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    runtime._active_turn_time = NOW + timedelta(minutes=7)
+    compared = runtime._compare_claims(
+        [{"object_id": counter_supported.claim_id, "revision": 1}]
+    )
+    assert len(compared) == 1
+    assert compared[0]["claim"]["content"].startswith("The old advertisement is excluded")
+    assert compared[0]["support_evidence_sets"][0]["member_refs"] == [
+        {"object_id": clean_source.object_id, "revision": clean_source.revision}
+    ]
+    assert compared[0]["counter_evidence_sets"][0]["counter_refs"] == [
+        {"object_id": garbage_source.object_id, "revision": garbage_source.revision}
+    ]
+    with pytest.raises(ValueError, match="source admission policy"):
+        runtime._inspect_world_object(
+            garbage_source.object_id,
+            revision=garbage_source.revision,
+        )
+
+    # The revision service applies the same distinction: clean positive support
+    # is required for a new revision; garbage may only appear in its counter set.
+    revision_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="A separate claim to be corrected after a source exclusion.",
+            evidence_refs=(clean_source,),
+            confidence=0.86,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=8),
+    )
+    revised = CognitionRevisionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=revision_claim.claim_id, revision=1),
+            mode="revise",
+            reason="Keep the excluded source only as explicit counter evidence.",
+            evidence_refs=(clean_source,),
+            counter_evidence_refs=(garbage_source,),
+            replacement_content="The corrected claim rests only on clean current evidence.",
+            confidence=0.97,
+        ),
+        changed_at=NOW + timedelta(minutes=9),
+    )
+    assert revised.new_revision == 2
+    revised_payload = store.get_payload(revision_claim.claim_id, revision=2)
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
+    assert admission.is_admitted(
+        revision_claim.claim_id,
+        ObjectType.CLAIM.value,
+        revised_payload,
+    )
+    revised_compare = runtime._compare_claims(
+        [{"object_id": revision_claim.claim_id, "revision": 2}]
+    )
+    assert revised_compare[0]["counter_evidence_sets"][-1]["counter_refs"] == [
+        {"object_id": garbage_source.object_id, "revision": garbage_source.revision}
+    ]
+
+    # A confirmed garbage source can never be promoted into positive support.
+    with pytest.raises(ValueError, match="positive evidence rejected by source admission policy"):
+        CognitionRevisionService(
+            store=store,
+            index=index,
+            subject_id="user_1",
+        ).apply(
+            ClaimRevisionRequest(
+                target_ref=ObjectRef(object_id=revision_claim.claim_id, revision=2),
+                mode="revise",
+                reason="This positive use of a confirmed garbage source is forbidden.",
+                evidence_refs=(garbage_source,),
+                replacement_content="Must not be written.",
+            ),
+            changed_at=NOW + timedelta(minutes=10),
+        )
+
