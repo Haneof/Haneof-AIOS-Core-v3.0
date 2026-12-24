@@ -109,6 +109,73 @@ def _contains_binary(
     return False
 
 
+def _contains_non_finite_float(
+    value: Any,
+    *,
+    _active: set[int] | None = None,
+) -> bool:
+    """Reject NaN/Infinity anywhere in untrusted structured reality metadata."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if value is None or isinstance(value, (str, int, bool)):
+        return False
+
+    if _active is None:
+        _active = set()
+    marker = id(value)
+    if marker in _active:
+        return False
+
+    if isinstance(value, BaseModel):
+        _active.add(marker)
+        try:
+            return any(
+                _contains_non_finite_float(
+                    getattr(value, field_name),
+                    _active=_active,
+                )
+                for field_name in type(value).model_fields
+            )
+        finally:
+            _active.remove(marker)
+
+    if is_dataclass(value) and not isinstance(value, type):
+        _active.add(marker)
+        try:
+            return any(
+                _contains_non_finite_float(
+                    getattr(value, field.name),
+                    _active=_active,
+                )
+                for field in dataclass_fields(value)
+            )
+        finally:
+            _active.remove(marker)
+
+    if isinstance(value, Mapping):
+        _active.add(marker)
+        try:
+            return any(
+                _contains_non_finite_float(key, _active=_active)
+                or _contains_non_finite_float(item, _active=_active)
+                for key, item in value.items()
+            )
+        finally:
+            _active.remove(marker)
+
+    if isinstance(value, (list, tuple, set, frozenset)):
+        _active.add(marker)
+        try:
+            return any(
+                _contains_non_finite_float(item, _active=_active)
+                for item in value
+            )
+        finally:
+            _active.remove(marker)
+
+    return False
+
+
 def _has_meaningful_fact_value(
     value: Any,
     *,
@@ -341,6 +408,13 @@ class RealityRecord(BaseModel):
             )
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
+        if any(
+            _contains_non_finite_float(item)
+            for item in (self.value, self.provenance, self.data_quality)
+        ):
+            raise ValueError(
+                "non-finite numbers are not allowed in reality value/provenance/data_quality"
+            )
         return self
 
 
@@ -403,6 +477,13 @@ class MediaDescriptorRecord(BaseModel):
             as_utc(self.received_at, "received_at")
         if _contains_binary(self.provenance) or _contains_binary(self.data_quality):
             raise ValueError("binary provenance/data_quality is not allowed")
+        if any(
+            _contains_non_finite_float(item)
+            for item in (self.provenance, self.data_quality, self.object_facts)
+        ):
+            raise ValueError(
+                "non-finite numbers are not allowed in media provenance/data_quality/object_facts"
+            )
         return self
 
 

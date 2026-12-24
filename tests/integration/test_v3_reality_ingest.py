@@ -325,6 +325,54 @@ def test_invalid_binary_record_creates_auditable_ingest_failure(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("invalid_field", "invalid_content"),
+    [
+        ("value", {"nested": ["synthetic_test_only", float("nan")]}),
+        ("provenance", {"nested": {"reading": float("inf")}}),
+        ("data_quality", {"nested": [float("-inf")]}),
+    ],
+)
+def test_synthetic_nonfinite_reality_payloads_are_audited_before_durable_encoding(
+    tmp_path,
+    invalid_field,
+    invalid_content,
+):
+    store, _, service = _world(tmp_path)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.nonfinite.v1",
+        source_kind="synthetic_test_only_sensor",
+        dimension="dim:synthetic_test_only_nonfinite",
+        source_class=SourceClass.SENSOR,
+        default_modality="structured",
+    )
+    payload = {
+        "external_record_id": f"synthetic_test_only_nonfinite_{invalid_field}",
+        "occurred_at": NOW,
+        "received_at": NOW,
+        "value": "synthetic_test_only ordinary structured fact",
+        "provenance": {"fixture": "synthetic_test_only"},
+        "data_quality": {"fixture": "synthetic_test_only"},
+    }
+    payload[invalid_field] = invalid_content
+
+    receipt = service.ingest_mapping(spec, payload, failure_time=NOW)
+    audit = store.get_payload(receipt.audit_observation_id, revision=1)
+    assert audit["source_kind"] == "ingest_audit"
+    assert audit["metadata"]["mechanical_ingest_failure"] is True
+    assert audit["metadata"]["dimension"] == AUDIT_DIMENSION
+    assert audit["value"]["field_errors"]
+    assert not any(
+        item.get("source_kind") == spec.source_kind
+        and item.get("metadata", {}).get("external_record_id")
+        == payload["external_record_id"]
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
+
+
+@pytest.mark.parametrize(
     "value",
     [
         None,
