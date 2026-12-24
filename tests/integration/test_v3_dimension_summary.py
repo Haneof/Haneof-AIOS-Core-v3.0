@@ -4968,6 +4968,10 @@ def test_synthetic_scheduler_day_week_month_revalidates_month_after_week_failure
         final_dependencies,
     )
     assert len(month_stale_edges_after_retry) == len(month_initial_sources)
+    assert read_runtime._summary_source_snapshot_is_fresh(
+        rebuilt_month,
+        as_of=now + timedelta(minutes=6),
+    ) is True
 
 
 def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_recovery(
@@ -5101,18 +5105,28 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
             cognitive_derivation_scheduler=NoopDerivationScheduler(),
         )
 
-    scheduler_user_1 = make_scheduler(
-        "user_1",
-        lambda prepared: (
-            f"synthetic_test_only user_1 rebuilt {prepared.granularity}"
-        ),
-    )
-    scheduler_user_2 = make_scheduler(
-        "user_2",
-        lambda prepared: (
-            f"synthetic_test_only user_2 rebuilt {prepared.granularity}"
-        ),
-    )
+    calls_user_1 = {"day": 0, "week": 0}
+
+    def fail_user_1_day_once(prepared):
+        calls_user_1[prepared.granularity] += 1
+        if prepared.granularity == "day" and calls_user_1["day"] == 1:
+            raise RuntimeError(
+                "synthetic_test_only user_1 day Summary generation failure"
+            )
+        return f"synthetic_test_only user_1 rebuilt {prepared.granularity}"
+
+    calls_user_2 = {"day": 0, "week": 0}
+
+    def fail_user_2_week_once(prepared):
+        calls_user_2[prepared.granularity] += 1
+        if prepared.granularity == "week" and calls_user_2["week"] == 1:
+            raise RuntimeError(
+                "synthetic_test_only user_2 week Summary generation failure"
+            )
+        return f"synthetic_test_only user_2 rebuilt {prepared.granularity}"
+
+    scheduler_user_1 = make_scheduler("user_1", fail_user_1_day_once)
+    scheduler_user_2 = make_scheduler("user_2", fail_user_2_week_once)
     now = DAY + timedelta(days=8)
 
     # Owner 2 is reconciled first and must remain untouched by owner 1's later
@@ -5135,13 +5149,49 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
     )
     day_1, week_1 = initial_refs["user_1"]
-    assert changed_user_1.failed == ()
+    assert calls_user_1 == {"day": 1, "week": 1}
+    assert len(changed_user_1.failed) == 1
+    assert changed_user_1.failed[0].job.scale is SummaryScale.DAY
+    assert "synthetic_test_only user_1 day Summary generation failure" in (
+        changed_user_1.failed[0].error
+    )
+    day_1_stale = store.get_payload(day_1.object_id)
+    week_1_latest = store.get_payload(week_1.object_id)
+    assert day_1_stale["revision"] == day_1.revision + 1
+    assert day_1_stale["summary_status"] == "stale"
+    assert week_1_latest["revision"] == week_1.revision + 2
+    assert week_1_latest["summary_status"] == "current"
+    assert (day_1.object_id, day_1.revision) not in {
+        (item["object_id"], item["revision"])
+        for item in week_1_latest["source_refs"]
+    }
+    assert store.get_payload(day_2.object_id)["revision"] == day_2.revision
+    assert store.get_payload(week_2.object_id)["revision"] == week_2.revision
+
+    # The next tick must retry user_1's failed child, then refresh the parent
+    # whose earlier CURRENT revision was built without that child.
+    retry_user_1 = scheduler_user_1.run_due(
+        now=now + timedelta(minutes=5),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
+    )
+    assert retry_user_1.failed == ()
+    assert calls_user_1 == {"day": 2, "week": 2}
     day_1_latest = store.get_payload(day_1.object_id)
     week_1_latest = store.get_payload(week_1.object_id)
     assert day_1_latest["revision"] == day_1.revision + 2
     assert day_1_latest["summary_status"] == "current"
-    assert week_1_latest["revision"] == week_1.revision + 2
+    assert week_1_latest["revision"] == week_1.revision + 4
     assert week_1_latest["summary_status"] == "current"
+    assert (day_1.object_id, day_1_latest["revision"]) in {
+        (item["object_id"], item["revision"])
+        for item in week_1_latest["source_refs"]
+    }
+    assert (day_1.object_id, day_1.revision) not in {
+        (item["object_id"], item["revision"])
+        for item in week_1_latest["source_refs"]
+    }
     assert store.get_payload(day_2.object_id)["revision"] == day_2.revision
     assert store.get_payload(week_2.object_id)["revision"] == week_2.revision
 
@@ -5180,14 +5230,41 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         max_jobs=8,
         dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
     )
-    assert changed_user_2.failed == ()
+    assert calls_user_2 == {"day": 1, "week": 1}
+    assert len(changed_user_2.failed) == 1
+    assert changed_user_2.failed[0].job.scale is SummaryScale.WEEK
+    assert "synthetic_test_only user_2 week Summary generation failure" in (
+        changed_user_2.failed[0].error
+    )
+    day_2_stale_rebuilt = store.get_payload(day_2.object_id)
+    week_2_stale = store.get_payload(week_2.object_id)
+    assert day_2_stale_rebuilt["revision"] == day_2.revision + 2
+    assert day_2_stale_rebuilt["summary_status"] == "current"
+    assert week_2_stale["revision"] == week_2.revision + 1
+    assert week_2_stale["summary_status"] == "stale"
+    # Owner 1 stays recovered while owner 2's parent is stale.
+    assert store.get_payload(day_1.object_id)["revision"] == day_1_latest["revision"]
+    assert store.get_payload(week_1.object_id)["revision"] == week_1_latest["revision"]
+
+    retry_user_2 = scheduler_user_2.run_due(
+        now=now + timedelta(minutes=10),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
+    )
+    assert retry_user_2.failed == ()
+    assert calls_user_2 == {"day": 1, "week": 2}
     day_2_latest = store.get_payload(day_2.object_id)
     week_2_latest = store.get_payload(week_2.object_id)
     assert day_2_latest["revision"] == day_2.revision + 2
     assert day_2_latest["summary_status"] == "current"
     assert week_2_latest["revision"] == week_2.revision + 2
     assert week_2_latest["summary_status"] == "current"
-    # Owner 2's second lifecycle must not advance owner 1 again.
+    assert (day_2.object_id, day_2_latest["revision"]) in {
+        (item["object_id"], item["revision"])
+        for item in week_2_latest["source_refs"]
+    }
+    # Owner 2's retry must not advance owner 1 again.
     assert store.get_payload(day_1.object_id)["revision"] == day_1_latest["revision"]
     assert store.get_payload(week_1.object_id)["revision"] == week_1_latest["revision"]
 
@@ -5199,10 +5276,7 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
             (day_ref, latest_day),
             (week_ref, latest_week),
         ):
-            if owner == "user_1":
-                assert payload["summary_status"] == "current"
-            else:
-                assert payload["summary_status"] == "current"
+            assert payload["summary_status"] == "current"
             current_ref = {
                 "object_id": payload["object_id"],
                 "revision": payload["revision"],
@@ -5258,6 +5332,40 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         )
         assert source_owner == dependent_owner
     assert stale_edge_owners == set(owners)
+
+    read_runtime_user_1 = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only owner_1 read after retry"
+        ),
+        subject_id="user_1",
+    )
+    read_runtime_user_2 = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only owner_2 read after retry"
+        ),
+        subject_id="user_2",
+    )
+    read_cutoff = now + timedelta(minutes=15)
+    assert read_runtime_user_1._summary_source_snapshot_is_fresh(
+        week_1_latest,
+        as_of=read_cutoff,
+    ) is True
+    assert read_runtime_user_2._summary_source_snapshot_is_fresh(
+        week_2_latest,
+        as_of=read_cutoff,
+    ) is True
+    assert read_runtime_user_1._summary_source_snapshot_is_fresh(
+        week_2_latest,
+        as_of=read_cutoff,
+    ) is False
+    assert read_runtime_user_2._summary_source_snapshot_is_fresh(
+        week_1_latest,
+        as_of=read_cutoff,
+    ) is False
 
     read_runtime_user_1 = FusedTurnRuntime(
         store=store,
