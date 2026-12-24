@@ -10,13 +10,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from aios_core.contracts.enums import ClaimType
+from aios_core.contracts.enums import ClaimType, ObjectType
 from aios_core.contracts.models import (
     Claim,
     DimensionCurvePoint,
     DimensionDefinition,
     EvidenceSet,
 )
+from aios_core.contracts.refs import SourceRef
 from aios_core.contracts.time import as_utc
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -26,12 +27,135 @@ AI_PROMISES_DIMENSION = "dim:ai_promises_ledger"
 AI_RAPPORT_SELECTION_METHOD = "ai_self.promise_ledger.snapshot.v1"
 
 
+
+AI_SELF_SUBJECT_ID = "ai_agent_self"
+LEGACY_AI_SELF_OWNER_ID = "user_1"
+AI_SELF_OWNER_SCOPED_DIMENSIONS = frozenset(
+    {AI_RAPPORT_DIMENSION, AI_PROMISES_DIMENSION}
+)
+
+
+def ai_self_memory_is_owned_by_user(
+    store: SQLiteWorldStore,
+    object_id: str,
+    object_type: str,
+    payload: dict[str, Any],
+    *,
+    owner_user_id: str,
+    knowledge_cutoff: datetime | None = None,
+    visiting: set[tuple[str, int]] | None = None,
+) -> bool:
+    """Fail-closed tenant gate for AI-self Promise/Rapport memory and aggregates.
+
+    Legacy untagged Promise/Rapport records belong only to user_1. Summary
+    provenance is recursively inspected so aggregates cannot bypass this gate.
+    """
+    owner = str(owner_user_id or "").strip()
+    if not owner:
+        return False
+    oid = str(object_id or payload.get("object_id") or "")
+    kind = str(object_type or payload.get("object_type") or "")
+    key = (oid, int(payload.get("revision") or 0))
+    path = set() if visiting is None else visiting
+    if key in path:
+        return False
+    metadata = payload.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    dimension = str(metadata.get("dimension") or "")
+    subject = str(payload.get("subject_id") or "")
+
+    if kind == ObjectType.CLAIM.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_PROMISES_DIMENSION:
+        return str(metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID) == owner
+    if kind == ObjectType.DIMENSION_CURVE_POINT.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_RAPPORT_DIMENSION:
+        return str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) == owner
+
+    is_rapport_evidence = (
+        kind == ObjectType.EVIDENCE_SET.value
+        and metadata.get("selection_method") == AI_RAPPORT_SELECTION_METHOD
+    )
+    if is_rapport_evidence:
+        if str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
+            return False
+        refs = payload.get("member_refs")
+        if not isinstance(refs, list) or not refs:
+            return False
+        path.add(key)
+        try:
+            for raw in refs:
+                try:
+                    ref = SourceRef.model_validate(raw)
+                    if ref.revision is None:
+                        return False
+                    child = store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except Exception:
+                    return False
+                if not ai_self_memory_is_owned_by_user(
+                    store,
+                    ref.object_id,
+                    str(child.get("object_type") or ""),
+                    child,
+                    owner_user_id=owner,
+                    knowledge_cutoff=knowledge_cutoff,
+                    visiting=path,
+                ):
+                    return False
+        finally:
+            path.discard(key)
+        return True
+
+    if kind == ObjectType.SUMMARY.value:
+        refs = payload.get("source_refs")
+        scoped = (
+            subject == AI_SELF_SUBJECT_ID
+            or "ai_self_owner_id" in metadata
+            or dimension in AI_SELF_OWNER_SCOPED_DIMENSIONS
+        )
+        if scoped:
+            if str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
+                return False
+            if not isinstance(refs, list) or not refs:
+                return False
+        if isinstance(refs, list) and refs:
+            path.add(key)
+            try:
+                for raw in refs:
+                    try:
+                        ref = SourceRef.model_validate(raw)
+                        if ref.revision is None:
+                            return False
+                        child = store.get_payload(
+                            ref.object_id,
+                            revision=ref.revision,
+                            knowledge_cutoff=knowledge_cutoff,
+                        )
+                    except Exception:
+                        return False
+                    if not ai_self_memory_is_owned_by_user(
+                        store,
+                        ref.object_id,
+                        str(child.get("object_type") or ""),
+                        child,
+                        owner_user_id=owner,
+                        knowledge_cutoff=knowledge_cutoff,
+                        visiting=path,
+                    ):
+                        return False
+            finally:
+                path.discard(key)
+    return True
+
+
 def dimension_curve_point_is_admissible(
     store: SQLiteWorldStore,
     payload: dict[str, Any],
     *,
     expected_dimension: str,
     knowledge_cutoff: datetime | None = None,
+    expected_owner_id: str = LEGACY_AI_SELF_OWNER_ID,
 ) -> bool:
     """Validate the exact dimension/evidence/claim lineage for one curve point."""
     try:
@@ -69,6 +193,15 @@ def dimension_curve_point_is_admissible(
                 knowledge_cutoff=knowledge_cutoff,
             )
         )
+        if not ai_self_memory_is_owned_by_user(
+            store,
+            evidence.object_id,
+            ObjectType.EVIDENCE_SET.value,
+            evidence.model_dump(mode="json"),
+            owner_user_id=expected_owner_id,
+            knowledge_cutoff=knowledge_cutoff,
+        ):
+            return False
         evidence_cutoff = as_utc(
             evidence.knowledge_window.knowledge_cutoff,
             "rapport_evidence.knowledge_cutoff",
@@ -91,6 +224,8 @@ def dimension_curve_point_is_admissible(
             or evidence.occurred.start != point.point_time
             or evidence.learned_at != point.learned_at
             or metadata.get("rapport_evidence_set_id") != evidence.object_id
+            or str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID)
+            != expected_owner_id
         ):
             return False
 
@@ -136,6 +271,8 @@ def dimension_curve_point_is_admissible(
                 claim.subject_id != point.subject_id
                 or claim.claim_type is not ClaimType.PROMISE
                 or claim.metadata.get("dimension") != AI_PROMISES_DIMENSION
+                or str(claim.metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID)
+                != expected_owner_id
             ):
                 return False
             claim_learned_at = as_utc(
@@ -208,6 +345,8 @@ def dimension_curve_point_is_admissible(
             and metadata.get("fulfilled_promises") == fulfilled
             and abs(float(raw_rate) - expected_rate) < 1e-9
             and metadata.get("rapport_tier") == expected_tier
+            and str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID)
+            == expected_owner_id
         )
     except (StoreError, TypeError, ValueError, KeyError, AttributeError):
         return False

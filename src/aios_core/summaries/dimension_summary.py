@@ -33,7 +33,14 @@ from aios_core.contracts.models import (
     Summary,
 )
 from aios_core.contracts.operations import OperationRequest
-from aios_core.curves.provenance import dimension_curve_point_is_admissible
+from aios_core.curves.provenance import (
+    AI_PROMISES_DIMENSION,
+    AI_RAPPORT_DIMENSION,
+    AI_SELF_SUBJECT_ID,
+    AI_SELF_OWNER_SCOPED_DIMENSIONS,
+    ai_self_memory_is_owned_by_user,
+    dimension_curve_point_is_admissible,
+)
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import MindSearchHit, WorldSearchIndex, derive_dimension
@@ -209,6 +216,7 @@ class DimensionSummaryService:
         source_subject_ids: Sequence[str] | None = None,
         admission_subject_ids: Sequence[str] | None = None,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
+        ai_self_owner_id: str | None = None,
     ) -> None:
         """``source_admission(object_id, object_type, payload) -> bool`` decides
         whether a candidate source may feed a summary. It is injected at
@@ -221,6 +229,10 @@ class DimensionSummaryService:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        default_ai_self_owner = "user_1" if subject_id == AI_SELF_SUBJECT_ID else subject_id
+        self.ai_self_owner_id = str(ai_self_owner_id or default_ai_self_owner).strip()
+        if not self.ai_self_owner_id:
+            raise ValueError("ai_self_owner_id must not be blank")
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
         configured_admission_subjects = (
             self.source_subject_ids
@@ -244,9 +256,17 @@ class DimensionSummaryService:
     def _summary_id(self, dimension: str, granularity: str,
                     start: datetime, end: datetime) -> str:
         parts = (dimension, granularity, start.isoformat(), end.isoformat())
-        scoped = "sum_" + _stable_id(self.subject_id, *parts)
-        legacy = "sum_" + _stable_id(*parts)
-        for candidate in (scoped, legacy):
+        if self.subject_id == AI_SELF_SUBJECT_ID:
+            scoped = "sum_" + _stable_id(self.subject_id, self.ai_self_owner_id, *parts)
+            legacy_candidates = (
+                ["sum_" + _stable_id(self.subject_id, *parts)]
+                if self.ai_self_owner_id == "user_1"
+                else []
+            )
+        else:
+            scoped = "sum_" + _stable_id(self.subject_id, *parts)
+            legacy_candidates = ["sum_" + _stable_id(*parts)]
+        for candidate in (scoped, *legacy_candidates):
             try:
                 raw = self.store.get_payload(candidate)
             except StoreError as exc:
@@ -259,6 +279,12 @@ class DimensionSummaryService:
                     raise ValueError("summary ID belongs to another subject")
                 continue
             summary = Summary.model_validate(raw)
+            if self.subject_id == AI_SELF_SUBJECT_ID:
+                stored_owner = str(summary.metadata.get("ai_self_owner_id") or "user_1")
+                if stored_owner != self.ai_self_owner_id:
+                    if candidate == scoped:
+                        raise ValueError("AI-self summary ID belongs to another user owner")
+                    continue
             if (summary.metadata.get("dimension") != dimension
                     or summary.granularity != granularity
                     or summary.summary_time.start != start
@@ -321,6 +347,14 @@ class DimensionSummaryService:
     ) -> bool:
         if not self._durable_source_admission(object_id, object_type, payload):
             return False
+        if not ai_self_memory_is_owned_by_user(
+            self.store,
+            object_id,
+            object_type,
+            payload,
+            owner_user_id=self.ai_self_owner_id,
+        ):
+            return False
         return (
             self.source_admission is None
             or bool(self.source_admission(object_id, object_type, payload))
@@ -337,6 +371,7 @@ class DimensionSummaryService:
             self.store,
             payload,
             expected_dimension=expected_dimension,
+            expected_owner_id=self.ai_self_owner_id,
         )
 
     def _validate_sources(self, prepared: DimensionSummaryInput) -> None:
@@ -790,6 +825,12 @@ class DimensionSummaryService:
             metadata={
                 "dimension": prepared.dimension,
                 "summary_kind": "single_dimension_temporal",
+                **(
+                    {"ai_self_owner_id": self.ai_self_owner_id}
+                    if self.subject_id == AI_SELF_SUBJECT_ID
+                    or prepared.dimension in AI_SELF_OWNER_SCOPED_DIMENSIONS
+                    else {}
+                ),
             },
         )
 

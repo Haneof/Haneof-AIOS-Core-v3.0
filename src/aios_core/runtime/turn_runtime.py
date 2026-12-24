@@ -42,6 +42,7 @@ from aios_core.communication import CommunicationExperienceRequest, Communicatio
 from aios_core.communication.experience_tracker import ExperienceTracker
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
+from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
 from aios_core.narrative.segmenter import NarrativeSegmenter
 from aios_core.query.topic_associator import DynamicTopicAssociator
 from aios_core.tools.proposal_pipeline import ToolProposalPipeline
@@ -332,6 +333,15 @@ class FusedTurnRuntime:
                 knowledge_cutoff=knowledge_cutoff,
             ):
                 return False
+            if not ai_self_memory_is_owned_by_user(
+                self.store,
+                object_id,
+                object_type,
+                payload,
+                owner_user_id=self.subject_id,
+                knowledge_cutoff=knowledge_cutoff,
+            ):
+                return False
             return (
                 self._external_source_admission is None
                 or bool(self._external_source_admission(object_id, object_type, payload))
@@ -459,6 +469,7 @@ class FusedTurnRuntime:
                 subject_id=subject_id,
                 source_subject_ids=(self.subject_id, self.ai_world.ai_subject_id),
                 source_admission=source_admission,
+                ai_self_owner_id=self.subject_id,
             )
         )
         self.periodic_review = PeriodicReviewService(

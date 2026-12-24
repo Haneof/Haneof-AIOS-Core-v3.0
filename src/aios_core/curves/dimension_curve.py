@@ -64,9 +64,13 @@ class DimensionCurveTracker:
         store: SQLiteWorldStore,
         subject_id: str = "user_1",
         admission_subject_ids: Sequence[str] | None = None,
+        ai_self_owner_id: str = "user_1",
     ) -> None:
         self.store = store
         self.subject_id = subject_id
+        self.ai_self_owner_id = str(ai_self_owner_id or "").strip()
+        if not self.ai_self_owner_id:
+            raise ValueError("ai_self_owner_id must not be blank")
         # Curves are durable model-facing memory. Every query and every new
         # source attachment reuses the same two-pass garbage/provenance admission.
         from aios_core.cleaning.admission import GarbageSourceAdmission
@@ -183,6 +187,7 @@ class DimensionCurveTracker:
                     dict(payload),
                     expected_dimension=dimension_id,
                     knowledge_cutoff=knowledge_cutoff,
+                    expected_owner_id=self.ai_self_owner_id,
                 ):
                     continue
             if start_time is not None and point.point_time < start_time:
@@ -256,6 +261,18 @@ class DimensionCurveTracker:
                 knowledge_cutoff=cutoff,
             ):
                 raise ValueError("curve source EvidenceSet rejected by source admission policy")
+            if dimension_ref.object_id == "dim:ai_rapport_depth":
+                from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+                if not ai_self_memory_is_owned_by_user(
+                    self.store,
+                    source_evidence_set_ref.object_id,
+                    str(evidence_payload.get("object_type") or ""),
+                    evidence_payload,
+                    owner_user_id=self.ai_self_owner_id,
+                    knowledge_cutoff=cutoff,
+                ):
+                    raise ValueError("rapport EvidenceSet belongs to another user owner")
 
         # Historical points for calculating derivatives
         existing_points = self.query_points(
@@ -324,13 +341,23 @@ class DimensionCurveTracker:
 
         if identity_key is not None and not identity_key.strip():
             raise ValueError("identity_key must not be blank when supplied")
+        effective_identity_key = identity_key
+        if dimension_ref.object_id == "dim:ai_rapport_depth" and effective_identity_key is None:
+            effective_identity_key = f"owner:{self.ai_self_owner_id}"
         point_id = _stable_id(
             "dcp",
             dimension_ref.object_id,
             pt.isoformat(),
             granularity,
-            identity_key or "",
+            effective_identity_key or "",
         )
+
+        point_metadata = dict(metadata or {})
+        if dimension_ref.object_id == "dim:ai_rapport_depth":
+            supplied_owner = point_metadata.get("ai_self_owner_id")
+            if supplied_owner is not None and str(supplied_owner) != self.ai_self_owner_id:
+                raise ValueError("rapport curve point owner does not match tracker owner")
+            point_metadata["ai_self_owner_id"] = self.ai_self_owner_id
 
         curve_point = DimensionCurvePoint(
             object_id=point_id,
@@ -350,7 +377,7 @@ class DimensionCurveTracker:
             anomaly_flag=final_anomaly_flag,
             anomaly_description=final_anomaly_desc,
             granularity=granularity,
-            metadata=dict(metadata or {}),
+            metadata=point_metadata,
         )
 
         # A replay with the same identity must be a read, not a second write.

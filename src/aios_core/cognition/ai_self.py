@@ -113,6 +113,7 @@ class AISelfMindTracker:
             store=store,
             subject_id=ai_subject_id,
             admission_subject_ids=(ai_subject_id, user_subject_id),
+            ai_self_owner_id=user_subject_id,
         )
         # AI-Self dimensions are part of the resident model's baseline WORLD MAP,
         # not a side effect that should wait for the first promise write.
@@ -257,7 +258,11 @@ class AISelfMindTracker:
         )
         for current in current_claims:
             metadata = current.get("metadata")
-            if not isinstance(metadata, dict) or metadata.get("dimension") != "dim:ai_promises_ledger":
+            if (
+                not isinstance(metadata, dict)
+                or metadata.get("dimension") != "dim:ai_promises_ledger"
+                or str(metadata.get("target_user_id") or "user_1") != self.user_subject_id
+            ):
                 continue
             object_id = str(current.get("object_id") or "")
             if not object_id:
@@ -278,6 +283,8 @@ class AISelfMindTracker:
                 if (
                     not isinstance(payload_metadata, dict)
                     or payload_metadata.get("dimension") != "dim:ai_promises_ledger"
+                    or str(payload_metadata.get("target_user_id") or "user_1")
+                    != self.user_subject_id
                 ):
                     continue
                 history.append(self._promise_entry_from_payload(payload))
@@ -378,9 +385,10 @@ class AISelfMindTracker:
             f"{item.promise_id}:{item.revision}:{item.status.value}"
             for item in promises
         )
+        owner_part = "" if self.user_subject_id == "user_1" else f"{self.user_subject_id}|"
         evidence_digest = hashlib.sha256(
             (
-                f"{self.ai_subject_id}|{point_time.isoformat()}|{evidence_material}"
+                f"{self.ai_subject_id}|{owner_part}{point_time.isoformat()}|{evidence_material}"
             ).encode("utf-8")
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
@@ -410,6 +418,7 @@ class AISelfMindTracker:
                 "observed_count": len(member_refs),
                 "coverage_ratio": 1.0,
             },
+            metadata={"ai_self_owner_id": self.user_subject_id},
         )
         # A retry after a successful evidence commit but interrupted curve write
         # must reuse the exact durable EvidenceSet, not conflict because unrelated
@@ -468,6 +477,7 @@ class AISelfMindTracker:
             knowledge_cutoff=cutoff,
             metadata={
                 "dimension": "dim:ai_rapport_depth",
+                "ai_self_owner_id": self.user_subject_id,
                 "rapport_evidence_set_id": evidence_id,
                 "rapport_tier": assessment.rapport_tier,
                 "active_promises": assessment.active_promises_count,
@@ -607,6 +617,7 @@ class AISelfMindTracker:
         identity_material = json.dumps(
             {
                 "subject_id": self.ai_subject_id,
+                "target_user_id": self.user_subject_id,
                 "asserted_at": dt.isoformat(),
                 "content": clean_desc,
             },
@@ -615,6 +626,34 @@ class AISelfMindTracker:
             separators=(",", ":"),
         ).encode("utf-8")
         promise_id = f"clm_promise_{hashlib.sha256(identity_material).hexdigest()[:16]}"
+        # Preserve old user_1 event identities during rollout, but never let a
+        # different user's tracker reuse the legacy shared-subject identifier.
+        if self.user_subject_id == "user_1":
+            legacy_identity = json.dumps(
+                {
+                    "subject_id": self.ai_subject_id,
+                    "asserted_at": dt.isoformat(),
+                    "content": clean_desc,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            legacy_id = f"clm_promise_{hashlib.sha256(legacy_identity).hexdigest()[:16]}"
+            if legacy_id != promise_id:
+                try:
+                    legacy_payload = self.store.get_payload(legacy_id)
+                except StoreError as exc:
+                    if exc.code is not ErrorCode.NOT_FOUND:
+                        raise
+                else:
+                    legacy_meta = legacy_payload.get("metadata") or {}
+                    if (
+                        legacy_payload.get("subject_id") == self.ai_subject_id
+                        and legacy_meta.get("dimension") == "dim:ai_promises_ledger"
+                        and str(legacy_meta.get("target_user_id") or "user_1") == "user_1"
+                    ):
+                        promise_id = legacy_id
 
         normalized_context_refs = sorted(
             set(context_evidence_refs),
@@ -648,7 +687,8 @@ class AISelfMindTracker:
                 or existing_claim.metadata.get("dimension") != "dim:ai_promises_ledger"
                 or existing_claim.metadata.get("due_time")
                 != (due_dt.isoformat() if due_dt else None)
-                or existing_claim.metadata.get("target_user_id") != self.user_subject_id
+                or str(existing_claim.metadata.get("target_user_id") or "user_1")
+                != self.user_subject_id
                 or existing_claim.source_refs != source_refs
             ):
                 raise ValueError("promise identity conflict for the same event identity")
@@ -720,6 +760,8 @@ class AISelfMindTracker:
         if (
             claim.claim_type is not ClaimType.PROMISE
             or claim.metadata.get("dimension") != "dim:ai_promises_ledger"
+            or str(claim.metadata.get("target_user_id") or "user_1")
+            != self.user_subject_id
         ):
             raise ValueError(f"{promise_id} is not an AI-self promise-ledger entry")
         return claim
@@ -746,6 +788,7 @@ class AISelfMindTracker:
             SourceRef(object_id=old_claim.object_id, revision=old_claim.revision)
         )
         meta = dict(old_claim.metadata)
+        meta.setdefault("target_user_id", self.user_subject_id)
         meta["promise_status"] = PromiseStatus.FULFILLED.value
         meta["accounting_type"] = "CREDIT_RED_LINE_OFFSET"
         meta["fulfilment_note"] = fulfilment_note
@@ -817,6 +860,7 @@ class AISelfMindTracker:
 
         dt = as_utc(cancelled_at or datetime.now(timezone.utc), "cancelled_at")
         meta = dict(old_claim.metadata)
+        meta.setdefault("target_user_id", self.user_subject_id)
         meta["promise_status"] = PromiseStatus.CANCELLED.value
         meta["accounting_type"] = "CREDIT_CANCEL_OFFSET"
         meta["cancellation_reason"] = cancellation_reason
@@ -928,7 +972,10 @@ class AISelfMindTracker:
             if p.get("deleted_at") is not None:
                 continue
             meta = p.get("metadata") or {}
-            if meta.get("dimension") != "dim:ai_promises_ledger":
+            if (
+                meta.get("dimension") != "dim:ai_promises_ledger"
+                or str(meta.get("target_user_id") or "user_1") != self.user_subject_id
+            ):
                 continue
             if not self.source_admission.is_admitted(
                 str(p.get("object_id") or ""),

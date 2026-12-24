@@ -17,6 +17,7 @@ from aios_core.contracts.time import as_utc
 from aios_core.query.search import derive_dimension, WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.contracts.refs import ObjectRef
+from aios_core.ai_world import AI_SELF_SUBJECT_ID
 
 from .cognitive_derivation import CognitiveDerivationReconcileResult, CognitiveDerivationScheduler
 from .daily_digest import DIGEST_DIMENSION, DailyDigestService
@@ -142,6 +143,7 @@ class MultiScaleSummaryScheduler:
         source_admission: Callable[[str, str, dict], bool] | None = None,
         dimension_source_caps: Mapping[str, int] | None = None,
         enable_daily_digest: bool = False,
+        ai_self_owner_id: str | None = None,
     ) -> None:
         """Schedule single-dimension summaries and retire legacy cross-dimension digests.
 
@@ -153,6 +155,9 @@ class MultiScaleSummaryScheduler:
         self.index = index
         self.summary_handler = summary_handler
         self.subject_id = subject_id
+        self.ai_self_owner_id = str(ai_self_owner_id or subject_id).strip()
+        if not self.ai_self_owner_id:
+            raise ValueError("ai_self_owner_id must not be blank")
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
         self.dimension_source_caps = dict(dimension_source_caps or {})
         if enable_daily_digest:
@@ -168,6 +173,7 @@ class MultiScaleSummaryScheduler:
             source_subject_ids=(subject_id,),
             admission_subject_ids=self.source_subject_ids,
             source_admission=source_admission,
+            ai_self_owner_id=self.ai_self_owner_id,
         )
         self._summary_services: dict[str, DimensionSummaryService] = {
             subject_id: self.service
@@ -444,6 +450,12 @@ class MultiScaleSummaryScheduler:
             metadata = payload.get("metadata")
             if not isinstance(metadata, dict) or metadata.get("dimension") != prepared.dimension:
                 continue
+            if (
+                prepared.subject_id == AI_SELF_SUBJECT_ID
+                and str(metadata.get("ai_self_owner_id") or "user_1")
+                != self.ai_self_owner_id
+            ):
+                continue
             if str(payload.get("granularity") or "") != prepared.granularity:
                 continue
             extent = payload.get("summary_time")
@@ -528,6 +540,7 @@ class MultiScaleSummaryScheduler:
                 source_subject_ids=(owner,),
                 admission_subject_ids=self.source_subject_ids,
                 source_admission=self._summary_source_admission,
+                ai_self_owner_id=self.ai_self_owner_id,
             )
             self._summary_services[owner] = service
         return service

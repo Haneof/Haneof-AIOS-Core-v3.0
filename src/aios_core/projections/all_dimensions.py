@@ -14,7 +14,10 @@ from typing import Any, Callable, Sequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.cleaning.admission import GarbageSourceAdmission
-from aios_core.curves.provenance import dimension_curve_point_is_admissible
+from aios_core.curves.provenance import (
+    ai_self_memory_is_owned_by_user,
+    dimension_curve_point_is_admissible,
+)
 from aios_core.contracts.time import as_utc
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
@@ -142,6 +145,7 @@ class AllDimensionsProjectionService:
         index: WorldSearchIndex,
         subject_id: str = "user_1",
         max_items_per_dimension: int = 12,
+        ai_self_owner_id: str | None = None,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
         allowed_subject_ids: Sequence[str] | None = None,
     ) -> None:
@@ -150,6 +154,9 @@ class AllDimensionsProjectionService:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        self.ai_self_owner_id = str(ai_self_owner_id or subject_id).strip()
+        if not self.ai_self_owner_id:
+            raise ValueError("ai_self_owner_id must not be blank")
         self.max_items_per_dimension = max_items_per_dimension
         self.source_admission = source_admission
         self.allowed_subject_ids = tuple(dict.fromkeys(
@@ -174,6 +181,15 @@ class AllDimensionsProjectionService:
             object_id,
             object_type,
             payload,
+            knowledge_cutoff=knowledge_cutoff,
+        ):
+            return False
+        if not ai_self_memory_is_owned_by_user(
+            self.store,
+            object_id,
+            object_type,
+            payload,
+            owner_user_id=self.ai_self_owner_id,
             knowledge_cutoff=knowledge_cutoff,
         ):
             return False
@@ -281,6 +297,8 @@ class AllDimensionsProjectionService:
                             self.store,
                             payload,
                             expected_dimension=dimension,
+                            knowledge_cutoff=as_of,
+                            expected_owner_id=self.ai_self_owner_id,
                         )
                     ):
                         continue
