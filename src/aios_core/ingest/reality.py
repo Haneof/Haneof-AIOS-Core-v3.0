@@ -442,25 +442,36 @@ class RealityIngestService:
 
     @staticmethod
     def _validated_media_record(
-        record: MediaDescriptorRecord,
+        record: MediaDescriptorRecord | Mapping[str, Any],
     ) -> MediaDescriptorRecord:
-        return MediaDescriptorRecord.model_validate(
+        raw = (
             record.model_dump(mode="python", round_trip=True)
+            if isinstance(record, MediaDescriptorRecord)
+            else record
         )
+        return MediaDescriptorRecord.model_validate(raw)
 
     @staticmethod
-    def _validated_sample(sample: NumericSample) -> NumericSample:
-        return NumericSample.model_validate(
+    def _validated_sample(
+        sample: NumericSample | Mapping[str, Any],
+    ) -> NumericSample:
+        raw = (
             sample.model_dump(mode="python", round_trip=True)
+            if isinstance(sample, NumericSample)
+            else sample
         )
+        return NumericSample.model_validate(raw)
 
     @staticmethod
     def _validated_policy(
-        policy: MechanicalSeriesPolicy,
+        policy: MechanicalSeriesPolicy | Mapping[str, Any],
     ) -> MechanicalSeriesPolicy:
-        return MechanicalSeriesPolicy.model_validate(
+        raw = (
             policy.model_dump(mode="python", round_trip=True)
+            if isinstance(policy, MechanicalSeriesPolicy)
+            else policy
         )
+        return MechanicalSeriesPolicy.model_validate(raw)
 
     def _catch_up(self) -> None:
         if self.index is not None:
