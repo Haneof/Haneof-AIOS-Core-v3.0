@@ -540,6 +540,17 @@ class AISelfMindTracker:
             raise ValueError(
                 "context evidence was not yet known when the promise was recorded"
             )
+        from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+        if not ai_self_memory_is_owned_by_user(
+            self.store,
+            context_ref.object_id,
+            ObjectType.EVIDENCE_SET.value,
+            source_payload,
+            owner_user_id=self.user_subject_id,
+            knowledge_cutoff=evidence_cutoff,
+        ):
+            raise ValueError("context evidence contains another AI-self user's private memory")
         evidence_refs = (
             *source_evidence.member_refs,
             *source_evidence.support_refs,
@@ -565,6 +576,17 @@ class AISelfMindTracker:
             if str(referenced_payload.get("subject_id") or "") not in allowed_subjects:
                 raise ValueError(
                     "context evidence contains a source outside AI-self/user subjects"
+                )
+            if not ai_self_memory_is_owned_by_user(
+                self.store,
+                evidence_ref.object_id,
+                str(referenced_payload.get("object_type") or ""),
+                referenced_payload,
+                owner_user_id=self.user_subject_id,
+                knowledge_cutoff=evidence_cutoff,
+            ):
+                raise ValueError(
+                    "context evidence contains another AI-self user's private memory"
                 )
             if not self.source_admission.is_admitted(
                 evidence_ref.object_id,

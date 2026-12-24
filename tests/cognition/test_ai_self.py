@@ -2094,3 +2094,130 @@ def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and
     }
     assert forged_point.object_id not in visible_a
     assert point_a.object_id in visible_a
+
+
+def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path):
+    """The public Promise API must not import another user's private AI-self Claim through nested EvidenceSets."""
+    store = SQLiteWorldStore(tmp_path / "promise-context-owner-isolation.sqlite")
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    event_at = datetime.now(timezone.utc) + timedelta(seconds=5)
+    promise_b = tracker_b.record_promise(
+        description="Synthetic private Promise owned by user_2.",
+        committed_at=event_at,
+    )
+    promise_a = tracker_a.record_promise(
+        description="Synthetic private Promise owned by user_1.",
+        committed_at=event_at,
+    )
+    learned_at = datetime.now(timezone.utc)
+    cutoff = learned_at + timedelta(seconds=1)
+
+    def seed_evidence(object_id, owner, member_refs, learned):
+        evidence = EvidenceSet(
+            object_id=object_id,
+            subject_id="ai_agent_self",
+            occurred=TemporalExtent.point(event_at),
+            learned_at=learned,
+            recorded_at=learned,
+            created_by="synthetic_test_only:promise_context_owner_isolation",
+            purpose="Synthetic owner-isolated Promise context evidence.",
+            knowledge_window=KnowledgeWindow(
+                knowledge_cutoff=cutoff,
+                world_revision=store.current_world_revision(),
+            ),
+            member_refs=list(member_refs),
+            selection_method="synthetic_test_only.ai_self_context.v1",
+            metadata={
+                "ai_self_owner_id": owner,
+                "synthetic_test_only": True,
+            },
+        )
+        store.commit(
+            [evidence],
+            OperationRequest(
+                operation_name="test.seed_owner_scoped_ai_self_context",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed synthetic nested AI-self Promise context",
+                idempotency_key=f"test:owner-context:{object_id}",
+                source_class=SourceClass.AI_COGNITION,
+            ),
+        )
+        return evidence
+
+    # Two nested EvidenceSets carry user_2's Promise. Generic garbage admission
+    # accepts the durable graph because all objects belong to ai_agent_self;
+    # owner-aware traversal must still reject the nested target_user_id=user_2.
+    inner_b = seed_evidence(
+        "evset_synthetic_user2_promise_context_inner",
+        "user_2",
+        [ObjectRef(object_id=promise_b.promise_id, revision=1)],
+        learned_at,
+    )
+    outer_b = seed_evidence(
+        "evset_synthetic_user2_promise_context_outer",
+        "user_2",
+        [ObjectRef(object_id=inner_b.object_id, revision=1)],
+        learned_at + timedelta(microseconds=1),
+    )
+    foreign_ref = ObjectRef(object_id=outer_b.object_id, revision=1)
+    assert tracker_a.source_admission.is_admitted(
+        outer_b.object_id,
+        ObjectType.EVIDENCE_SET.value,
+        store.get_payload(outer_b.object_id),
+    )
+    with pytest.raises(ValueError, match="another AI-self user's private memory"):
+        tracker_a.record_promise(
+            description="Synthetic user_1 must not import user_2 context.",
+            committed_at=event_at + timedelta(seconds=1),
+            context_evidence_refs=[foreign_ref],
+        )
+
+    # The owner who actually owns the nested Promise can attach the same graph.
+    accepted_b = tracker_b.record_promise(
+        description="Synthetic user_2 may use their own nested context.",
+        committed_at=event_at + timedelta(seconds=2),
+        context_evidence_refs=[foreign_ref],
+    )
+    refs_b = {
+        (item.object_id, item.revision)
+        for item in store.get_payload(accepted_b.promise_id)["source_refs"]
+    }
+    assert (outer_b.object_id, 1) in refs_b
+
+    # A foreign context is rejected before a Promise transition writes revision 2.
+    promise_a_for_fulfillment = tracker_a.record_promise(
+        description="Synthetic user_1 fulfillment context rejection target.",
+        committed_at=event_at + timedelta(seconds=3),
+    )
+    with pytest.raises(ValueError, match="another AI-self user's private memory"):
+        tracker_a.fulfill_promise(
+            promise_id=promise_a_for_fulfillment.promise_id,
+            fulfilment_evidence_ref=foreign_ref,
+            fulfilled_at=event_at + timedelta(seconds=4),
+        )
+    assert store.get_payload(promise_a_for_fulfillment.promise_id)["revision"] == 1
+
+    # User_1's own nested AI-self context is a positive control.
+    inner_a = seed_evidence(
+        "evset_synthetic_user1_promise_context_inner",
+        "user_1",
+        [ObjectRef(object_id=promise_a.promise_id, revision=1)],
+        datetime.now(timezone.utc),
+    )
+    outer_a = seed_evidence(
+        "evset_synthetic_user1_promise_context_outer",
+        "user_1",
+        [ObjectRef(object_id=inner_a.object_id, revision=1)],
+        datetime.now(timezone.utc) + timedelta(microseconds=1),
+    )
+    accepted_a = tracker_a.record_promise(
+        description="Synthetic user_1 may use their own nested context.",
+        committed_at=event_at + timedelta(seconds=5),
+        context_evidence_refs=[ObjectRef(object_id=outer_a.object_id, revision=1)],
+    )
+    refs_a = {
+        (item.object_id, item.revision)
+        for item in store.get_payload(accepted_a.promise_id)["source_refs"]
+    }
+    assert (outer_a.object_id, 1) in refs_a

@@ -64,6 +64,15 @@ def ai_self_memory_is_owned_by_user(
     dimension = str(metadata.get("dimension") or "")
     subject = str(payload.get("subject_id") or "")
 
+    # Owner tags apply to every explicitly owner-bound AI-self object, not
+    # only dedicated Promise Claims and Rapport curve points.
+    if (
+        subject == AI_SELF_SUBJECT_ID
+        and "ai_self_owner_id" in metadata
+        and str(metadata.get("ai_self_owner_id") or "") != owner
+    ):
+        return False
+
     if kind == ObjectType.CLAIM.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_PROMISES_DIMENSION:
         return str(metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID) == owner
     if kind == ObjectType.DIMENSION_CURVE_POINT.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_RAPPORT_DIMENSION:
@@ -123,6 +132,58 @@ def ai_self_memory_is_owned_by_user(
         path.add(key)
         try:
             for raw in refs:
+                try:
+                    ref = SourceRef.model_validate(raw)
+                except (TypeError, ValueError, KeyError, AttributeError):
+                    return False
+                if ref.revision is None:
+                    return False
+                try:
+                    child = store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        return False
+                    raise
+                if not ai_self_memory_is_owned_by_user(
+                    store,
+                    ref.object_id,
+                    str(child.get("object_type") or ""),
+                    child,
+                    owner_user_id=owner,
+                    knowledge_cutoff=knowledge_cutoff,
+                    visiting=path,
+                ):
+                    return False
+        finally:
+            path.discard(key)
+        return True
+
+    # Context EvidenceSets may nest other EvidenceSets before reaching a
+    # Promise Claim. Walk all pinned members so an otherwise-valid shared
+    # ai_agent_self subject cannot launder another user's target_user_id.
+    if kind == ObjectType.EVIDENCE_SET.value:
+        raw_refs = [
+            *(
+                payload.get(field_name)
+                if isinstance(payload.get(field_name), list)
+                else []
+            )
+            for field_name in ("member_refs", "support_refs", "counter_refs", "context_refs")
+        ]
+        selector = payload.get("selector")
+        if isinstance(selector, dict):
+            dimension_refs = selector.get("dimension_refs")
+            if isinstance(dimension_refs, list):
+                raw_refs.extend(dimension_refs)
+        if not raw_refs:
+            return True
+        path.add(key)
+        try:
+            for raw in raw_refs:
                 try:
                     ref = SourceRef.model_validate(raw)
                 except (TypeError, ValueError, KeyError, AttributeError):
