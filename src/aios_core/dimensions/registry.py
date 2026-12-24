@@ -535,10 +535,20 @@ class DimensionRegistryService:
         changed_at: datetime,
     ) -> DimensionTransitionReceipt:
         changed = as_utc(changed_at, "changed_at")
-        payload = self.store.get_payload(
-            request.dimension_ref.object_id,
-            revision=request.dimension_ref.revision,
-        )
+        try:
+            payload = self.store.get_payload(
+                request.dimension_ref.object_id,
+                revision=request.dimension_ref.revision,
+                knowledge_cutoff=changed,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                raise ValueError(
+                    "dimension transition target was not yet known at the requested "
+                    f"knowledge time: {request.dimension_ref.object_id}@"
+                    f"{request.dimension_ref.revision}"
+                ) from exc
+            raise
         if payload.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
             raise ValueError("dimension_ref must point to DimensionDefinition")
 
