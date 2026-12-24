@@ -48,6 +48,10 @@ from aios_core.tools.adaptive_temporal_compressor import (
 )
 
 
+def _canonical_source_time(value: datetime, field_name: str) -> str:
+    """Match the UTC Z shape used by durable TemporalExtent JSON."""
+    return as_utc(value, field_name).isoformat().replace("+00:00", "Z")
+
 @dataclass(frozen=True, slots=True)
 class SensorIngestSummary:
     """Audit summary for a wearable sensor stream ingestion batch."""
@@ -280,11 +284,11 @@ class WearableSensorPipeline:
                     "legacy_pipeline": "WearableSensorPipeline",
                     "legacy_created_by": observation.created_by,
                     "source_record_range": {
-                        "first_occurred_at": occurred_at.isoformat(),
+                        "first_occurred_at": _canonical_source_time(occurred_at, "occurred_at"),
                         "last_occurred_at": (
-                            occurred_end_at.isoformat()
+                            _canonical_source_time(occurred_end_at, "occurred_end_at")
                             if occurred_end_at is not None
-                            else occurred_at.isoformat()
+                            else _canonical_source_time(occurred_at, "occurred_at")
                         ),
                         "sample_count": sample_count,
                     },
