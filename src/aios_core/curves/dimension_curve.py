@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import math
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from aios_core.contracts.enums import ErrorCode, ObjectType, SourceClass
 from aios_core.contracts.models import DimensionCurvePoint, ObjectRef
@@ -63,9 +63,44 @@ class DimensionCurveTracker:
         *,
         store: SQLiteWorldStore,
         subject_id: str = "user_1",
+        admission_subject_ids: Sequence[str] | None = None,
     ) -> None:
         self.store = store
         self.subject_id = subject_id
+        # Curves are durable model-facing memory. Every query and every new
+        # source attachment reuses the same two-pass garbage/provenance admission.
+        from aios_core.cleaning.admission import GarbageSourceAdmission
+
+        allowed_subjects = tuple(
+            dict.fromkeys(
+                str(item).strip()
+                for item in (admission_subject_ids or (subject_id,))
+                if str(item).strip()
+            )
+        )
+        if not allowed_subjects:
+            raise ValueError("admission_subject_ids must contain at least one subject")
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=allowed_subjects,
+            summary_subject_ids=allowed_subjects,
+        )
+
+    def _is_admitted(
+        self,
+        object_id: str,
+        object_type: str,
+        payload: dict[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> bool:
+        return self.source_admission.is_admitted(
+            object_id,
+            object_type,
+            payload,
+            knowledge_cutoff=knowledge_cutoff,
+        )
+
 
     def _validate_dimension_ref(self, ref: ObjectRef) -> dict:
         """Validate referenced dimension exists and adheres to Constitution Ch.7 Art.23."""
@@ -74,6 +109,14 @@ class DimensionCurveTracker:
         payload = self.store.get_payload(ref.object_id, revision=ref.revision)
         if str(payload.get("subject_id") or "") != self.subject_id:
             raise ValueError(f"{ref.object_id} crosses runtime subject scope")
+        if not self._is_admitted(
+            ref.object_id,
+            str(payload.get("object_type") or ""),
+            payload,
+        ):
+            raise ValueError(
+                f"{ref.object_id}@{ref.revision} rejected by source admission policy"
+            )
 
         obj_type = str(payload.get("object_type") or "")
         # Constitution Chapter 7 Article 23: strictly forbid raw sensor data as derivative basis
@@ -114,7 +157,23 @@ class DimensionCurveTracker:
                 continue
             if payload.get("deleted_at") is not None:
                 continue
+            if not self._is_admitted(
+                str(payload.get("object_id") or ""),
+                ObjectType.DIMENSION_CURVE_POINT.value,
+                dict(payload),
+                knowledge_cutoff=knowledge_cutoff,
+            ):
+                continue
             point = DimensionCurvePoint.model_validate(payload)
+            if dimension_id == "dim:ai_rapport_depth":
+                from aios_core.curves.provenance import dimension_curve_point_is_admissible
+
+                if not dimension_curve_point_is_admissible(
+                    self.store,
+                    dict(payload),
+                    expected_dimension=dimension_id,
+                ):
+                    continue
             if start_time is not None and point.point_time < start_time:
                 continue
             if end_time is not None and point.point_time > end_time:
@@ -150,12 +209,30 @@ class DimensionCurveTracker:
         if source_summary_ref is not None:
             if source_summary_ref.revision is None or source_summary_ref.revision < 1:
                 raise ValueError("source_summary_ref requires pinned revision")
-            self.store.get_payload(source_summary_ref.object_id, revision=source_summary_ref.revision)
+            summary_payload = self.store.get_payload(
+                source_summary_ref.object_id,
+                revision=source_summary_ref.revision,
+            )
+            if not self._is_admitted(
+                source_summary_ref.object_id,
+                str(summary_payload.get("object_type") or ""),
+                summary_payload,
+            ):
+                raise ValueError("curve source Summary rejected by source admission policy")
 
         if source_evidence_set_ref is not None:
             if source_evidence_set_ref.revision is None or source_evidence_set_ref.revision < 1:
                 raise ValueError("source_evidence_set_ref requires pinned revision")
-            self.store.get_payload(source_evidence_set_ref.object_id, revision=source_evidence_set_ref.revision)
+            evidence_payload = self.store.get_payload(
+                source_evidence_set_ref.object_id,
+                revision=source_evidence_set_ref.revision,
+            )
+            if not self._is_admitted(
+                source_evidence_set_ref.object_id,
+                str(evidence_payload.get("object_type") or ""),
+                evidence_payload,
+            ):
+                raise ValueError("curve source EvidenceSet rejected by source admission policy")
 
         # Historical points for calculating derivatives
         existing_points = self.query_points(dimension_ref.object_id, ascending=True)
