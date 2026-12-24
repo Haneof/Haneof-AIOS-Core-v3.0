@@ -74,7 +74,61 @@ def ai_self_memory_is_owned_by_user(
         return False
 
     if kind == ObjectType.CLAIM.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_PROMISES_DIMENSION:
-        return str(metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID) == owner
+        if str(metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
+            return False
+        # A Promise Claim is an aggregate too: its source_refs can contain
+        # EvidenceSets accepted before owner-aware admission was enforced.
+        # Revalidate the full pinned closure on reads and transitions rather
+        # than trusting the Claim's target_user_id tag alone.
+        raw_refs = [
+            *(
+                payload.get(field_name)
+                if isinstance(payload.get(field_name), list)
+                else []
+            )
+            for field_name in (
+                "source_refs",
+                "support_evidence_set_refs",
+                "counter_evidence_set_refs",
+            )
+        ]
+        fulfilment_ref = metadata.get("fulfilment_evidence_ref")
+        if isinstance(fulfilment_ref, dict):
+            raw_refs.append(fulfilment_ref)
+        if not raw_refs:
+            return True
+        path.add(key)
+        try:
+            for raw in raw_refs:
+                try:
+                    ref = SourceRef.model_validate(raw)
+                except (TypeError, ValueError, KeyError, AttributeError):
+                    return False
+                if ref.revision is None:
+                    return False
+                try:
+                    child = store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        return False
+                    raise
+                if not ai_self_memory_is_owned_by_user(
+                    store,
+                    ref.object_id,
+                    str(child.get("object_type") or ""),
+                    child,
+                    owner_user_id=owner,
+                    knowledge_cutoff=knowledge_cutoff,
+                    visiting=path,
+                ):
+                    return False
+        finally:
+            path.discard(key)
+        return True
     if kind == ObjectType.DIMENSION_CURVE_POINT.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_RAPPORT_DIMENSION:
         if str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
             return False

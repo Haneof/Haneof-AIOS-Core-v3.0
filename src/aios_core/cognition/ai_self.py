@@ -287,6 +287,21 @@ class AISelfMindTracker:
                     != self.user_subject_id
                 ):
                     continue
+                from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+                revision_known_at = as_utc(
+                    payload["learned_at"],
+                    "promise.learned_at",
+                )
+                if not ai_self_memory_is_owned_by_user(
+                    self.store,
+                    object_id,
+                    ObjectType.CLAIM.value,
+                    payload,
+                    owner_user_id=self.user_subject_id,
+                    knowledge_cutoff=revision_known_at,
+                ):
+                    continue
                 history.append(self._promise_entry_from_payload(payload))
 
         # Replay each distinct knowable ledger snapshot in knowledge order.
@@ -786,6 +801,19 @@ class AISelfMindTracker:
             != self.user_subject_id
         ):
             raise ValueError(f"{promise_id} is not an AI-self promise-ledger entry")
+        from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+        if not ai_self_memory_is_owned_by_user(
+            self.store,
+            promise_id,
+            ObjectType.CLAIM.value,
+            payload,
+            owner_user_id=self.user_subject_id,
+            knowledge_cutoff=claim.learned_at,
+        ):
+            raise ValueError(
+                "promise evidence contains another AI-self user's private memory"
+            )
         return claim
 
     def fulfill_promise(
@@ -1003,6 +1031,17 @@ class AISelfMindTracker:
                 str(p.get("object_id") or ""),
                 ObjectType.CLAIM.value,
                 p,
+                knowledge_cutoff=as_of,
+            ):
+                continue
+            from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
+            if not ai_self_memory_is_owned_by_user(
+                self.store,
+                str(p.get("object_id") or ""),
+                ObjectType.CLAIM.value,
+                p,
+                owner_user_id=self.user_subject_id,
                 knowledge_cutoff=as_of,
             ):
                 continue

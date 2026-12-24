@@ -2221,3 +2221,139 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         for item in store.get_payload(accepted_a.promise_id)["source_refs"]
     }
     assert (outer_a.object_id, 1) in refs_a
+
+
+def test_persisted_ai_self_promise_with_foreign_source_closure_is_filtered_after_restart(
+    tmp_path,
+):
+    """Pre-fix durable Promise Claims must not launder foreign owner evidence into Rapport."""
+    from aios_core.contracts.refs import SourceRef
+
+    store = SQLiteWorldStore(tmp_path / "persisted-promise-source-owner-closure.sqlite")
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    event_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+
+    owned_promise = tracker_a.record_promise(
+        description="Synthetic user_1 control Promise for Rapport.",
+        committed_at=event_at,
+    )
+    foreign_promise = tracker_b.record_promise(
+        description="Synthetic private Promise owned by user_2.",
+        committed_at=event_at,
+    )
+
+    context_learned_at = datetime.now(timezone.utc)
+    context = EvidenceSet(
+        object_id="evset_synthetic_legacy_owner1_context_with_owner2_claim",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(event_at),
+        learned_at=context_learned_at,
+        recorded_at=context_learned_at,
+        created_by="synthetic_test_only:legacy_promise_source_closure",
+        purpose="Synthetic legacy context graph with a foreign AI-self Promise leaf.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=context_learned_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[
+            ObjectRef(object_id=foreign_promise.promise_id, revision=1)
+        ],
+        selection_method="synthetic_test_only.legacy_context.v1",
+        metadata={
+            "ai_self_owner_id": "user_1",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [context],
+        OperationRequest(
+            operation_name="test.seed_legacy_owner_mislabeled_context",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a synthetic legacy EvidenceSet whose nested Promise belongs to user_2",
+            idempotency_key="test:legacy-owner1-context-owner2-claim",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    # Reproduce a durable Promise written before the pinned-context owner gate:
+    # it has the correct top-level target_user_id but an inadmissible owner closure.
+    corrupt_id = "clm_synthetic_legacy_owner1_promise_with_owner2_source"
+    claim_learned_at = datetime.now(timezone.utc)
+    corrupt_claim = Claim(
+        object_id=corrupt_id,
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(event_at + timedelta(seconds=1)),
+        learned_at=claim_learned_at,
+        recorded_at=claim_learned_at,
+        created_by="synthetic_test_only:pre_owner_gate_promise",
+        source_refs=[
+            SourceRef(object_id=context.object_id, revision=1)
+        ],
+        claimant_id="ai_agent_self",
+        claim_type=ClaimType.PROMISE,
+        content="Synthetic pre-fix Promise whose pinned source closure belongs to another user.",
+        asserted_at=event_at + timedelta(seconds=1),
+        knowledge_state=KnowledgeState.REPORTED,
+        confidence=1.0,
+        metadata={
+            "promise_status": "promised",
+            "accounting_type": "DEBIT_LIABILITY",
+            "target_user_id": "user_1",
+            "dimension": "dim:ai_promises_ledger",
+        },
+    )
+    store.commit(
+        [corrupt_claim],
+        OperationRequest(
+            operation_name="test.seed_legacy_promise_with_foreign_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic pre-fix Promise with foreign nested provenance",
+            idempotency_key="test:legacy-promise-with-foreign-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    persisted = store.get_payload(corrupt_id)
+    assert tracker_a.source_admission.is_admitted(
+        corrupt_id,
+        ObjectType.CLAIM.value,
+        persisted,
+    )
+    assert {
+        item.promise_id for item in tracker_a.get_all_promises()
+    } == {owned_promise.promise_id}
+    assert tracker_a.evaluate_rapport().active_promises_count == 1
+
+    # A transition must not carry the legacy polluted source_refs into revision 2.
+    with pytest.raises(ValueError, match="another AI-self user's private memory"):
+        tracker_a.fulfill_promise(
+            promise_id=corrupt_id,
+            fulfilment_note="Synthetic transition must fail closed.",
+            fulfilled_at=event_at + timedelta(seconds=2),
+        )
+    assert store.get_payload(corrupt_id)["revision"] == 1
+
+    restarted_a = AISelfMindTracker(
+        store=SQLiteWorldStore(store.db_path),
+        user_subject_id="user_1",
+    )
+    assert {
+        item.promise_id for item in restarted_a.get_all_promises()
+    } == {owned_promise.promise_id}
+    assert restarted_a.evaluate_rapport().active_promises_count == 1
+
+    for point in restarted_a.dimension_curves.query_points("dim:ai_rapport_depth"):
+        evidence_ref = point.source_evidence_set_ref
+        assert evidence_ref is not None and evidence_ref.revision is not None
+        evidence_payload = restarted_a.store.get_payload(
+            evidence_ref.object_id,
+            revision=evidence_ref.revision,
+        )
+        member_ids = {
+            str(item.get("object_id") or "")
+            for item in evidence_payload.get("member_refs", [])
+            if isinstance(item, dict)
+        }
+        assert corrupt_id not in member_ids
+        assert foreign_promise.promise_id not in member_ids
