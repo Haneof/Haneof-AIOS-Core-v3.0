@@ -22,6 +22,7 @@ from aios_core.dimensions import (
 from aios_core.context.continuity import ConversationContinuityService
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, _id_token, tokens_for
+from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
@@ -5944,3 +5945,112 @@ def test_interrupted_ai_self_rapport_summary_survives_restart_and_chat_recall(tm
     assert turn.runtime.response == "Recovered AI Self Rapport Summary was recalled after restart."
     assert summary_receipt.object_id in observed["card_ids"]
     assert observed["search_revisions"][summary_receipt.object_id] == summary_receipt.revision
+
+
+def test_synthetic_all_dimensions_retries_when_promise_ledger_advances_during_projection(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-all-dimensions-ledger-race.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+    )
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    monkeypatch.setattr(peer, "record_rapport_snapshot", lambda **_kwargs: None)
+    runtime._active_turn_time = datetime.now(timezone.utc) + timedelta(minutes=5)
+    original_project = AllDimensionsProjectionService.project
+    calls = 0
+
+    def advance_during_projection(service, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = original_project(service, **kwargs)
+        if calls == 1:
+            peer.record_promise(
+                description="synthetic_test_only Promise arrives during ALL_DIMENSIONS source selection",
+                committed_at=datetime.now(timezone.utc),
+            )
+        return result
+
+    monkeypatch.setattr(AllDimensionsProjectionService, "project", advance_during_projection)
+    projection = runtime._request_all_dimensions_projection(
+        dimensions=("dim:ai_rapport_depth",),
+        window_start=(runtime._active_turn_time - timedelta(days=1)).isoformat(),
+        window_end=(runtime._active_turn_time + timedelta(days=1)).isoformat(),
+    )
+
+    assert calls == 2
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+    assert projection["world_revision"] <= store.current_world_revision()
+    items = [
+        item
+        for slice_ in projection["slices"]
+        for item in slice_["items"]
+    ]
+    assert any(item["object_type"] == "dimension_curve_point" for item in items)
+
+
+def test_synthetic_summary_scheduler_rejects_sources_invalidated_during_generation(
+    tmp_path,
+):
+    db = tmp_path / "synthetic-summary-ledger-race.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    promise_event_at = datetime.now(timezone.utc) - timedelta(days=3)
+    peer = None
+
+    def generate(_prepared):
+        nonlocal peer
+        if peer is not None:
+            peer.record_promise(
+                description="synthetic_test_only Promise advances after Summary source preparation",
+                committed_at=promise_event_at + timedelta(minutes=1),
+            )
+            peer = None
+        return "synthetic_test_only Summary must not publish from invalidated Rapport sources"
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+        dimension_summary_handler=generate,
+    )
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    runtime.ai_self_tracker.record_promise(
+        description="synthetic_test_only first Promise seeds Summary window",
+        committed_at=promise_event_at,
+    )
+    peer._rapport_snapshot_reconciled_fingerprint = peer._rapport_promise_revision_fingerprint()
+    monkeypatch_peer = peer.record_rapport_snapshot
+    peer.record_rapport_snapshot = lambda **_kwargs: None
+    result = runtime.run_due_dimension_summaries(
+        now=promise_event_at + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=8,
+    )
+    peer.record_rapport_snapshot = monkeypatch_peer
+
+    assert result.failed
+    assert not result.commits
+    assert runtime.ai_self_tracker._rapport_snapshot_reconciliation_pending is False
+    current_points = runtime.ai_self_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert current_points[-1].metadata["active_promises"] == 2
+

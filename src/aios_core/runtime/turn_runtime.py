@@ -470,6 +470,11 @@ class FusedTurnRuntime:
                 source_subject_ids=(self.subject_id, self.ai_world.ai_subject_id),
                 source_admission=source_admission,
                 ai_self_owner_id=self.subject_id,
+                # Resolve lazily because AISelfMindTracker is constructed below;
+                # scheduler calls this only after runtime initialization.
+                source_snapshot_guard=(
+                    lambda: self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                ),
             )
         )
         self.periodic_review = PeriodicReviewService(
@@ -3024,8 +3029,9 @@ class FusedTurnRuntime:
     ) -> dict[str, Any]:
         start = datetime.fromisoformat(str(window_start).replace("Z", "+00:00"))
         end = datetime.fromisoformat(str(window_end).replace("Z", "+00:00"))
-        # Do not project a half-written Promise -> Rapport ledger in the live turn.
-        self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+        # A single pre-read barrier is insufficient: a peer may advance the
+        # owner-local Promise ledger while the index is being queried. Discard
+        # that projection and retry until both sides of selection share a token.
         projection_reader = AllDimensionsProjectionService(
             store=self._cutoff_store(),
             index=self.index,
@@ -3034,14 +3040,21 @@ class FusedTurnRuntime:
             source_admission=self._admit_memory_source,
             allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
         )
-        projection = projection_reader.project(
-            dimensions=dimensions,
-            window_start=start,
-            window_end=end,
-            query=query,
-            as_of=self._active_turn_time,
+        for _attempt in range(3):
+            before = self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+            projection = projection_reader.project(
+                dimensions=dimensions,
+                window_start=start,
+                window_end=end,
+                query=query,
+                as_of=self._active_turn_time,
+            )
+            after = self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+            if before == after:
+                return projection.model_dump(mode="json")
+        raise RuntimeError(
+            "AI-self Promise ledger kept changing during ALL_DIMENSIONS projection"
         )
-        return projection.model_dump(mode="json")
 
     def _search_hit_is_admitted(self, hit: Any) -> bool:
         """Apply one World-backed admission boundary to World and projection hits."""

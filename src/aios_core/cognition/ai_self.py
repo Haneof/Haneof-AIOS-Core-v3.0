@@ -394,20 +394,27 @@ class AISelfMindTracker:
         # reconciled.
         self._rapport_snapshot_reconciled_fingerprint = observed_fingerprint
 
-    def reconcile_pending_rapport_snapshot(self) -> None:
-        """Repair owner-local Promise projections before live reads, including peer writes."""
+    def reconcile_pending_rapport_snapshot(
+        self,
+    ) -> tuple[tuple[str, int], ...]:
+        """Repair owner-local Promise projections and return the reconciled ledger token.
+
+        Consumers use the returned fingerprint to fence source selection: if the
+        owner-local ledger changes while a projection is being prepared, they must
+        discard that selection and retry against the next reconciled token.
+        """
         for _attempt in range(3):
             current_fingerprint = self._rapport_promise_revision_fingerprint()
             if (
                 not self._rapport_snapshot_reconciliation_pending
                 and current_fingerprint == self._rapport_snapshot_reconciled_fingerprint
             ):
-                return
+                return current_fingerprint
             self._reconcile_latest_rapport_snapshot()
             latest_fingerprint = self._rapport_promise_revision_fingerprint()
             if latest_fingerprint == self._rapport_snapshot_reconciled_fingerprint:
                 self._rapport_snapshot_reconciliation_pending = False
-                return
+                return latest_fingerprint
             # A concurrent Promise writer advanced this owner during replay.
             # Keep the barrier pending and replay the newer ledger snapshot.
             self._rapport_snapshot_reconciliation_pending = True

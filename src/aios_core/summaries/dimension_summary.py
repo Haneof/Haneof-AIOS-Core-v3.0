@@ -217,6 +217,7 @@ class DimensionSummaryService:
         admission_subject_ids: Sequence[str] | None = None,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
         ai_self_owner_id: str | None = None,
+        source_snapshot_guard: Callable[[], object] | None = None,
     ) -> None:
         """``source_admission(object_id, object_type, payload) -> bool`` decides
         whether a candidate source may feed a summary. It is injected at
@@ -252,6 +253,9 @@ class DimensionSummaryService:
             summary_subject_ids=self.source_subject_ids,
         )
         self.source_admission = source_admission
+        # Runtime-owned live memory projections can provide a final owner-local
+        # reconciliation fence before a Summary publication CAS.
+        self.source_snapshot_guard = source_snapshot_guard
 
     def _summary_id(self, dimension: str, granularity: str,
                     start: datetime, end: datetime) -> str:
@@ -757,6 +761,12 @@ class DimensionSummaryService:
         generated_at: datetime,
     ) -> SummaryCommit:
         expected_world_revision = int(self.store.current_world_revision())
+        # Capture the publication lease before reconciliation. If the Promise
+        # ledger advanced since source preparation, recovery writes its current
+        # Rapport projection and invalidates this lease; if it advances after the
+        # guard, the concurrent write invalidates the same CAS.
+        if self.source_snapshot_guard is not None:
+            self.source_snapshot_guard()
         self._validate_dimension_lifecycle(prepared.dimension)
         self._validate_sources(prepared)
         text = content.strip()

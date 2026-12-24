@@ -144,6 +144,7 @@ class MultiScaleSummaryScheduler:
         dimension_source_caps: Mapping[str, int] | None = None,
         enable_daily_digest: bool = False,
         ai_self_owner_id: str | None = None,
+        source_snapshot_guard: Callable[[], object] | None = None,
     ) -> None:
         """Schedule single-dimension summaries and retire legacy cross-dimension digests.
 
@@ -160,6 +161,7 @@ class MultiScaleSummaryScheduler:
             raise ValueError("ai_self_owner_id must not be blank")
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
         self.dimension_source_caps = dict(dimension_source_caps or {})
+        self.source_snapshot_guard = source_snapshot_guard
         if enable_daily_digest:
             raise ValueError(
                 "cross-dimension daily digest is retired; use the read-only ALL_DIMENSIONS projection"
@@ -174,6 +176,7 @@ class MultiScaleSummaryScheduler:
             admission_subject_ids=self.source_subject_ids,
             source_admission=source_admission,
             ai_self_owner_id=self.ai_self_owner_id,
+            source_snapshot_guard=self.source_snapshot_guard,
         )
         self._summary_services: dict[str, DimensionSummaryService] = {
             subject_id: self.service
@@ -541,6 +544,7 @@ class MultiScaleSummaryScheduler:
                 admission_subject_ids=self.source_subject_ids,
                 source_admission=self._summary_source_admission,
                 ai_self_owner_id=self.ai_self_owner_id,
+                source_snapshot_guard=self.source_snapshot_guard,
             )
             self._summary_services[owner] = service
         return service
@@ -555,6 +559,30 @@ class MultiScaleSummaryScheduler:
             for item in (latest.get("source_refs") or [])
         )
         return existing == self._source_identity(prepared)
+
+    def _prepare_with_snapshot_guard(
+        self,
+        service: DimensionSummaryService,
+        **kwargs,
+    ) -> tuple[DimensionSummaryInput, object | None]:
+        """Select sources only across a stable owner-local AI-self ledger token."""
+        for _attempt in range(3):
+            before = (
+                self.source_snapshot_guard()
+                if self.source_snapshot_guard is not None
+                else None
+            )
+            prepared = service.prepare(**kwargs)
+            after = (
+                self.source_snapshot_guard()
+                if self.source_snapshot_guard is not None
+                else before
+            )
+            if before == after:
+                return prepared, after
+        raise RuntimeError(
+            "AI-self Promise ledger kept changing during Summary source selection"
+        )
 
     def run_due(
         self,
@@ -600,7 +628,12 @@ class MultiScaleSummaryScheduler:
         # lexically earlier owner's backlog from monopolizing every scheduler tick.
         pending_by_owner: dict[
             str,
-            list[tuple[DimensionSummaryService, DimensionSummaryInput, ScheduledSummaryJob]],
+            list[tuple[
+                DimensionSummaryService,
+                DimensionSummaryInput,
+                ScheduledSummaryJob,
+                object | None,
+            ]],
         ] = {}
 
         for scale_value in scales:
@@ -614,13 +647,16 @@ class MultiScaleSummaryScheduler:
                         dimension=dimension,
                         subject_id=owner,
                     ):
-                        prepared = service.prepare(
-                            dimension=dimension,
-                            granularity=scale.value,
-                            window_start=start,
-                            window_end=end,
-                            include_summary_sources=(scale is not SummaryScale.DAY),
-                            max_source_objects=self.dimension_source_caps.get(dimension),
+                        prepared, source_snapshot_fingerprint = (
+                            self._prepare_with_snapshot_guard(
+                                service,
+                                dimension=dimension,
+                                granularity=scale.value,
+                                window_start=start,
+                                window_end=end,
+                                include_summary_sources=(scale is not SummaryScale.DAY),
+                                max_source_objects=self.dimension_source_caps.get(dimension),
+                            )
                         )
                         job = ScheduledSummaryJob(
                             dimension=dimension,
@@ -656,7 +692,7 @@ class MultiScaleSummaryScheduler:
                             reason="summary source window changed; rebuilding from current sources",
                         )
                         pending_by_owner.setdefault(owner, []).append(
-                            (service, prepared, job)
+                            (service, prepared, job, source_snapshot_fingerprint)
                         )
 
         owner_order = tuple(sorted(pending_by_owner))
@@ -669,8 +705,51 @@ class MultiScaleSummaryScheduler:
                     truncated = True
                     break
 
-                service, prepared, job = owner_queue.pop(0)
+                service, prepared, job, prepared_snapshot_fingerprint = owner_queue.pop(0)
                 try:
+                    current_fingerprint = (
+                        self.source_snapshot_guard()
+                        if self.source_snapshot_guard is not None
+                        else prepared_snapshot_fingerprint
+                    )
+                    if current_fingerprint != prepared_snapshot_fingerprint:
+                        prepared, prepared_snapshot_fingerprint = (
+                            self._prepare_with_snapshot_guard(
+                                service,
+                                dimension=job.dimension,
+                                granularity=job.scale.value,
+                                window_start=job.window_start,
+                                window_end=job.window_end,
+                                include_summary_sources=(job.scale is not SummaryScale.DAY),
+                                max_source_objects=self.dimension_source_caps.get(job.dimension),
+                            )
+                        )
+                        job = ScheduledSummaryJob(
+                            dimension=job.dimension,
+                            scale=job.scale,
+                            window_start=job.window_start,
+                            window_end=job.window_end,
+                            source_count=len(prepared.sources),
+                        )
+                        if not prepared.sources:
+                            service.mark_stale_if_present(
+                                prepared,
+                                changed_at=current,
+                                reason="summary source window has no current admissible sources",
+                            )
+                            skipped_empty.append(job)
+                            continue
+                        if prepared.truncated:
+                            service.mark_stale_if_present(
+                                prepared,
+                                changed_at=current,
+                                reason="summary source window exceeds completeness cap",
+                            )
+                            truncated = True
+                            continue
+                        if self._unchanged(prepared):
+                            skipped_unchanged.append(job)
+                            continue
                     content = self.summary_handler(prepared)
                 except Exception as exc:  # noqa: BLE001
                     failed.append(
