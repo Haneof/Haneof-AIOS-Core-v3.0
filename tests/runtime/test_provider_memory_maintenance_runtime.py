@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import json
 import threading
-
-import pytest
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
+
+import pytest
 
 from aios_core.ai_world import AI_SELF_SUBJECT_ID, AIWorldDomain
 from aios_core.query.search import WorldSearchIndex
