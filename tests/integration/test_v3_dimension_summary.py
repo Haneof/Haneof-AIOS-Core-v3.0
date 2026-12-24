@@ -5,7 +5,11 @@ import pytest
 from aios_core.cleaning import GarbageReviewService
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
-from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.cleaning.admission import (
+    AI_SELF_MAINTENANCE_DIMENSION,
+    AI_SELF_SUBJECT_ID,
+    GarbageSourceAdmission,
+)
 from aios_core.contracts.enums import DimensionLifecycle, MaintenanceClass, ObjectType, SourceClass
 from aios_core.dimensions import (
     DimensionProposalRequest,
@@ -4332,4 +4336,113 @@ def test_synthetic_summary_writer_excludes_current_child_when_its_pinned_sources
     assert (day_rebuilt.object_id, day_rebuilt.revision) in {
         (source.object_id, source.revision)
         for source in week_after_rebuild.sources
+    }
+
+
+
+def test_synthetic_recursive_summary_writer_accepts_only_authorized_ai_self_child_owner(
+    tmp_path,
+):
+    db = tmp_path / "synthetic-ai-self-child-summary-owner.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    at = DAY + timedelta(hours=9)
+    first = Observation(
+        object_id="obs_synthetic_ai_self_child_owner_first",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(at),
+        learned_at=at,
+        recorded_at=at,
+        created_by="synthetic-test-ai-self-summary",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only AI-Self maintenance source",
+        metadata={
+            "dimension": AI_SELF_MAINTENANCE_DIMENSION,
+            "ai_self_owner_id": "user_1",
+        },
+    )
+    store.commit(
+        [first],
+        OperationRequest(
+            operation_name="test.synthetic_ai_self_child_summary.seed",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic owner-scoped AI-Self Summary source",
+            idempotency_key="synthetic-ai-self-child-owner:first",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    child_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+        admission_subject_ids=(AI_SELF_SUBJECT_ID,),
+        ai_self_owner_id="user_1",
+    )
+    child_input = child_service.prepare(
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    child = child_service.commit(
+        child_input,
+        content="synthetic_test_only AI-Self child Summary for user_1",
+        generated_at=DAY + timedelta(days=1),
+    )
+    child_payload = store.get_payload(child.object_id, revision=child.revision)
+
+    parent_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+        source_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        admission_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+        ai_self_owner_id="user_1",
+    )
+    assert AI_SELF_SUBJECT_ID in parent_service._allowed_source_subjects(
+        AI_SELF_MAINTENANCE_DIMENSION
+    )
+    assert parent_service._summary_source_snapshot_is_fresh(child_payload) is True
+
+    late_at = DAY + timedelta(hours=11)
+    late = Observation(
+        object_id="obs_synthetic_ai_self_child_owner_late",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(late_at),
+        learned_at=late_at,
+        recorded_at=late_at,
+        created_by="synthetic-test-ai-self-summary",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only late AI-Self source invalidates the child Summary",
+        metadata={
+            "dimension": AI_SELF_MAINTENANCE_DIMENSION,
+            "ai_self_owner_id": "user_1",
+        },
+    )
+    store.commit(
+        [late],
+        OperationRequest(
+            operation_name="test.synthetic_ai_self_child_summary.late_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="advance authorized AI-Self child source set",
+            idempotency_key="synthetic-ai-self-child-owner:late",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    assert parent_service._summary_source_snapshot_is_fresh(child_payload) is False
+    parent_input = parent_service.prepare(
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        granularity="week",
+        window_start=DAY - timedelta(days=6),
+        window_end=WINDOW_END,
+        include_summary_sources=True,
+    )
+    assert (child.object_id, child.revision) not in {
+        (source.object_id, source.revision)
+        for source in parent_input.sources
     }

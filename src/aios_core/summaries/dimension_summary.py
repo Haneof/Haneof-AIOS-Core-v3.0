@@ -417,9 +417,8 @@ class DimensionSummaryService:
         ).strip()
         if not dimension or dimension == "dim_unclassified":
             return False
-        if str(summary_payload.get("subject_id") or "") != self.subject_id:
-            return False
-        if self.subject_id not in self._allowed_source_subjects(dimension):
+        summary_owner = str(summary_payload.get("subject_id") or "")
+        if not summary_owner or summary_owner not in self._allowed_source_subjects(dimension):
             return False
         extent = summary_payload.get("summary_time")
         if not isinstance(extent, dict):
