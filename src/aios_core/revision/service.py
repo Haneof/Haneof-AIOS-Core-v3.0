@@ -150,9 +150,12 @@ class CognitionRevisionService:
         changed = as_utc(changed_at, "changed_at")
         current_world_revision = int(self.store.current_world_revision())
         target = request.target_ref
+        # A revision decision cannot target a Claim that was not yet known
+        # at that decision's historical knowledge cutoff.
         old_payload = self.store.get_payload(
             target.object_id,
             revision=target.revision,
+            knowledge_cutoff=changed,
         )
         if old_payload.get("object_type") != ObjectType.CLAIM.value:
             raise ValueError("target_ref must point to a Claim")

@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import SourceClass
 from aios_core.contracts.models import Observation
@@ -13,7 +15,7 @@ from aios_core.revision.service import (
     STATUS_RETRACTED,
     STATUS_REVIEW_REQUIRED,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 from aios_core.summaries.dimension_summary import DimensionSummaryService
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
@@ -419,7 +421,7 @@ def test_historical_revision_uses_decision_cutoff_after_later_garbage_confirmati
             confidence=0.8,
             dimension="dim:ai_user_understanding",
         ),
-        learned_at=NOW - timedelta(hours=90),
+        learned_at=NOW - timedelta(minutes=90),
     )
     review = GarbageReviewService(store=store, index=index, subject_id="user_1")
     candidate = review.submit_candidate(
@@ -453,3 +455,48 @@ def test_historical_revision_uses_decision_cutoff_after_later_garbage_confirmati
     assert GarbageSourceAdmission(store=store, subject_ids=("user_1",)).is_admitted(
         target.claim_id, "claim", latest
     ) is False
+
+
+def test_revision_rejects_target_not_yet_known_at_decision_cutoff(tmp_path):
+    db = tmp_path / "revision-target-not-yet-known.sqlite"
+    store = SQLiteWorldStore(db)
+    source = _observation(
+        "obs_revision_target_cutoff",
+        "evidence known before the target Claim",
+        NOW - timedelta(days=1),
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.revision_target_cutoff",
+            expected_world_revision=0,
+            reason="synthetic target cutoff boundary",
+            idempotency_key="revision-target-cutoff-seed",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    target = CognitionWritebackService(store=store, index=index).commit_claim(
+        ClaimWriteRequest(
+            content="Claim created after the proposed revision decision",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=0.8,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(minutes=60),
+    )
+
+    with pytest.raises(StoreError):
+        CognitionRevisionService(store=store, index=index).apply(
+            ClaimRevisionRequest(
+                target_ref=ObjectRef(object_id=target.claim_id, revision=1),
+                mode="revise",
+                reason="decision precedes target existence",
+                evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+                replacement_content="must not be written",
+            ),
+            changed_at=NOW - timedelta(minutes=90),
+        )
+
+    assert store.get_payload(target.claim_id)["revision"] == 1
