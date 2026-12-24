@@ -441,11 +441,15 @@ class GarbageSourceAdmission:
                 # Claim cites User dialogue as evidence, retracting that AI-Self Claim
                 # must not hide independently owned User Observations.
                 for source_id, source_revision in declared_refs:
-                    source_payload = self.store.get_payload(
+                    source_payload = self._read_payload_for_admission(
                         source_id,
                         revision=source_revision,
                         knowledge_cutoff=knowledge_cutoff,
                     )
+                    if source_payload is None:
+                        raise ValueError(
+                            "confirmed garbage source disappeared from its pinned revision"
+                        )
                     if str(source_payload.get("subject_id") or "") == subject_id:
                         excluded.add((source_id, source_revision))
                 excluded.add((claim.object_id, claim.revision - 1))
