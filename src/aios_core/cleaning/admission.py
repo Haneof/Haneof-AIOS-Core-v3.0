@@ -877,11 +877,12 @@ class GarbageSourceAdmission:
             self._claim_exclusion_cache[key] = True
             return True
 
+        # Positive support determines whether a Claim may enter memory. Counter
+        # EvidenceSets are explicitly negative/audit lineage: they remain
+        # inspectable through compare_claims even when they cite confirmed garbage.
+        # They never become positive support through this path.
         evidence_refs: dict[tuple[str, int], ObjectRef] = {}
-        for evidence_ref in (
-            *claim.support_evidence_set_refs,
-            *claim.counter_evidence_set_refs,
-        ):
+        for evidence_ref in claim.support_evidence_set_refs:
             if evidence_ref.revision is None:
                 self._claim_exclusion_cache[key] = True
                 return True
