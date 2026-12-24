@@ -734,21 +734,26 @@ class GarbageSourceAdmission:
             self._evidence_exclusion_cache[key] = True
             return True
 
-        refs = (
+        source_refs = (
             *evidence.member_refs,
             *evidence.support_refs,
             *evidence.counter_refs,
             *evidence.context_refs,
+        )
+        # A selector may describe how to find evidence, but dimension refs are
+        # not the selected evidence itself. Selector-only EvidenceSets have no
+        # durable source closure and must not be exposed as grounded memory.
+        if not source_refs:
+            self._evidence_exclusion_cache[key] = True
+            return True
+        refs = (
+            *source_refs,
             *(
                 evidence.selector.dimension_refs
                 if evidence.selector is not None
                 else ()
             ),
         )
-        # An unresolvable selector is not a durable, inspectable evidence closure.
-        if not refs:
-            self._evidence_exclusion_cache[key] = True
-            return True
 
         visiting.add(key)
         excluded = False
