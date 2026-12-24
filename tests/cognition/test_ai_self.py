@@ -1349,7 +1349,7 @@ def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(t
     with pytest.raises(ValueError, match="not yet known"):
         tracker._validate_pinned_context_evidence(
             ObjectRef(object_id=evidence.object_id, revision=1),
-            known_at=audit_at - timedelta(seconds=1),
+            known_at=learned_at - timedelta(microseconds=1),
         )
     with pytest.raises(ValueError, match="source admission policy"):
         tracker._validate_pinned_context_evidence(
