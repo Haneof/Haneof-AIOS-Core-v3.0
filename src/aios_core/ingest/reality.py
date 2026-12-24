@@ -8,6 +8,7 @@ infers personality, emotion, intent, relationships or higher-level user meaning.
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass, fields as dataclass_fields, is_dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
@@ -179,6 +180,67 @@ def _digest_payload(value: Any) -> str:
     return hashlib.sha256(
         canonical_json_dumps(value).encode("utf-8")
     ).hexdigest()
+
+
+def _failure_identity_digest(value: Any) -> str:
+    """Hash a JSON-safe representation of rejected input; never persist raw content."""
+    active: set[int] = set()
+
+    def normalize(item: Any, depth: int = 0) -> Any:
+        if depth > 16:
+            return {"type": type(item).__name__, "truncated": True}
+        if item is None or isinstance(item, (str, bool, int)):
+            return item
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return {"non_finite": repr(item)}
+            return item
+        if isinstance(item, datetime):
+            return item.isoformat()
+        if isinstance(item, (bytes, bytearray, memoryview)):
+            raw = bytes(item)
+            return {
+                "binary_sha256": hashlib.sha256(raw).hexdigest(),
+                "binary_length": len(raw),
+            }
+        if isinstance(item, BaseModel):
+            try:
+                item = item.model_dump(mode="python", round_trip=True)
+            except Exception:
+                return {"type": type(item).__name__}
+        if is_dataclass(item) and not isinstance(item, type):
+            item = {
+                field.name: getattr(item, field.name)
+                for field in dataclass_fields(item)
+            }
+        if isinstance(item, Mapping):
+            marker = id(item)
+            if marker in active:
+                return {"type": "mapping", "cycle": True}
+            active.add(marker)
+            try:
+                entries = sorted(
+                    (str(key), normalize(child, depth + 1))
+                    for key, child in item.items()
+                )
+                return {key: child for key, child in entries}
+            finally:
+                active.remove(marker)
+        if isinstance(item, (list, tuple)):
+            marker = id(item)
+            if marker in active:
+                return {"type": type(item).__name__, "cycle": True}
+            active.add(marker)
+            try:
+                return [normalize(child, depth + 1) for child in item]
+            finally:
+                active.remove(marker)
+        if isinstance(item, (set, frozenset)):
+            normalized = [normalize(child, depth + 1) for child in item]
+            return sorted(normalized, key=canonical_json_dumps)
+        return {"type": f"{type(item).__module__}.{type(item).__qualname__}"}
+
+    return _digest_payload(normalize(value))
 
 
 class SourceAdapterSpec(BaseModel):
@@ -924,8 +986,18 @@ class RealityIngestService:
         failure_time: datetime,
         error: Exception,
         fallback_location: str,
+        identity_digest: str | None = None,
     ) -> IngestFailureReceipt:
         """Persist a rejected typed-adapter input without creating a fact Observation."""
+        field_errors = list(self._validation_failure_fields(
+            error,
+            fallback_location=fallback_location,
+        ))
+        if identity_digest is not None:
+            field_errors.append({
+                "location": "$input",
+                "type": f"sha256:{identity_digest}",
+            })
         return self.record_failure(
             spec,
             external_record_id=external_record_id,
@@ -933,44 +1005,63 @@ class RealityIngestService:
             occurred_at=failure_time,
             source_locator=source_locator,
             error_type=type(error).__name__,
-            field_errors=self._validation_failure_fields(
-                error,
-                fallback_location=fallback_location,
-            ),
+            field_errors=field_errors,
         )
 
     def ingest_media_descriptor(
         self,
         spec: SourceAdapterSpec,
-        record: MediaDescriptorRecord,
+        record: MediaDescriptorRecord | Mapping[str, Any],
     ) -> IngestReceipt | IngestFailureReceipt:
         spec = self._validated_spec(spec)
+        raw_record = (
+            record.model_dump(mode="python", round_trip=True)
+            if isinstance(record, MediaDescriptorRecord)
+            else record
+        )
         try:
-            record = self._validated_media_record(record)
-        except ValidationError as exc:
-            raw_id = getattr(record, "external_record_id", None)
+            record = self._validated_media_record(raw_record)
+        except (ValidationError, TypeError, ValueError) as exc:
+            identity_digest = _failure_identity_digest(raw_record)
+            raw_id = (
+                raw_record.get("external_record_id")
+                if isinstance(raw_record, Mapping)
+                else None
+            )
             external_id = (
                 raw_id.strip()
                 if isinstance(raw_id, str) and raw_id.strip()
                 else _stable_id(
                     "invalid_media_descriptor",
                     spec.adapter_id,
-                    type(record).__name__,
+                    identity_digest,
                 )
             )
-            raw_revision = getattr(record, "external_revision", "1")
+            raw_revision = (
+                raw_record.get("external_revision", "1")
+                if isinstance(raw_record, Mapping)
+                else "1"
+            )
             external_revision = (
                 raw_revision.strip()
                 if isinstance(raw_revision, str) and raw_revision.strip()
                 else "<invalid>"
             )
-            raw_locator = getattr(record, "source_locator", None)
+            raw_locator = (
+                raw_record.get("source_locator")
+                if isinstance(raw_record, Mapping)
+                else None
+            )
             source_locator = (
                 raw_locator.strip()
                 if isinstance(raw_locator, str) and raw_locator.strip()
                 else None
             )
-            raw_received_at = getattr(record, "received_at", None)
+            raw_received_at = (
+                raw_record.get("received_at")
+                if isinstance(raw_record, Mapping)
+                else None
+            )
             try:
                 failure_at = (
                     as_utc(raw_received_at, "received_at")
@@ -987,6 +1078,7 @@ class RealityIngestService:
                 failure_time=failure_at,
                 error=exc,
                 fallback_location="media_descriptor",
+                identity_digest=identity_digest,
             )
         value = record.descriptor.strip()
         if record.object_facts:
@@ -1019,14 +1111,22 @@ class RealityIngestService:
         spec: SourceAdapterSpec,
         *,
         series_id: str,
-        samples: Sequence[NumericSample],
-        policy: MechanicalSeriesPolicy,
+        samples: Sequence[NumericSample | Mapping[str, Any]],
+        policy: MechanicalSeriesPolicy | Mapping[str, Any],
         unit: str | None = None,
         received_at: datetime | None = None,
     ) -> MechanicalSeriesReceipt | IngestFailureReceipt:
         """Validate a numeric batch and durably audit rejected input before compression."""
         spec = self._validated_spec(spec)
+        safe_samples = (
+            list(samples)
+            if isinstance(samples, Sequence)
+            and not isinstance(samples, (str, bytes, bytearray))
+            else {"input_type": type(samples).__name__}
+        )
         try:
+            if not isinstance(samples, Sequence) or isinstance(samples, (str, bytes, bytearray)):
+                raise ValueError("samples must be a sequence of numeric records")
             validated_policy = self._validated_policy(policy)
             validated_samples = tuple(
                 self._validated_sample(sample) for sample in samples
@@ -1059,23 +1159,33 @@ class RealityIngestService:
                     )
                 seen_ids.add(sample.external_record_id)
         except (ValidationError, ValueError, TypeError) as exc:
+            identity_digest = _failure_identity_digest({
+                "samples": safe_samples,
+                "policy": policy,
+                "unit": unit,
+                "series_id": series_id,
+                "error": str(exc),
+            })
             raw_series_id = (
                 series_id.strip()
                 if isinstance(series_id, str) and series_id.strip()
                 else _stable_id(
                     "invalid_numeric_series",
                     spec.adapter_id,
-                    len(samples) if isinstance(samples, Sequence) else "unknown",
+                    identity_digest,
                 )
             )
-            raw_locator = next(
-                (
-                    item.source_locator
-                    for item in samples
-                    if isinstance(item, NumericSample) and item.source_locator
-                ),
-                None,
-            ) if isinstance(samples, Sequence) else None
+            raw_locator = None
+            if isinstance(safe_samples, list):
+                for item in safe_samples:
+                    candidate = (
+                        item.get("source_locator")
+                        if isinstance(item, Mapping)
+                        else getattr(item, "source_locator", None)
+                    )
+                    if isinstance(candidate, str) and candidate.strip():
+                        raw_locator = candidate.strip()
+                        break
             try:
                 failure_at = (
                     as_utc(received_at, "received_at")
@@ -1092,6 +1202,7 @@ class RealityIngestService:
                 failure_time=failure_at,
                 error=exc,
                 fallback_location="numeric_series",
+                identity_digest=identity_digest,
             )
 
         return self._ingest_numeric_series_validated(
