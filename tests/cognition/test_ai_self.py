@@ -1878,3 +1878,93 @@ def test_ai_self_rapport_legacy_point_id_is_reused_only_for_matching_owner(tmp_p
     assert legacy_id in restarted_ids_a and isolated.point_id not in restarted_ids_a
     assert isolated.point_id in restarted_ids_b and legacy_id not in restarted_ids_b
 
+
+def test_ai_self_rapport_restart_replays_intermediate_revisions_per_owner(tmp_path):
+    """Synthetic shared-world replay: one owner's fulfilment must not taint the other's history."""
+    store = SQLiteWorldStore(tmp_path / "two-owner-rapport-interrupted-replay.sqlite")
+    tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
+    # Simulate both processes stopping after Claim writes but before curve snapshots.
+    tracker_a.record_rapport_snapshot = lambda **_kwargs: None
+    tracker_b.record_rapport_snapshot = lambda **_kwargs: None
+
+    event_base = datetime.now(timezone.utc)
+    promise_a = tracker_a.record_promise(
+        description="Synthetic same-event Promise for owner-isolated replay.",
+        committed_at=event_base,
+    )
+    promise_b = tracker_b.record_promise(
+        description="Synthetic same-event Promise for owner-isolated replay.",
+        committed_at=event_base,
+    )
+    claim_a_v1 = store.get_payload(promise_a.promise_id, revision=1)
+    claim_b_v1 = store.get_payload(promise_b.promise_id, revision=1)
+    fulfilled_a = tracker_a.fulfill_promise(
+        promise_id=promise_a.promise_id,
+        fulfilment_note="Synthetic user_1-only fulfilment before restart.",
+        fulfilled_at=event_base + timedelta(minutes=5),
+    )
+    claim_a_v2 = store.get_payload(promise_a.promise_id, revision=fulfilled_a.revision)
+    assert store.list_payloads(
+        object_type=ObjectType.DIMENSION_CURVE_POINT,
+        subject_id="ai_agent_self",
+    ) == []
+
+    restarted_a = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_1")
+    points_a = restarted_a.dimension_curves.query_points("dim:ai_rapport_depth", ascending=True)
+    assert [point.value for point in points_a] == pytest.approx([0.45, 0.6])
+    assert all(point.metadata["ai_self_owner_id"] == "user_1" for point in points_a)
+
+    restarted_b = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_2")
+    points_b = restarted_b.dimension_curves.query_points("dim:ai_rapport_depth", ascending=True)
+    assert [point.value for point in points_b] == pytest.approx([0.45])
+    assert all(point.metadata["ai_self_owner_id"] == "user_2" for point in points_b)
+
+    def assert_revision_sources(points, expected_promise_id, expected_owner, expected_revisions, expected_claims):
+        assert len(points) == len(expected_revisions)
+        for point, expected_revision, claim in zip(points, expected_revisions, expected_claims):
+            assert point.source_evidence_set_ref is not None
+            evidence = store.get_payload(
+                point.source_evidence_set_ref.object_id,
+                revision=point.source_evidence_set_ref.revision,
+            )
+            assert {
+                (item["object_id"], item["revision"])
+                for item in evidence["member_refs"]
+            } == {(expected_promise_id, expected_revision)}
+            source_claim = store.get_payload(expected_promise_id, revision=expected_revision)
+            assert source_claim["metadata"]["target_user_id"] == expected_owner
+            expected_known_at = datetime.fromisoformat(
+                claim["learned_at"].replace("Z", "+00:00")
+            )
+            assert datetime.fromisoformat(
+                evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+            ) == expected_known_at
+
+    assert_revision_sources(
+        points_a,
+        promise_a.promise_id,
+        "user_1",
+        (1, 2),
+        (claim_a_v1, claim_a_v2),
+    )
+    assert_revision_sources(
+        points_b,
+        promise_b.promise_id,
+        "user_2",
+        (1,),
+        (claim_b_v1,),
+    )
+    assert {point.object_id for point in points_a}.isdisjoint(
+        {point.object_id for point in points_b}
+    )
+
+    # A second restart is idempotent and preserves each owner's distinct history.
+    again_a = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_1")
+    again_b = AISelfMindTracker(store=SQLiteWorldStore(store.db_path), user_subject_id="user_2")
+    assert [point.object_id for point in again_a.dimension_curves.query_points("dim:ai_rapport_depth", ascending=True)] == [
+        point.object_id for point in points_a
+    ]
+    assert [point.object_id for point in again_b.dimension_curves.query_points("dim:ai_rapport_depth", ascending=True)] == [
+        point.object_id for point in points_b
+    ]
