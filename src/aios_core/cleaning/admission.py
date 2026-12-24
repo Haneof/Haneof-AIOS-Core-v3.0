@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Iterable, Mapping
 
-from aios_core.contracts.enums import GarbageReviewState, ObjectType
+from aios_core.contracts.enums import ErrorCode, GarbageReviewState, ObjectType
 from aios_core.contracts.models import (
     Claim,
     Dependency,
@@ -22,7 +22,7 @@ from aios_core.contracts.models import (
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import as_utc
 from aios_core.query.search import derive_dimension
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 
 AI_SELF_SUBJECT_ID = "ai_agent_self"
@@ -85,6 +85,31 @@ class GarbageSourceAdmission:
         self._summary_exclusion_cache: dict[tuple[str, int], bool] = {}
         self._claim_exclusion_cache: dict[tuple[str, int], bool] = {}
         self._evidence_exclusion_cache: dict[tuple[str, int], bool] = {}
+
+    def _read_payload_for_admission(
+        self,
+        object_id: str,
+        *,
+        revision: int | None = None,
+        knowledge_cutoff: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Read a pinned provenance object without caching infrastructure faults.
+
+        A missing immutable object/revision is a durable provenance failure and
+        therefore excludes the dependent memory. Other storage errors are not
+        semantic evidence that the source is garbage: propagate them so a transient
+        read failure cannot poison the same-World-revision admission cache.
+        """
+        try:
+            return self.store.get_payload(
+                object_id,
+                revision=revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return None
+            raise
 
     def _dependencies(
         self,
@@ -567,13 +592,12 @@ class GarbageSourceAdmission:
         conversation_turn_roles: dict[int, set[str]] = {}
         try:
             for source_id, source_revision in declared_refs:
-                try:
-                    source = self.store.get_payload(
-                        source_id,
-                        revision=source_revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                except Exception:
+                source = self._read_payload_for_admission(
+                    source_id,
+                    revision=source_revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if source is None:
                     excluded = True
                     break
                 if str(source.get("subject_id") or "") not in allowed_source_subjects:
@@ -673,12 +697,11 @@ class GarbageSourceAdmission:
                 # The full nested provenance closure is checked below after
                 # confirming this pinned source is still its owner's current revision.
                 # A source must still be the latest revision at this knowledge cut.
-                try:
-                    latest_source = self.store.get_payload(
-                        source_id,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                except Exception:
+                latest_source = self._read_payload_for_admission(
+                    source_id,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if latest_source is None:
                     excluded = True
                     break
                 if int(latest_source.get("revision") or 0) != source_revision:
@@ -769,13 +792,12 @@ class GarbageSourceAdmission:
                 if dimension_ref.revision is None:
                     excluded = True
                     break
-                try:
-                    dimension_payload = self.store.get_payload(
-                        dimension_ref.object_id,
-                        revision=dimension_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                except Exception:
+                dimension_payload = self._read_payload_for_admission(
+                    dimension_ref.object_id,
+                    revision=dimension_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if dimension_payload is None:
                     excluded = True
                     break
                 if (
@@ -798,13 +820,12 @@ class GarbageSourceAdmission:
                 if ref_key in seen:
                     continue
                 seen.add(ref_key)
-                try:
-                    source = self.store.get_payload(
-                        ref.object_id,
-                        revision=ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                except Exception:
+                source = self._read_payload_for_admission(
+                    ref.object_id,
+                    revision=ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if source is None:
                     excluded = True
                     break
                 source_type = str(source.get("object_type") or "")
@@ -897,28 +918,36 @@ class GarbageSourceAdmission:
             self._claim_exclusion_cache[key] = True
             return True
         try:
+            pinned_sources: list[ObjectRef] = []
             for raw_ref in raw_source_refs:
                 source_ref = SourceRef.model_validate(raw_ref)
                 if source_ref.revision is None:
                     self._claim_exclusion_cache[key] = True
                     return True
-                pinned = ObjectRef(
-                    object_id=source_ref.object_id,
-                    revision=source_ref.revision,
+                pinned_sources.append(
+                    ObjectRef(
+                        object_id=source_ref.object_id,
+                        revision=source_ref.revision,
+                    )
                 )
-                source_payload = self.store.get_payload(
-                    pinned.object_id,
-                    revision=pinned.revision,
-                    knowledge_cutoff=knowledge_cutoff,
-                )
-                source_key = (pinned.object_id, pinned.revision)
-                if str(source_payload.get("object_type") or "") == ObjectType.EVIDENCE_SET.value:
-                    evidence_refs[source_key] = pinned
-                else:
-                    direct_source_refs[source_key] = pinned
         except Exception:
             self._claim_exclusion_cache[key] = True
             return True
+
+        for pinned in pinned_sources:
+            source_payload = self._read_payload_for_admission(
+                pinned.object_id,
+                revision=pinned.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if source_payload is None:
+                self._claim_exclusion_cache[key] = True
+                return True
+            source_key = (pinned.object_id, pinned.revision)
+            if str(source_payload.get("object_type") or "") == ObjectType.EVIDENCE_SET.value:
+                evidence_refs[source_key] = pinned
+            else:
+                direct_source_refs[source_key] = pinned
 
         # Legacy Claims with no durable evidence/source refs remain readable.
         if not evidence_refs and not direct_source_refs:
@@ -929,13 +958,12 @@ class GarbageSourceAdmission:
             if source_ref.revision is None:
                 return True
             source_key = (source_ref.object_id, source_ref.revision)
-            try:
-                source_payload = self.store.get_payload(
-                    source_ref.object_id,
-                    revision=source_ref.revision,
-                    knowledge_cutoff=knowledge_cutoff,
-                )
-            except Exception:
+            source_payload = self._read_payload_for_admission(
+                source_ref.object_id,
+                revision=source_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if source_payload is None:
                 return True
             source_subject = str(source_payload.get("subject_id") or "")
             source_type = str(source_payload.get("object_type") or "")
@@ -982,12 +1010,15 @@ class GarbageSourceAdmission:
                 if evidence_key in seen_evidence_refs:
                     continue
                 seen_evidence_refs.add(evidence_key)
+                evidence_payload = self._read_payload_for_admission(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if evidence_payload is None:
+                    excluded = True
+                    break
                 try:
-                    evidence_payload = self.store.get_payload(
-                        evidence_ref.object_id,
-                        revision=evidence_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
                     evidence = EvidenceSet.model_validate(evidence_payload)
                 except Exception:
                     excluded = True
@@ -1103,17 +1134,19 @@ class GarbageSourceAdmission:
         for raw_ref in raw_refs:
             try:
                 parsed = SourceRef.model_validate(raw_ref)
-                if parsed.revision is None:
-                    return True
-                ref_key = (parsed.object_id, int(parsed.revision))
-                if ref_key in self._excluded or ref_key in visiting:
-                    return True
-                source = self.store.get_payload(
-                    parsed.object_id,
-                    revision=parsed.revision,
-                    knowledge_cutoff=knowledge_cutoff,
-                )
             except Exception:
+                return True
+            if parsed.revision is None:
+                return True
+            ref_key = (parsed.object_id, int(parsed.revision))
+            if ref_key in self._excluded or ref_key in visiting:
+                return True
+            source = self._read_payload_for_admission(
+                parsed.object_id,
+                revision=parsed.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if source is None:
                 return True
 
             source_type = str(source.get("object_type") or "")
