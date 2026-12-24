@@ -2508,3 +2508,60 @@ def test_current_mind_summary_read_repairs_pending_rapport_without_retroactive_h
     assert len(current["rapport_history"]) == 1
     assert tracker._rapport_snapshot_reconciliation_pending is False
     assert len(tracker.dimension_curves.query_points("dim:ai_rapport_depth")) == 1
+
+
+def test_same_tracker_cancellation_retry_repairs_interrupted_rapport_revision(tmp_path, monkeypatch):
+    store = SQLiteWorldStore(tmp_path / "same-tracker-cancel-retry.sqlite")
+    tracker = AISelfMindTracker(store=store)
+    event_at = datetime.now(timezone.utc)
+    promise = tracker.record_promise(
+        description="Synthetic Promise whose cancellation projection is interrupted.",
+        committed_at=event_at,
+    )
+    original_record_point = tracker.dimension_curves.record_point
+    failures = 0
+
+    def fail_curve_write_once(**kwargs):
+        nonlocal failures
+        if failures == 0:
+            failures += 1
+            raise RuntimeError("synthetic interruption after durable cancellation revision")
+        return original_record_point(**kwargs)
+
+    monkeypatch.setattr(tracker.dimension_curves, "record_point", fail_curve_write_once)
+    cancelled_at = event_at + timedelta(minutes=7)
+    reason = "Synthetic cancellation requested before completion."
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        tracker.cancel_promise(
+            promise_id=promise.promise_id,
+            cancellation_reason=reason,
+            cancelled_at=cancelled_at,
+        )
+
+    persisted = store.get_payload(promise.promise_id)
+    assert persisted["revision"] == 2
+    assert persisted["metadata"]["promise_status"] == PromiseStatus.CANCELLED.value
+    assert len(tracker.dimension_curves.query_points("dim:ai_rapport_depth")) == 1
+
+    replay = tracker.cancel_promise(
+        promise_id=promise.promise_id,
+        cancellation_reason=reason,
+        cancelled_at=cancelled_at,
+    )
+    assert replay.revision == 2
+    assert replay.status is PromiseStatus.CANCELLED
+    points = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(points) == 2
+    assert points[0].point_time == event_at
+    assert points[1].point_time == cancelled_at
+    assert points[1].source_evidence_set_ref is not None
+    evidence = store.get_payload(
+        points[1].source_evidence_set_ref.object_id,
+        revision=points[1].source_evidence_set_ref.revision,
+    )
+    assert {(ref["object_id"], ref["revision"]) for ref in evidence["member_refs"]} == {
+        (promise.promise_id, 2)
+    }
