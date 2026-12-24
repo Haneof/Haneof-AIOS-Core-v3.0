@@ -3878,6 +3878,43 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
         source_class=SourceClass.USER,
         tag="selector-only-evidence-set",
     )
+
+    clean_source = _observation(
+        store,
+        "obs_c14_selector_dimension_not_evidence",
+        value="Synthetic clean observation used only to test selector dimension typing.",
+        dimension="dim:test",
+        source_class=SourceClass.SENSOR,
+        at=NOW + timedelta(minutes=15),
+    )
+    invalid_selector_evidence = EvidenceSet(
+        object_id="evs_c14_selector_dimension_not_evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW + timedelta(minutes=16)),
+        learned_at=NOW + timedelta(minutes=16),
+        recorded_at=NOW + timedelta(minutes=16),
+        created_by="test:c14-selector-only",
+        purpose="Dimension refs must identify DimensionDefinition objects, not observations.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=NOW + timedelta(minutes=16),
+            world_revision=int(store.current_world_revision()),
+        ),
+        member_refs=[clean_source],
+        selector=EvidenceSelector(
+            selector_type="synthetic_dimension_filter",
+            subject_id="user_1",
+            time_range=TemporalExtent.point(NOW),
+            dimension_refs=[clean_source],
+            algorithm_version="test.v1",
+        ),
+        selection_method="test.selector_dimension_not_evidence.v1",
+    )
+    _commit(
+        store,
+        [invalid_selector_evidence],
+        source_class=SourceClass.USER,
+        tag="selector-dimension-not-evidence",
+    )
     index.catch_up()
 
     # A historical turn replay or a second model pass cannot write a new Claim
@@ -3953,6 +3990,11 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._inspect_world_object(
             selector_only.object_id,
+            revision=1,
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._inspect_world_object(
+            invalid_selector_evidence.object_id,
             revision=1,
         )
     assert ai_world_claim.claim.claim_id not in {
