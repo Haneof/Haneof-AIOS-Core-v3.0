@@ -83,6 +83,7 @@ class GarbageSourceAdmission:
         self._knowledge_cutoff: datetime | None = None
         self._excluded: frozenset[tuple[str, int]] = frozenset()
         self._summary_exclusion_cache: dict[tuple[str, int], bool] = {}
+        self._claim_exclusion_cache: dict[tuple[str, int], bool] = {}
 
     def _dependencies(
         self,
@@ -404,6 +405,7 @@ class GarbageSourceAdmission:
 
         self._excluded = frozenset(excluded)
         self._summary_exclusion_cache.clear()
+        self._claim_exclusion_cache.clear()
         self._world_revision = world_revision
         self._knowledge_cutoff = knowledge_cutoff
 
@@ -630,6 +632,138 @@ class GarbageSourceAdmission:
         self._summary_exclusion_cache[key] = excluded
         return excluded
 
+    def _claim_is_excluded(
+        self,
+        *,
+        object_id: str,
+        revision: int,
+        payload: dict[str, Any],
+        visiting: set[tuple[str, int]],
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Reject Claims whose pinned EvidenceSet closure contains excluded sources."""
+        key = (object_id, revision)
+        if key in self._excluded:
+            return True
+        cached = self._claim_exclusion_cache.get(key)
+        if cached is not None:
+            return cached
+        if key in visiting:
+            self._claim_exclusion_cache[key] = True
+            return True
+        try:
+            claim = Claim.model_validate(payload)
+        except Exception:
+            self._claim_exclusion_cache[key] = True
+            return True
+
+        evidence_refs = (
+            *claim.support_evidence_set_refs,
+            *claim.counter_evidence_set_refs,
+        )
+        # Keep legacy Claims without evidence-set pointers readable. Where an
+        # exact closure exists, every nested pinned source must remain admitted.
+        if not evidence_refs:
+            self._claim_exclusion_cache[key] = False
+            return False
+
+        visiting.add(key)
+        excluded = False
+        try:
+            seen_evidence_refs: set[tuple[str, int]] = set()
+            for evidence_ref in evidence_refs:
+                if evidence_ref.revision is None:
+                    excluded = True
+                    break
+                evidence_key = (evidence_ref.object_id, evidence_ref.revision)
+                if evidence_key in seen_evidence_refs:
+                    continue
+                seen_evidence_refs.add(evidence_key)
+                try:
+                    evidence_payload = self.store.get_payload(
+                        evidence_ref.object_id,
+                        revision=evidence_ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                    evidence = EvidenceSet.model_validate(evidence_payload)
+                except Exception:
+                    excluded = True
+                    break
+                if (
+                    evidence_payload.get("object_type") != ObjectType.EVIDENCE_SET.value
+                    or evidence.subject_id != claim.subject_id
+                    or evidence.stale
+                ):
+                    excluded = True
+                    break
+                source_refs = (
+                    *evidence.member_refs,
+                    *evidence.support_refs,
+                    *evidence.counter_refs,
+                    *evidence.context_refs,
+                )
+                if not source_refs:
+                    # Selector-only sets do not expose the exact source closure
+                    # needed to re-evaluate admission of an existing Claim.
+                    excluded = True
+                    break
+                seen_source_refs: set[tuple[str, int]] = set()
+                for source_ref in source_refs:
+                    if source_ref.revision is None:
+                        excluded = True
+                        break
+                    source_key = (source_ref.object_id, source_ref.revision)
+                    if source_key in seen_source_refs:
+                        continue
+                    seen_source_refs.add(source_key)
+                    try:
+                        source_payload = self.store.get_payload(
+                            source_ref.object_id,
+                            revision=source_ref.revision,
+                            knowledge_cutoff=knowledge_cutoff,
+                        )
+                    except Exception:
+                        excluded = True
+                        break
+                    source_subject = str(source_payload.get("subject_id") or "")
+                    source_type = str(source_payload.get("object_type") or "")
+                    if source_subject not in self.subject_ids:
+                        excluded = True
+                        break
+                    if self._is_mechanical_ingest_failure(source_type, source_payload):
+                        excluded = True
+                        break
+                    if source_key in self._excluded:
+                        excluded = True
+                        break
+                    if source_type == ObjectType.SUMMARY.value:
+                        if self._summary_is_excluded(
+                            object_id=source_ref.object_id,
+                            revision=source_ref.revision,
+                            payload=source_payload,
+                            visiting=visiting,
+                            knowledge_cutoff=knowledge_cutoff,
+                        ):
+                            excluded = True
+                            break
+                    elif source_type == ObjectType.CLAIM.value:
+                        if self._claim_is_excluded(
+                            object_id=source_ref.object_id,
+                            revision=source_ref.revision,
+                            payload=source_payload,
+                            visiting=visiting,
+                            knowledge_cutoff=knowledge_cutoff,
+                        ):
+                            excluded = True
+                            break
+                if excluded:
+                    break
+        finally:
+            visiting.discard(key)
+
+        self._claim_exclusion_cache[key] = excluded
+        return excluded
+
     def is_admitted(
         self,
         object_id: str,
@@ -658,6 +792,14 @@ class GarbageSourceAdmission:
             return False
         if str(object_type) == ObjectType.SUMMARY.value:
             return not self._summary_is_excluded(
+                object_id=object_id,
+                revision=source_revision,
+                payload=payload,
+                visiting=set(),
+                knowledge_cutoff=cutoff,
+            )
+        if str(object_type) == ObjectType.CLAIM.value:
+            return not self._claim_is_excluded(
                 object_id=object_id,
                 revision=source_revision,
                 payload=payload,
