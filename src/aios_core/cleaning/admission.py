@@ -9,7 +9,7 @@ caller-controlled metadata flags.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from aios_core.contracts.enums import GarbageReviewState, ObjectType
 from aios_core.contracts.models import (
@@ -1077,6 +1077,10 @@ class GarbageSourceAdmission:
         "dependent_ref",
         "dependency_ref",
         "record_refs",
+        "positive_case_refs",
+        "negative_case_refs",
+        "target_claim_ref",
+        "retraction_claim_ref",
     )
 
     def _referenced_objects_are_excluded(
