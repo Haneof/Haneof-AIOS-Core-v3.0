@@ -4498,3 +4498,246 @@ def test_synthetic_recursive_summary_writer_accepts_only_authorized_ai_self_chil
         (source.object_id, source.revision)
         for source in parent_input.sources
     }
+
+
+
+def test_synthetic_scheduler_stales_nested_child_on_failure_then_rebuilds_parent_with_fresh_child(
+    tmp_path,
+):
+    store, index, _ingest = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    day_prepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    initial_child = service.commit(
+        day_prepared,
+        content="synthetic_test_only initial day child Summary",
+        generated_at=DAY + timedelta(days=1),
+    )
+    week_start = DAY - timedelta(days=6)
+    week_prepared = service.prepare(
+        dimension=INTERACTION_DIMENSION,
+        granularity="week",
+        window_start=week_start,
+        window_end=WINDOW_END,
+        include_summary_sources=True,
+    )
+    initial_week_sources = {
+        (source.object_id, source.revision)
+        for source in week_prepared.sources
+    }
+    assert (initial_child.object_id, initial_child.revision) in initial_week_sources
+    initial_parent = service.commit(
+        week_prepared,
+        content="synthetic_test_only initial week parent Summary",
+        generated_at=DAY + timedelta(days=1, minutes=1),
+    )
+    initial_child_payload = store.get_payload(
+        initial_child.object_id,
+        revision=initial_child.revision,
+    )
+    initial_parent_payload = store.get_payload(
+        initial_parent.object_id,
+        revision=initial_parent.revision,
+    )
+    assert initial_child_payload["summary_status"] == "current"
+    assert initial_parent_payload["summary_status"] == "current"
+
+    late = _commit_observation(
+        store,
+        object_id="obs_synthetic_nested_scheduler_late_source",
+        value="synthetic_test_only late fact forces child and parent rebuild",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    index.catch_up()
+
+    calls = {"day": 0, "week": 0}
+
+    def fail_child_once(prepared):
+        if prepared.granularity == "day":
+            calls["day"] += 1
+            if calls["day"] == 1:
+                raise RuntimeError(
+                    "synthetic_test_only injected child Summary generation failure"
+                )
+        elif prepared.granularity == "week":
+            calls["week"] += 1
+        return f"synthetic_test_only rebuilt {prepared.granularity} Summary"
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=fail_child_once,
+        subject_id="user_1",
+    )
+    now = DAY + timedelta(days=8)
+    first_tick = scheduler.run_due(
+        now=now,
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(INTERACTION_DIMENSION,),
+    )
+    assert calls["day"] == 1
+    assert calls["week"] == 1
+    assert len(first_tick.failed) == 1
+    assert "synthetic_test_only injected child Summary generation failure" in (
+        first_tick.failed[0].error
+    )
+    assert first_tick.failed[0].job.scale is SummaryScale.DAY
+
+    stale_child_payload = store.get_payload(initial_child.object_id)
+    assert stale_child_payload["revision"] == initial_child.revision + 1
+    assert stale_child_payload["summary_status"] == "stale"
+    child_stale_ref = {
+        "object_id": initial_child.object_id,
+        "revision": stale_child_payload["revision"],
+    }
+    dependency_payloads = store.list_payloads(object_type=ObjectType.DEPENDENCY)
+
+    def dependent_edges(dependent_ref, dependency_type):
+        return [
+            payload
+            for payload in dependency_payloads
+            if payload.get("dependent_ref") == dependent_ref
+            and payload.get("dependency_type") == dependency_type
+        ]
+
+    child_stale_edges = dependent_edges(
+        child_stale_ref,
+        "stale_summary_preserves_source",
+    )
+    child_original_refs = {
+        (item["object_id"], item["revision"])
+        for item in initial_child_payload["source_refs"]
+    }
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in child_stale_edges
+    } == child_original_refs
+    assert len(child_stale_edges) == len(child_original_refs)
+    assert len({item["object_id"] for item in child_stale_edges}) == len(
+        child_stale_edges
+    )
+
+    # The parent may rebuild from admissible leaf facts while the child model
+    # fails, but its CURRENT revision must never cite the old CURRENT/now-STALE child.
+    first_parent_payload = store.get_payload(initial_parent.object_id)
+    assert first_parent_payload["summary_status"] == "current"
+    first_parent_ref = {
+        "object_id": first_parent_payload["object_id"],
+        "revision": first_parent_payload["revision"],
+    }
+    first_parent_sources = {
+        (item["object_id"], item["revision"])
+        for item in first_parent_payload["source_refs"]
+    }
+    assert (initial_child.object_id, initial_child.revision) not in first_parent_sources
+    assert (late.object_id, late.revision) in first_parent_sources
+    parent_stale_ref = {
+        "object_id": initial_parent.object_id,
+        "revision": initial_parent.revision + 1,
+    }
+    parent_stale_edges = dependent_edges(
+        parent_stale_ref,
+        "stale_summary_preserves_source",
+    )
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in parent_stale_edges
+    } == initial_week_sources
+    assert len(parent_stale_edges) == len(initial_week_sources)
+    assert len({item["object_id"] for item in parent_stale_edges}) == len(
+        parent_stale_edges
+    )
+
+    first_parent_current_edges = dependent_edges(
+        first_parent_ref,
+        "summary_uses_source",
+    )
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in first_parent_current_edges
+    } == first_parent_sources
+    assert all(
+        item.get("subject_id") == "user_1"
+        for item in (*child_stale_edges, *parent_stale_edges, *first_parent_current_edges)
+    )
+    for item in first_parent_current_edges:
+        source_payload = store.get_payload(
+            item["dependency_ref"]["object_id"],
+            revision=item["dependency_ref"]["revision"],
+        )
+        assert source_payload["subject_id"] == "user_1"
+
+    # The next tick retries the failed child. Its new revision changes the parent
+    # source set even though the parent was initially classified unchanged while
+    # the child was still STALE; execution-time revalidation must catch that.
+    second_tick = scheduler.run_due(
+        now=now + timedelta(minutes=5),
+        scales=(SummaryScale.DAY, SummaryScale.WEEK),
+        max_jobs=8,
+        dimensions=(INTERACTION_DIMENSION,),
+    )
+    assert second_tick.failed == ()
+    assert calls["day"] == 2
+    assert calls["week"] == 2
+
+    rebuilt_child_payload = store.get_payload(initial_child.object_id)
+    rebuilt_parent_payload = store.get_payload(initial_parent.object_id)
+    assert rebuilt_child_payload["revision"] == initial_child.revision + 2
+    assert rebuilt_child_payload["summary_status"] == "current"
+    assert (late.object_id, late.revision) in {
+        (item["object_id"], item["revision"])
+        for item in rebuilt_child_payload["source_refs"]
+    }
+    assert rebuilt_parent_payload["revision"] == initial_parent.revision + 4
+    assert rebuilt_parent_payload["summary_status"] == "current"
+    rebuilt_parent_sources = {
+        (item["object_id"], item["revision"])
+        for item in rebuilt_parent_payload["source_refs"]
+    }
+    assert (
+        initial_child.object_id,
+        rebuilt_child_payload["revision"],
+    ) in rebuilt_parent_sources
+    assert (initial_child.object_id, initial_child.revision) not in rebuilt_parent_sources
+
+    final_dependencies = store.list_payloads(object_type=ObjectType.DEPENDENCY)
+    final_parent_current_edges = [
+        item for item in final_dependencies
+        if item.get("dependent_ref") == {
+            "object_id": initial_parent.object_id,
+            "revision": rebuilt_parent_payload["revision"],
+        }
+        and item.get("dependency_type") == "summary_uses_source"
+    ]
+    assert {
+        (item["dependency_ref"]["object_id"], item["dependency_ref"]["revision"])
+        for item in final_parent_current_edges
+    } == rebuilt_parent_sources
+    assert len(final_parent_current_edges) == len(rebuilt_parent_sources)
+    assert len({item["object_id"] for item in final_parent_current_edges}) == len(
+        final_parent_current_edges
+    )
+    assert all(item.get("subject_id") == "user_1" for item in final_parent_current_edges)
+    for item in final_parent_current_edges:
+        source_payload = store.get_payload(
+            item["dependency_ref"]["object_id"],
+            revision=item["dependency_ref"]["revision"],
+        )
+        assert source_payload["subject_id"] == "user_1"
+
+    # Repeated scheduler reconciliation must not append duplicate preservation
+    # edges to the already-stale child revision.
+    final_child_stale_edges = [
+        item for item in final_dependencies
+        if item.get("dependent_ref") == child_stale_ref
+        and item.get("dependency_type") == "stale_summary_preserves_source"
+    ]
+    assert len(final_child_stale_edges) == len(child_original_refs)
+    assert len({item["object_id"] for item in final_child_stale_edges}) == len(
+        final_child_stale_edges
+    )

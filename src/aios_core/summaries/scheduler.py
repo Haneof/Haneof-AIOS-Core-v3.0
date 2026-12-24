@@ -688,21 +688,6 @@ class MultiScaleSummaryScheduler:
                                 max_source_objects=self.dimension_source_caps.get(dimension),
                             )
                         )
-                        unchanged = False
-                        if prepared.sources and not prepared.truncated:
-                            unchanged, prepared, source_snapshot_fingerprint = (
-                                self._unchanged_with_snapshot_guard(
-                                    service,
-                                    prepared,
-                                    source_snapshot_fingerprint,
-                                    dimension=dimension,
-                                    granularity=scale.value,
-                                    window_start=start,
-                                    window_end=end,
-                                    include_summary_sources=(scale is not SummaryScale.DAY),
-                                    max_source_objects=self.dimension_source_caps.get(dimension),
-                                )
-                            )
                         job = ScheduledSummaryJob(
                             dimension=dimension,
                             scale=scale,
@@ -712,30 +697,10 @@ class MultiScaleSummaryScheduler:
                         )
                         jobs.append(job)
 
-                        if not prepared.sources:
-                            service.mark_stale_if_present(
-                                prepared,
-                                changed_at=current,
-                                reason="summary source window has no current admissible sources",
-                            )
-                            skipped_empty.append(job)
-                            continue
-                        if prepared.truncated:
-                            service.mark_stale_if_present(
-                                prepared,
-                                changed_at=current,
-                                reason="summary source window exceeds completeness cap",
-                            )
-                            truncated = True
-                            continue
-                        if unchanged:
-                            skipped_unchanged.append(job)
-                            continue
-                        service.mark_stale_if_present(
-                            prepared,
-                            changed_at=current,
-                            reason="summary source window changed; rebuilding from current sources",
-                        )
+                        # Keep even currently-unchanged/empty candidates in the
+                        # ordered queue. A lower-scale job earlier in this queue can
+                        # publish a fresh child Summary that changes this parent
+                        # window's source set before the parent is actually run.
                         pending_by_owner.setdefault(owner, []).append(
                             (service, prepared, job, source_snapshot_fingerprint)
                         )
@@ -746,10 +711,6 @@ class MultiScaleSummaryScheduler:
                 owner_queue = pending_by_owner[owner]
                 if not owner_queue:
                     continue
-                if semantic_jobs >= max_jobs:
-                    truncated = True
-                    break
-
                 service, prepared, job, prepared_snapshot_fingerprint = owner_queue.pop(0)
                 try:
                     current_fingerprint = (
@@ -757,7 +718,15 @@ class MultiScaleSummaryScheduler:
                         if self.source_snapshot_guard is not None
                         else prepared_snapshot_fingerprint
                     )
-                    if current_fingerprint != prepared_snapshot_fingerprint:
+                    current_world_revision = int(self.store.current_world_revision())
+                    if (
+                        current_fingerprint != prepared_snapshot_fingerprint
+                        or prepared.source_world_revision != current_world_revision
+                    ):
+                        # Re-select after every lower-scale publication or stale
+                        # transition. In particular, don't let a parent prepared
+                        # while its child was CURRENT survive a child STALE/rebuild
+                        # write earlier in this same scheduler tick.
                         prepared, prepared_snapshot_fingerprint = (
                             self._prepare_with_snapshot_guard(
                                 service,
@@ -769,13 +738,13 @@ class MultiScaleSummaryScheduler:
                                 max_source_objects=self.dimension_source_caps.get(job.dimension),
                             )
                         )
-                        job = ScheduledSummaryJob(
-                            dimension=job.dimension,
-                            scale=job.scale,
-                            window_start=job.window_start,
-                            window_end=job.window_end,
-                            source_count=len(prepared.sources),
-                        )
+                    job = ScheduledSummaryJob(
+                        dimension=job.dimension,
+                        scale=job.scale,
+                        window_start=job.window_start,
+                        window_end=job.window_end,
+                        source_count=len(prepared.sources),
+                    )
                     if not prepared.sources:
                         service.mark_stale_if_present(
                             prepared,
@@ -831,6 +800,18 @@ class MultiScaleSummaryScheduler:
                     if unchanged:
                         skipped_unchanged.append(job)
                         continue
+                    if semantic_jobs >= max_jobs:
+                        owner_queue.insert(
+                            0,
+                            (service, prepared, job, prepared_snapshot_fingerprint),
+                        )
+                        truncated = True
+                        break
+                    service.mark_stale_if_present(
+                        prepared,
+                        changed_at=current,
+                        reason="summary source window changed; rebuilding from current sources",
+                    )
                     content = self.summary_handler(prepared)
                 except Exception as exc:  # noqa: BLE001
                     failed.append(
