@@ -4435,3 +4435,78 @@ def test_confirmed_garbage_can_remain_explicit_counter_evidence_without_resurfac
             changed_at=NOW + timedelta(minutes=10),
         )
 
+def test_operation_experience_rejects_confirmed_garbage_case_refs(tmp_path):
+    store, index = _world(tmp_path)
+    case_ref = _observation(
+        store,
+        "obs_operation_experience_confirmed_garbage",
+        value="Synthetic one-off case with no durable operational learning value.",
+        dimension="dim:test",
+        source_class=SourceClass.USER,
+        at=NOW,
+    )
+    periodic = PeriodicReviewService(store=store, index=index, subject_id="user_1")
+    request = OperationExperienceRequest(
+        problem_type="synthetic memory admission regression",
+        method_path=("inspect source", "decide whether to retain"),
+        result_summary="This case must not survive an independent garbage confirmation.",
+        positive_case_refs=(case_ref,),
+    )
+    receipt = periodic.commit_operation_experience(
+        request,
+        learned_at=NOW + timedelta(minutes=1),
+    )
+    experience = store.get_payload(receipt.experience_id, revision=1)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    assert runtime._admit_memory_source(
+        receipt.experience_id,
+        ObjectType.OPERATION_EXPERIENCE.value,
+        experience,
+    ) is True
+
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="A synthetic claim used only to seed operation-experience garbage review.",
+            evidence_refs=(case_ref,),
+            confidence=0.9,
+            dimension="dim:test",
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(case_ref,),
+        candidate_reason="synthetic case is not durable operational evidence",
+        submitted_at=NOW + timedelta(minutes=3),
+    )
+    receipt_review = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent synthetic second pass confirms a transient source",
+        reviewed_at=NOW + timedelta(minutes=4),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert receipt_review.review_state.value == "confirmed"
+    index.catch_up()
+
+    current_experience = store.get_payload(receipt.experience_id, revision=1)
+    assert runtime._admit_memory_source(
+        receipt.experience_id,
+        ObjectType.OPERATION_EXPERIENCE.value,
+        current_experience,
+    ) is False
+    with pytest.raises(ValueError, match="source admission policy"):
+        periodic.commit_operation_experience(
+            request,
+            learned_at=NOW + timedelta(minutes=5),
+        )
+
