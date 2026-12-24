@@ -205,6 +205,41 @@ def test_invalid_media_descriptor_creates_idempotent_ingest_failure_audit(tmp_pa
     assert store.current_world_revision() == revision_before_replay
 
 
+
+def test_invalid_media_mapping_without_external_id_has_distinct_audit_identity(tmp_path):
+    store, _, service = _world(tmp_path)
+    camera = SourceAdapterSpec(
+        adapter_id="camera.caption.missing-id.v1",
+        source_kind="camera",
+        dimension="dim:camera_visual",
+        source_class=SourceClass.SENSOR,
+        default_modality="image_caption",
+    )
+    base = {
+        "occurred_at": NOW,
+        "received_at": NOW,
+        "descriptor_kind": "image_caption",
+        "source_locator": "media://camera/unknown",
+    }
+    first = service.ingest_media_descriptor(
+        camera,
+        {**base, "descriptor": "第一条无效描述"},
+    )
+    second = service.ingest_media_descriptor(
+        camera,
+        {**base, "descriptor": "第二条不同的无效描述"},
+    )
+    assert first.audit_observation_id != second.audit_observation_id
+    first_payload = store.get_payload(first.audit_observation_id, revision=1)
+    second_payload = store.get_payload(second.audit_observation_id, revision=1)
+    first_errors = first_payload["value"]["field_errors"]
+    second_errors = second_payload["value"]["field_errors"]
+    assert any(item["location"] == "$input" for item in first_errors)
+    assert any(item["location"] == "$input" for item in second_errors)
+    assert "第一条无效描述" not in str(first_payload)
+    assert "第二条不同的无效描述" not in str(second_payload)
+
+
 def test_invalid_binary_record_creates_auditable_ingest_failure(tmp_path):
     store, _, service = _world(tmp_path)
     camera = SourceAdapterSpec(
@@ -483,6 +518,54 @@ def test_invalid_numeric_batches_create_idempotent_ingest_failure_audits(tmp_pat
             subject_id="user_1",
         )
     )
+
+
+
+def test_invalid_numeric_mapping_without_series_id_has_distinct_audit_identity(tmp_path):
+    store, _, service = _world(tmp_path)
+    sensor = SourceAdapterSpec(
+        adapter_id="sensor.numeric.missing-id.v1",
+        source_kind="temperature",
+        dimension="dim:temperature",
+        source_class=SourceClass.SENSOR,
+        default_modality="numeric",
+    )
+    policy = {
+        "tolerance": 0.1,
+        "change_threshold": 0.5,
+        "max_gap_seconds": 300,
+    }
+    first_samples = [{
+        "external_record_id": "sample-1",
+        "occurred_at": NOW,
+        "value": 21.5,
+    }]
+    second_samples = [{
+        "external_record_id": "sample-2",
+        "occurred_at": NOW,
+        "value": 22.5,
+    }]
+    first = service.ingest_numeric_series(
+        sensor,
+        series_id=None,
+        samples=first_samples,
+        policy=policy,
+        received_at=NOW,
+    )
+    second = service.ingest_numeric_series(
+        sensor,
+        series_id=None,
+        samples=second_samples,
+        policy=policy,
+        received_at=NOW,
+    )
+    assert first.audit_observation_id != second.audit_observation_id
+    first_payload = store.get_payload(first.audit_observation_id, revision=1)
+    second_payload = store.get_payload(second.audit_observation_id, revision=1)
+    assert any(item["location"] == "$input" for item in first_payload["value"]["field_errors"])
+    assert any(item["location"] == "$input" for item in second_payload["value"]["field_errors"])
+    assert "sample-1" not in str(first_payload)
+    assert "sample-2" not in str(second_payload)
 
 
 def test_structured_identity_hash_prevents_delimiter_boundary_collision(tmp_path):
