@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.contracts.enums import (
     AttentionClass,
+    ErrorCode,
     MaintenanceClass,
     ObjectType,
     SourceClass,
@@ -33,7 +34,7 @@ from aios_core.contracts.time import TemporalExtent, as_utc
 from aios_core.execution import GoalTaskActionService, TaskCreateRequest
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.idempotency import canonical_json_dumps
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 from .service import WakeBus, WakeSignalReceipt, WakeSignalRequest
 
@@ -409,8 +410,10 @@ class AttentionWatchService:
                         task.object_id,
                         revision=task.revision,
                     )
-                except Exception:
-                    continue
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        continue
+                    raise
                 if not self.source_admission(
                     task.object_id,
                     ObjectType.TASK.value,
@@ -477,6 +480,13 @@ class AttentionWatchService:
         self.expire_due(now=observation.recorded_at)
         receipts: list[WakeSignalReceipt] = []
         for task in self.current():
+            # A watch is prospective: late ingestion or replay of an older
+            # fact must not make a newly-created watch fire retroactively.
+            occurred_start = observation.occurred.start
+            if occurred_start is None or as_utc(
+                occurred_start, "observation.occurred.start"
+            ) <= as_utc(task.recorded_at, "watch.recorded_at"):
+                continue
             if task.deadline is not None and as_utc(
                 task.deadline, "deadline"
             ) < as_utc(observation.recorded_at, "recorded_at"):
