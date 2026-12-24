@@ -14,11 +14,12 @@ from pydantic import ValidationError
 
 from aios_core.contracts.enums import (
     AttentionClass,
+    DimensionLifecycle,
     ObjectType,
     SummaryStatus,
     WakeSource,
 )
-from aios_core.contracts.models import Summary
+from aios_core.contracts.models import DimensionDefinition, Summary
 from aios_core.contracts.refs import ObjectRef
 from aios_core.policy.evidence import (
     CognitionEvidencePolicy,
@@ -157,6 +158,29 @@ class CognitiveDerivationScheduler:
         dimension = summary.metadata.get("dimension") or summary.coverage.get("dimension")
         if not isinstance(dimension, str) or not dimension.strip():
             return None, "summary_dimension_missing"
+
+        # Legacy/source dimensions remain eligible without a dynamic definition.
+        # Once an owner registers a dynamic axis, only operational lifecycle states
+        # may schedule new cognitive derivation. Historical Summary objects remain
+        # readable; this gate only controls new Resident-AI Wake creation.
+        definitions: list[DimensionDefinition] = []
+        for raw_definition in self.store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION,
+            subject_id=self.subject_id,
+        ):
+            metadata = raw_definition.get("metadata")
+            if not isinstance(metadata, Mapping):
+                continue
+            if metadata.get("dimension_key") == dimension:
+                definitions.append(DimensionDefinition.model_validate(raw_definition))
+        if len(definitions) > 1:
+            return None, "summary_dimension_definition_ambiguous"
+        if definitions and definitions[0].lifecycle not in {
+            DimensionLifecycle.TRIAL,
+            DimensionLifecycle.ACTIVE,
+            DimensionLifecycle.LOW_ACTIVITY,
+        }:
+            return None, "summary_dimension_not_operational"
         return summary, "eligible_state"
 
     def ensure(
