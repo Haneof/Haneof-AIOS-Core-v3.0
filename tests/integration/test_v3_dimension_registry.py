@@ -4,7 +4,7 @@ import pytest
 
 from aios_core.contracts.enums import DimensionLifecycle, SourceClass
 from aios_core.cleaning import GarbageReviewService
-from aios_core.contracts.models import Observation
+from aios_core.contracts.models import DimensionDefinition, Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
@@ -126,7 +126,9 @@ def test_dimension_proposal_rejects_future_evidence_and_pins_historical_world_cu
     before = store.world_revision_at_knowledge_cutoff(NOW)
     proposed = service.propose(_request(obs), proposed_at=NOW)
     evidence = store.get_payload(proposed.evidence_set_id, revision=1)
-    assert evidence["knowledge_window"]["knowledge_cutoff"].startswith(NOW.isoformat())
+    assert datetime.fromisoformat(
+        evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+    ) == NOW
     assert evidence["knowledge_window"]["world_revision"] == before
     assert evidence["knowledge_window"]["world_revision"] < store.current_world_revision()
 
