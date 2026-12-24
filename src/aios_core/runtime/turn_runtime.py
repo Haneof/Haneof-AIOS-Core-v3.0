@@ -3056,6 +3056,58 @@ class FusedTurnRuntime:
             "AI-self Promise ledger kept changing during ALL_DIMENSIONS projection"
         )
 
+    def _recommendation_delivery_guard(
+        self,
+        card: Any,
+        *,
+        as_of: datetime,
+    ) -> PromptCardCheck:
+        """Re-run the exact source admission policy at the model delivery boundary."""
+        check = self.index.check_prompt_card(
+            card.object_id,
+            card.revision,
+            card.object_type,
+            allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+            as_of=as_of,
+        )
+        if not check.ok:
+            return check
+
+        # Projection-only reinterpretations inherit the trust boundary of their
+        # target. Ordinary World cards are reloaded at the turn's exact cutoff.
+        if card.object_type == "reinterpretation":
+            target = self.index.get_annotation_target_payload(
+                card.object_id,
+                as_of=as_of,
+            )
+            if target is None:
+                return PromptCardCheck(ok=False, reason="annotation_target_not_found")
+            source_id, source_type, payload = target
+        else:
+            try:
+                payload = self._cutoff_store(as_of).get_payload(
+                    card.object_id,
+                    revision=card.revision,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    return PromptCardCheck(ok=False, reason="not_found")
+                raise
+            source_id = card.object_id
+            source_type = card.object_type
+
+        if not self._admit_memory_source_at(
+            source_id,
+            source_type,
+            payload,
+            knowledge_cutoff=as_of,
+        ):
+            return PromptCardCheck(
+                ok=False,
+                reason="source_admission_rejected",
+            )
+        return check
+
     def _search_hit_is_admitted(self, hit: Any) -> bool:
         """Apply one World-backed admission boundary to World and projection hits."""
         if hit.object_type == "reinterpretation":
@@ -5059,7 +5111,7 @@ class FusedTurnRuntime:
         except (TypeError, ValueError):
             effective_recommendation_limit = self.recommender.default_limit
 
-        recommendation = ProactiveMemoryRecommender(
+        recommender = ProactiveMemoryRecommender(
             index=self.index,
             store=self._cutoff_store(occurred_at),
             default_limit=self.recommender.default_limit,
@@ -5072,18 +5124,39 @@ class FusedTurnRuntime:
                     knowledge_cutoff=occurred_at,
                 )
             ),
-        ).recommend(
-            current_topic=topic_state.topic,
-            subject_id=self.subject_id,
-            source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
-            exclude_session_id=session,
-            limit=effective_recommendation_limit,
-            history_needed=topic_state.history_may_help,
-            antecedent_fallback=topic_state.antecedent_recall_needed,
-            memory_directive_reference=topic_state.memory_directive_reference,
-            current_utterance=user_input,
-            as_of=occurred_at,
         )
+        recommendation = None
+        for _attempt in range(3):
+            # The earlier turn-entry barrier precedes user ingest, index catch-up,
+            # and topic resolution. Peer trackers can advance the owner-local ledger
+            # during that work, so fence the actual recommendation source selection.
+            before_fingerprint = (
+                self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+            )
+            recommendation = recommender.recommend(
+                current_topic=topic_state.topic,
+                subject_id=self.subject_id,
+                source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+                exclude_session_id=session,
+                limit=effective_recommendation_limit,
+                history_needed=topic_state.history_may_help,
+                antecedent_fallback=topic_state.antecedent_recall_needed,
+                memory_directive_reference=topic_state.memory_directive_reference,
+                current_utterance=user_input,
+                as_of=occurred_at,
+            )
+            after_fingerprint = (
+                self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+            )
+            if before_fingerprint == after_fingerprint:
+                break
+            # Reconciliation can have written the missing CurvePoint; refresh its
+            # rebuildable projection before throwing away this candidate bundle.
+            self.index.catch_up()
+        else:
+            raise RuntimeError(
+                "AI-self Promise ledger kept changing during ordinary-turn memory recommendation"
+            )
 
         continuity_context = (
             dict(ai_identity)
@@ -5158,11 +5231,8 @@ class FusedTurnRuntime:
         }
 
         def _prompt_card_guard(card: Any) -> Any:
-            return self.index.check_prompt_card(
-                card.object_id,
-                card.revision,
-                card.object_type,
-                allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+            return self._recommendation_delivery_guard(
+                card,
                 as_of=occurred_at,
             )
 

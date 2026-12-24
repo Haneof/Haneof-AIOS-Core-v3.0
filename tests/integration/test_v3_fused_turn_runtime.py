@@ -22,6 +22,7 @@ from aios_core.dimensions import (
 from aios_core.context.continuity import ConversationContinuityService
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.query.search import MindSearchHit, PromptCardCheck, WorldSearchIndex, _id_token, tokens_for
+from aios_core.recommendation.proactive import ProactiveMemoryRecommender
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelCallProvenance, ModelDirective, ModelUsage
@@ -6146,3 +6147,176 @@ def test_synthetic_ordinary_turn_recovers_peer_ledger_advance_after_rapport_post
     )[0]
     assert latest_point.metadata["active_promises"] == 2
     assert writer._rapport_snapshot_reconciliation_pending is False
+
+
+
+@pytest.mark.parametrize("source_path", ["topic_match", "memory_directive_anchor", "antecedent_fallback"])
+def test_synthetic_recommendation_delivery_rechecks_source_admission_on_all_paths(
+    tmp_path,
+    source_path,
+):
+    db = tmp_path / f"synthetic-recommendation-delivery-{source_path}.sqlite"
+    store = SQLiteWorldStore(db)
+    ingest = ConversationIngestor(store, subject_id="user_1")
+    source_text = {
+        "topic_match": "synthetic direct topic source: cobalt project filing protocol",
+        "memory_directive_anchor": "请记住 synthetic memory directive source: cobalt archive protocol",
+        "antecedent_fallback": "synthetic antecedent source: cobalt folder migration details",
+    }[source_path]
+    prior = ingest.commit_turn(
+        session_id=f"synthetic-prior-{source_path}",
+        turn_index=1,
+        user_text=source_text,
+        assistant_text="synthetic assistant echo is not a recommendation source",
+        occurred_at=NOW - timedelta(days=1),
+    )
+    index = WorldSearchIndex(db, store=store)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only delivery guard completed"
+        ),
+        subject_id="user_1",
+    )
+    index.rebuild()
+
+    admission = {"allow": True, "target_calls": 0}
+
+    def external_admission(object_id, _object_type, _payload):
+        if object_id == prior.user_observation_id:
+            admission["target_calls"] += 1
+            return admission["allow"]
+        return True
+
+    runtime._external_source_admission = external_admission
+    recommender = ProactiveMemoryRecommender(
+        index=index,
+        store=runtime._cutoff_store(NOW),
+        default_limit=5,
+        source_admission=lambda object_id, object_type, payload: (
+            runtime._admit_memory_source_at(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=NOW,
+            )
+        ),
+    )
+    options = {
+        "topic_match": {
+            "current_topic": "cobalt project filing",
+        },
+        "memory_directive_anchor": {
+            "current_topic": "unmatched synthetic directive topic",
+            "memory_directive_reference": True,
+            "current_utterance": "我刚才让你记住的那句话是什么？",
+        },
+        "antecedent_fallback": {
+            "current_topic": "unmatched synthetic antecedent query 88429",
+            "antecedent_fallback": True,
+        },
+    }[source_path]
+    bundle = recommender.recommend(
+        subject_id="user_1",
+        source_subject_ids=("user_1",),
+        as_of=NOW,
+        **options,
+    )
+    selected = next(
+        card for card in bundle.cards
+        if card.object_id == prior.user_observation_id
+    )
+    expected_reason = {
+        "topic_match": "current_topic_index_overlap",
+        "memory_directive_anchor": "explicit_memory_directive_anchor",
+        "antecedent_fallback": "cross_session_antecedent_candidate",
+    }[source_path]
+    assert selected.match_reason == expected_reason
+    assert admission["target_calls"] >= 1
+
+    # Simulate a durable source-admission decision between candidate selection
+    # and context delivery. Every source path converges at the same prompt boundary.
+    admission["allow"] = False
+    final_check = runtime._recommendation_delivery_guard(selected, as_of=NOW)
+    assert final_check.ok is False
+    assert final_check.reason == "source_admission_rejected"
+    assert admission["target_calls"] >= 2
+
+
+@pytest.mark.parametrize("cutoff_is_after_peer_write", [False, True])
+def test_synthetic_ordinary_turn_retries_recommendation_after_peer_ledger_advance_without_cutoff_leak(
+    tmp_path,
+    monkeypatch,
+    cutoff_is_after_peer_write,
+):
+    db = tmp_path / f"synthetic-recommendation-snapshot-fence-{cutoff_is_after_peer_write}.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    peer_receipt = {}
+    calls = {"count": 0}
+
+    cutoff = (
+        datetime.now(timezone.utc) + timedelta(days=1)
+        if cutoff_is_after_peer_write
+        else NOW
+    )
+    observed = {"card_ids": set()}
+
+    def model(snapshot):
+        card_ids = {card.object_id for card in snapshot.cockpit["memory_cards"]}
+        observed["card_ids"] = card_ids
+        promise_id = peer_receipt["promise"].promise_id
+        if cutoff_is_after_peer_write:
+            assert promise_id in card_ids
+        else:
+            # The peer claim and its repaired CurvePoint are learned after this
+            # turn's fixed knowledge cutoff; reconciliation must not time-travel.
+            assert promise_id not in card_ids
+        return ModelDirective(
+            response="synthetic_test_only recommendation snapshot fence completed"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    original_recommend = ProactiveMemoryRecommender.recommend
+
+    def advance_peer_during_first_selection(recommender, **kwargs):
+        result = original_recommend(recommender, **kwargs)
+        calls["count"] += 1
+        if calls["count"] == 1:
+            peer_receipt["promise"] = peer.record_promise(
+                description="synthetic_test_only peer ledger marker for ordinary turn recommendation",
+                committed_at=cutoff - timedelta(minutes=1),
+            )
+        return result
+
+    monkeypatch.setattr(
+        ProactiveMemoryRecommender,
+        "recommend",
+        advance_peer_during_first_selection,
+    )
+
+    result = runtime.run_turn(
+        session_id=f"synthetic-recommendation-snapshot-fence-{cutoff_is_after_peer_write}",
+        turn_index=1,
+        user_input="我们之前讨论过这个，继续",
+        current_topic="synthetic peer ledger marker",
+        occurred_at=cutoff,
+    )
+
+    assert result.runtime.response == (
+        "synthetic_test_only recommendation snapshot fence completed"
+    )
+    assert calls["count"] == 2
+    assert result.recommendation.world_revision <= store.current_world_revision()
+    assert (peer_receipt["promise"].promise_id in observed["card_ids"]) is cutoff_is_after_peer_write
