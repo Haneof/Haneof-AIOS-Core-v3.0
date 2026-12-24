@@ -8,9 +8,9 @@ writer, current-claim reader, and metering ledger remain in the path.
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
-import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
