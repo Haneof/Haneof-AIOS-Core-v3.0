@@ -13,12 +13,17 @@ from aios_core.dimensions import (
     DimensionTransitionRequest,
 )
 from aios_core.ingest import AUDIT_DIMENSION, RealityRecord, SourceAdapterSpec
-from aios_core.contracts.models import Dependency, Observation, Summary
+from aios_core.contracts.models import Dependency, EvidenceSet, Observation, Summary
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, TimePrecision
 from aios_core.ingest.conversation import ConversationIngestor, INTERACTION_DIMENSION
 from aios_core.query.search import WorldSearchIndex, derive_dimension
+from aios_core.revision.service import (
+    ClaimRevisionRequest,
+    CognitionRevisionService,
+    STATUS_REVIEW_REQUIRED,
+)
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 from aios_core.summaries.dimension_summary import (
@@ -32,6 +37,7 @@ from aios_core.runtime.turn_runtime import FusedTurnRuntime
 
 
 DAY = datetime(2026, 9, 20, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
 WINDOW_END = DAY + timedelta(days=1) - timedelta(microseconds=1)
 
 
@@ -89,6 +95,49 @@ def _commit_observation(
         ),
     )
     return observation
+
+
+def _seed_world(tmp_path):
+    """Seed a synthetic user Claim chain for summary invalidation coverage."""
+    db = tmp_path / "revision-world.db"
+    store = SQLiteWorldStore(db)
+    first = _commit_observation(
+        store,
+        object_id="obs_revision_seed_original_preference",
+        value="用户之前每天喝茶。",
+        occurred_at=NOW - timedelta(days=10),
+    )
+    correction = _commit_observation(
+        store,
+        object_id="obs_revision_seed_corrected_preference",
+        value="用户当前已经改为每天喝咖啡。",
+        occurred_at=NOW,
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    writeback = CognitionWritebackService(store=store, index=index, subject_id="user_1")
+    original = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="用户当前偏好每天喝茶。",
+            evidence_refs=(ObjectRef(object_id=first.object_id, revision=1),),
+            confidence=0.8,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(days=9),
+    )
+    dependent = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="用户的饮品习惯目前以茶为主。",
+            evidence_refs=(
+                ObjectRef(object_id=original.claim_id, revision=1),
+                ObjectRef(object_id=first.object_id, revision=1),
+            ),
+            confidence=0.72,
+            dimension="dim:ai_user_understanding",
+        ),
+        learned_at=NOW - timedelta(days=8),
+    )
+    return store, index, first, correction, original, dependent
 
 
 def _summary_window(service: DimensionSummaryService):
