@@ -71,7 +71,7 @@ def ai_self_memory_is_owned_by_user(
 
     is_rapport_evidence = (
         kind == ObjectType.EVIDENCE_SET.value
-        and metadata.get("selection_method") == AI_RAPPORT_SELECTION_METHOD
+        and payload.get("selection_method") == AI_RAPPORT_SELECTION_METHOD
     )
     if is_rapport_evidence:
         if str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
