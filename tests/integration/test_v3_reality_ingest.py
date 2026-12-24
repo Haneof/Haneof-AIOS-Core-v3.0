@@ -1241,11 +1241,15 @@ def test_post_commit_reality_errors_are_not_recorded_as_invalid_input_audits(
     assert failure_audits == []
     committed_world_revision = store.current_world_revision()
 
-    # Recovery/retry must reuse the committed source identity, not create a
-    # second fact or a misleading mechanical failure audit.
+    # Recovery/retry must reuse the committed source identity and replay the
+    # deterministic post-commit observer so derived wake work is not lost.
+    observed_notifications = []
     monkeypatch.setattr(index, "catch_up", original_catch_up)
-    service.observation_listener = None
+    service.observation_listener = observed_notifications.append
     retry = service.ingest_mapping(spec, payload, failure_time=NOW)
     assert retry.observation_id == persisted_id
     assert retry.reused_existing is True
+    assert len(observed_notifications) == 1
+    assert observed_notifications[0].object_id == persisted_id
+    assert observed_notifications[0].revision == 1
     assert store.current_world_revision() == committed_world_revision
