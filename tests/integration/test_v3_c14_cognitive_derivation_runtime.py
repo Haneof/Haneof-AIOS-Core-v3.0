@@ -23,10 +23,20 @@ from aios_core.contracts.enums import (
     SummaryStatus,
     WakeSource,
 )
-from aios_core.contracts.models import Action, BudgetPolicy, Dependency, Observation, Outcome, Summary
+from aios_core.contracts.models import (
+    Action,
+    BudgetPolicy,
+    Dependency,
+    DimensionDefinition,
+    EvidenceSelector,
+    EvidenceSet,
+    Observation,
+    Outcome,
+    Summary,
+)
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef, SourceRef
-from aios_core.contracts.time import TemporalExtent, TimePrecision
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, TimePrecision
 from aios_core.ingest.conversation import ConversationIngestor
 from aios_core.query.search import WorldSearchIndex
 from aios_core.review import OperationExperienceRequest, PeriodicReviewService
@@ -3820,6 +3830,56 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     )
     index.catch_up()
 
+    # A selector-only EvidenceSet is a search recipe, not a persisted selection
+    # of source records. Its dimension refs must not count as a source closure.
+    selector_dimension = DimensionDefinition(
+        object_id="dimdef_c14_selector_only_guard",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW + timedelta(minutes=13)),
+        learned_at=NOW + timedelta(minutes=13),
+        recorded_at=NOW + timedelta(minutes=13),
+        created_by="test:c14-selector-only",
+        name="Synthetic selector-only dimension",
+        description="A dimension ref used only to identify a selection axis.",
+        data_shape="synthetic",
+    )
+    _commit(
+        store,
+        [selector_dimension],
+        source_class=SourceClass.USER,
+        tag="selector-only-dimension",
+    )
+    selector_only = EvidenceSet(
+        object_id="evs_c14_selector_only",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW + timedelta(minutes=14)),
+        learned_at=NOW + timedelta(minutes=14),
+        recorded_at=NOW + timedelta(minutes=14),
+        created_by="test:c14-selector-only",
+        purpose="Selector-only EvidenceSet must not be exposed as grounded evidence.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=NOW + timedelta(minutes=14),
+            world_revision=int(store.current_world_revision()),
+        ),
+        selector=EvidenceSelector(
+            selector_type="synthetic_dimension_filter",
+            subject_id="user_1",
+            time_range=TemporalExtent.point(NOW),
+            dimension_refs=[
+                ObjectRef(object_id=selector_dimension.object_id, revision=1)
+            ],
+            algorithm_version="test.v1",
+        ),
+        selection_method="test.selector_only.v1",
+    )
+    _commit(
+        store,
+        [selector_only],
+        source_class=SourceClass.USER,
+        tag="selector-only-evidence-set",
+    )
+    index.catch_up()
+
     # A historical turn replay or a second model pass cannot write a new Claim
     # from a source that is already excluded by the current confirmed-garbage
     # audit. This is enforced in the shared writeback service, not only in chat.
@@ -3888,6 +3948,11 @@ def test_c14_rejects_confirmed_garbage_summary_and_suppresses_already_queued_wak
     with pytest.raises(ValueError, match="source admission policy"):
         exact_reader._inspect_world_object(
             surviving_claim.evidence_set_id,
+            revision=1,
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        exact_reader._inspect_world_object(
+            selector_only.object_id,
             revision=1,
         )
     assert ai_world_claim.claim.claim_id not in {
