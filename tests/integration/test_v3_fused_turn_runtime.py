@@ -6296,7 +6296,11 @@ def test_synthetic_ordinary_turn_retries_recommendation_after_peer_ledger_advanc
         if calls["count"] == 1:
             peer_receipt["promise"] = peer.record_promise(
                 description="synthetic_test_only peer ledger marker for ordinary turn recommendation",
-                committed_at=cutoff - timedelta(minutes=1),
+                committed_at=(
+                    cutoff - timedelta(minutes=1)
+                    if cutoff_is_after_peer_write
+                    else cutoff + timedelta(minutes=1)
+                ),
             )
         return result
 
