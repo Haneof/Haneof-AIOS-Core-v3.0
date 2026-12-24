@@ -4407,6 +4407,58 @@ def test_synthetic_recursive_summary_writer_accepts_only_authorized_ai_self_chil
     )
     assert parent_service._summary_source_snapshot_is_fresh(child_payload) is True
 
+    foreign_at = DAY + timedelta(hours=10)
+    foreign = Observation(
+        object_id="obs_synthetic_ai_self_child_owner_foreign",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(foreign_at),
+        learned_at=foreign_at,
+        recorded_at=foreign_at,
+        created_by="synthetic-test-ai-self-summary",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only foreign AI-Self owner source",
+        metadata={
+            "dimension": AI_SELF_MAINTENANCE_DIMENSION,
+            "ai_self_owner_id": "user_2",
+        },
+    )
+    store.commit(
+        [foreign],
+        OperationRequest(
+            operation_name="test.synthetic_ai_self_child_summary.foreign_owner",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a different synthetic AI-Self owner",
+            idempotency_key="synthetic-ai-self-child-owner:foreign",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    foreign_service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+        admission_subject_ids=(AI_SELF_SUBJECT_ID,),
+        ai_self_owner_id="user_2",
+    )
+    foreign_input = foreign_service.prepare(
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    foreign_child = foreign_service.commit(
+        foreign_input,
+        content="synthetic_test_only AI-Self child Summary belongs to user_2",
+        generated_at=DAY + timedelta(days=1, minutes=1),
+    )
+    foreign_payload = store.get_payload(
+        foreign_child.object_id,
+        revision=foreign_child.revision,
+    )
+    assert parent_service._summary_source_snapshot_is_fresh(foreign_payload) is False
+
     late_at = DAY + timedelta(hours=11)
     late = Observation(
         object_id="obs_synthetic_ai_self_child_owner_late",
