@@ -695,3 +695,127 @@ def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+
+def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
+    """Provider usage for an AI-self-owned summary must stay in the AI-self ledger."""
+    from aios_core.cleaning.admission import (
+        AI_SELF_MAINTENANCE_DIMENSION,
+        AI_SELF_SUBJECT_ID,
+    )
+    from aios_core.contracts.enums import SourceClass
+    from aios_core.contracts.models import Observation
+    from aios_core.contracts.operations import OperationRequest
+    from aios_core.contracts.time import TemporalExtent
+    from aios_core.runtime.metering import ModelMeteringLedger
+
+    db = tmp_path / "ai-self-summary-owner-metering.sqlite"
+    store = SQLiteWorldStore(db)
+    occurred_at = DAY + timedelta(hours=9)
+    observation = Observation(
+        object_id="obs_ai_self_summary_metering_001",
+        subject_id=AI_SELF_SUBJECT_ID,
+        occurred=TemporalExtent.point(occurred_at),
+        learned_at=occurred_at,
+        recorded_at=occurred_at,
+        created_by="test:ai-self-summary-metering",
+        source_kind="sensor",
+        modality="text",
+        value="我会先逐项核对证据和来源，再给出结论。",
+        metadata={"dimension": AI_SELF_MAINTENANCE_DIMENSION},
+    )
+    store.commit(
+        [observation],
+        OperationRequest(
+            operation_name="test.ai_self_summary_metering.source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed an AI-self-owned maintenance observation",
+            idempotency_key="test:ai-self-summary-metering:source",
+            source_class=SourceClass.SENSOR,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+
+    provider = GrokStreamingProvider(GrokProviderConfig(api_key="test-only"))
+    usage = ModelUsage(
+        input_tokens=43,
+        output_tokens=17,
+        reasoning_tokens=4,
+        cached_input_tokens=8,
+        total_tokens=60,
+        provider="xai",
+        model="ai-self-summary-owner-test",
+        request_id="ai-self-summary-owner-request-001",
+    )
+    provenance = ModelCallProvenance(
+        provider="xai",
+        model="ai-self-summary-owner-test",
+        request_id="ai-self-summary-owner-request-001",
+    )
+
+    def fake_stream_chat(messages, **kwargs):
+        assert messages[0]["role"] == "system"
+        assert messages[1]["role"] == "user"
+        assert AI_SELF_MAINTENANCE_DIMENSION in messages[1]["content"]
+        return "AI Self 总结：先逐项核对证据和来源，再给出结论。", usage, provenance
+
+    provider.stream_chat = fake_stream_chat
+    handler = provider.as_model_handler()
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=_unused_model_handler,
+        dimension_summary_handler=handler.summarize_dimension,
+    )
+    before = int(store.current_world_revision())
+    scheduled = runtime.run_due_dimension_summaries(
+        now=CLOSED,
+        scales=("day",),
+        dimensions=(AI_SELF_MAINTENANCE_DIMENSION,),
+        max_jobs=8,
+    )
+    assert scheduled.failed == ()
+    assert len(scheduled.commits) == 1
+
+    summary = store.get_payload(
+        scheduled.commits[0].object_id,
+        revision=scheduled.commits[0].revision,
+    )
+    assert summary["subject_id"] == AI_SELF_SUBJECT_ID
+    assert summary["metadata"]["dimension"] == AI_SELF_MAINTENANCE_DIMENSION
+    assert summary["summary_status"] == "current"
+    assert {
+        (item["object_id"], item["revision"])
+        for item in summary["source_refs"]
+    } == {(observation.object_id, 1)}
+
+    ledger = ModelMeteringLedger(store)
+    self_records = [
+        item
+        for item in ledger.list_model_calls(subject_id=AI_SELF_SUBJECT_ID)
+        if item.provider_request_id == "ai-self-summary-owner-request-001"
+    ]
+    user_records = [
+        item
+        for item in ledger.list_model_calls(subject_id="user_1")
+        if item.provider_request_id == "ai-self-summary-owner-request-001"
+    ]
+    assert len(self_records) == 1
+    assert user_records == ()
+    record = self_records[0]
+    assert record.subject_id == AI_SELF_SUBJECT_ID
+    assert record.provider == "xai"
+    assert record.model == "ai-self-summary-owner-test"
+    assert record.wake_reason == "dimension_summary"
+    assert record.usage_source == "provider_reported"
+    assert record.usage_complete is True
+    assert record.input_tokens == 43
+    assert record.output_tokens == 17
+    assert record.total_tokens == 60
+    assert record.reasoning_tokens == 4
+    assert record.cached_input_tokens == 8
+    assert record.world_revision == before
+    # The summary and C14 Wake may advance World; the auxiliary ledger itself does not.
+    assert store.get_payload(summary["object_id"])["revision"] == 1
