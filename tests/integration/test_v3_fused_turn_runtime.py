@@ -1,11 +1,4 @@
 from datetime import datetime, timedelta, timezone
-    # Force a tiny first candidate window so the test proves bounded expansion.
-    monkeypatch.setattr(
-        FusedTurnRuntime,
-        "_admission_candidate_limit",
-        staticmethod(lambda _take: 2),
-    )
-
 import pytest
 
 from aios_core.ai_world import (
@@ -4160,6 +4153,13 @@ def test_dynamic_dimension_candidate_trial_observation_auto_summary_restart_worl
 
 def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tmp_path, monkeypatch):
     """Rejected high-rank sources must not starve a valid fact in real chat recall."""
+    # Force a tiny first candidate window so the test proves bounded expansion.
+    monkeypatch.setattr(
+        FusedTurnRuntime,
+        "_admission_candidate_limit",
+        staticmethod(lambda _take: 2),
+    )
+
     from aios_core.ingest.reality import (
         RealityIngestService,
         RealityRecord,
