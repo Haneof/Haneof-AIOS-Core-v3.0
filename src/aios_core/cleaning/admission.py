@@ -154,31 +154,41 @@ class GarbageSourceAdmission:
             if candidate_ref.revision is None or retraction_ref.revision is None:
                 raise ValueError("garbage confirmation dependency must pin both revisions")
 
-            try:
-                candidate = GarbageReviewCandidate.model_validate(
-                    self.store.get_payload(
-                        candidate_ref.object_id,
-                        revision=candidate_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                )
-                retracted_claim = Claim.model_validate(
-                    self.store.get_payload(
-                        retraction_ref.object_id,
-                        revision=retraction_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                )
-                target_claim = Claim.model_validate(
-                    self.store.get_payload(
-                        candidate.target_claim_ref.object_id,
-                        revision=candidate.target_claim_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
-                )
-            except Exception as exc:
+            candidate_payload = self._read_payload_for_admission(
+                candidate_ref.object_id,
+                revision=candidate_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            retracted_payload = self._read_payload_for_admission(
+                retraction_ref.object_id,
+                revision=retraction_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if candidate_payload is None or retracted_payload is None:
                 raise ValueError(
                     "confirmed garbage review dependency chain is incomplete"
+                )
+            try:
+                candidate = GarbageReviewCandidate.model_validate(candidate_payload)
+                retracted_claim = Claim.model_validate(retracted_payload)
+            except Exception as exc:
+                raise ValueError(
+                    "confirmed garbage review dependency chain is invalid"
+                ) from exc
+            target_payload = self._read_payload_for_admission(
+                candidate.target_claim_ref.object_id,
+                revision=candidate.target_claim_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if target_payload is None:
+                raise ValueError(
+                    "confirmed garbage review target Claim is missing"
+                )
+            try:
+                target_claim = Claim.model_validate(target_payload)
+            except Exception as exc:
+                raise ValueError(
+                    "confirmed garbage review target Claim is invalid"
                 ) from exc
 
             if (
@@ -254,13 +264,17 @@ class GarbageSourceAdmission:
             for evidence_ref in target_claim.support_evidence_set_refs:
                 if evidence_ref.revision is None:
                     raise ValueError("target Claim support EvidenceSet must pin an exact revision")
-                evidence = EvidenceSet.model_validate(
-                    self.store.get_payload(
-                        evidence_ref.object_id,
-                        revision=evidence_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
+                evidence_payload = self._read_payload_for_admission(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
                 )
+                if evidence_payload is None:
+                    raise ValueError("target Claim support EvidenceSet is missing")
+                try:
+                    evidence = EvidenceSet.model_validate(evidence_payload)
+                except Exception as exc:
+                    raise ValueError("target Claim support EvidenceSet is invalid") from exc
                 if evidence.subject_id != subject_id:
                     raise ValueError("target Claim support EvidenceSet crosses subject scope")
                 for support_ref in evidence.support_refs:
@@ -273,17 +287,20 @@ class GarbageSourceAdmission:
                 )
 
             for record_ref in candidate.record_refs:
-                try:
-                    observation = Observation.model_validate(
-                        self.store.get_payload(
-                            record_ref.object_id,
-                            revision=record_ref.revision,
-                            knowledge_cutoff=knowledge_cutoff,
-                        )
-                    )
-                except Exception as exc:
+                observation_payload = self._read_payload_for_admission(
+                    record_ref.object_id,
+                    revision=record_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if observation_payload is None:
                     raise ValueError(
                         "confirmed garbage source is not a durable Observation"
+                    )
+                try:
+                    observation = Observation.model_validate(observation_payload)
+                except Exception as exc:
+                    raise ValueError(
+                        "confirmed garbage source is not a valid Observation"
                     ) from exc
                 if observation.subject_id not in self.subject_ids:
                     raise ValueError(
@@ -337,22 +354,26 @@ class GarbageSourceAdmission:
                 if confirmed_records is None:
                     continue
 
+                raw_claim = self._read_payload_for_admission(
+                    claim_ref.object_id,
+                    revision=claim_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                raw_evidence = self._read_payload_for_admission(
+                    evidence_ref.object_id,
+                    revision=evidence_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if raw_claim is None or raw_evidence is None:
+                    raise ValueError(
+                        "durable garbage retraction dependency chain is incomplete"
+                    )
                 try:
-                    raw_claim = self.store.get_payload(
-                        claim_ref.object_id,
-                        revision=claim_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
                     claim = Claim.model_validate(raw_claim)
-                    raw_evidence = self.store.get_payload(
-                        evidence_ref.object_id,
-                        revision=evidence_ref.revision,
-                        knowledge_cutoff=knowledge_cutoff,
-                    )
                     evidence = EvidenceSet.model_validate(raw_evidence)
                 except Exception as exc:
                     raise ValueError(
-                        "durable garbage retraction dependency chain is incomplete"
+                        "durable garbage retraction dependency chain is invalid"
                     ) from exc
 
                 metadata = claim.metadata
