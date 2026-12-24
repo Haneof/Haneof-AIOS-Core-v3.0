@@ -4191,6 +4191,50 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
     noise_refs = []
     base_at = NOW - timedelta(hours=2)
 
+    # Register this same source dimension before writeback. Once archived, old
+    # facts must remain explicitly searchable; lifecycle only stops new maintenance.
+    from aios_core.contracts.enums import DimensionLifecycle
+
+    anchor_at = base_at - timedelta(minutes=30)
+    anchor = user_ingest.ingest_record(
+        adapter,
+        RealityRecord(
+            external_record_id="orders-dimension-registration-anchor",
+            occurred_at=anchor_at,
+            received_at=anchor_at,
+            value="Synthetic evidence used only to register the orders observation axis.",
+            source_locator="app://orders/dimension-registration-anchor",
+            provenance={"provider": "synthetic-order-adapter"},
+        ),
+    )
+    anchor_ref = ObjectRef(object_id=anchor.observation_id, revision=1)
+    dimensions = DimensionRegistryService(store=store, index=index)
+    proposed = dimensions.propose(
+        DimensionProposalRequest(
+            dimension_key="dim:orders",
+            name="Synthetic orders observation axis",
+            description="An integration-test-only observation axis for durable order memory.",
+            data_shape="evidence_grounded_order_facts_over_time",
+            evidence_refs=(anchor_ref,),
+            why_existing_dimensions_are_insufficient="Generic interaction facts do not organize durable order state over time.",
+            continuity_rationale="Later order evidence can extend this owner-scoped axis.",
+            user_value_rationale="A later chat can retrieve durable order history explicitly.",
+            maintenance_cost_rationale="Only evidence-grounded claims and temporal summaries are maintained.",
+            confidence=0.8,
+        ),
+        proposed_at=base_at - timedelta(minutes=20),
+    )
+    trial = dimensions.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposed.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="Synthetic order evidence supports a limited observation trial.",
+            evidence_refs=(anchor_ref,),
+        ),
+        changed_at=base_at - timedelta(minutes=10),
+    )
+    assert trial.new_lifecycle == DimensionLifecycle.TRIAL.value
+
     # Several high-overlap but non-durable advertisements are ingested through
     # the public reality adapter, written as Claims, then independently confirmed.
     for position in range(4):
@@ -4250,7 +4294,7 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
         RealityRecord(
             external_record_id="durable-order-49018",
             occurred_at=valid_at,
-            received_at=valid_at,
+            received_at=base_at + timedelta(minutes=10),
             value=f"{query}; confirmed shipment and tracking remains active",
             source_locator="app://orders/49018",
             provenance={"provider": "synthetic-order-adapter"},
@@ -4268,7 +4312,7 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
             confidence=0.96,
             dimension="dim:orders",
         ),
-        learned_at=valid_at + timedelta(minutes=1),
+        learned_at=base_at + timedelta(minutes=11),
     )
     valid_claim_payload = store.get_payload(valid_claim.claim_id)
     assert valid_claim_payload["subject_id"] == "user_1"
@@ -4286,12 +4330,33 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
         RealityRecord(
             external_record_id="foreign-order-49018",
             occurred_at=valid_at,
-            received_at=valid_at,
+            received_at=base_at + timedelta(minutes=12),
             value=f"{query}; foreign private order",
             source_locator="app://foreign/orders/49018",
         ),
     )
     index.catch_up()
+
+    dormant = dimensions.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposed.dimension_id, revision=2),
+            new_lifecycle=DimensionLifecycle.DORMANT,
+            reason="Synthetic lifecycle fixture pauses future order summary maintenance.",
+            evidence_refs=(anchor_ref, valid_ref),
+        ),
+        changed_at=base_at + timedelta(minutes=20),
+    )
+    assert dormant.new_lifecycle == DimensionLifecycle.DORMANT.value
+    archived = dimensions.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=proposed.dimension_id, revision=3),
+            new_lifecycle=DimensionLifecycle.ARCHIVED,
+            reason="Synthetic lifecycle fixture retires further maintenance without deleting history.",
+            evidence_refs=(anchor_ref, valid_ref),
+        ),
+        changed_at=base_at + timedelta(minutes=21),
+    )
+    assert archived.new_lifecycle == DimensionLifecycle.ARCHIVED.value
 
     expected_ids = {valid.observation_id, valid_claim.claim_id}
     excluded_ids = {item.object_id for item in noise_refs}
@@ -4318,7 +4383,12 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
             assert len(result.data) == 1
             assert returned <= expected_ids
             assert returned.isdisjoint(excluded_ids)
-            return ModelDirective(response="有效订单记忆已召回，噪声和外部 owner 均已排除。")
+            assert all(
+                item["dimension"] == "dim:orders"
+                for item in result.data
+                if item["object_id"] in expected_ids
+            )
+            return ModelDirective(response="已归档维度中的有效订单历史仍可读取，噪声和外部 owner 均已排除。")
 
         runtime.cognitive_runtime.model_handler = model
         result = runtime.run_turn(
@@ -4327,7 +4397,7 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
             user_input="请查一下之前那笔订单的详情。",
             occurred_at=at,
         )
-        assert result.runtime.response == "有效订单记忆已召回，噪声和外部 owner 均已排除。"
+        assert result.runtime.response == "已归档维度中的有效订单历史仍可读取，噪声和外部 owner 均已排除。"
         assert observed
         return observed[0]
 
