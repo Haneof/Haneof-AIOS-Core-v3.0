@@ -42,7 +42,11 @@ from aios_core.communication import CommunicationExperienceRequest, Communicatio
 from aios_core.communication.experience_tracker import ExperienceTracker
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
-from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+from aios_core.curves.provenance import (
+    ai_self_memory_is_owned_by_user,
+    dimension_curve_point_is_admissible,
+)
+from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION
 from aios_core.narrative.segmenter import NarrativeSegmenter
 from aios_core.query.topic_associator import DynamicTopicAssociator
 from aios_core.tools.proposal_pipeline import ToolProposalPipeline
@@ -3056,6 +3060,182 @@ class FusedTurnRuntime:
             "AI-self Promise ledger kept changing during ALL_DIMENSIONS projection"
         )
 
+    def _summary_source_snapshot_is_fresh(
+        self,
+        summary_payload: Mapping[str, Any],
+        *,
+        as_of: datetime,
+        ancestry: tuple[str, ...] = (),
+    ) -> bool:
+        """Fail closed when a CURRENT Summary no longer matches its source window.
+
+        This is a read-side counterpart to Summary publication validation. It
+        compares the complete admitted source identity set at the same knowledge
+        cutoff used for the chat turn, so a newly learned CurvePoint, source
+        revision, retraction, stale child Summary, or index lag cannot leave an
+        old CURRENT Summary readable until the scheduler's next maintenance tick.
+        """
+        summary_id = str(summary_payload.get("object_id") or "")
+        if (
+            not summary_id
+            or summary_id in ancestry
+            or len(ancestry) >= 12
+        ):
+            return False
+        metadata = summary_payload.get("metadata")
+        if not isinstance(metadata, Mapping):
+            return False
+        dimension = str(metadata.get("dimension") or "").strip()
+        if not dimension:
+            return False
+        summary_time = summary_payload.get("summary_time")
+        if not isinstance(summary_time, Mapping):
+            return False
+        raw_start, raw_end = summary_time.get("start"), summary_time.get("end")
+        if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+            return False
+        try:
+            window_start = as_utc(
+                datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+                "summary_time.start",
+            )
+            window_end = as_utc(
+                datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+                "summary_time.end",
+            )
+        except (TypeError, ValueError):
+            return False
+        if window_end < window_start:
+            return False
+
+        granularity = str(summary_payload.get("granularity") or "")
+        scale_rank = {
+            "day": 0,
+            "week": 1,
+            "month": 2,
+            "quarter": 3,
+            "half_year": 4,
+            "year": 5,
+            "multi_year": 6,
+            "multi_year_3y": 6,
+            "multi_year_5y": 7,
+            "decade": 8,
+        }
+        target_rank = scale_rank.get(granularity)
+        if target_rank is None:
+            return False
+        include_summary_sources = target_rank > scale_rank["day"]
+
+        coverage = summary_payload.get("coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        try:
+            source_cap = int(coverage.get("max_source_objects") or 500)
+        except (TypeError, ValueError):
+            return False
+        if source_cap < 1:
+            return False
+        scan_limit = max(source_cap + 1, min(10_000, source_cap * 8 + 64))
+
+        subject_id = str(summary_payload.get("subject_id") or "").strip()
+        if not subject_id:
+            return False
+        source_subjects = (
+            (AI_SELF_SUBJECT_ID,)
+            if subject_id == AI_SELF_SUBJECT_ID
+            or dimension == AI_SELF_MAINTENANCE_DIMENSION
+            else (subject_id,)
+        )
+
+        source_refs = summary_payload.get("source_refs")
+        if not isinstance(source_refs, list) or not source_refs:
+            return False
+        expected_refs: set[tuple[str, int]] = set()
+        for ref in source_refs:
+            if not isinstance(ref, Mapping):
+                return False
+            source_id = ref.get("object_id")
+            source_revision = ref.get("revision")
+            if (
+                not isinstance(source_id, str)
+                or not source_id.strip()
+                or isinstance(source_revision, bool)
+                or not isinstance(source_revision, int)
+                or source_revision < 1
+            ):
+                return False
+            identity = (source_id, source_revision)
+            if identity in expected_refs:
+                return False
+            expected_refs.add(identity)
+
+        self._catch_up_memory_index()
+        cutoff_store = self._cutoff_store(as_of)
+        eligible_refs: set[tuple[str, int]] = set()
+        next_ancestry = (*ancestry, summary_id)
+        for source_subject in source_subjects:
+            page = self.index.search_mind(
+                subject=source_subject,
+                dimension=dimension,
+                time_range=(window_start, window_end),
+                include_annotations=False,
+                as_of=as_of,
+                limit=scan_limit,
+            )
+            if page.lag > 0 or len(page.hits) >= scan_limit:
+                return False
+            for hit in page.hits:
+                if hit.object_id == summary_id:
+                    continue
+                try:
+                    source_payload = cutoff_store.get_payload(
+                        hit.object_id,
+                        revision=hit.revision,
+                    )
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        continue
+                    raise
+                source_type = str(source_payload.get("object_type") or "")
+                if (
+                    source_payload.get("subject_id") != source_subject
+                    or source_type != hit.object_type
+                ):
+                    continue
+                if source_type == ObjectType.SUMMARY.value:
+                    if not include_summary_sources:
+                        continue
+                    child_rank = scale_rank.get(
+                        str(source_payload.get("granularity") or "")
+                    )
+                    if child_rank is None or child_rank >= target_rank:
+                        continue
+                    if not self._summary_source_snapshot_is_fresh(
+                        source_payload,
+                        as_of=as_of,
+                        ancestry=next_ancestry,
+                    ):
+                        continue
+                if source_type == ObjectType.DIMENSION_CURVE_POINT.value:
+                    if not dimension_curve_point_is_admissible(
+                        self.store,
+                        source_payload,
+                        expected_dimension=dimension,
+                        knowledge_cutoff=as_of,
+                        expected_owner_id=self.subject_id,
+                    ):
+                        continue
+                if not self._admit_memory_source_at(
+                    hit.object_id,
+                    source_type,
+                    source_payload,
+                    knowledge_cutoff=as_of,
+                ):
+                    continue
+                eligible_refs.add((hit.object_id, hit.revision))
+                if len(eligible_refs) > source_cap:
+                    return False
+        return eligible_refs == expected_refs
+
     def _recommendation_delivery_guard(
         self,
         card: Any,
@@ -3106,6 +3286,15 @@ class FusedTurnRuntime:
                 ok=False,
                 reason="source_admission_rejected",
             )
+        if source_type == ObjectType.SUMMARY.value:
+            if not self._summary_source_snapshot_is_fresh(
+                payload,
+                as_of=as_of,
+            ):
+                return PromptCardCheck(
+                    ok=False,
+                    reason="summary_source_snapshot_stale",
+                )
         return check
 
     def _search_hit_is_admitted(self, hit: Any) -> bool:

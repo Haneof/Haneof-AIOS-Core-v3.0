@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
 import pytest
 
 from aios_core.ai_world import (
@@ -6584,3 +6586,75 @@ def test_synthetic_first_turn_after_restart_recovers_ai_self_memory_and_fully_ca
     assert index.lag() == 0
     assert recovered_point.object_id in visible["ids"]
     assert prior.user_observation_id in visible["ids"]
+
+
+
+def test_synthetic_chat_delivery_rejects_current_summary_after_new_source_arrives(
+    tmp_path,
+):
+    db = tmp_path / "synthetic-summary-read-side-freshness.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    event_at = datetime.now(timezone.utc) - timedelta(days=4)
+    summary_now = event_at + timedelta(days=2)
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic no-op"),
+        subject_id="user_1",
+        dimension_summary_handler=lambda _prepared: (
+            "synthetic_test_only Summary pinned to the first Rapport CurvePoint"
+        ),
+    )
+    runtime.ai_self_tracker.record_promise(
+        description="synthetic_test_only first Promise summarized before peer advance",
+        committed_at=event_at,
+    )
+    created = runtime.run_due_dimension_summaries(
+        now=summary_now,
+        scales=(SummaryScale.DAY,),
+        dimensions=("dim:ai_rapport_depth",),
+        max_jobs=8,
+    )
+    assert created.commits
+    summaries = [
+        store.get_payload(item.object_id, revision=item.revision)
+        for item in created.commits
+        if store.get_payload(item.object_id, revision=item.revision).get("object_type")
+        == ObjectType.SUMMARY.value
+    ]
+    summary_payload = next(
+        item for item in summaries
+        if item.get("metadata", {}).get("dimension") == "dim:ai_rapport_depth"
+        and item.get("summary_status") == "current"
+    )
+    card = SimpleNamespace(
+        object_id=summary_payload["object_id"],
+        revision=summary_payload["revision"],
+        object_type=ObjectType.SUMMARY.value,
+    )
+    before = runtime._recommendation_delivery_guard(
+        card,
+        as_of=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+    assert before.ok is True
+
+    # A new admitted Promise creates a distinct CurvePoint in the same summary
+    # window; the old CurvePoint remains individually current, so only a
+    # complete source-set comparison can detect the stale CURRENT Summary.
+    runtime.ai_self_tracker.record_promise(
+        description="synthetic_test_only second Promise arrives before stale Summary maintenance",
+        committed_at=event_at + timedelta(minutes=1),
+    )
+    still_current = store.get_payload(summary_payload["object_id"])
+    assert still_current["summary_status"] == "current"
+
+    after = runtime._recommendation_delivery_guard(
+        card,
+        as_of=datetime.now(timezone.utc) + timedelta(minutes=2),
+    )
+    assert after.ok is False
+    assert after.reason == "summary_source_snapshot_stale"
+    # The read gate denies this stale snapshot even though scheduler maintenance
+    # has not yet persisted the forward STALE revision.
+    assert store.get_payload(summary_payload["object_id"])["summary_status"] == "current"
