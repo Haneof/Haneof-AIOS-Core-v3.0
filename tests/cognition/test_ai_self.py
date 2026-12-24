@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 import pytest
 
 from aios_core.cognition.ai_self import (
@@ -2728,3 +2730,145 @@ def test_peer_tracker_live_read_reconciles_interrupted_same_owner_rapport_projec
         "dim:ai_rapport_depth"
     ) == []
     assert foreign_owner_reader._rapport_snapshot_reconciliation_pending is False
+
+
+def test_concurrent_peer_tracker_recovery_is_idempotent_and_summary_sources_are_exact(tmp_path, monkeypatch):
+    db = tmp_path / "concurrent-peer-tracker-rapport-recovery.sqlite"
+    store = SQLiteWorldStore(db)
+    writer = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    reader_a = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    reader_b = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    foreign_reader = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_2",
+    )
+    event_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+    promise_text = "synthetic_test_only concurrent Promise recovery shared by two trackers"
+
+    def interrupt_before_snapshot(**_kwargs):
+        raise RuntimeError("synthetic interruption after Promise commit before EvidenceSet")
+
+    monkeypatch.setattr(writer, "record_rapport_snapshot", interrupt_before_snapshot)
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        writer.record_promise(description=promise_text, committed_at=event_at)
+
+    claim_rows = [
+        item for item in store.list_payloads(
+            object_type=ObjectType.CLAIM,
+            subject_id="ai_agent_self",
+        )
+        if item.get("content") == promise_text
+        and item.get("metadata", {}).get("target_user_id") == "user_1"
+    ]
+    assert len(claim_rows) == 1
+    promise_id = claim_rows[0]["object_id"]
+    assert store.list_payloads(
+        object_type=ObjectType.EVIDENCE_SET,
+        subject_id="ai_agent_self",
+    ) == []
+    assert reader_a._rapport_snapshot_reconciliation_pending is False
+    assert reader_b._rapport_snapshot_reconciliation_pending is False
+
+    # Force both readers past their pre-read and into the same two commit races:
+    # one deterministic EvidenceSet and one deterministic CurvePoint.
+    evidence_barrier = Barrier(2)
+    point_barrier = Barrier(2)
+    original_commit = store.commit
+
+    def concurrent_commit(objects, operation):
+        if operation.operation_name == "ai_self.record_rapport_evidence":
+            evidence_barrier.wait(timeout=10)
+        elif operation.operation_name == "curves.record_point":
+            point_barrier.wait(timeout=10)
+        return original_commit(objects, operation)
+
+    monkeypatch.setattr(store, "commit", concurrent_commit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(reader.get_mind_summary)
+            for reader in (reader_a, reader_b)
+        ]
+        results = [future.result(timeout=20) for future in futures]
+
+    for result in results:
+        assert [
+            item["promise_id"] for item in result["outstanding_promises"]
+        ] == [promise_id]
+        assert len(result["rapport_history"]) == 1
+    assert reader_a._rapport_snapshot_reconciliation_pending is False
+    assert reader_b._rapport_snapshot_reconciliation_pending is False
+
+    evidence_rows = store.list_payloads(
+        object_type=ObjectType.EVIDENCE_SET,
+        subject_id="ai_agent_self",
+    )
+    points = reader_a.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(evidence_rows) == 1
+    assert len(points) == 1
+    point = points[0]
+    assert point.source_evidence_set_ref is not None
+    evidence = store.get_payload(
+        point.source_evidence_set_ref.object_id,
+        revision=point.source_evidence_set_ref.revision,
+    )
+    assert {
+        (ref["object_id"], ref["revision"])
+        for ref in evidence["member_refs"]
+    } == {(promise_id, 1)}
+    assert evidence["metadata"]["ai_self_owner_id"] == "user_1"
+
+    # Concurrent recovery must not change another user's ledger or curve.
+    foreign = foreign_reader.get_mind_summary()
+    assert foreign["outstanding_promises"] == []
+    assert foreign["rapport_history"] == []
+    assert foreign_reader.dimension_curves.query_points(
+        "dim:ai_rapport_depth"
+    ) == []
+
+    # Summary preparation and commit must use exactly the admitted recovered
+    # CurvePoint set—no duplicate race loser, foreign source, or stale revision.
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id="ai_agent_self",
+        source_subject_ids=("ai_agent_self",),
+        ai_self_owner_id="user_1",
+    )
+    prepared = service.prepare(
+        dimension="dim:ai_rapport_depth",
+        granularity="day",
+        window_start=event_at - timedelta(minutes=1),
+        window_end=event_at + timedelta(minutes=1),
+    )
+    prepared_refs = {(source.object_id, source.revision) for source in prepared.sources}
+    assert prepared_refs == {(point.object_id, point.revision)}
+    committed = service.commit(
+        prepared,
+        content="synthetic_test_only Summary of the concurrent recovered Rapport snapshot.",
+        generated_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+    summary = store.get_payload(committed.object_id, revision=committed.revision)
+    summary_refs = {
+        (ref["object_id"], ref["revision"])
+        for ref in summary["source_refs"]
+    }
+    assert summary_refs == prepared_refs
+    assert summary["metadata"]["ai_self_owner_id"] == "user_1"

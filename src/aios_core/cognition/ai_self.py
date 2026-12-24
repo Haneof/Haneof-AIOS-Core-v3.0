@@ -498,31 +498,53 @@ class AISelfMindTracker:
             },
             metadata={"ai_self_owner_id": self.user_subject_id},
         )
-        # A retry after a successful evidence commit but interrupted curve write
-        # must reuse the exact durable EvidenceSet, not conflict because unrelated
-        # World commits advanced the global revision.
+        # A retry after an interrupted curve write, or a peer tracker racing
+        # this same recovery, must reuse the exact durable EvidenceSet. Concurrent
+        # writers may lose either the idempotency-key race or the World-revision CAS.
         try:
             persisted_evidence = self.store.get_payload(evidence_id, revision=1)
         except StoreError as exc:
             if exc.code is not ErrorCode.NOT_FOUND:
                 raise
-            self.store.commit(
-                [evidence],
-                OperationRequest(
-                    operation_name="ai_self.record_rapport_evidence",
-                    arguments={
-                        "dimension_id": "dim:ai_rapport_depth",
-                        "promise_count": len(member_refs),
-                        "support_count": len(support_refs),
-                        "counter_count": len(counter_refs),
-                    },
-                    expected_world_revision=expected_world_revision,
-                    reason="Pin promise-ledger selection behind an AI-self rapport point",
-                    idempotency_key=f"ai-self-rapport-evidence:{evidence_id}",
-                    source_class=SourceClass.AI_COGNITION,
-                ),
-            )
+            try:
+                self.store.commit(
+                    [evidence],
+                    OperationRequest(
+                        operation_name="ai_self.record_rapport_evidence",
+                        arguments={
+                            "dimension_id": "dim:ai_rapport_depth",
+                            "promise_count": len(member_refs),
+                            "support_count": len(support_refs),
+                            "counter_count": len(counter_refs),
+                        },
+                        expected_world_revision=expected_world_revision,
+                        reason="Pin promise-ledger selection behind an AI-self rapport point",
+                        idempotency_key=f"ai-self-rapport-evidence:{evidence_id}",
+                        source_class=SourceClass.AI_COGNITION,
+                    ),
+                )
+            except StoreError as commit_exc:
+                if commit_exc.code not in {
+                    ErrorCode.VERSION_CONFLICT,
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                }:
+                    raise
             persisted_evidence = self.store.get_payload(evidence_id, revision=1)
+
+        persisted_evidence_model = EvidenceSet.model_validate(persisted_evidence)
+        expected_evidence_payload = evidence.model_dump(mode="json")
+        persisted_evidence_payload = persisted_evidence_model.model_dump(mode="json")
+        # Persistence times legitimately differ when two trackers race to create
+        # the same deterministic snapshot. Every semantic field, including the
+        # owner, source refs and historical KnowledgeWindow, must still match.
+        for time_field in ("learned_at", "recorded_at"):
+            expected_evidence_payload.pop(time_field, None)
+            persisted_evidence_payload.pop(time_field, None)
+        if persisted_evidence_payload != expected_evidence_payload:
+            raise ValueError(
+                "Rapport EvidenceSet identity already exists with different pinned content"
+            )
+
         persisted_snapshot_time = as_utc(
             datetime.fromisoformat(
                 str(persisted_evidence["learned_at"]).replace("Z", "+00:00")
@@ -533,36 +555,60 @@ class AISelfMindTracker:
             object_id=evidence_id,
             revision=int(persisted_evidence["revision"]),
         )
+        point_visibility_cutoff = max(snapshot_recorded_at, persisted_snapshot_time)
         for point in self.dimension_curves.query_points(
             "dim:ai_rapport_depth",
             start_time=point_time,
             end_time=point_time,
-            knowledge_cutoff=snapshot_recorded_at,
+            knowledge_cutoff=point_visibility_cutoff,
         ):
             if point.source_evidence_set_ref == evidence_ref:
                 return None
-        return self.dimension_curves.record_point(
-            dimension_ref=dimension_ref,
-            point_time=point_time,
-            value=assessment.rapport_score,
-            confidence=0.8,
-            granularity="hour",
-            source_evidence_set_ref=evidence_ref,
-            created_by="ai_self:rapport_curve",
-            recorded_at=persisted_snapshot_time,
-            learned_at=persisted_snapshot_time,
-            identity_key=evidence_id,
-            knowledge_cutoff=cutoff,
-            metadata={
-                "dimension": "dim:ai_rapport_depth",
-                "ai_self_owner_id": self.user_subject_id,
-                "rapport_evidence_set_id": evidence_id,
-                "rapport_tier": assessment.rapport_tier,
-                "active_promises": assessment.active_promises_count,
-                "fulfilled_promises": assessment.fulfilled_promises_count,
-                "fulfilment_rate": assessment.fulfilment_rate,
-            },
-        )
+        try:
+            return self.dimension_curves.record_point(
+                dimension_ref=dimension_ref,
+                point_time=point_time,
+                value=assessment.rapport_score,
+                confidence=0.8,
+                granularity="hour",
+                source_evidence_set_ref=evidence_ref,
+                created_by="ai_self:rapport_curve",
+                recorded_at=persisted_snapshot_time,
+                learned_at=persisted_snapshot_time,
+                identity_key=evidence_id,
+                knowledge_cutoff=cutoff,
+                metadata={
+                    "dimension": "dim:ai_rapport_depth",
+                    "ai_self_owner_id": self.user_subject_id,
+                    "rapport_evidence_set_id": evidence_id,
+                    "rapport_tier": assessment.rapport_tier,
+                    "active_promises": assessment.active_promises_count,
+                    "fulfilled_promises": assessment.fulfilled_promises_count,
+                    "fulfilment_rate": assessment.fulfilment_rate,
+                },
+            )
+        except StoreError as commit_exc:
+            if commit_exc.code not in {
+                ErrorCode.VERSION_CONFLICT,
+                ErrorCode.IDEMPOTENCY_CONFLICT,
+            }:
+                raise
+            # A peer tracker may have won the same stable CurvePoint identity
+            # after our pre-read. Reuse only the same owner and exact EvidenceSet.
+            for point in self.dimension_curves.query_points(
+                "dim:ai_rapport_depth",
+                start_time=point_time,
+                end_time=point_time,
+                knowledge_cutoff=point_visibility_cutoff,
+            ):
+                if (
+                    point.source_evidence_set_ref == evidence_ref
+                    and abs(point.value - assessment.rapport_score) < 1e-12
+                    and str(point.metadata.get("ai_self_owner_id") or "user_1")
+                    == self.user_subject_id
+                ):
+                    return None
+            raise
 
     def _validate_pinned_context_evidence(
         self,
