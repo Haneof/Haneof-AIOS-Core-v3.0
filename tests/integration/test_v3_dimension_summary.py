@@ -842,7 +842,7 @@ def test_synthetic_claim_revision_invalidates_nested_summary_chat_recall(tmp_pat
     )
     recovered_day = summaries.commit(
         recovered_day_input,
-        content="synthetic_test_only recovered day Summary from revised Claim",
+        content="synthetic_test_only claim revision chat marker recovered day Summary from revised Claim",
         generated_at=NOW + timedelta(minutes=2),
     )
     assert recovered_day.revision == day.revision + 2
@@ -862,7 +862,7 @@ def test_synthetic_claim_revision_invalidates_nested_summary_chat_recall(tmp_pat
     )
     recovered_week = summaries.commit(
         recovered_week_input,
-        content="synthetic_test_only recovered week Summary from fresh day Summary",
+        content="synthetic_test_only claim revision chat marker recovered week Summary from fresh day Summary",
         generated_at=NOW + timedelta(minutes=3),
     )
     assert recovered_week.revision == week.revision + 2
@@ -3041,7 +3041,7 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
             confidence=0.95,
             dimension="dim:nested_summary_claim_closure",
         ),
-        learned_at=DAY + timedelta(hours=1),
+        learned_at=DAY + timedelta(hours=9),
     )
     active_claim = writer.commit_claim(
         ClaimWriteRequest(
@@ -3050,7 +3050,7 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
             confidence=0.93,
             dimension="dim:nested_summary_claim_closure",
         ),
-        learned_at=DAY + timedelta(hours=1, minutes=1),
+        learned_at=DAY + timedelta(hours=9, minutes=1),
     )
     forged = _commit_read_admission_summary(
         store,
@@ -3059,7 +3059,7 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         dimension="dim:nested_summary_claim_closure",
         granularity="day",
         source_refs=(ObjectRef(object_id=active_claim.claim_id, revision=1),),
-        generated_at=DAY + timedelta(hours=2),
+        generated_at=DAY + timedelta(hours=10),
     )
 
     # Confirm the shared source as garbage through a different Claim's real
@@ -3076,13 +3076,13 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
         record_refs=(noise,),
         candidate_reason="synthetic transient source used only for this adversarial test",
-        submitted_at=DAY + timedelta(hours=3),
+        submitted_at=DAY + timedelta(hours=11),
     )
     result = review.review_candidate(
         candidate_ref=candidate,
         decision="confirm",
         reason="independent synthetic second pass confirms non-durable noise",
-        reviewed_at=DAY + timedelta(hours=4),
+        reviewed_at=DAY + timedelta(hours=12),
         reviewer_id="synthetic-independent-reviewer",
     )
     assert result.review_state.value == "confirmed"
@@ -3215,6 +3215,8 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     }
     summary_a = service_a.commit(prepared_a, content="synthetic test-only shared rapport summary marker; user_1 promise currently active.", generated_at=datetime.now(timezone.utc))
     summary_b = service_b.commit(prepared_b, content="synthetic test-only shared rapport summary marker; user_2 promise remains active.", generated_at=datetime.now(timezone.utc))
+    assert store.get_payload("dim:ai_rapport_depth")["lifecycle"] == DimensionLifecycle.ACTIVE
+    assert store.get_payload("dim:ai_promises_ledger")["lifecycle"] == DimensionLifecycle.ACTIVE
     assert summary_a.object_id != summary_b.object_id
     payload_a = store.get_payload(summary_a.object_id)
     payload_b = store.get_payload(summary_b.object_id)
@@ -4305,8 +4307,8 @@ def test_synthetic_multiscale_summary_rejects_child_window_spilling_parent_for_w
         child_receipt.object_id,
         revision=child_receipt.revision,
     )
-    assert child_payload["summary_time"]["start"] == child_start.isoformat()
-    assert child_payload["summary_time"]["end"] == child_end.isoformat()
+    assert child_payload["summary_time"]["start"] == child_start.isoformat().replace("+00:00", "Z")
+    assert child_payload["summary_time"]["end"] == child_end.isoformat().replace("+00:00", "Z")
 
     parent_prepared = service.prepare(
         dimension=INTERACTION_DIMENSION,

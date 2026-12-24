@@ -23,6 +23,7 @@ from typing import Any, Sequence
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     ClaimType,
+    DimensionLifecycle,
     ErrorCode,
     KnowledgeState,
     MaintenanceClass,
@@ -156,6 +157,7 @@ class AISelfMindTracker:
                     name="AI承诺负债与兑现账本",
                     description="复式记账法记录AI向用户做出的承诺与红字冲销记录",
                     data_shape="text",
+                    lifecycle=DimensionLifecycle.ACTIVE,
                     metadata={"dimension_key": "dim:ai_promises_ledger"},
                 )
             )
@@ -171,6 +173,7 @@ class AISelfMindTracker:
                     name="共生羁绊深度与默契历程",
                     description="AI与用户的互信、履约率与共生默契度量",
                     data_shape="scalar",
+                    lifecycle=DimensionLifecycle.ACTIVE,
                     metadata={"dimension_key": "dim:ai_rapport_depth"},
                 )
             )
@@ -222,23 +225,33 @@ class AISelfMindTracker:
                     continue
                 raise
             metadata = payload.get("metadata")
-            if isinstance(metadata, dict) and metadata.get("dimension_key"):
-                continue
-            definition = DimensionDefinition.model_validate(
-                {
-                    **payload,
-                    "metadata": {**(metadata or {}), "dimension_key": key},
-                    "revision": int(payload["revision"]) + 1,
-                }
+            metadata = metadata if isinstance(metadata, dict) else {}
+            has_dimension_key = metadata.get("dimension_key") == key
+            current_lifecycle = str(
+                payload.get("lifecycle") or DimensionLifecycle.CANDIDATE.value
             )
+            promote_builtin_seed = current_lifecycle == DimensionLifecycle.CANDIDATE.value
+            if has_dimension_key and not promote_builtin_seed:
+                continue
+            updated_payload = {
+                **payload,
+                "metadata": {**metadata, "dimension_key": key},
+                "revision": int(payload["revision"]) + 1,
+            }
+            if promote_builtin_seed:
+                updated_payload["lifecycle"] = DimensionLifecycle.ACTIVE
+            definition = DimensionDefinition.model_validate(updated_payload)
             try:
                 self.store.commit(
                     [definition],
                     OperationRequest(
-                        operation_name="ai_self.backfill_dimension_key",
-                        arguments={"dimension_key": key},
+                        operation_name="ai_self.backfill_builtin_dimension_contract",
+                        arguments={
+                            "dimension_key": key,
+                            "promoted_candidate_to_active": promote_builtin_seed,
+                        },
                         expected_world_revision=self.store.current_world_revision(),
-                        reason="expose seed dimension in the resident WORLD MAP",
+                        reason="expose and activate the resident AI-Self built-in dimension",
                         idempotency_key=f"backfill-dimension-key:{key}:{payload['revision']}",
                         source_class=SourceClass.MAINTENANCE,
                         maintenance_class=MaintenanceClass.INDEX_META,
@@ -341,10 +354,21 @@ class AISelfMindTracker:
                     continue
                 from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
 
-                revision_known_at = as_utc(
-                    payload["learned_at"],
-                    "promise.learned_at",
-                )
+                raw_revision_known_at = payload.get("learned_at")
+                if isinstance(raw_revision_known_at, str):
+                    try:
+                        raw_revision_known_at = datetime.fromisoformat(
+                            raw_revision_known_at.replace("Z", "+00:00")
+                        )
+                    except ValueError:
+                        continue
+                try:
+                    revision_known_at = as_utc(
+                        raw_revision_known_at,
+                        "promise.learned_at",
+                    )
+                except (TypeError, ValueError):
+                    continue
                 if not ai_self_memory_is_owned_by_user(
                     self.store,
                     object_id,

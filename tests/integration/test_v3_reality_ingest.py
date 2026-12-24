@@ -1669,17 +1669,15 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
         source_class=SourceClass.USER,
         default_modality="text",
     )
-    first = service.ingest_record(
-        spec,
-        RealityRecord(
-            external_record_id="synthetic_test_only_external_1",
-            external_revision="1",
-            occurred_at=NOW,
-            received_at=NOW,
-            value="synthetic_test_only prior revision fact",
-            provenance={"fixture": "synthetic_test_only"},
-        ),
+    first_record = RealityRecord(
+        external_record_id="synthetic_test_only_external_1",
+        external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW,
+        value="synthetic_test_only prior revision fact",
+        provenance={"fixture": "synthetic_test_only"},
     )
+    first = service.ingest_record(spec, first_record)
     claim = CognitionWritebackService(
         store=store, index=index, subject_id="user_1"
     ).commit_claim(
@@ -1817,6 +1815,28 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
     assert replacement.observation_id in recalled_ids
     assert first.observation_id not in recalled_ids
 
+    retry_world_revision = store.current_world_revision()
+    notifications = []
+    service.observation_listener = notifications.append
+    replayed_retired_source = service.ingest_record(spec, first_record)
+    assert replayed_retired_source.reused_existing is True
+    assert replayed_retired_source.observation_id == first.observation_id
+    assert notifications == []
+    assert store.current_world_revision() == retry_world_revision
+
+    with pytest.raises(ValueError, match="supersedes_external_revision"):
+        service.ingest_record(
+            spec,
+            RealityRecord(
+                external_record_id="synthetic_test_only_external_1",
+                external_revision="3",
+                occurred_at=NOW,
+                received_at=changed_at + timedelta(minutes=2),
+                value="synthetic_test_only unpinned third revision rejected",
+                provenance={"fixture": "synthetic_test_only"},
+            ),
+        )
+
 
 def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revision(tmp_path):
     store, index, service = _world(tmp_path)
@@ -1827,16 +1847,14 @@ def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revisio
         source_class=SourceClass.USER,
         default_modality="text",
     )
-    first = service.ingest_record(
-        spec,
-        RealityRecord(
-            external_record_id="synthetic_test_only_withdrawal_1",
-            occurred_at=NOW,
-            received_at=NOW,
-            value="synthetic_test_only withdraw me",
-            provenance={"fixture": "synthetic_test_only"},
-        ),
+    original_record = RealityRecord(
+        external_record_id="synthetic_test_only_withdrawal_1",
+        occurred_at=NOW,
+        received_at=NOW,
+        value="synthetic_test_only withdraw me",
+        provenance={"fixture": "synthetic_test_only"},
     )
+    first = service.ingest_record(spec, original_record)
     result = service.withdraw_record(
         spec,
         external_record_id="synthetic_test_only_withdrawal_1",
@@ -1854,6 +1872,14 @@ def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revisio
         ObjectType.OBSERVATION.value,
         store.get_payload(first.observation_id),
     )
+    notifications = []
+    service.observation_listener = notifications.append
+    retry_world_revision = store.current_world_revision()
+    replayed_withdrawn_source = service.ingest_record(spec, original_record)
+    assert replayed_withdrawn_source.reused_existing is True
+    assert replayed_withdrawn_source.observation_id == first.observation_id
+    assert notifications == []
+    assert store.current_world_revision() == retry_world_revision
 
 
 def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
