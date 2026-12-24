@@ -637,3 +637,128 @@ def test_projection_only_annotation_fallback_does_not_swallow_storage_failures(
         object_types=("reinterpretation",),
     )
     assert [item.object_id for item in projection.slices[0].items] == [annotation_id]
+
+
+def test_projection_keeps_shared_ai_self_rapport_points_owner_scoped_after_restart(tmp_path):
+    """Synthetic two-user projection E2E across store/index restart."""
+    db = tmp_path / "ai-self-rapport-projection-restart.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    event_at = DAY + timedelta(hours=9)
+    tracker_a = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    tracker_b = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_2",
+    )
+    promise_a = tracker_a.record_promise(
+        description="synthetic_test_only: same-event Rapport projection owner A",
+        committed_at=event_at,
+    )
+    promise_b = tracker_b.record_promise(
+        description="synthetic_test_only: same-event Rapport projection owner B",
+        committed_at=event_at,
+    )
+    point_a = next(
+        point for point in tracker_a.dimension_curves.query_points(
+            "dim:ai_rapport_depth", ascending=True
+        )
+        if point.point_time == event_at
+    )
+    point_b = next(
+        point for point in tracker_b.dimension_curves.query_points(
+            "dim:ai_rapport_depth", ascending=True
+        )
+        if point.point_time == event_at
+    )
+    assert promise_a.promise_id != promise_b.promise_id
+    assert point_a.object_id != point_b.object_id
+    assert point_a.metadata["ai_self_owner_id"] == "user_1"
+    assert point_b.metadata["ai_self_owner_id"] == "user_2"
+
+    evidence_a = store.get_payload(
+        point_a.source_evidence_set_ref.object_id,
+        revision=point_a.source_evidence_set_ref.revision,
+    )
+    evidence_b = store.get_payload(
+        point_b.source_evidence_set_ref.object_id,
+        revision=point_b.source_evidence_set_ref.revision,
+    )
+    assert evidence_a["metadata"]["ai_self_owner_id"] == "user_1"
+    assert evidence_b["metadata"]["ai_self_owner_id"] == "user_2"
+    assert {
+        (ref["object_id"], ref["revision"]) for ref in evidence_a["member_refs"]
+    } == {(promise_a.promise_id, 1)}
+    assert {
+        (ref["object_id"], ref["revision"]) for ref in evidence_b["member_refs"]
+    } == {(promise_b.promise_id, 1)}
+
+    # Reopen the durable World, replay each owner's ledger, and rebuild the
+    # disposable search projection before constructing model-facing views.
+    reopened_store = SQLiteWorldStore(db)
+    restarted_a = AISelfMindTracker(
+        store=reopened_store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    restarted_b = AISelfMindTracker(
+        store=reopened_store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_2",
+    )
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+
+    restarted_point_a = next(
+        point for point in restarted_a.dimension_curves.query_points(
+            "dim:ai_rapport_depth", ascending=True
+        )
+        if point.point_time == event_at
+    )
+    restarted_point_b = next(
+        point for point in restarted_b.dimension_curves.query_points(
+            "dim:ai_rapport_depth", ascending=True
+        )
+        if point.point_time == event_at
+    )
+    assert restarted_point_a.object_id == point_a.object_id
+    assert restarted_point_b.object_id == point_b.object_id
+
+    common = {
+        "dimensions": ["dim:ai_rapport_depth"],
+        "window_start": DAY,
+        "window_end": DAY + timedelta(days=1),
+    }
+    projection_a = AllDimensionsProjectionService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_1",
+        allowed_subject_ids=("user_1", AI_SELF_SUBJECT_ID),
+    ).project(**common)
+    projection_b = AllDimensionsProjectionService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_2",
+        allowed_subject_ids=("user_2", AI_SELF_SUBJECT_ID),
+    ).project(**common)
+    ids_a = {item.object_id for item in projection_a.slices[0].items}
+    ids_b = {item.object_id for item in projection_b.slices[0].items}
+    assert point_a.object_id in ids_a
+    assert point_b.object_id not in ids_a
+    assert point_b.object_id in ids_b
+    assert point_a.object_id not in ids_b
+    projected_a = next(
+        item for item in projection_a.slices[0].items
+        if item.object_id == point_a.object_id
+    )
+    projected_b = next(
+        item for item in projection_b.slices[0].items
+        if item.object_id == point_b.object_id
+    )
+    assert projected_a.metadata["ai_self_owner_id"] == "user_1"
+    assert projected_b.metadata["ai_self_owner_id"] == "user_2"
