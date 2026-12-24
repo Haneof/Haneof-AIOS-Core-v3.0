@@ -2335,3 +2335,38 @@ def test_source_admission_storage_failure_does_not_poison_same_revision_cache(
     assert admission._summary_exclusion_cache[
         (committed.object_id, committed.revision)
     ] is False
+
+def test_source_admission_missing_pinned_source_still_fails_closed(tmp_path, monkeypatch):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index, _ = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    committed = service.commit(
+        _summary_window(service),
+        content="Synthetic summary whose exact pinned source is reported missing.",
+        generated_at=DAY + timedelta(hours=23),
+    )
+    summary_payload = store.get_payload(committed.object_id)
+    source_id = summary_payload["source_refs"][0]["object_id"]
+    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    original_get_payload = store.get_payload
+
+    def missing_one_source(object_id, **kwargs):
+        if object_id == source_id:
+            raise StoreError(
+                ErrorCode.NOT_FOUND,
+                "synthetic pinned source is missing",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", missing_one_source)
+    assert admission.is_admitted(
+        committed.object_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    ) is False
+    assert admission._summary_exclusion_cache[
+        (committed.object_id, committed.revision)
+    ] is True
