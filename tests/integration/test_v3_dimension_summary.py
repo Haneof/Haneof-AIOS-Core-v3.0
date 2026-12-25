@@ -3222,6 +3222,36 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     payload_b = store.get_payload(summary_b.object_id)
     assert payload_a["metadata"]["ai_self_owner_id"] == "user_1"
     assert payload_b["metadata"]["ai_self_owner_id"] == "user_2"
+    admission_a = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("ai_agent_self",),
+        summary_subject_ids=("ai_agent_self",),
+    )
+    admission_b = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("ai_agent_self",),
+        summary_subject_ids=("ai_agent_self",),
+    )
+    assert admission_a.is_admitted(
+        summary_a.object_id,
+        ObjectType.SUMMARY.value,
+        payload_a,
+    )
+    assert not admission_a.is_admitted(
+        summary_b.object_id,
+        ObjectType.SUMMARY.value,
+        payload_b,
+    )
+    assert admission_b.is_admitted(
+        summary_b.object_id,
+        ObjectType.SUMMARY.value,
+        payload_b,
+    )
+    assert not admission_b.is_admitted(
+        summary_a.object_id,
+        ObjectType.SUMMARY.value,
+        payload_a,
+    )
     assert {(r["object_id"], r["revision"]) for r in payload_a["source_refs"]} == refs_a
     assert {(r["object_id"], r["revision"]) for r in payload_b["source_refs"]} == refs_b
 
