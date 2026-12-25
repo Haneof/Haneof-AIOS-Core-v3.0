@@ -88,3 +88,28 @@ jobs:
             echo '```'
           } > /tmp/comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file /tmp/comment.md
+  grok-cached-tokens-targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project and pytest
+        run: pip install -e . pytest
+      - name: Run cached input token optional regressions
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          pytest -vv --junitxml=artifacts/grok-cached-tokens-junit.xml \
+            tests/runtime/test_stream_chat_usage.py \
+            tests/runtime/test_native_tools_stream.py \
+            -k cached_input_tokens_remain_optional
+      - name: Upload targeted JUnit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: grok-cached-tokens-targeted-junit
+          path: artifacts/grok-cached-tokens-junit.xml
+          if-no-files-found: warn

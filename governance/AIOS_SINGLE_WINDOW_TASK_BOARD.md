@@ -1,3 +1,12 @@
+## 2026-12-26 — PM-GROK-CACHED-TOKENS-NONE-SAFE-001 TARGETED EVIDENCE DISPATCH
+
+- **Dispatch status:** OWNER-DIRECTED / TASK ID ALREADY REGISTERED IN `governance/baseline.json` / TARGETED EVIDENCE JOB ONLY. The None-safe provider implementation and synthetic loopback regressions are already present on this branch; this entry records the exact scope for the independent targeted CI evidence job.
+- **Exact protected implementation scope — only these four files:** `src/aios_core/runtime/grok_provider.py`; `tests/runtime/test_stream_chat_usage.py`; `tests/runtime/test_native_tools_stream.py`; `.github/workflows/core-rc-refreeze-002-formal-gate.yml`.
+- **Workflow boundary:** the workflow path is authorized only to add the independent `grok-cached-tokens-targeted` evidence job. Preserve every existing trigger, path filter, job, and step; the targeted job uses synthetic loopback/stub tests only and no API key or secret.
+- **Required implementation trailer:** `Authorized-Task: PM-GROK-CACHED-TOKENS-NONE-SAFE-001`.
+- **Explicit exclusions:** no `governance/baseline.json` or `pinned_sha` change; no `turn_runtime.py`; no other production/test/workflow changes; no real credentials, paid services, network-backed provider calls, merge, or main write.
+
+---
 ## 2026-12-24 — PM-GOVERNANCE-SECURITY-GATE-001 SUPPLEMENTAL C15 AUTHORIZATION SCOPE
 
 - **Dispatch status:** OWNER-DIRECTED / REGISTERED ON MEMORY MAINLINE BRANCH / IMPLEMENTATION NOT YET WRITTEN / NOT VERIFIED. This is a scope supplement to the already-registered `PM-GOVERNANCE-SECURITY-GATE-001`; it does not claim that the four previously self-reported GOV/MEMORY task IDs exist. Those four IDs were absent from this task board and from `baseline.json` at the reviewed head.
