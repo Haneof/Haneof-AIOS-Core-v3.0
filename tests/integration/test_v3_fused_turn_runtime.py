@@ -4450,7 +4450,7 @@ def test_chat_recall_filters_confirmed_garbage_before_top_k_and_after_restart(tm
         at=NOW + timedelta(minutes=1),
     )
     assert restarted_hits == current_hits
-    assert reopened.get_payload(valid.claim_id)["revision"] == 1
+    assert reopened.get_payload(valid_claim.claim_id)["revision"] == 1
 
 
 
