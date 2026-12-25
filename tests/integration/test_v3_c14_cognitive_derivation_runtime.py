@@ -2918,6 +2918,7 @@ def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
     observed = {}
 
     def resumed_model(snapshot):
+        observed["callback_entered"] = True
         lineage = snapshot.cockpit["task_context"]["cognitive_derivation"][
             "runtime_derived_lineage"
         ]
@@ -2942,6 +2943,7 @@ def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
         now=t2,
     )
 
+    assert observed.get("callback_entered") is True
     assert resumed.runtime is not None and resumed.runtime.silenced is True
     assert t1_leaf.object_id in str(observed["lineage"])
     assert t1_dependency_leaf.object_id in str(observed["lineage"])
@@ -3028,6 +3030,7 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
     observed = {}
 
     def resumed_model(snapshot):
+        observed["callback_entered"] = True
         bundle = snapshot.cockpit["task_context"]["cognitive_derivation_bundle"]
         target = next(
             item
@@ -3056,10 +3059,111 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
         now=t2,
     )
 
+    assert observed.get("callback_entered") is True
     assert resumed.runtime is not None and resumed.runtime.silenced is True
     assert t1_leaf.object_id in str(observed["lineage"])
     assert t1_dependency_leaf.object_id in str(observed["lineage"])
 
+
+
+def test_c14_t2_confirmed_garbage_still_rejects_summary_and_suppresses_wake(
+    tmp_path,
+):
+    """Synthetic regression: T1 provenance cannot revive a T2-confirmed garbage source."""
+    store, index = _world(tmp_path)
+    leaf = _observation(
+        store,
+        "obs_c14_t2_confirmed_garbage",
+        value="Synthetic expired one-off source that must never become durable memory.",
+        dimension="dim:cg001:garbage",
+        at=NOW,
+    )
+    summary_ref = _summary(
+        store,
+        "sum_c14_t2_confirmed_garbage",
+        (leaf,),
+        dimension="dim:cg001:garbage",
+        at=NOW + timedelta(minutes=10),
+    )
+    scheduled = _schedule(store, index, summary_ref)
+
+    t2 = NOW + timedelta(minutes=30)
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic claim used only to anchor a garbage-review audit.",
+            evidence_refs=(leaf,),
+            confidence=0.9,
+            dimension="dim:cg001:garbage",
+        ),
+        learned_at=t2,
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(leaf,),
+        candidate_reason="Synthetic one-off source is not durable memory.",
+        submitted_at=t2 + timedelta(minutes=1),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="Synthetic independent second pass confirms this source is garbage.",
+        reviewed_at=t2 + timedelta(minutes=2),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    assert confirmed.retraction_claim_ref == ObjectRef(
+        object_id=claim.claim_id,
+        revision=2,
+    )
+    index.catch_up()
+
+    current_admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
+    summary_payload = store.get_payload(
+        summary_ref.object_id,
+        revision=summary_ref.revision,
+    )
+    assert current_admission.is_admitted(
+        summary_ref.object_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    ) is False
+
+    callback_calls = []
+
+    def model(snapshot):
+        callback_calls.append(snapshot.wake_reason)
+        return ModelDirective(silence=True, **_usage(snapshot))
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+    )
+    suppressed = runtime.run_wake(
+        wake_ref=ObjectRef(
+            object_id=scheduled.wake.wake_id,
+            revision=scheduled.wake.revision,
+        ),
+        now=t2 + timedelta(minutes=3),
+    )
+    assert suppressed.runtime is None
+    assert suppressed.delivery_suppressed is True
+    assert suppressed.wake is not None
+    assert suppressed.wake.wake_state.value == "suppressed"
+    assert callback_calls == []
 
 
 def test_core_context_empty_world_has_complete_empty_domain_shape(tmp_path):

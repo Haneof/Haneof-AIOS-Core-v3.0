@@ -161,10 +161,12 @@ class GarbageSourceAdmission:
         dependency_type: str,
         dependent_ref: ObjectRef,
         knowledge_cutoff: datetime | None = None,
+        as_of_world_revision: int | None = None,
     ) -> list[Dependency]:
         rows = self.store.iter_latest_payloads(
             object_type=ObjectType.DEPENDENCY,
             subject_id=subject_id,
+            as_of_world_revision=as_of_world_revision,
             knowledge_cutoff=knowledge_cutoff,
             payload_equals={
                 "dependency_type": dependency_type,
@@ -704,6 +706,42 @@ class GarbageSourceAdmission:
             self._summary_exclusion_cache[key] = True
             return True
 
+        # Summary revisions and their source Dependency edges are committed in
+        # one World transaction. Pin only this edge closure to that immutable
+        # commit so later edges cannot retroactively rewrite Summary provenance.
+        try:
+            summary_record = self.store.object_revision_record(
+                object_id,
+                revision=revision,
+            )
+        except StoreError as exc:
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+            self._summary_exclusion_cache[key] = True
+            return True
+        except (KeyError, TypeError, ValueError, OverflowError):
+            self._summary_exclusion_cache[key] = True
+            return True
+
+        summary_world_revision = (
+            summary_record.get("world_revision")
+            if isinstance(summary_record, Mapping)
+            else None
+        )
+        if (
+            not isinstance(summary_record, Mapping)
+            or summary_record.get("object_id") != object_id
+            or summary_record.get("revision") != revision
+            or summary_record.get("object_type") != ObjectType.SUMMARY.value
+            or summary_record.get("subject_id") != subject_id
+            or str(summary_record.get("revision_kind") or "content") != "content"
+            or not isinstance(summary_world_revision, int)
+            or isinstance(summary_world_revision, bool)
+            or summary_world_revision < 0
+        ):
+            self._summary_exclusion_cache[key] = True
+            return True
+
         summary_ref = ObjectRef(object_id=object_id, revision=revision)
         metadata = payload.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
@@ -773,6 +811,7 @@ class GarbageSourceAdmission:
             dependency_type=dependency_type,
             dependent_ref=summary_ref,
             knowledge_cutoff=knowledge_cutoff,
+            as_of_world_revision=summary_world_revision,
         )
         durable_refs = {
             (edge.dependency_ref.object_id, edge.dependency_ref.revision)
