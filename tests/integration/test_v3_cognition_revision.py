@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.cleaning.admission import GarbageSourceAdmission
-from aios_core.contracts.enums import ErrorCode, SourceClass
+from aios_core.contracts.enums import ErrorCode, MaintenanceClass, SourceClass
 from aios_core.contracts.models import Dependency, EvidenceCoverage, EvidenceSet, Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -567,6 +567,7 @@ def _seed_future_dependency_evidence_graph(tmp_path, *, target_claim: bool):
             reason="pre-decision evidence container without grounding edge",
             idempotency_key="future-dependency-evidence-set-seed",
             source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.INDEX_META,
         ),
     )
     evidence_ref = ObjectRef(object_id=evidence_set.object_id, revision=1)
@@ -601,6 +602,7 @@ def _seed_future_dependency_evidence_graph(tmp_path, *, target_claim: bool):
             reason="dependency becomes known after historical decision cutoff",
             idempotency_key="future-dependency-grounding-edge",
             source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.INDEX_META,
         ),
     )
     return store, index, evidence_ref, target, decision_cutoff
