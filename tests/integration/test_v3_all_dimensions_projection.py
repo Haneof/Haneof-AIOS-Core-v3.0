@@ -4,7 +4,7 @@ import pytest
 
 from aios_core.ai_world import AI_SELF_SUBJECT_ID
 from aios_core.cognition.ai_self import AISelfMindTracker
-from aios_core.cleaning import GarbageRetractionService
+from aios_core.cleaning import GarbageReviewService
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
@@ -263,16 +263,21 @@ def test_projection_mandatorily_excludes_confirmed_garbage_and_its_summary(tmp_p
         ),
         learned_at=DAY + timedelta(days=1, minutes=1),
     )
-    GarbageRetractionService(
-        store=store,
-        index=index,
-        subject_id="user_1",
-    ).retract(
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate_ref = review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
-        record_ref=source_ref,
-        reason="独立复核确认该唯一 Observation 为垃圾来源。",
-        changed_at=DAY + timedelta(days=1, minutes=2),
+        record_refs=(source_ref,),
+        candidate_reason="synthetic_test_only 一次性项目噪声候选，等待独立复核",
+        submitted_at=DAY + timedelta(days=1, minutes=2),
     )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="synthetic_test_only 独立第二阶段确认此来源为垃圾",
+        reviewed_at=DAY + timedelta(days=1, minutes=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
     index.catch_up()
 
     # No explicit callback is supplied: the projection service itself must
