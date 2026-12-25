@@ -1136,10 +1136,22 @@ class GarbageSourceAdmission:
             cache[key] = True
             return True
 
-        positive_refs = (
+        # Some counter EvidenceSets mirror their negative pins in member_refs.
+        # The explicit counter role is authoritative for overlapping pins: retain
+        # them for the audit checks below, but never re-admit them as positive support.
+        counter_ref_keys = {
+            (ref.object_id, ref.revision)
+            for ref in evidence.counter_refs
+        }
+        declared_positive_refs = (
             *evidence.member_refs,
             *evidence.support_refs,
             *evidence.context_refs,
+        )
+        positive_refs = tuple(
+            ref
+            for ref in declared_positive_refs
+            if (ref.object_id, ref.revision) not in counter_ref_keys
         )
         counter_only = (
             bool(evidence.counter_refs)

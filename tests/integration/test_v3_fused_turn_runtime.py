@@ -3918,7 +3918,7 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         item["object_id"]
         for item in runtime._focus_entity(
             active.object_id,
-            query="synthetic annotation boundary marker",
+            query="active reinterpretation",
             limit=20,
         )
     }
@@ -3926,7 +3926,15 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         item["object_id"]
         for item in runtime._focus_entity(
             invalidated.object_id,
-            query="synthetic annotation boundary marker",
+            query="another invalidating annotation",
+            limit=20,
+        )
+    }
+    focus_correction_ids = {
+        item["object_id"]
+        for item in runtime._focus_entity(
+            invalidated.object_id,
+            query="correction marker",
             limit=20,
         )
     }
@@ -3934,7 +3942,7 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         item["object_id"]
         for item in runtime._focus_entity(
             foreign.object_id,
-            query="synthetic annotation boundary marker",
+            query="third-party owner",
             limit=20,
         )
     }
@@ -3942,7 +3950,7 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         item["object_id"]
         for item in runtime._focus_entity(
             garbage_target.object_id,
-            query="synthetic annotation boundary marker",
+            query="confirmed-garbage target",
             limit=20,
         )
     }
@@ -3951,6 +3959,7 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
     assert timeline_ids == expected
     assert focus_active_ids == {"ann_runtime_annotation_active"}
     assert focus_invalidated_ids == set()
+    assert focus_correction_ids == set()
     assert focus_foreign_ids == set()
     assert focus_garbage_ids == set()
 
@@ -7547,6 +7556,24 @@ def test_synthetic_counter_evidence_stays_audit_only_and_historical_claims_compa
         learned_at=NOW - timedelta(minutes=10),
     )
 
+    # The writer intentionally mirrors the same negative pin in member_refs and
+    # counter_refs. Admission must preserve it as audit lineage, not positive support.
+    counter_supported_payload = store.get_payload(
+        counter_supported.claim_id,
+        revision=1,
+    )
+    counter_set_ref = counter_supported_payload["counter_evidence_set_refs"][0]
+    counter_set = store.get_payload(
+        counter_set_ref["object_id"],
+        revision=int(counter_set_ref["revision"]),
+    )
+    garbage_ref_payload = {
+        "object_id": garbage_ref.object_id,
+        "revision": garbage_ref.revision,
+    }
+    assert counter_set["member_refs"] == [garbage_ref_payload]
+    assert counter_set["counter_refs"] == [garbage_ref_payload]
+
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
@@ -7565,8 +7592,14 @@ def test_synthetic_counter_evidence_stays_audit_only_and_historical_claims_compa
     assert compared[1]["counter_evidence_sets"][0]["counter_refs"] == [
         {"object_id": old_ref.object_id, "revision": old_ref.revision}
     ]
+    assert compared[2]["support_evidence_sets"][0]["support_refs"] == [
+        {"object_id": clean_ref.object_id, "revision": clean_ref.revision}
+    ]
+    assert compared[2]["counter_evidence_sets"][0]["member_refs"] == [
+        garbage_ref_payload
+    ]
     assert compared[2]["counter_evidence_sets"][0]["counter_refs"] == [
-        {"object_id": garbage_ref.object_id, "revision": garbage_ref.revision}
+        garbage_ref_payload
     ]
     with pytest.raises(ValueError, match="source admission policy"):
         writer.commit_claim(
