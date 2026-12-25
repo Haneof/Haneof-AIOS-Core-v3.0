@@ -3804,7 +3804,7 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     reopened_store = SQLiteWorldStore(db)
     reopened_index = WorldSearchIndex(db, store=reopened_store)
     reopened_index.rebuild()
-    recall_at = datetime.now(timezone.utc) + timedelta(minutes=1)
+    recall_at = event_at + timedelta(days=2, minutes=1)
 
     def recall_for_owner(owner, own_summary_id, foreign_summary_id, expected_revision):
         observed = {"card_ids": set(), "search_ids": set()}
