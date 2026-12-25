@@ -1105,6 +1105,8 @@ class GarbageSourceAdmission:
             if source_ref.revision is None:
                 return True
             source_key = (source_ref.object_id, source_ref.revision)
+            if source_key in visiting:
+                return True
             source_payload = self._read_payload_for_admission(
                 source_ref.object_id,
                 revision=source_ref.revision,
@@ -1140,7 +1142,26 @@ class GarbageSourceAdmission:
                     visiting=visiting,
                     knowledge_cutoff=knowledge_cutoff,
                 )
-            return False
+            if source_type == ObjectType.EVIDENCE_SET.value:
+                return self._evidence_set_is_excluded(
+                    object_id=source_ref.object_id,
+                    revision=source_ref.revision,
+                    payload=source_payload,
+                    visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+
+            # Other pinned World containers may themselves carry provenance refs.
+            # Traverse their closure too; ordinary leaf objects have no such refs.
+            visiting.add(source_key)
+            try:
+                return self._referenced_objects_are_excluded(
+                    payload=source_payload,
+                    visiting=visiting,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            finally:
+                visiting.discard(source_key)
 
         visiting.add(key)
         excluded = False
