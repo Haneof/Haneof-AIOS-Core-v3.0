@@ -1214,7 +1214,7 @@ def test_new_session_loads_only_explicit_core_ai_world_context(tmp_path):
         continuity = snapshot.cockpit["ai_identity"]
         assert "self" in continuity
         assert continuity["self"][0]["scope_key"] == "project_role"
-        assert "user_understanding" not in continuity
+        assert continuity["user_understanding"] == []
         return ModelDirective(response="继续当前项目主线。")
 
     runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
