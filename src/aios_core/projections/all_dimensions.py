@@ -178,7 +178,11 @@ class AllDimensionsProjectionService:
         payload: dict[str, Any],
         knowledge_cutoff: datetime | None,
     ) -> bool:
-        if not self._durable_source_admission.is_admitted(
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        projection_only_annotation = metadata.get("_projection_only_annotation") is True
+        # Only explicit NOT_FOUND annotation fallbacks are outside WorldStore.
+        if not projection_only_annotation and not self._durable_source_admission.is_admitted(
             object_id,
             object_type,
             payload,
@@ -283,7 +287,7 @@ class AllDimensionsProjectionService:
                             "object_type": hit.object_type,
                             "subject_id": hit.subject_id,
                             "revision": hit.revision,
-                            "metadata": {},
+                            "metadata": {"_projection_only_annotation": True},
                             "recorded_at": None,
                         }
                     if str(payload.get("subject_id") or hit.subject_id) != source_subject:
@@ -363,7 +367,7 @@ class AllDimensionsProjectionService:
                     payload = {
                         "object_type": hit.object_type,
                         "subject_id": hit.subject_id,
-                        "metadata": {},
+                        "metadata": {"_projection_only_annotation": True},
                         "recorded_at": None,
                     }
                 metadata = payload.get("metadata")
