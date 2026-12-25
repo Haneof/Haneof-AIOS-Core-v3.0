@@ -1,3 +1,16 @@
+## 2026-12-26 — PM-AI-WORLD-SHARED-REVISION-READ-001 AI-WORLD SHARED REVISION READ / PROVENANCE
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Problem statement:** preserve AI-World provenance when a shared AI-Self Claim is revised, so its new revision EvidenceSet remains admissible to the existing fail-closed shared-memory read gate. Do not weaken source admission or cross-user isolation.
+- **Exact protected implementation scope — only these three files:** `src/aios_core/revision/service.py`; `tests/integration/test_v3_fused_turn_runtime.py`; `tests/runtime/test_provider_memory_maintenance_runtime.py`.
+- **Required implementation:** in AI-World Claim revision EvidenceSet metadata, preserve only the allowlisted `ai_world` and `ai_domain` provenance metadata from the old Claim, alongside existing `dimension`; make no unrelated production logic changes. Add synthetic regressions proving User B can read the revised shared AI-Self Calibration Claim but cannot read User A's private User Understanding, and that the next Provider SSE chat prompt retains the correct AI-Self subject/domain/current revision. Correct the prompt-card guard test's expected rejection reason from `invalid_subject` to the actual `subject_mismatch` where that is the existing fail-closed behavior.
+- **Synthetic-only boundary:** all Claims, EvidenceSets, users, provider SSE, and test tokens are synthetic/local loopback. No real personal data, real credentials, network-backed provider, model download, or paid service.
+- **Required implementation trailer:** `Authorized-Task: PM-AI-WORLD-SHARED-REVISION-READ-001`.
+- **Explicit exclusions:** no `src/aios_core/runtime/turn_runtime.py`; `src/aios_core/cognition/ai_self.py` read-only; no `src/aios_core/cleaning/admission.py`, `src/aios_core/query/search.py`, `src/aios_core/projections/all_dimensions.py`, `src/aios_core/curves/provenance.py`, or `src/aios_core/ai_world/cognition.py`; no code moved from #423; no registration/execution of #433 without separate authorization; no workflow changes, other files, main writes, merge, force-push, pinned_sha change, public comments, or reviewer requests.
+- **Acceptance:** targeted tests must execute on the exact implementation head; only a SUCCESS job is PASS. A failed job's unlisted tests are “not observed failing”, not PASS. Full exact-head CI and relevant User/AI-Self owner-isolation evidence remain required; keep the PR Draft until independently accepted.
+
+---
+
 ## 2026-12-26 — PM-SUMMARY-USAGE-PROVENANCE-PERSISTENCE-001 SUMMARY USAGE / PROVENANCE PERSISTENCE
 
 - **Dispatch status:** OWNER-DIRECTED / TASK REGISTERED IN `governance/baseline.json` / SYNTHETIC SUMMARY-METERING REGRESSIONS.
