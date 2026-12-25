@@ -1558,6 +1558,7 @@ def test_rejected_ingest_audit_cannot_ground_claim_recall_or_summary_after_resta
         item.get("object_type") == "summary"
         and item.get("metadata", {}).get("dimension") == AUDIT_DIMENSION
         and item.get("summary_status") == "current"
+        and item.get("object_id") != summary_id
         for item in store.list_payloads(subject_id="user_1")
     )
 
