@@ -183,6 +183,13 @@ class DimensionCurveTracker:
                 revision=evidence_ref.revision,
                 knowledge_cutoff=knowledge_cutoff,
             )
+            from aios_core.contracts.models import EvidenceSet
+
+            evidence = EvidenceSet.model_validate(evidence_payload)
+            evidence_cutoff = as_utc(
+                evidence.knowledge_window.knowledge_cutoff,
+                "rapport_evidence.knowledge_cutoff",
+            )
             if (
                 str(evidence_payload.get("object_type") or "")
                 != ObjectType.EVIDENCE_SET.value
@@ -193,11 +200,15 @@ class DimensionCurveTracker:
                     evidence_ref.revision,
                     knowledge_cutoff=knowledge_cutoff,
                 )
+                # Validate the immutable Promise/Evidence closure at the
+                # snapshot's own knowledge cutoff, not today's latest cutoff.
+                # A normal later fulfillment/cancellation revision must not
+                # invalidate a previously admitted historical Rapport point.
                 or not dimension_curve_point_is_admissible(
                     self.store,
                     payload,
                     expected_dimension="dim:ai_rapport_depth",
-                    knowledge_cutoff=knowledge_cutoff,
+                    knowledge_cutoff=evidence_cutoff,
                     expected_owner_id=self.ai_self_owner_id,
                 )
             ):
@@ -443,11 +454,18 @@ class DimensionCurveTracker:
                         raise ValueError(
                             "rapport EvidenceSet source references must pin revisions"
                         )
-                    source_payload = self.store.get_payload(
-                        source_ref.object_id,
-                        revision=source_ref.revision,
-                        knowledge_cutoff=evidence_cutoff,
-                    )
+                    try:
+                        source_payload = self.store.get_payload(
+                            source_ref.object_id,
+                            revision=source_ref.revision,
+                            knowledge_cutoff=evidence_cutoff,
+                        )
+                    except StoreError as exc:
+                        if exc.code is ErrorCode.NOT_FOUND:
+                            raise ValueError(
+                                "Rapport EvidenceSet source is not visible at its historical cutoff"
+                            ) from exc
+                        raise
                     if not self._is_admitted(
                         source_ref.object_id,
                         str(source_payload.get("object_type") or ""),
