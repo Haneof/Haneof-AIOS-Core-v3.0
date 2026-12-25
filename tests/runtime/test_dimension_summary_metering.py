@@ -833,7 +833,7 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
         if item.provider_request_id == "ai-self-summary-owner-request-001"
     ]
     assert len(self_records) == 1
-    assert user_records == ()
+    assert not user_records
     record = self_records[0]
     assert record.subject_id == AI_SELF_SUBJECT_ID
     assert record.provider == "xai"
