@@ -1,3 +1,17 @@
+## 2026-12-26 — PM-AI-SELF-PROMISE-IDEMPOTENT-REPLAY-TEST-001 IDEMPOTENT PROMISE FULFILMENT REPLAY TEST
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Problem statement:** align the AI-Self promise fulfillment regression with the existing exact-request idempotent replay contract while preserving rejection of changed requests and foreign-subject evidence checks.
+- **Exact three-file scope:** `governance/baseline.json` (append only this Task ID; preserve all existing entries and `pinned_sha`); `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` (this registration only); `tests/cognition/test_ai_self.py` (only `test_fulfil_and_cancel_transitions_cannot_be_repeated` and its foreign-evidence fixture call within the existing test; no other tests).
+- **Required test behavior:** save the first `PromiseReceipt` and revision; replay the exact same fulfillment note/content, `fulfilled_at`, and pinned evidence reference; assert the original receipt is returned and the Promise revision does not increase. Changed fulfillment time and changed evidence reference must each continue to raise `ValueError`. Preserve cancellation behavior and every unrelated assertion.
+- **Foreign fixture boundary:** for the foreign-subject EvidenceSet only, explicitly set `learned_offset=timedelta(seconds=-1)` (or equivalent stale timestamp) so it reaches the cross-subject boundary assertion rather than future-context rejection. Keep the helper default `+1s`; preserve separate stale and future subcase semantics.
+- **Synthetic-only boundary:** all Promise, Observation, EvidenceSet, timestamps, and evidence references are synthetic test fixtures; no real user data or credentials.
+- **Required implementation trailer:** `Authorized-Task: PM-AI-SELF-PROMISE-IDEMPOTENT-REPLAY-TEST-001`.
+- **Explicit exclusions:** no production `ai_self.py`; no other test; no `turn_runtime.py`, `cleaning/admission.py`, `ai_world/cognition.py`, workflow, #423 code transfer, #433 registration/execution, main write, merge, force-push, `pinned_sha` change, public comment, reviewer request, real credentials, or paid service.
+- **Acceptance:** run the exact named test(s) and exact-head CI; only a SUCCESS job is PASS. Keep #463 Draft until independently accepted.
+
+---
+
 ## 2026-12-26 — PM-NVIDIA-NIM-DEFAULT-REMOVAL-001 REMOVE EMBEDDED PRIMARY KEY DEFAULT
 
 - **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
