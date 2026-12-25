@@ -180,3 +180,25 @@ def test_share_ledger_tables_are_not_world_object_revisions(tmp_path):
         ).fetchone()[0] == 0
 
 
+
+
+def test_share_ledger_migration_failure_rolls_back_version_and_tables(tmp_path):
+    db = tmp_path / "share-ledger-bad-v1.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA user_version = 1")
+        # Simulate a malformed legacy collision. CREATE IF NOT EXISTS must not
+        # silently accept it; the following index DDL fails inside migration.
+        conn.execute("CREATE TABLE share_grants (legacy_only TEXT)")
+        conn.commit()
+
+    with pytest.raises(StoreError):
+        SQLiteWorldStore(db)
+
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='share_revocations'"
+        ).fetchone() is None
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='share_derivatives'"
+        ).fetchone() is None
