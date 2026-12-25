@@ -10,14 +10,14 @@ from aios_core.cleaning.admission import (
     AI_SELF_SUBJECT_ID,
     GarbageSourceAdmission,
 )
-from aios_core.contracts.enums import DimensionLifecycle, MaintenanceClass, ObjectType, SourceClass
+from aios_core.contracts.enums import ClaimType, DimensionLifecycle, KnowledgeState, MaintenanceClass, ObjectType, SourceClass
 from aios_core.dimensions import (
     DimensionProposalRequest,
     DimensionRegistryService,
     DimensionTransitionRequest,
 )
 from aios_core.ingest import AUDIT_DIMENSION, RealityRecord, SourceAdapterSpec
-from aios_core.contracts.models import Dependency, EvidenceSet, Observation, Summary
+from aios_core.contracts.models import Claim, Dependency, EvidenceSet, Observation, Summary
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, TimePrecision
@@ -3111,30 +3111,96 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         ),
         learned_at=DAY + timedelta(hours=9),
     )
-    active_claim = writer.commit_claim(
-        ClaimWriteRequest(
-            content="A separate still-active Claim whose pinned support is later rejected.",
-            evidence_refs=(noise,),
-            confidence=0.93,
-            dimension="dim:nested_summary_claim_closure",
+
+    # The still-active Claim is deliberately backed by a nested EvidenceSet
+    # closure: Claim -> outer EvidenceSet -> inner EvidenceSet -> Observation.
+    # A direct Claim->EvidenceSet admission check is insufficient here.
+    inner_at = DAY + timedelta(hours=9, minutes=1)
+    inner_evidence = EvidenceSet(
+        object_id="evs_nested_summary_inner",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(inner_at),
+        learned_at=inner_at,
+        recorded_at=inner_at,
+        created_by="test.summary-read-admission-fixture",
+        purpose="Synthetic inner evidence set that pins the noise Observation.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=inner_at,
+            world_revision=int(store.current_world_revision()),
         ),
-        learned_at=DAY + timedelta(hours=9, minutes=1),
+        member_refs=[noise],
+        selection_method="synthetic_nested_claim_closure.v1",
     )
+    inner_ref = ObjectRef(object_id=inner_evidence.object_id, revision=1)
+    outer_at = DAY + timedelta(hours=9, minutes=2)
+    outer_evidence = EvidenceSet(
+        object_id="evs_nested_summary_outer",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(outer_at),
+        learned_at=outer_at,
+        recorded_at=outer_at,
+        created_by="test.summary-read-admission-fixture",
+        purpose="Synthetic outer evidence set that pins the inner EvidenceSet.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=outer_at,
+            world_revision=int(store.current_world_revision()),
+        ),
+        member_refs=[inner_ref],
+        selection_method="synthetic_nested_claim_closure.v1",
+    )
+    outer_ref = ObjectRef(object_id=outer_evidence.object_id, revision=1)
+    store.commit(
+        [inner_evidence, outer_evidence],
+        OperationRequest(
+            operation_name="test.seed.nested_claim_evidence_sets",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed explicitly synthetic nested evidence provenance",
+            idempotency_key="test:summary-nested-claim-evidence-sets",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    claim_at = DAY + timedelta(hours=9, minutes=3)
+    active_claim = Claim(
+        object_id="clm_active_nested_summary_garbage_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(claim_at),
+        learned_at=claim_at,
+        recorded_at=claim_at,
+        created_by="test.summary-read-admission-fixture",
+        claimant_id="synthetic_test_claimant",
+        claim_type=ClaimType.FACT,
+        content="A still-active synthetic Claim whose nested support is later rejected.",
+        asserted_at=claim_at,
+        knowledge_state=KnowledgeState.REPORTED,
+        confidence=0.93,
+        support_evidence_set_refs=[outer_ref],
+        metadata={"dimension": "dim:nested_summary_claim_closure", "synthetic_test_only": True},
+    )
+    store.commit(
+        [active_claim],
+        OperationRequest(
+            operation_name="test.seed.active_claim_with_nested_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed active synthetic Claim with nested pinned EvidenceSet support",
+            idempotency_key="test:active-claim-nested-evidence-support",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    active_claim_ref = ObjectRef(object_id=active_claim.object_id, revision=1)
     forged = _commit_read_admission_summary(
         store,
         object_id="sum_imported_nested_claim_garbage",
         subject_id="user_1",
         dimension="dim:nested_summary_claim_closure",
         granularity="day",
-        source_refs=(ObjectRef(object_id=active_claim.claim_id, revision=1),),
+        source_refs=(active_claim_ref,),
         generated_at=DAY + timedelta(hours=10),
     )
 
-    # Confirm the shared source as garbage through a different Claim's real
-    # two-pass audit/retraction path. The Summary's direct child stays current
-    # and active, isolating the recursive Claim->EvidenceSet->Observation check.
-    from aios_core.cleaning import GarbageReviewService
-
+    # Confirm the shared leaf as garbage through a different Claim's real
+    # two-pass audit/retraction path. The nested EvidenceSets and direct Summary
+    # child remain current, isolating recursive Claim->EvidenceSet closure.
     review = GarbageReviewService(
         store=store,
         index=index,
@@ -3154,15 +3220,16 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         reviewer_id="synthetic-independent-reviewer",
     )
     assert result.review_state.value == "confirmed"
-    assert store.get_payload(active_claim.claim_id)["status"] == "active"
-    assert store.get_payload(active_claim.claim_id)["revision"] == 1
+    assert store.get_payload(active_claim.object_id)["status"] == "active"
+    assert store.get_payload(active_claim.object_id)["revision"] == 1
     assert store.get_payload(garbage_claim.claim_id)["status"] == "retracted"
     assert store.get_payload(noise.object_id, revision=1)["value"].startswith(
         "synthetic one-off noise"
     )
 
     # The forged Summary has a complete direct dependency edge and a current
-    # revision, but its nested Claim->EvidenceSet->Observation closure is tainted.
+    # revision, but its nested Claim->EvidenceSet->EvidenceSet->Observation
+    # closure is tainted.
     index.rebuild()
     summary_payload = store.get_payload(forged.object_id, revision=forged.revision)
     admission = GarbageSourceAdmission(
@@ -3217,7 +3284,6 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
     assert outcome.runtime.response == "synthetic nested provenance checked"
     assert len(observed) == 1
     assert forged.object_id not in {item["object_id"] for item in observed[0]}
-
 
 def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path):
     db = tmp_path / "ai-self-rapport-summary-owner.sqlite"
