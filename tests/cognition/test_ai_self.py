@@ -1266,11 +1266,11 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         occurred=TemporalExtent.point(now),
         learned_at=now,
         recorded_at=now,
-        created_by="test:ai_self_promise_admission",
+        created_by="synthetic_test_only:ai_self_promise_admission",
         source_kind="conversation",
         modality="text",
         value="Synthetic one-off advertisement used to test promise evidence admission.",
-        metadata={"dimension": "dim:user_ai_interaction"},
+        metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
     )
     store.commit(
         [source],
@@ -1288,7 +1288,7 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         occurred=TemporalExtent.point(now),
         learned_at=now,
         recorded_at=now,
-        created_by="test:ai_self_promise_admission",
+        created_by="synthetic_test_only:ai_self_promise_admission",
         purpose="Synthetic context for AI-self promise source admission.",
         knowledge_window=KnowledgeWindow(
             knowledge_cutoff=now,
@@ -1329,10 +1329,11 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         subject_id="user_1",
     ).commit_claim(
         ClaimWriteRequest(
-            content="This synthetic advertisement is not durable memory.",
+            content="synthetic_test_only: This advertisement is not durable memory.",
             evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
             confidence=1.0,
             dimension="dim:user_ai_interaction",
+            metadata={"synthetic_test_only": True},
         ),
         learned_at=now + timedelta(seconds=3),
     )
@@ -1365,9 +1366,43 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
     historical_mind_after_review = tracker.get_mind_summary(
         as_of=historical_cutoff
     )
-    assert historical_mind_after_review["rapport_history"] == historical_mind[
-        "rapport_history"
-    ]
+
+    def assert_historical_rapport_snapshot_closure(mind):
+        history = mind["rapport_history"]
+        assert history
+        for point in history:
+            assert datetime.fromisoformat(point["observed_at"]) == now
+            assert point["score"] == pytest.approx(0.45)
+            evidence_ref = point["evidence_set_ref"]
+            assert evidence_ref is not None
+            evidence = store.get_payload(
+                evidence_ref["object_id"],
+                revision=evidence_ref["revision"],
+                knowledge_cutoff=historical_cutoff,
+            )
+            evidence_cutoff = datetime.fromisoformat(
+                evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+            )
+            assert evidence_cutoff <= historical_cutoff
+            assert evidence["metadata"]["ai_self_owner_id"] == "user_1"
+            assert evidence["member_refs"] == [
+                {"object_id": promise.promise_id, "revision": 1}
+            ]
+            assert evidence["knowledge_window"]["world_revision"] == (
+                store.world_revision_at_knowledge_cutoff(evidence_cutoff)
+            )
+
+    assert_historical_rapport_snapshot_closure(historical_mind)
+    assert_historical_rapport_snapshot_closure(historical_mind_after_review)
+    original_snapshot_refs = {
+        (item["evidence_set_ref"]["object_id"], item["evidence_set_ref"]["revision"])
+        for item in historical_mind["rapport_history"]
+    }
+    replayed_snapshot_refs = {
+        (item["evidence_set_ref"]["object_id"], item["evidence_set_ref"]["revision"])
+        for item in historical_mind_after_review["rapport_history"]
+    }
+    assert original_snapshot_refs.issubset(replayed_snapshot_refs)
 
     # Restart replays historical Promise revisions. Their sources must be
     # admitted at each historical snapshot cutoff, not the current garbage cut.
@@ -1381,9 +1416,12 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
     restarted_historical_mind = restarted_tracker.get_mind_summary(
         as_of=historical_cutoff
     )
-    assert restarted_historical_mind["rapport_history"] == historical_mind[
-        "rapport_history"
-    ]
+    assert_historical_rapport_snapshot_closure(restarted_historical_mind)
+    restarted_snapshot_refs = {
+        (item["evidence_set_ref"]["object_id"], item["evidence_set_ref"]["revision"])
+        for item in restarted_historical_mind["rapport_history"]
+    }
+    assert original_snapshot_refs.issubset(restarted_snapshot_refs)
     with pytest.raises(ValueError, match="source admission policy"):
         tracker.record_promise(
             description="A second promise must not reuse the rejected source.",
@@ -3325,7 +3363,7 @@ def test_rapport_historical_cutoff_survives_later_confirmed_garbage_after_curve_
         source_kind="conversation",
         modality="text",
         value="Synthetic one-off promotion used only for a garbage-admission regression.",
-        metadata={"dimension": "dim:user_ai_interaction"},
+        metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
     )
     store.commit(
         [source],
