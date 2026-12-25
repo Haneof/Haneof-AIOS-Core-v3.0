@@ -1977,8 +1977,7 @@ def test_ai_self_rapport_restart_replays_intermediate_revisions_per_owner(tmp_pa
 def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and_read(tmp_path):
     """A Rapport point cannot smuggle another user's Summary through an optional source edge."""
     from aios_core.contracts.enums import ObjectType
-    from aios_core.contracts.models import DimensionCurvePoint, Summary
-    from aios_core.contracts.refs import SourceRef
+    from aios_core.contracts.models import DimensionCurvePoint
     from aios_core.curves.provenance import (
         ai_self_memory_is_owned_by_user,
         dimension_curve_point_is_admissible,
@@ -1987,12 +1986,12 @@ def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and
     store = SQLiteWorldStore(tmp_path / "rapport-foreign-summary-source.sqlite")
     tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
     tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
-    event_at = datetime.now(timezone.utc) + timedelta(seconds=3)
-    promise_a = tracker_a.record_promise(
+    event_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    tracker_a.record_promise(
         description="Synthetic owner A Rapport source.",
         committed_at=event_at,
     )
-    promise_b = tracker_b.record_promise(
+    tracker_b.record_promise(
         description="Synthetic owner B Rapport source.",
         committed_at=event_at,
     )
@@ -2002,43 +2001,51 @@ def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and
         )
         if point.point_time == event_at
     )
-    summary_b = Summary(
-        object_id="sum_synthetic_owner_b_rapport_source",
+    point_b = next(
+        point for point in tracker_b.dimension_curves.query_points(
+            "dim:ai_rapport_depth", ascending=True
+        )
+        if point.point_time == event_at
+    )
+
+    index = WorldSearchIndex(store.db_path, store=store)
+    index.rebuild()
+    summary_service_b = DimensionSummaryService(
+        store=store,
+        index=index,
         subject_id="ai_agent_self",
-        occurred=TemporalExtent.point(event_at),
-        learned_at=datetime.now(timezone.utc),
-        recorded_at=datetime.now(timezone.utc),
-        created_by="synthetic_test_only:foreign_rapport_summary_source",
-        source_refs=[SourceRef(object_id=promise_b.promise_id, revision=1)],
-        summary_time=TemporalExtent.point(event_at),
+        source_subject_ids=("ai_agent_self",),
+        ai_self_owner_id="user_2",
+    )
+    prepared_b = summary_service_b.prepare(
+        dimension="dim:ai_rapport_depth",
         granularity="day",
+        window_start=event_at.replace(hour=0, minute=0, second=0, microsecond=0),
+        window_end=event_at.replace(hour=23, minute=59, second=59, microsecond=999999),
+    )
+    assert {
+        (source.object_id, source.revision) for source in prepared_b.sources
+    } == {(point_b.object_id, point_b.revision)}
+    summary_generated_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+    summary_commit = summary_service_b.commit(
+        prepared_b,
         content="synthetic_test_only: user_2 private Rapport summary source",
-        source_world_revision=store.current_world_revision(),
-        metadata={
-            "dimension": "dim:ai_rapport_depth",
-            "ai_self_owner_id": "user_2",
-            "synthetic_test_only": True,
-        },
+        generated_at=summary_generated_at,
     )
-    store.commit(
-        [summary_b],
-        OperationRequest(
-            operation_name="test.seed_foreign_owner_rapport_summary",
-            expected_world_revision=store.current_world_revision(),
-            reason="seed synthetic user_2-only AI-self Rapport Summary",
-            idempotency_key="test:foreign-owner-rapport-summary",
-            source_class=SourceClass.AI_COGNITION,
-        ),
+    summary_payload = store.get_payload(
+        summary_commit.object_id,
+        revision=summary_commit.revision,
     )
-    summary_payload = store.get_payload(summary_b.object_id, revision=1)
+    assert summary_payload["metadata"]["ai_self_owner_id"] == "user_2"
 
     # Generic garbage admission accepts a valid shared-subject Summary; the
     # owner-aware provenance gate, not subject_id alone, must reject it for A.
     assert tracker_a.dimension_curves._is_admitted(
-        summary_b.object_id,
+        summary_commit.object_id,
         ObjectType.SUMMARY.value,
         summary_payload,
     ) is True
+    rejected_write_at = summary_generated_at + timedelta(seconds=1)
     with pytest.raises(ValueError, match="belongs to another user owner or dimension"):
         tracker_a.dimension_curves.record_point(
             dimension_ref=point_a.dimension_ref,
@@ -2046,35 +2053,39 @@ def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and
             value=point_a.value,
             confidence=point_a.confidence,
             granularity=point_a.granularity,
-            source_summary_ref=ObjectRef(object_id=summary_b.object_id, revision=1),
+            source_summary_ref=ObjectRef(
+                object_id=summary_commit.object_id,
+                revision=summary_commit.revision,
+            ),
             source_evidence_set_ref=point_a.source_evidence_set_ref,
             created_by="synthetic_test_only:foreign_summary_curve_source",
-            recorded_at=point_a.learned_at,
-            learned_at=point_a.learned_at,
+            recorded_at=rejected_write_at,
+            learned_at=rejected_write_at,
             identity_key="synthetic-foreign-summary-source-link",
             knowledge_cutoff=None,
             metadata=dict(point_a.metadata),
         )
 
-    # Model a malformed/legacy durable row that predates the new write guard.
-    # Every read consumer shares this owner/provenance helper, so it must fail closed.
+    forged_learned_at = rejected_write_at + timedelta(seconds=1)
     forged_point = DimensionCurvePoint.model_validate(
         {
             **point_a.model_dump(mode="python"),
             "object_id": "dcp_synthetic_user_1_point_with_user_2_summary",
+            "learned_at": forged_learned_at,
+            "recorded_at": forged_learned_at,
             "source_summary_ref": ObjectRef(
-                object_id=summary_b.object_id,
-                revision=1,
+                object_id=summary_commit.object_id,
+                revision=summary_commit.revision,
             ),
         }
     )
     store.commit(
         [forged_point],
         OperationRequest(
-            operation_name="test.seed_forged_foreign_summary_curve_link",
+            operation_name="test.seed_forged_foreign_owner_rapport_summary_link",
             expected_world_revision=store.current_world_revision(),
             reason="seed synthetic pre-fix cross-owner Summary provenance link",
-            idempotency_key="test:forged-foreign-summary-curve-link",
+            idempotency_key="test:foreign-owner-rapport-summary-link",
             source_class=SourceClass.AI_COGNITION,
         ),
     )
@@ -2100,8 +2111,12 @@ def test_ai_self_rapport_curve_rejects_foreign_owner_summary_source_on_write_and
     assert point_a.object_id in visible_a
 
 
+
 def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path):
-    """The public Promise API must not import another user's private AI-self Claim through nested EvidenceSets."""
+    """The public Promise API must reject foreign owner evidence through EventAnchor closure."""
+    from aios_core.contracts.models import EventAnchor
+    from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
     store = SQLiteWorldStore(tmp_path / "promise-context-owner-isolation.sqlite")
     tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
     tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
@@ -2115,7 +2130,7 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         committed_at=event_at,
     )
     learned_at = datetime.now(timezone.utc)
-    cutoff = learned_at + timedelta(seconds=1)
+    cutoff = learned_at
 
     def seed_evidence(object_id, owner, member_refs, learned):
         evidence = EvidenceSet(
@@ -2132,10 +2147,7 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
             ),
             member_refs=list(member_refs),
             selection_method="synthetic_test_only.ai_self_context.v1",
-            metadata={
-                "ai_self_owner_id": owner,
-                "synthetic_test_only": True,
-            },
+            metadata={"ai_self_owner_id": owner, "synthetic_test_only": True},
         )
         store.commit(
             [evidence],
@@ -2149,26 +2161,65 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         )
         return evidence
 
-    # Two nested EvidenceSets carry user_2's Promise. Generic garbage admission
-    # accepts the durable graph because all objects belong to ai_agent_self;
-    # owner-aware traversal must still reject the nested target_user_id=user_2.
+    def seed_event_anchor(object_id, evidence_ref, learned):
+        event = EventAnchor(
+            object_id=object_id,
+            subject_id="ai_agent_self",
+            occurred=TemporalExtent.point(event_at),
+            learned_at=learned,
+            recorded_at=learned,
+            created_by="synthetic_test_only:promise_context_owner_isolation",
+            title="Synthetic EventAnchor provenance container",
+            interpretation="Synthetic EventAnchor points to an owner-scoped EvidenceSet.",
+            evidence_set_refs=[evidence_ref],
+            confidence=0.9,
+            metadata={
+                "dimension": "dim:synthetic_ai_self_context_event",
+                "synthetic_test_only": True,
+            },
+        )
+        store.commit(
+            [event],
+            OperationRequest(
+                operation_name="test.seed_owner_scoped_ai_self_event_anchor",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed EventAnchor between nested owner-scoped EvidenceSets",
+                idempotency_key=f"test:owner-context-event:{object_id}",
+                source_class=SourceClass.AI_COGNITION,
+            ),
+        )
+        return event
+
+    # EventAnchor itself is neutral; its pinned descendants determine ownership.
     inner_b = seed_evidence(
         "evset_synthetic_user2_promise_context_inner",
         "user_2",
         [ObjectRef(object_id=promise_b.promise_id, revision=1)],
         learned_at,
     )
+    event_b = seed_event_anchor(
+        "evt_synthetic_user2_promise_context",
+        ObjectRef(object_id=inner_b.object_id, revision=1),
+        learned_at + timedelta(microseconds=1),
+    )
     outer_b = seed_evidence(
         "evset_synthetic_user2_promise_context_outer",
         "user_2",
-        [ObjectRef(object_id=inner_b.object_id, revision=1)],
-        learned_at + timedelta(microseconds=1),
+        [ObjectRef(object_id=event_b.object_id, revision=1)],
+        learned_at + timedelta(microseconds=2),
     )
     foreign_ref = ObjectRef(object_id=outer_b.object_id, revision=1)
+    event_b_payload = store.get_payload(event_b.object_id)
+    assert ai_self_memory_is_owned_by_user(
+        store, event_b.object_id, ObjectType.EVENT.value, event_b_payload,
+        owner_user_id="user_2",
+    )
+    assert not ai_self_memory_is_owned_by_user(
+        store, event_b.object_id, ObjectType.EVENT.value, event_b_payload,
+        owner_user_id="user_1",
+    )
     assert tracker_a.source_admission.is_admitted(
-        outer_b.object_id,
-        ObjectType.EVIDENCE_SET.value,
-        store.get_payload(outer_b.object_id),
+        outer_b.object_id, ObjectType.EVIDENCE_SET.value, store.get_payload(outer_b.object_id)
     )
     with pytest.raises(ValueError, match="another AI-self user's private memory"):
         tracker_a.record_promise(
@@ -2177,19 +2228,17 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
             context_evidence_refs=[foreign_ref],
         )
 
-    # The owner who actually owns the nested Promise can attach the same graph.
     accepted_b = tracker_b.record_promise(
         description="Synthetic user_2 may use their own nested context.",
         committed_at=event_at + timedelta(seconds=2),
         context_evidence_refs=[foreign_ref],
     )
     refs_b = {
-        (item.object_id, item.revision)
+        (item["object_id"], item["revision"])
         for item in store.get_payload(accepted_b.promise_id)["source_refs"]
     }
     assert (outer_b.object_id, 1) in refs_b
 
-    # A foreign context is rejected before a Promise transition writes revision 2.
     promise_a_for_fulfillment = tracker_a.record_promise(
         description="Synthetic user_1 fulfillment context rejection target.",
         committed_at=event_at + timedelta(seconds=3),
@@ -2202,18 +2251,22 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         )
     assert store.get_payload(promise_a_for_fulfillment.promise_id)["revision"] == 1
 
-    # User_1's own nested AI-self context is a positive control.
     inner_a = seed_evidence(
         "evset_synthetic_user1_promise_context_inner",
         "user_1",
         [ObjectRef(object_id=promise_a.promise_id, revision=1)],
-        datetime.now(timezone.utc),
+        learned_at + timedelta(seconds=1),
+    )
+    event_a = seed_event_anchor(
+        "evt_synthetic_user1_promise_context",
+        ObjectRef(object_id=inner_a.object_id, revision=1),
+        learned_at + timedelta(seconds=1, microseconds=1),
     )
     outer_a = seed_evidence(
         "evset_synthetic_user1_promise_context_outer",
         "user_1",
-        [ObjectRef(object_id=inner_a.object_id, revision=1)],
-        datetime.now(timezone.utc) + timedelta(microseconds=1),
+        [ObjectRef(object_id=event_a.object_id, revision=1)],
+        learned_at + timedelta(seconds=1, microseconds=2),
     )
     accepted_a = tracker_a.record_promise(
         description="Synthetic user_1 may use their own nested context.",
@@ -2221,10 +2274,11 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         context_evidence_refs=[ObjectRef(object_id=outer_a.object_id, revision=1)],
     )
     refs_a = {
-        (item.object_id, item.revision)
+        (item["object_id"], item["revision"])
         for item in store.get_payload(accepted_a.promise_id)["source_refs"]
     }
     assert (outer_a.object_id, 1) in refs_a
+
 
 
 def test_persisted_ai_self_promise_with_foreign_source_closure_is_filtered_after_restart(

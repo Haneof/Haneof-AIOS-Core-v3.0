@@ -6010,15 +6010,16 @@ def test_synthetic_summary_scheduler_rejects_sources_invalidated_during_generati
     index = WorldSearchIndex(db, store=store)
     promise_event_at = datetime.now(timezone.utc) - timedelta(days=3)
     peer = None
+    peer_advanced = False
 
     def generate(_prepared):
-        nonlocal peer
-        if peer is not None:
+        nonlocal peer_advanced
+        if peer is not None and not peer_advanced:
             peer.record_promise(
                 description="synthetic_test_only Promise advances after Summary source preparation",
                 committed_at=promise_event_at + timedelta(minutes=1),
             )
-            peer = None
+            peer_advanced = True
         return "synthetic_test_only Summary must not publish from invalidated Rapport sources"
 
     runtime = FusedTurnRuntime(
@@ -6087,10 +6088,10 @@ def test_synthetic_ordinary_turn_recovers_peer_ledger_advance_after_rapport_post
     original_fingerprint = writer._rapport_promise_revision_fingerprint
     fingerprint_reads = 0
 
-    def advance_peer_after_post_cas_fingerprint_read():
+    def advance_peer_after_post_cas_fingerprint_read(claims=None):
         nonlocal fingerprint_reads
         fingerprint_reads += 1
-        observed = original_fingerprint()
+        observed = original_fingerprint(claims)
         if fingerprint_reads == 3:
             # record_promise calls this third time after the CurvePoint CAS.
             # Commit the peer Promise only after the fingerprint value has been
@@ -6266,7 +6267,7 @@ def test_synthetic_ordinary_turn_retries_recommendation_after_peer_ledger_advanc
     observed = {"card_ids": set()}
 
     def model(snapshot):
-        card_ids = {card.object_id for card in snapshot.cockpit["memory_cards"]}
+        card_ids = {card["object_id"] for card in snapshot.cockpit["memory_cards"]}
         observed["card_ids"] = card_ids
         promise_id = peer_receipt["promise"].promise_id
         if cutoff_is_after_peer_write:
@@ -6595,8 +6596,11 @@ def test_synthetic_chat_delivery_rejects_current_summary_after_new_source_arrive
     db = tmp_path / "synthetic-summary-read-side-freshness.sqlite"
     store = SQLiteWorldStore(db)
     index = WorldSearchIndex(db, store=store)
-    event_at = datetime.now(timezone.utc) - timedelta(days=4)
-    summary_now = event_at + timedelta(days=2)
+    baseline_now = datetime.now(timezone.utc)
+    event_at = baseline_now - timedelta(days=4)
+    # The CurvePoint is durably learned now even though its event time is historical.
+    # Generate the Summary only after the source container is actually visible.
+    summary_now = baseline_now + timedelta(seconds=1)
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
@@ -6743,7 +6747,7 @@ def test_synthetic_recovered_rapport_card_survives_large_conversation_summary_bu
         token_budget=128,
         card_guard=lambda _card: PromptCardCheck(ok=True, reason="ok"),
     )
-    assert [card.object_id for card in context.memory_cards] == [
+    assert [card["object_id"] for card in context.memory_cards] == [
         "synthetic_curve_rapport"
     ]
     assert context.dropped_sections.get("conversation_summaries") == 1

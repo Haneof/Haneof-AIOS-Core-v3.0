@@ -270,6 +270,69 @@ def ai_self_memory_is_owned_by_user(
             path.discard(key)
         return True
 
+    # EventAnchors can be provenance containers, including immutable lineage edges.
+    # Walk every model-pinned reference so a neutral event cannot launder a
+    # foreign owner's Promise/Rapport evidence through the shared AI-self subject.
+    if kind == ObjectType.EVENT.value:
+        if (
+            subject == AI_SELF_SUBJECT_ID
+            and dimension in AI_SELF_OWNER_SCOPED_DIMENSIONS
+            and str(metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID)
+            != owner
+        ):
+            return False
+        raw_refs: list[Any] = []
+        for field_name in (
+            "primary_claim_refs",
+            "evidence_set_refs",
+            "support_evidence_set_refs",
+            "counter_evidence_set_refs",
+            "supersedes_refs",
+            "split_child_refs",
+        ):
+            refs = payload.get(field_name, [])
+            if not isinstance(refs, list):
+                return False
+            raw_refs.extend(refs)
+        for field_name in ("merged_into_ref", "split_from_ref"):
+            ref = payload.get(field_name)
+            if ref is not None:
+                raw_refs.append(ref)
+        if not raw_refs:
+            return True
+        path.add(key)
+        try:
+            for raw in raw_refs:
+                try:
+                    ref = SourceRef.model_validate(raw)
+                except (TypeError, ValueError, KeyError, AttributeError):
+                    return False
+                if ref.revision is None:
+                    return False
+                try:
+                    child = store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        return False
+                    raise
+                if not ai_self_memory_is_owned_by_user(
+                    store,
+                    ref.object_id,
+                    str(child.get("object_type") or ""),
+                    child,
+                    owner_user_id=owner,
+                    knowledge_cutoff=knowledge_cutoff,
+                    visiting=path,
+                ):
+                    return False
+        finally:
+            path.discard(key)
+        return True
+
     # AI-self is a shared World subject. For generic objects in one of the
     # per-user Promise/Rapport dimensions, subject_id alone is insufficient:
     # enforce the same owner tag used by the dedicated Claim/CurvePoint paths.

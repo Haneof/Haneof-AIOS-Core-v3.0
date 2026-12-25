@@ -1027,7 +1027,7 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
         limit=20,
     )
     recalled_ids = {hit.object_id for hit in recall.hits}
-    assert authentic.point_id in recalled_ids
+    assert authentic.object_id in recalled_ids
 
     scheduler = MultiScaleSummaryScheduler(
         store=store,
@@ -1045,8 +1045,8 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
         window_end=committed_at + timedelta(minutes=3),
     )
     source_refs = {(item.object_id, item.revision) for item in prepared.sources}
-    assert source_refs == {(authentic.point_id, authentic.revision)}
-    assert (forged.point_id, forged.revision) not in source_refs
+    assert source_refs == {(authentic.object_id, authentic.revision)}
+    assert (forged.object_id, forged.revision) not in source_refs
     assert len(prepared.sources) == 1
     assert "rapport_tier" in prepared.sources[0].text
 
@@ -1061,7 +1061,7 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     assert {
         (item["object_id"], item["revision"])
         for item in summary["source_refs"]
-    } == {(authentic.point_id, authentic.revision)}
+    } == {(authentic.object_id, authentic.revision)}
     assert store.get_payload(promise.promise_id)["revision"] == 1
 
 
@@ -3572,6 +3572,8 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     payload_b = store.get_payload(summary_b.object_id)
     assert payload_a["metadata"]["ai_self_owner_id"] == "user_1"
     assert payload_b["metadata"]["ai_self_owner_id"] == "user_2"
+    from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+
     admission_a = GarbageSourceAdmission(
         store=store,
         subject_ids=("ai_agent_self",),
@@ -3582,26 +3584,57 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
         subject_ids=("ai_agent_self",),
         summary_subject_ids=("ai_agent_self",),
     )
-    assert admission_a.is_admitted(
-        summary_a.object_id,
-        ObjectType.SUMMARY.value,
-        payload_a,
+    # Generic source admission validates provenance quality, not reader identity.
+    # Identically configured instances accept both valid owner-tagged summaries;
+    # the owner-aware gate below performs tenant isolation.
+    assert admission_a.is_admitted(summary_a.object_id, ObjectType.SUMMARY.value, payload_a)
+    assert admission_a.is_admitted(summary_b.object_id, ObjectType.SUMMARY.value, payload_b)
+    assert admission_b.is_admitted(summary_a.object_id, ObjectType.SUMMARY.value, payload_a)
+    assert admission_b.is_admitted(summary_b.object_id, ObjectType.SUMMARY.value, payload_b)
+    assert ai_self_memory_is_owned_by_user(
+        store, summary_a.object_id, ObjectType.SUMMARY.value, payload_a,
+        owner_user_id="user_1",
     )
-    assert not admission_a.is_admitted(
-        summary_b.object_id,
-        ObjectType.SUMMARY.value,
-        payload_b,
+    assert not ai_self_memory_is_owned_by_user(
+        store, summary_a.object_id, ObjectType.SUMMARY.value, payload_a,
+        owner_user_id="user_2",
     )
-    assert admission_b.is_admitted(
-        summary_b.object_id,
-        ObjectType.SUMMARY.value,
-        payload_b,
+    assert ai_self_memory_is_owned_by_user(
+        store, summary_b.object_id, ObjectType.SUMMARY.value, payload_b,
+        owner_user_id="user_2",
     )
-    assert not admission_b.is_admitted(
-        summary_a.object_id,
-        ObjectType.SUMMARY.value,
-        payload_a,
+    assert not ai_self_memory_is_owned_by_user(
+        store, summary_b.object_id, ObjectType.SUMMARY.value, payload_b,
+        owner_user_id="user_1",
     )
+
+    # source_refs is the canonical pinned source container; malformed,
+    # unpinned, duplicate and empty variants must fail closed.
+    malformed_refs = []
+    unpinned = dict(payload_a)
+    unpinned["source_refs"] = [dict(ref) for ref in payload_a["source_refs"]]
+    unpinned["source_refs"][0]["revision"] = None
+    malformed_refs.append(unpinned)
+    duplicate = dict(payload_a)
+    duplicate["source_refs"] = [
+        *[dict(ref) for ref in payload_a["source_refs"]],
+        dict(payload_a["source_refs"][0]),
+    ]
+    malformed_refs.append(duplicate)
+    empty = dict(payload_a)
+    empty["source_refs"] = []
+    malformed_refs.append(empty)
+    for malformed in malformed_refs:
+        probe = GarbageSourceAdmission(
+            store=store,
+            subject_ids=("ai_agent_self",),
+            summary_subject_ids=("ai_agent_self",),
+        )
+        assert not probe.is_admitted(
+            summary_a.object_id,
+            ObjectType.SUMMARY.value,
+            malformed,
+        )
     assert {(r["object_id"], r["revision"]) for r in payload_a["source_refs"]} == refs_a
     assert {(r["object_id"], r["revision"]) for r in payload_b["source_refs"]} == refs_b
 
@@ -3858,6 +3891,7 @@ def test_ai_self_promises_summary_admission_rejects_foreign_owner_curve_point(tm
         identity_key="synthetic-owner-two-promises-curve",
         metadata={
             "dimension": "dim:ai_promises_ledger",
+            "ai_self_owner_id": "user_2",
             "synthetic_test_only": True,
         },
     )
@@ -3904,10 +3938,19 @@ def test_ai_self_promises_summary_admission_rejects_foreign_owner_curve_point(tm
         ObjectType.SUMMARY.value,
         payload,
     )
-    assert not admission_a.is_admitted(
+    assert admission_a.is_admitted(
         committed.object_id,
         ObjectType.SUMMARY.value,
         payload,
+    )
+    from aios_core.curves.provenance import ai_self_memory_is_owned_by_user
+    assert ai_self_memory_is_owned_by_user(
+        store, committed.object_id, ObjectType.SUMMARY.value, payload,
+        owner_user_id="user_2",
+    )
+    assert not ai_self_memory_is_owned_by_user(
+        store, committed.object_id, ObjectType.SUMMARY.value, payload,
+        owner_user_id="user_1",
     )
 
 
