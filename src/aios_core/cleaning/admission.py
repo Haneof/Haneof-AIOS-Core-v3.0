@@ -885,8 +885,10 @@ class GarbageSourceAdmission:
                             )
                         )
                         if (
-                            source_type
-                            != ObjectType.DIMENSION_CURVE_POINT.value
+                            not (
+                                source_type == ObjectType.DIMENSION_CURVE_POINT.value
+                                and dimension == "dim:ai_rapport_depth"
+                            )
                             and not ai_self_memory_is_owned_by_user(
                                 self.store,
                                 source_id,

@@ -3833,6 +3833,84 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     assert summary_b.object_id not in owner_a_recall["search_ids"]
     assert summary_a.object_id not in owner_b_recall["search_ids"]
 
+def test_ai_self_promises_summary_admission_rejects_foreign_owner_curve_point(tmp_path):
+    """Synthetic owner fence: non-Rapport AI-self curves receive the generic owner gate."""
+    db = tmp_path / "synthetic-ai-self-promises-curve-owner.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    writer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_2",
+    )
+    dimension_payload = store.get_payload("dim:ai_promises_ledger")
+    assert dimension_payload["lifecycle"] == DimensionLifecycle.ACTIVE
+    at = datetime.now(timezone.utc)
+    curves = writer.dimension_curves
+    receipt = curves.record_point(
+        dimension_ref=ObjectRef(
+            object_id="dim:ai_promises_ledger",
+            revision=int(dimension_payload["revision"]),
+        ),
+        point_time=at,
+        value=0.75,
+        granularity="hour",
+        identity_key="synthetic-owner-two-promises-curve",
+        metadata={
+            "dimension": "dim:ai_promises_ledger",
+            "synthetic_test_only": True,
+        },
+    )
+    index.rebuild()
+    owner_b = DimensionSummaryService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+        source_subject_ids=(AI_SELF_SUBJECT_ID,),
+        ai_self_owner_id="user_2",
+    )
+    prepared = owner_b.prepare(
+        dimension="dim:ai_promises_ledger",
+        granularity="day",
+        window_start=at.replace(hour=0, minute=0, second=0, microsecond=0),
+        window_end=at.replace(hour=23, minute=59, second=59, microsecond=999999),
+    )
+    assert {(source.object_id, source.revision) for source in prepared.sources} == {
+        (receipt.point_id, receipt.revision)
+    }
+    committed = owner_b.commit(
+        prepared,
+        content="synthetic_test_only user_2 Promise-dimension curve summary",
+        generated_at=at + timedelta(seconds=1),
+    )
+    payload = store.get_payload(committed.object_id, revision=committed.revision)
+    assert payload["metadata"]["ai_self_owner_id"] == "user_2"
+    refs = payload["source_refs"]
+    assert len(refs) == 1
+    assert refs[0]["object_id"] == receipt.point_id
+
+    admission_a = GarbageSourceAdmission(
+        store=store,
+        subject_ids=(AI_SELF_SUBJECT_ID,),
+        summary_subject_ids=(AI_SELF_SUBJECT_ID,),
+    )
+    admission_b = GarbageSourceAdmission(
+        store=store,
+        subject_ids=(AI_SELF_SUBJECT_ID,),
+        summary_subject_ids=(AI_SELF_SUBJECT_ID,),
+    )
+    assert admission_b.is_admitted(
+        committed.object_id,
+        ObjectType.SUMMARY.value,
+        payload,
+    )
+    assert not admission_a.is_admitted(
+        committed.object_id,
+        ObjectType.SUMMARY.value,
+        payload,
+    )
+
+
 def test_ai_self_owner_provenance_propagates_storage_failures_and_fails_closed_on_missing_source(
     tmp_path, monkeypatch
 ):
