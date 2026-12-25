@@ -4471,7 +4471,7 @@ def test_ordinary_retraction_counter_stays_out_of_prompt_and_search(tmp_path):
         mistaken_claim.claim_id,
         ObjectType.CLAIM.value,
         store.get_payload(mistaken_claim.claim_id, revision=1),
-    )
+    ) is False
     assert admission.is_admitted(
         mistaken_claim.claim_id,
         ObjectType.CLAIM.value,
