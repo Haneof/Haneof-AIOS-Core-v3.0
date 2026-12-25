@@ -119,7 +119,7 @@ class SharedObservationGrantService:
                 # Every consumer action is idempotent; a failure leaves the row pending.
                 if derivative_id:
                     self._derivative_invalidator(derivative_id, "revoked")
-                self._ledger.set_outbox_status(outbox_id, "completed", now=now)
+                self._ledger.set_outbox_status(outbox_id, "done", now=now)
                 processed += 1
             except Exception:
                 self._ledger.set_outbox_status(outbox_id, "pending", now=now)
