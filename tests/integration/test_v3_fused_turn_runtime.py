@@ -6842,7 +6842,7 @@ def test_synthetic_recovered_rapport_card_survives_large_conversation_summary_bu
         token_budget=128,
         card_guard=lambda _card: PromptCardCheck(ok=True, reason="ok"),
     )
-    assert [card["object_id"] for card in context.memory_cards] == [
+    assert [card.object_id for card in context.memory_cards] == [
         "synthetic_curve_rapport"
     ]
     assert context.dropped_sections.get("conversation_summaries") == 1
