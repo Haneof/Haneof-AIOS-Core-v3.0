@@ -2600,6 +2600,33 @@ def test_rapport_curve_write_separates_container_visibility_from_promise_cutoff(
     assert first_evidence_cutoff == first_known_at
     assert first_evidence_learned_at == first_point.learned_at
     assert first_evidence_learned_at > first_evidence_cutoff
+
+    # The synthetic Promise snapshot is older than its durable EvidenceSet
+    # container. Provenance must read the container at its learned_at while
+    # validating immutable Promise revisions at the EvidenceSet's own cutoff.
+    from aios_core.curves.provenance import dimension_curve_point_is_admissible
+
+    first_point_payload = store.get_payload(
+        first_point.object_id,
+        revision=first_point.revision,
+    )
+    assert dimension_curve_point_is_admissible(
+        store,
+        first_point_payload,
+        expected_dimension="dim:ai_rapport_depth",
+        knowledge_cutoff=first_evidence_cutoff,
+        container_visibility_cutoff=first_evidence_learned_at,
+        expected_owner_id="user_1",
+    )
+    assert not dimension_curve_point_is_admissible(
+        store,
+        first_point_payload,
+        expected_dimension="dim:ai_rapport_depth",
+        knowledge_cutoff=first_evidence_cutoff,
+        container_visibility_cutoff=first_evidence_learned_at,
+        expected_owner_id="synthetic_foreign_owner",
+    )
+
     assert tracker.dimension_curves.query_points(
         "dim:ai_rapport_depth",
         knowledge_cutoff=first_evidence_learned_at,
@@ -2608,6 +2635,29 @@ def test_rapport_curve_write_separates_container_visibility_from_promise_cutoff(
         "dim:ai_rapport_depth",
         knowledge_cutoff=first_evidence_cutoff,
     ) == []
+
+    # A restarted reader must reconstruct the same admitted point, while a
+    # reader bound to a different owner must not see it.
+    reopened_store = SQLiteWorldStore(
+        tmp_path / "rapport-container-vs-source-cutoff.sqlite"
+    )
+    reopened_curves = DimensionCurveTracker(
+        store=reopened_store,
+        subject_id="ai_agent_self",
+        admission_subject_ids=("ai_agent_self", "user_1"),
+        ai_self_owner_id="user_1",
+    )
+    assert [
+        point.object_id
+        for point in reopened_curves.query_points("dim:ai_rapport_depth")
+    ] == [first_point.object_id]
+    foreign_owner_curves = DimensionCurveTracker(
+        store=reopened_store,
+        subject_id="ai_agent_self",
+        admission_subject_ids=("ai_agent_self", "user_1"),
+        ai_self_owner_id="synthetic_foreign_owner",
+    )
+    assert foreign_owner_curves.query_points("dim:ai_rapport_depth") == []
 
     second = tracker.record_promise(
         description="Synthetic second promise proves replayed curve history is visible to derivatives.",

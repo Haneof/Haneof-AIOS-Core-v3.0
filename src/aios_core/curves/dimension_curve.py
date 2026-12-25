@@ -209,6 +209,7 @@ class DimensionCurveTracker:
                     payload,
                     expected_dimension="dim:ai_rapport_depth",
                     knowledge_cutoff=evidence_cutoff,
+                    container_visibility_cutoff=point.learned_at,
                     expected_owner_id=self.ai_self_owner_id,
                 )
             ):

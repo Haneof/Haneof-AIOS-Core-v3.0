@@ -338,9 +338,16 @@ def dimension_curve_point_is_admissible(
     *,
     expected_dimension: str,
     knowledge_cutoff: datetime | None = None,
+    container_visibility_cutoff: datetime | None = None,
     expected_owner_id: str = LEGACY_AI_SELF_OWNER_ID,
 ) -> bool:
-    """Validate the exact dimension/evidence/claim lineage for one curve point."""
+    """Validate Rapport lineage with separate container and Promise clocks.
+
+    The container_visibility_cutoff controls when the persisted EvidenceSet
+    container can be read. It defaults to the CurvePoint's durable learned_at.
+    The knowledge_cutoff remains the historical cutoff used for the dimension,
+    Summary and immutable Promise/provenance closure.
+    """
     try:
         point = DimensionCurvePoint.model_validate(payload)
         metadata = payload.get("metadata")
@@ -381,11 +388,20 @@ def dimension_curve_point_is_admissible(
         evidence_ref = point.source_evidence_set_ref
         if evidence_ref is None or evidence_ref.revision is None:
             return False
+        # The EvidenceSet is a durable container created after the Promise
+        # snapshot it describes. Read that container at its own visibility time;
+        # keep all of its pinned Promise/provenance reads on knowledge_cutoff.
+        container_cutoff = as_utc(
+            container_visibility_cutoff
+            if container_visibility_cutoff is not None
+            else point.learned_at,
+            "rapport_evidence.container_visibility_cutoff",
+        )
         evidence = EvidenceSet.model_validate(
             store.get_payload(
                 evidence_ref.object_id,
                 revision=evidence_ref.revision,
-                knowledge_cutoff=knowledge_cutoff,
+                knowledge_cutoff=container_cutoff,
             )
         )
         if not ai_self_memory_is_owned_by_user(
