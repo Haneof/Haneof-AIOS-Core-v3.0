@@ -1,8 +1,7 @@
-"""Trusted identity binding for shared-observation lifecycle operations.
+"""Trusted session authentication and identity binding for share lifecycle operations.
 
-A subject identifier supplied by an arbitrary caller is not authentication.
-The application authentication boundary must construct AuthenticatedPrincipal
-after validating its session/token and bind that principal to this resolver.
+The application must inject a verifier backed by its trusted authentication/session
+system. A caller-controlled subject or dictionary is never an authentication root.
 """
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ from typing import Protocol
 
 @dataclass(frozen=True, slots=True)
 class AuthenticatedPrincipal:
-    """Opaque authenticated actor identity issued by the trusted auth boundary."""
+    """Verified identity claims returned by the trusted session verifier."""
 
     issuer: str
     subject_id: str
@@ -28,31 +27,71 @@ class AuthenticatedPrincipal:
                 raise ValueError(f"{name} must be a non-empty authenticated value")
 
 
+class ShareSessionVerifier(Protocol):
+    """Adapter to the application's trusted authentication/session authority."""
+
+    def verify_session(self, session_token: str) -> AuthenticatedPrincipal: ...
+
+
 class ShareIdentityResolver(Protocol):
-    """Resolve the subject bound to a trusted principal, never a raw actor string."""
+    """Resolve only principals proven by the trusted session verifier."""
+
+    def authenticate(self, session_token: str) -> AuthenticatedPrincipal: ...
 
     def resolve_subject(self, principal: AuthenticatedPrincipal) -> str: ...
 
 
-class BoundShareIdentityResolver:
-    """Small explicit binding adapter for an already-authenticated application.
+class VerifiedShareIdentityResolver:
+    """Authenticate opaque session tokens through a trusted verifier adapter."""
 
-    The binding map must be populated by the trusted authentication/session layer.
-    It is intentionally not inferred from principal.subject_id alone.
-    """
+    def __init__(self, verifier: ShareSessionVerifier) -> None:
+        if verifier is None or not callable(getattr(verifier, "verify_session", None)):
+            raise ValueError("a trusted session verifier is required")
+        self._verifier = verifier
 
-    def __init__(self, bindings: dict[tuple[str, str], str]) -> None:
-        normalized: dict[tuple[str, str], str] = {}
-        for (issuer, session_id), subject_id in bindings.items():
-            if not all(isinstance(v, str) and v.strip() for v in (issuer, session_id, subject_id)):
-                raise ValueError("identity bindings must contain non-empty strings")
-            normalized[(issuer, session_id)] = subject_id
-        self._bindings = normalized
+    def authenticate(self, session_token: str) -> AuthenticatedPrincipal:
+        if not isinstance(session_token, str) or not session_token.strip():
+            raise ValueError("a non-empty session token is required")
+        principal = self._verifier.verify_session(session_token)
+        if not isinstance(principal, AuthenticatedPrincipal):
+            raise ValueError("session verifier returned an untrusted principal")
+        # Re-resolve through the verifier to ensure the principal still belongs to
+        # the presented live session rather than accepting caller-built claims.
+        verified = self._verifier.verify_session(session_token)
+        if verified != principal:
+            raise ValueError("session identity changed during verification")
+        return principal
 
     def resolve_subject(self, principal: AuthenticatedPrincipal) -> str:
         if not isinstance(principal, AuthenticatedPrincipal):
-            raise ValueError("a trusted AuthenticatedPrincipal is required")
-        subject = self._bindings.get((principal.issuer, principal.session_id))
-        if subject is None or subject != principal.subject_id:
-            raise ValueError("principal is not bound to an authenticated share subject")
-        return subject
+            raise ValueError("a verified AuthenticatedPrincipal is required")
+        # Principal claims alone are not proof: require verifier confirmation using
+        # the exact session identity through the verifier's session lookup contract.
+        verifier_lookup = getattr(self._verifier, "verify_principal", None)
+        if not callable(verifier_lookup):
+            raise ValueError("trusted verifier must support principal revalidation")
+        verified = verifier_lookup(principal)
+        if verified != principal:
+            raise ValueError("principal is not bound to a live authenticated session")
+        return verified.subject_id
+
+
+class SyntheticShareSessionVerifier:
+    """Test-only verifier for explicitly synthetic session fixtures."""
+
+    def __init__(self, sessions: dict[str, AuthenticatedPrincipal]) -> None:
+        if not sessions or any(not isinstance(v, AuthenticatedPrincipal) for v in sessions.values()):
+            raise ValueError("synthetic sessions must map tokens to principals")
+        self._sessions = dict(sessions)
+
+    def verify_session(self, session_token: str) -> AuthenticatedPrincipal:
+        principal = self._sessions.get(session_token)
+        if principal is None:
+            raise ValueError("session is unknown or expired")
+        return principal
+
+    def verify_principal(self, principal: AuthenticatedPrincipal) -> AuthenticatedPrincipal:
+        for candidate in self._sessions.values():
+            if candidate == principal:
+                return candidate
+        raise ValueError("principal is not bound to an authenticated session")
