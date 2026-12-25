@@ -16,6 +16,7 @@ from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 def authorize_share(
     grant_id: UUID,
+    grant_revision: int,
     *,
     principal: AuthenticatedPrincipal,
     recipient_principal: AuthenticatedPrincipal,
@@ -35,13 +36,10 @@ def authorize_share(
     recipient = identity_resolver.resolve_subject(recipient_principal)
     if actor == recipient:
         raise ValueError("grantor and recipient must be distinct")
-    grants = []
-    # A UUID may have multiple immutable revisions. The service addresses the
-    # current grant revision through the ledger's latest-grant lookup.
-    grant = ledger.get_latest_grant(grant_id)
+    # Grant revision is explicit and immutable; never guess a latest revision.
+    grant = ledger.get_grant(grant_id, grant_revision)
     if grant is None:
         raise ValueError("share grant is missing; denying access")
-    grants.append(grant)
     if actor != grant.grantor_subject_id:
         raise ValueError("authenticated actor is not the grantor")
     if recipient != grant.recipient_subject_id:
