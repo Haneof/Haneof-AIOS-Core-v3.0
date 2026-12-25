@@ -3158,3 +3158,196 @@ def test_rapport_historical_cutoff_survives_later_confirmed_garbage_after_curve_
     assert [point.object_id for point in historical_after_restart] == [
         point.object_id for point in historical_snapshot
     ]
+
+
+def test_rapport_evidence_identity_pins_cutoff_and_world_revision_without_mixing_history(
+    tmp_path,
+):
+    """Synthetic snapshots with distinct knowledge pins must never share an EvidenceSet ID."""
+
+    def tracker_without_automatic_rapport(filename, promise_description):
+        db = tmp_path / filename
+        store = SQLiteWorldStore(db)
+        tracker = AISelfMindTracker(
+            store=store,
+            ai_subject_id="ai_agent_self",
+            user_subject_id="user_1",
+        )
+        event_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+        original_record_rapport_snapshot = tracker.record_rapport_snapshot
+        # Keep the durable Promise but explicitly separate the two snapshots below.
+        tracker.record_rapport_snapshot = lambda **_kwargs: None
+        promise = tracker.record_promise(
+            description=promise_description,
+            committed_at=event_at,
+        )
+        tracker.record_rapport_snapshot = original_record_rapport_snapshot
+        promise_payload = store.get_payload(promise.promise_id, revision=promise.revision)
+        promise_known_at = datetime.fromisoformat(
+            promise_payload["learned_at"].replace("Z", "+00:00")
+        )
+        return store, tracker, promise, event_at, promise_known_at
+
+    # Different cutoffs, but the same Promise evidence and the same pinned
+    # World revision: the cutoff alone must make the EvidenceSet identities differ.
+    cutoff_store, cutoff_tracker, cutoff_promise, cutoff_event_at, promise_known_at = (
+        tracker_without_automatic_rapport(
+            "synthetic-rapport-cutoff-identity.sqlite",
+            "synthetic_test_only Promise for cutoff identity separation",
+        )
+    )
+    later_cutoff = promise_known_at + timedelta(seconds=60)
+    earlier_cutoff = promise_known_at + timedelta(seconds=30)
+    assert (
+        cutoff_store.world_revision_at_knowledge_cutoff(later_cutoff)
+        == cutoff_store.world_revision_at_knowledge_cutoff(earlier_cutoff)
+    )
+    cutoff_tracker.record_rapport_snapshot(
+        known_at=cutoff_event_at,
+        knowledge_cutoff=later_cutoff,
+    )
+    later_point = cutoff_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=later_cutoff,
+        ascending=True,
+    )[0]
+    cutoff_tracker.record_rapport_snapshot(
+        known_at=cutoff_event_at,
+        knowledge_cutoff=earlier_cutoff,
+    )
+    earlier_points = cutoff_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=earlier_cutoff,
+        ascending=True,
+    )
+    later_points = cutoff_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=later_cutoff,
+        ascending=True,
+    )
+    assert len(earlier_points) == 1
+    assert len(later_points) == 2
+    earlier_point = earlier_points[0]
+    assert later_point.source_evidence_set_ref is not None
+    assert earlier_point.source_evidence_set_ref is not None
+    assert (
+        later_point.source_evidence_set_ref.object_id
+        != earlier_point.source_evidence_set_ref.object_id
+    )
+    later_evidence = cutoff_store.get_payload(
+        later_point.source_evidence_set_ref.object_id,
+        revision=later_point.source_evidence_set_ref.revision,
+    )
+    earlier_evidence = cutoff_store.get_payload(
+        earlier_point.source_evidence_set_ref.object_id,
+        revision=earlier_point.source_evidence_set_ref.revision,
+    )
+    assert later_evidence["knowledge_window"]["knowledge_cutoff"] != (
+        earlier_evidence["knowledge_window"]["knowledge_cutoff"]
+    )
+    assert later_evidence["knowledge_window"]["world_revision"] == (
+        earlier_evidence["knowledge_window"]["world_revision"]
+    )
+    assert later_evidence["member_refs"] == earlier_evidence["member_refs"] == [
+        {"object_id": cutoff_promise.promise_id, "revision": cutoff_promise.revision}
+    ]
+
+    # Same cutoff, same Promise evidence, but a newly backfilled synthetic source
+    # changes the World revision knowable at that cutoff. The second EvidenceSet
+    # must get a new identity and retain its own immutable revision pin.
+    revision_store, revision_tracker, revision_promise, revision_event_at, revision_promise_known_at = (
+        tracker_without_automatic_rapport(
+            "synthetic-rapport-world-revision-identity.sqlite",
+            "synthetic_test_only Promise for World revision identity separation",
+        )
+    )
+    pinned_cutoff = revision_promise_known_at + timedelta(seconds=60)
+    first_world_revision = revision_store.world_revision_at_knowledge_cutoff(
+        pinned_cutoff
+    )
+    revision_tracker.record_rapport_snapshot(
+        known_at=revision_event_at,
+        knowledge_cutoff=pinned_cutoff,
+    )
+    first_point = revision_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=pinned_cutoff,
+        ascending=True,
+    )[0]
+    backfill_at = pinned_cutoff - timedelta(seconds=1)
+    backfilled_source = Observation(
+        object_id="obs_synthetic_rapport_world_revision_backfill",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(backfill_at),
+        learned_at=backfill_at,
+        recorded_at=backfill_at,
+        created_by="test:synthetic_rapport_world_revision_identity",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic_test_only late-arriving source for World revision pin coverage",
+        metadata={
+            "dimension": "dim:work",
+            "synthetic_test_only": True,
+        },
+    )
+    revision_store.commit(
+        [backfilled_source],
+        OperationRequest(
+            operation_name="test.seed.synthetic_rapport_world_revision_backfill",
+            expected_world_revision=revision_store.current_world_revision(),
+            reason="seed synthetic late-arriving source without changing Promise evidence",
+            idempotency_key="test:synthetic-rapport-world-revision-backfill",
+            source_class=SourceClass.USER,
+        ),
+    )
+    second_world_revision = revision_store.world_revision_at_knowledge_cutoff(
+        pinned_cutoff
+    )
+    assert second_world_revision > first_world_revision
+    revision_tracker.record_rapport_snapshot(
+        known_at=revision_event_at,
+        knowledge_cutoff=pinned_cutoff,
+    )
+    revision_points = revision_tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=pinned_cutoff,
+        ascending=True,
+    )
+    assert len(revision_points) == 2
+    first_point = next(
+        point
+        for point in revision_points
+        if point.source_evidence_set_ref.object_id
+        == first_point.source_evidence_set_ref.object_id
+    )
+    second_point = next(
+        point
+        for point in revision_points
+        if point.source_evidence_set_ref.object_id
+        != first_point.source_evidence_set_ref.object_id
+    )
+    first_revision_evidence = revision_store.get_payload(
+        first_point.source_evidence_set_ref.object_id,
+        revision=first_point.source_evidence_set_ref.revision,
+    )
+    second_revision_evidence = revision_store.get_payload(
+        second_point.source_evidence_set_ref.object_id,
+        revision=second_point.source_evidence_set_ref.revision,
+    )
+    assert (
+        first_revision_evidence["knowledge_window"]["knowledge_cutoff"]
+        == second_revision_evidence["knowledge_window"]["knowledge_cutoff"]
+    )
+    assert (
+        first_revision_evidence["knowledge_window"]["world_revision"]
+        == first_world_revision
+    )
+    assert (
+        second_revision_evidence["knowledge_window"]["world_revision"]
+        == second_world_revision
+    )
+    assert first_revision_evidence["member_refs"] == (
+        second_revision_evidence["member_refs"]
+    ) == [
+        {"object_id": revision_promise.promise_id, "revision": revision_promise.revision}
+    ]
