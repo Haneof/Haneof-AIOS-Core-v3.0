@@ -15,6 +15,7 @@ from aios_core.contracts.enums import ErrorCode, GarbageReviewState, ObjectType
 from aios_core.contracts.models import (
     Claim,
     Dependency,
+    DimensionCurvePoint,
     EvidenceSet,
     GarbageReviewCandidate,
     Observation,
@@ -519,6 +520,128 @@ class GarbageSourceAdmission:
             )
         )
 
+    def _rapport_curve_point_is_excluded(
+        self,
+        *,
+        payload: dict[str, Any],
+        owner_user_id: str,
+        visiting: set[tuple[str, int]],
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Validate a Summary's Rapport source across its two knowledge clocks.
+
+        The durable CurvePoint/EvidenceSet containers are visible at the Summary
+        cutoff, but the Promise revisions that explain the immutable score are
+        resolved at the EvidenceSet's historical knowledge window. After that
+        historical closure passes, inspect each Promise's latest visible revision
+        for current owner and garbage admission so a later retraction still hides
+        the old snapshot from current memory.
+        """
+        from aios_core.curves.provenance import (
+            AI_PROMISES_DIMENSION,
+            AI_RAPPORT_DIMENSION,
+            ai_self_memory_is_owned_by_user,
+            dimension_curve_point_is_admissible,
+        )
+
+        try:
+            point = DimensionCurvePoint.model_validate(payload)
+        except Exception:
+            return True
+        point_key = (point.object_id, int(payload.get("revision") or 0))
+        if (
+            point_key[1] < 1
+            or point_key in visiting
+            or point.subject_id != AI_SELF_SUBJECT_ID
+            or point.source_evidence_set_ref is None
+            or point.source_evidence_set_ref.revision is None
+        ):
+            return True
+        if not dimension_curve_point_is_admissible(
+            self.store,
+            payload,
+            expected_dimension=AI_RAPPORT_DIMENSION,
+            knowledge_cutoff=knowledge_cutoff,
+            container_visibility_cutoff=point.learned_at,
+            expected_owner_id=owner_user_id,
+        ):
+            return True
+
+        evidence_ref = point.source_evidence_set_ref
+        evidence_payload = self._read_payload_for_admission(
+            evidence_ref.object_id,
+            revision=evidence_ref.revision,
+            knowledge_cutoff=point.learned_at,
+        )
+        if (
+            evidence_payload is None
+            or str(evidence_payload.get("object_type") or "")
+            != ObjectType.EVIDENCE_SET.value
+            or str(evidence_payload.get("subject_id") or "") != AI_SELF_SUBJECT_ID
+            or bool(evidence_payload.get("stale"))
+            or not self._source_ref_is_current_and_active(
+                evidence_ref.object_id,
+                evidence_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+        ):
+            return True
+        try:
+            evidence = EvidenceSet.model_validate(evidence_payload)
+        except Exception:
+            return True
+        if not evidence.member_refs:
+            return True
+
+        visiting.add(point_key)
+        try:
+            for member_ref in evidence.member_refs:
+                if member_ref.revision is None:
+                    return True
+                latest_claim = self._read_payload_for_admission(
+                    member_ref.object_id,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if latest_claim is None:
+                    return True
+                latest_revision = int(latest_claim.get("revision") or 0)
+                metadata = latest_claim.get("metadata")
+                metadata = metadata if isinstance(metadata, dict) else {}
+                if (
+                    latest_revision < 1
+                    or str(latest_claim.get("object_type") or "")
+                    != ObjectType.CLAIM.value
+                    or str(latest_claim.get("subject_id") or "") != AI_SELF_SUBJECT_ID
+                    or str(latest_claim.get("claim_type") or "").lower() != "promise"
+                    or metadata.get("dimension") != AI_PROMISES_DIMENSION
+                    or str(metadata.get("target_user_id") or "user_1")
+                    != owner_user_id
+                    or not self._source_ref_is_current_and_active(
+                        member_ref.object_id,
+                        latest_revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                    or not ai_self_memory_is_owned_by_user(
+                        self.store,
+                        member_ref.object_id,
+                        ObjectType.CLAIM.value,
+                        latest_claim,
+                        owner_user_id=owner_user_id,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                    or self._claim_is_excluded(
+                        object_id=member_ref.object_id,
+                        revision=latest_revision,
+                        payload=latest_claim,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                ):
+                    return True
+        finally:
+            visiting.discard(point_key)
+        return False
+
     def _summary_is_excluded(
         self,
         *,
@@ -744,7 +867,38 @@ class GarbageSourceAdmission:
                     ):
                         excluded = True
                         break
-                    if dimension == AI_SELF_MAINTENANCE_DIMENSION:
+                    elif dimension in {
+                        "dim:ai_rapport_depth",
+                        "dim:ai_promises_ledger",
+                    }:
+                        from aios_core.curves.provenance import (
+                            LEGACY_AI_SELF_OWNER_ID,
+                            ai_self_memory_is_owned_by_user,
+                        )
+
+                        summary_owner_id = str(
+                            metadata.get("ai_self_owner_id")
+                            or (
+                                LEGACY_AI_SELF_OWNER_ID
+                                if subject_id == AI_SELF_SUBJECT_ID
+                                else subject_id
+                            )
+                        )
+                        if (
+                            source_type
+                            != ObjectType.DIMENSION_CURVE_POINT.value
+                            and not ai_self_memory_is_owned_by_user(
+                                self.store,
+                                source_id,
+                                source_type,
+                                source,
+                                owner_user_id=summary_owner_id,
+                                knowledge_cutoff=knowledge_cutoff,
+                            )
+                        ):
+                            excluded = True
+                            break
+                    elif dimension == AI_SELF_MAINTENANCE_DIMENSION:
                         from aios_core.curves.provenance import (
                             LEGACY_AI_SELF_OWNER_ID,
                             ai_self_memory_is_owned_by_user,
@@ -825,6 +979,19 @@ class GarbageSourceAdmission:
                         object_id=source_id,
                         revision=source_revision,
                         payload=source,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                elif (
+                    source_type == ObjectType.DIMENSION_CURVE_POINT.value
+                    and dimension == "dim:ai_rapport_depth"
+                ):
+                    summary_owner_id = str(
+                        metadata.get("ai_self_owner_id") or "user_1"
+                    )
+                    child_excluded = self._rapport_curve_point_is_excluded(
+                        payload=source,
+                        owner_user_id=summary_owner_id,
                         visiting=visiting,
                         knowledge_cutoff=knowledge_cutoff,
                     )

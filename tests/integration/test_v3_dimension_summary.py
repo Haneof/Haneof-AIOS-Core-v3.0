@@ -28,7 +28,7 @@ from aios_core.revision.service import (
     CognitionRevisionService,
     STATUS_REVIEW_REQUIRED,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 from aios_core.summaries.dimension_summary import (
     DimensionSummaryService,
@@ -995,40 +995,22 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
         context_refs=original_evidence["context_refs"],
         selection_method="ai_self.promise_ledger.snapshot.v1",
     )
-    store.commit(
-        [forged_evidence],
-        OperationRequest(
-            operation_name="test.seed_forged_late_rapport_evidence",
-            expected_world_revision=store.current_world_revision(),
-            reason="test summary rejects claim revisions outside evidence cutoff",
-            idempotency_key="test:forged-late-rapport-evidence",
-            source_class=SourceClass.AI_COGNITION,
-        ),
-    )
-    forged_late = curves.record_point(
-        dimension_ref=ObjectRef(
-            object_id="dim:ai_rapport_depth",
-            revision=int(dimension_payload["revision"]),
-        ),
-        point_time=forged_event_time,
-        value=0.6,
-        granularity="hour",
-        source_evidence_set_ref=ObjectRef(
-            object_id=forged_evidence.object_id,
-            revision=1,
-        ),
-        learned_at=forged_learned_at,
-        recorded_at=forged_learned_at,
-        identity_key=forged_evidence.object_id,
-        metadata={
-            "dimension": "dim:ai_rapport_depth",
-            "rapport_evidence_set_id": forged_evidence.object_id,
-            "rapport_tier": "亲和陪伴 (Old Friend)",
-            "active_promises": 0,
-            "fulfilled_promises": 1,
-            "fulfilment_rate": 1.0,
-        },
-    )
+    # WorldStore rejects the forged closure at the durable write boundary:
+    # revision 2 was learned after this EvidenceSet's historical cutoff. A
+    # later Promise revision cannot be smuggled into an earlier snapshot.
+    with pytest.raises(StoreError, match="reference does not exist"):
+        store.commit(
+            [forged_evidence],
+            OperationRequest(
+                operation_name="test.seed_forged_late_rapport_evidence",
+                expected_world_revision=store.current_world_revision(),
+                reason="reject Promise revision outside EvidenceSet historical cutoff",
+                idempotency_key="test:forged-late-rapport-evidence",
+                source_class=SourceClass.AI_COGNITION,
+            ),
+        )
+    with pytest.raises(StoreError):
+        store.get_payload(forged_evidence.object_id, revision=1)
 
     index = WorldSearchIndex(store.db_path, store=store)
     index.rebuild()
@@ -1065,7 +1047,6 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     source_refs = {(item.object_id, item.revision) for item in prepared.sources}
     assert source_refs == {(authentic.point_id, authentic.revision)}
     assert (forged.point_id, forged.revision) not in source_refs
-    assert (forged_late.point_id, forged_late.revision) not in source_refs
     assert len(prepared.sources) == 1
     assert "rapport_tier" in prepared.sources[0].text
 
