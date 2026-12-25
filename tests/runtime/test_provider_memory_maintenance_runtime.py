@@ -52,6 +52,42 @@ def _sse_response(request_id: str, model: str, text: str, prompt_tokens: int, co
     ]
 
 
+def _assert_t2_revision_receipt(
+    receipt,
+    *,
+    claim_id: str,
+    previous_revision: int,
+    new_revision: int,
+    mode: str,
+) -> None:
+    """Assert the structured ClaimRevisionReceipt returned through T2."""
+    assert isinstance(receipt, dict)
+    assert set(receipt) == {
+        "claim_id",
+        "previous_revision",
+        "new_revision",
+        "mode",
+        "evidence_set_id",
+        "stale_refs",
+        "skipped_already_advanced_refs",
+        "world_revision",
+    }
+    assert receipt["claim_id"] == claim_id
+    assert receipt["previous_revision"] == previous_revision
+    assert receipt["new_revision"] == new_revision
+    assert receipt["mode"] == mode
+    assert isinstance(receipt["evidence_set_id"], str)
+    assert receipt["evidence_set_id"].startswith("evs_revision_")
+    assert isinstance(receipt["world_revision"], int)
+    assert receipt["world_revision"] > 0
+
+
+def _emit_provider_sse_pass(request, capsys) -> None:
+    """Emit a named success marker even when the workflow runs pytest -q."""
+    with capsys.disabled():
+        print(f"PROVIDER_SSE_TARGETED_PASS::{request.node.nodeid}", flush=True)
+
+
 def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
     from aios_core.contracts.enums import SourceClass
     from aios_core.contracts.models import EvidenceSet, Observation, ObjectRef
@@ -190,7 +226,7 @@ def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
     assert "context evidence" in current_preview["context_evidence"][0]["excerpt"]
 
 
-def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
+def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path, request, capsys):
     claim_id_box: dict[str, str] = {}
     add_json = (
         '{"call":"commit_ai_world_claim","arguments":{'
@@ -296,7 +332,13 @@ def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
         assert second.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id, "revision": 1,
         }
-        assert second.extracted_durable_facts[0]["revision"] == 2
+        _assert_t2_revision_receipt(
+            second.extracted_durable_facts[0]["revision"],
+            claim_id=claim_id,
+            previous_revision=1,
+            new_revision=2,
+            mode="revise",
+        )
         revised_claim = store.get_payload(claim_id)
         assert revised_claim["revision"] == 2
         assert revised_claim["status"] == "active"
@@ -350,10 +392,11 @@ def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+    _emit_provider_sse_pass(request, capsys)
 
 
 
-def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tmp_path):
+def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tmp_path, request, capsys):
     from aios_core.revision.service import STATUS_RETRACTED
 
     claim_id_box: dict[str, str] = {}
@@ -448,7 +491,13 @@ def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tm
         assert second.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id, "revision": 1,
         }
-        assert second.extracted_durable_facts[0]["revision"] == 2
+        _assert_t2_revision_receipt(
+            second.extracted_durable_facts[0]["revision"],
+            claim_id=claim_id,
+            previous_revision=1,
+            new_revision=2,
+            mode="retract",
+        )
         latest = store.get_payload(claim_id)
         assert latest["revision"] == 2
         assert latest["status"] == STATUS_RETRACTED
@@ -479,10 +528,11 @@ def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tm
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+    _emit_provider_sse_pass(request, capsys)
 
 
 
-def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_chat_reads_it(tmp_path):
+def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_chat_reads_it(tmp_path, request, capsys):
     initial_json = (
         '{"call":"commit_ai_world_claim","arguments":{'
         '"domain":"self",'
@@ -620,7 +670,13 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
         assert second.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id, "revision": 1,
         }
-        assert second.extracted_durable_facts[0]["revision"] == 2
+        _assert_t2_revision_receipt(
+            second.extracted_durable_facts[0]["revision"],
+            claim_id=claim_id,
+            previous_revision=1,
+            new_revision=2,
+            mode="revise",
+        )
         revised = store.get_payload(claim_id)
         assert revised["revision"] == 2
         assert revised["subject_id"] == AI_SELF_SUBJECT_ID
@@ -683,6 +739,7 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+    _emit_provider_sse_pass(request, capsys)
 
 
 
@@ -695,6 +752,8 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
 )
 def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
     tmp_path,
+    request,
+    capsys,
     domain,
     expected_subject,
     expected_dimension,
@@ -921,7 +980,13 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         assert third.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id, "revision": 1,
         }
-        assert third.extracted_durable_facts[0]["revision"] == 2
+        _assert_t2_revision_receipt(
+            third.extracted_durable_facts[0]["revision"],
+            claim_id=claim_id,
+            previous_revision=1,
+            new_revision=2,
+            mode="revise",
+        )
         assert third.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id,
             "revision": 1,
@@ -956,7 +1021,13 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         assert fourth.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id, "revision": 2,
         }
-        assert fourth.extracted_durable_facts[0]["revision"] == 3
+        _assert_t2_revision_receipt(
+            fourth.extracted_durable_facts[0]["revision"],
+            claim_id=claim_id,
+            previous_revision=2,
+            new_revision=3,
+            mode="retract",
+        )
         claim_v3 = fourth_store.get_payload(claim_id)
         assert claim_v3["revision"] == 3
         assert claim_v3["status"] == STATUS_RETRACTED
@@ -1041,6 +1112,7 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+    _emit_provider_sse_pass(request, capsys)
 
 @pytest.mark.parametrize(
     ("error_code", "should_raise"),
@@ -1213,7 +1285,7 @@ def test_periodic_review_anchor_read_only_swallows_missing_objects(
 
 
 
-def test_provider_sse_add_receipt_shape_and_user_ai_self_owner_isolation(tmp_path):
+def _run_provider_sse_add_owner_receipt_scenario(tmp_path):
     """New and deduplicated ADD share one receipt contract without crossing owners."""
     user_statement = "用户正在维护 AIOS 的多维记忆主线。"
     self_statement = "我会在写入记忆前验证来源、清洗和 owner 边界。"
@@ -1300,45 +1372,82 @@ def test_provider_sse_add_receipt_shape_and_user_ai_self_owner_isolation(tmp_pat
         assert first.durable_fact_extraction_error is None
         assert second.durable_fact_extraction_error is None
         assert third.durable_fact_extraction_error is None
+        assert len(first.extracted_durable_facts) == 1
+        assert len(second.extracted_durable_facts) == 1
+        assert len(third.extracted_durable_facts) == 1
         user_receipt = first.extracted_durable_facts[0]
         self_receipt = second.extracted_durable_facts[0]
         duplicate_receipt = third.extracted_durable_facts[0]
-        assert user_receipt["action"] == self_receipt["action"] == "add"
-        assert user_receipt["duplicate"] is False
-        assert self_receipt["duplicate"] is False
-        assert duplicate_receipt["action"] == "add"
-        assert duplicate_receipt["duplicate"] is True
-        assert set(user_receipt) == set(self_receipt) == set(duplicate_receipt)
-        assert user_receipt["claim_id"] == user_receipt["claim"]["claim_id"]
-        assert self_receipt["claim_id"] == self_receipt["claim"]["claim_id"]
-        assert duplicate_receipt["claim_id"] == self_receipt["claim_id"]
-        assert duplicate_receipt["claim"] is None
-        assert duplicate_receipt["matched_object_id"] == self_receipt["claim_id"]
-        assert user_receipt["matched_object_id"] is None
-        assert self_receipt["matched_object_id"] is None
-
         user_claim = store.get_payload(user_receipt["claim_id"])
         self_claim = store.get_payload(self_receipt["claim_id"])
-        assert user_claim["subject_id"] == "user_1"
-        assert user_claim["metadata"]["ai_domain"] == "user_understanding"
-        assert user_claim["metadata"]["dimension"] == "dim:ai_user_understanding"
-        assert self_claim["subject_id"] == AI_SELF_SUBJECT_ID
-        assert self_claim["metadata"]["ai_domain"] == "self"
-        assert self_claim["metadata"]["dimension"] == "dim:ai_self"
-        assert user_claim["object_id"] != self_claim["object_id"]
-
         user_current = runtime.ai_world.current(
             domains=[AIWorldDomain.USER_UNDERSTANDING], limit=20
         )
         self_current = runtime.ai_world.current(
             domains=[AIWorldDomain.SELF], limit=20
         )
-        assert {item.object_id for item in user_current} == {user_claim["object_id"]}
-        assert {item.object_id for item in self_current} == {self_claim["object_id"]}
-        assert all(item.subject_id == "user_1" for item in user_current)
-        assert all(item.subject_id == AI_SELF_SUBJECT_ID for item in self_current)
-        assert len(requests) == 6
+        return {
+            "user_receipt": user_receipt,
+            "self_receipt": self_receipt,
+            "duplicate_receipt": duplicate_receipt,
+            "user_claim": user_claim,
+            "self_claim": self_claim,
+            "user_current": user_current,
+            "self_current": self_current,
+            "request_count": len(requests),
+        }
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
+
+
+
+def test_provider_sse_add_receipt_shape_for_new_and_duplicate_claims(
+    tmp_path, request, capsys
+):
+    result = _run_provider_sse_add_owner_receipt_scenario(tmp_path)
+    user_receipt = result["user_receipt"]
+    self_receipt = result["self_receipt"]
+    duplicate_receipt = result["duplicate_receipt"]
+
+    assert user_receipt["action"] == self_receipt["action"] == "add"
+    assert duplicate_receipt["action"] == "add"
+    assert user_receipt["duplicate"] is False
+    assert self_receipt["duplicate"] is False
+    assert duplicate_receipt["duplicate"] is True
+    assert set(user_receipt) == set(self_receipt) == set(duplicate_receipt)
+    assert user_receipt["claim_id"] == user_receipt["claim"]["claim_id"]
+    assert self_receipt["claim_id"] == self_receipt["claim"]["claim_id"]
+    assert duplicate_receipt["claim_id"] == self_receipt["claim_id"]
+    assert duplicate_receipt["claim"] is None
+    assert duplicate_receipt["matched_object_id"] == self_receipt["claim_id"]
+    assert user_receipt["matched_object_id"] is None
+    assert self_receipt["matched_object_id"] is None
+    assert result["request_count"] == 6
+    _emit_provider_sse_pass(request, capsys)
+
+
+def test_provider_sse_add_owner_isolation_between_user_understanding_and_ai_self(
+    tmp_path, request, capsys
+):
+    result = _run_provider_sse_add_owner_receipt_scenario(tmp_path)
+    user_claim = result["user_claim"]
+    self_claim = result["self_claim"]
+
+    assert user_claim["subject_id"] == "user_1"
+    assert user_claim["metadata"]["ai_domain"] == "user_understanding"
+    assert user_claim["metadata"]["dimension"] == "dim:ai_user_understanding"
+    assert self_claim["subject_id"] == AI_SELF_SUBJECT_ID
+    assert self_claim["metadata"]["ai_domain"] == "self"
+    assert self_claim["metadata"]["dimension"] == "dim:ai_self"
+    assert user_claim["object_id"] != self_claim["object_id"]
+
+    user_current = result["user_current"]
+    self_current = result["self_current"]
+    assert {item.object_id for item in user_current} == {user_claim["object_id"]}
+    assert {item.object_id for item in self_current} == {self_claim["object_id"]}
+    assert all(item.subject_id == "user_1" for item in user_current)
+    assert all(item.subject_id == AI_SELF_SUBJECT_ID for item in self_current)
+    assert result["request_count"] == 6
+    _emit_provider_sse_pass(request, capsys)
