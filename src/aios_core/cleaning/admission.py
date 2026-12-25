@@ -1136,22 +1136,42 @@ class GarbageSourceAdmission:
             cache[key] = True
             return True
 
-        # Some counter EvidenceSets mirror their negative pins in member_refs.
-        # The explicit counter role is authoritative for overlapping pins: retain
-        # them for the audit checks below, but never re-admit them as positive support.
+        # Only known cognition writers mirror negative pins into member_refs.
+        # Do not infer a counter role from arbitrary payload metadata alone, and
+        # never remove an explicitly declared support_refs/context_refs pin.
         counter_ref_keys = {
             (ref.object_id, ref.revision)
             for ref in evidence.counter_refs
         }
-        declared_positive_refs = (
-            *evidence.member_refs,
+        evidence_metadata = evidence.metadata
+        writer_counter_member_mirror = (
+            (
+                evidence.created_by == "cognition_writeback:counter_evidence"
+                and evidence_metadata.get("writeback_kind") == "cognition_counter_evidence"
+            )
+            or (
+                evidence.created_by == "cognition_revision:counter_evidence"
+                and evidence_metadata.get("revision_mode") == "revise"
+            )
+            or (
+                evidence.created_by == "cognition_revision:evidence"
+                and evidence_metadata.get("revision_mode") == "retract"
+            )
+        )
+        member_positive_refs = tuple(
+            ref
+            for ref in evidence.member_refs
+            if not (
+                writer_counter_member_mirror
+                and (ref.object_id, ref.revision) in counter_ref_keys
+            )
+        )
+        # support_refs and context_refs are always positive declarations, even
+        # when the same exact pin is also retained in counter_refs for audit.
+        positive_refs = (
+            *member_positive_refs,
             *evidence.support_refs,
             *evidence.context_refs,
-        )
-        positive_refs = tuple(
-            ref
-            for ref in declared_positive_refs
-            if (ref.object_id, ref.revision) not in counter_ref_keys
         )
         counter_only = (
             bool(evidence.counter_refs)
@@ -1940,6 +1960,7 @@ class GarbageSourceAdmission:
         *,
         knowledge_cutoff: datetime | None = None,
         allow_historical_claim_revision: bool = False,
+        allow_counter_only_audit: bool = False,
     ) -> bool:
         # A rejected adapter payload remains an auditable World object, not memory.
         if self._is_mechanical_ingest_failure(object_type, payload):
@@ -1994,12 +2015,16 @@ class GarbageSourceAdmission:
                 allow_historical_revision=historical_claim,
             )
         if str(object_type) == ObjectType.EVIDENCE_SET.value:
+            # Counter-only EvidenceSets are readable only through an explicit
+            # audit request. Ordinary recall, search, and prompt callers retain
+            # the default False so negative evidence cannot surface as memory.
             return not self._evidence_set_is_excluded(
                 object_id=object_id,
                 revision=source_revision,
                 payload=payload,
                 visiting=set(),
                 knowledge_cutoff=cutoff,
+                allow_counter_only=allow_counter_only_audit,
             )
         if (
             str(object_type) == ObjectType.DIMENSION_CURVE_POINT.value

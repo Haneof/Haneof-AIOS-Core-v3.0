@@ -9,10 +9,15 @@ from aios_core.ai_world import (
     AIWorldCognitionService,
     AIWorldDomain,
 )
-from aios_core.cleaning import GarbageReviewService
+from aios_core.cleaning import GarbageReviewService, GarbageSourceAdmission
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.contracts.enums import ObjectType, SourceClass
-from aios_core.contracts.models import Observation
+from aios_core.contracts.models import (
+    EvidenceCoverage,
+    EvidenceSet,
+    KnowledgeWindow,
+    Observation,
+)
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
@@ -7574,10 +7579,130 @@ def test_synthetic_counter_evidence_stays_audit_only_and_historical_claims_compa
     assert counter_set["member_refs"] == [garbage_ref_payload]
     assert counter_set["counter_refs"] == [garbage_ref_payload]
 
+    # A normal preference revision also creates a writer-owned counter mirror.
+    ordinary_counter_ref = store.get_payload(
+        original.claim_id,
+        revision=2,
+    )["counter_evidence_set_refs"][-1]
+    ordinary_counter_set = store.get_payload(
+        ordinary_counter_ref["object_id"],
+        revision=int(ordinary_counter_ref["revision"]),
+    )
+
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
+    # Ordinary chat/search admission must not expose a counter-only EvidenceSet.
+    assert admission.is_admitted(
+        ordinary_counter_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        ordinary_counter_set,
+    ) is False
+    # Explicit audit reads are allowed for normal correction evidence.
+    assert admission.is_admitted(
+        ordinary_counter_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        ordinary_counter_set,
+        allow_counter_only_audit=True,
+    ) is True
+    # The confirmed-garbage counter remains auditable, but not ordinary memory.
+    assert admission.is_admitted(
+        counter_set_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        counter_set,
+    ) is False
+    assert admission.is_admitted(
+        counter_set_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        counter_set,
+        allow_counter_only_audit=True,
+    ) is True
+
+    def seed_positive_overlap_evidence_set(
+        object_id,
+        *,
+        positive_field,
+        created_by="cognition_writeback:counter_evidence",
+    ):
+        learned_at = NOW - timedelta(minutes=8)
+        payload = EvidenceSet(
+            object_id=object_id,
+            subject_id="user_1",
+            occurred=TemporalExtent.point(learned_at),
+            learned_at=learned_at,
+            recorded_at=learned_at,
+            created_by=created_by,
+            purpose="synthetic_test_only positive/counter overlap must remain positive",
+            knowledge_window=KnowledgeWindow(
+                knowledge_cutoff=learned_at,
+                world_revision=store.current_world_revision(),
+            ),
+            member_refs=[garbage_ref],
+            support_refs=[garbage_ref] if positive_field == "support_refs" else [],
+            counter_refs=[garbage_ref],
+            context_refs=[garbage_ref] if positive_field == "context_refs" else [],
+            selection_method="resident_model_selected_pinned_world_evidence",
+            coverage=EvidenceCoverage(
+                expected_count=1,
+                observed_count=1,
+                coverage_ratio=1.0,
+            ),
+            metadata={
+                "dimension": "dim:user_ai_interaction",
+                "writeback_kind": "cognition_counter_evidence",
+            },
+        )
+        store.commit(
+            [payload],
+            OperationRequest(
+                operation_name="test.synthetic_counter_evidence.positive_overlap",
+                expected_world_revision=store.current_world_revision(),
+                reason=(
+                    "seed synthetic positive support/context overlap "
+                    "with confirmed garbage"
+                ),
+                idempotency_key=f"test:counter-positive-overlap:{object_id}",
+                source_class=SourceClass.AI_COGNITION,
+            ),
+        )
+        return payload
+
+    positive_support_set = seed_positive_overlap_evidence_set(
+        "evs_synthetic_counter_positive_support_overlap",
+        positive_field="support_refs",
+    )
+    positive_context_set = seed_positive_overlap_evidence_set(
+        "evs_synthetic_counter_positive_context_overlap",
+        positive_field="context_refs",
+    )
+    untrusted_member_set = seed_positive_overlap_evidence_set(
+        "evs_synthetic_counter_untrusted_member_overlap",
+        positive_field="member_refs",
+        created_by="test.synthetic_not_a_counter_writer",
+    )
+    # Only the known writer may declare a member/counter overlap audit-only.
+    # Metadata alone must not downgrade a regular member_refs positive pin.
+    # Explicit support/context declarations must also remain positive.
+    for positive_set in (
+        positive_support_set,
+        positive_context_set,
+        untrusted_member_set,
+    ):
+        assert admission.is_admitted(
+            positive_set.object_id,
+            ObjectType.EVIDENCE_SET.value,
+            positive_set.model_dump(mode="json"),
+            allow_counter_only_audit=True,
+        ) is False
+
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
-        model_handler=lambda _snapshot: ModelDirective(response="synthetic_test_only no model call required"),
+        model_handler=lambda _snapshot: ModelDirective(
+            response="synthetic_test_only no model call required"
+        ),
     )
     runtime._active_turn_time = NOW
     compared = runtime._compare_claims(
@@ -7621,3 +7746,44 @@ def test_synthetic_counter_evidence_stays_audit_only_and_historical_claims_compa
         for item in runtime._search_world("expired synthetic promotion", limit=20)
     }
     assert garbage_ref.object_id not in search_ids
+    assert counter_set_ref["object_id"] not in search_ids
+
+    def evidence_hit(evidence_set):
+        return MindSearchHit(
+            object_id=evidence_set.object_id,
+            revision=1,
+            object_type=ObjectType.EVIDENCE_SET.value,
+            subject_id="user_1",
+            score=1.0,
+            dimension="dim:user_ai_interaction",
+            excerpt="synthetic_test_only evidence audit boundary",
+        )
+
+    def evidence_prompt_card(evidence_set):
+        return SimpleNamespace(
+            object_id=evidence_set.object_id,
+            revision=1,
+            object_type=ObjectType.EVIDENCE_SET.value,
+        )
+
+    # Counter-only sets are audit-readable through compare, never direct inspect,
+    # prompt cards, or search-hit admission.
+    for audit_set in (ordinary_counter_set, counter_set):
+        with pytest.raises(ValueError, match="source admission policy"):
+            runtime._inspect_world_object(audit_set["object_id"], revision=1)
+        assert runtime._search_hit_is_admitted(
+            evidence_hit(EvidenceSet.model_validate(audit_set))
+        ) is False
+        assert runtime._recommendation_delivery_guard(
+            evidence_prompt_card(EvidenceSet.model_validate(audit_set)),
+            as_of=NOW,
+        ).ok is False
+
+    for positive_set in (positive_support_set, positive_context_set):
+        with pytest.raises(ValueError, match="source admission policy"):
+            runtime._inspect_world_object(positive_set.object_id, revision=1)
+        assert runtime._search_hit_is_admitted(evidence_hit(positive_set)) is False
+        assert runtime._recommendation_delivery_guard(
+            evidence_prompt_card(positive_set),
+            as_of=NOW,
+        ).ok is False
