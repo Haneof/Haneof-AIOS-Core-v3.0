@@ -569,6 +569,7 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
         "foreign",
         subject_id="user_2",
         source_subject_id="user_2",
+        learned_offset=timedelta(seconds=-1),
     )
     with pytest.raises(ValueError, match="crosses AI-self/user subject boundary"):
         tracker.record_promise(
@@ -649,19 +650,99 @@ def test_promise_transitions_reject_foreign_and_non_promise_claims(tmp_path):
 
 
 def test_fulfil_and_cancel_transitions_cannot_be_repeated(tmp_path):
+    from aios_core.contracts.models import EvidenceSet, Observation
+    from aios_core.contracts.time import KnowledgeWindow
+
     store = SQLiteWorldStore(tmp_path / "world.db")
     tracker = AISelfMindTracker(store=store)
+    fulfilled_at = NOW + timedelta(hours=1)
+    evidence_time = NOW + timedelta(minutes=30)
+    source = Observation(
+        object_id="obs:promise-fulfilment-replay",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(evidence_time),
+        learned_at=evidence_time,
+        recorded_at=evidence_time,
+        created_by="test:promise_fulfilment_replay",
+        source_kind="conversation",
+        modality="text",
+        value="[SYNTHETIC] fulfillment evidence for idempotent replay",
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_promise_fulfilment_replay_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic pinned fulfillment evidence",
+            idempotency_key="test:promise-fulfilment-replay-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset:promise-fulfilment-replay",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(evidence_time),
+        learned_at=evidence_time,
+        recorded_at=evidence_time,
+        created_by="test:promise_fulfilment_replay",
+        purpose="[SYNTHETIC] pin fulfillment evidence for replay test",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=evidence_time,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.promise_fulfilment_replay.v1",
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_promise_fulfilment_replay_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist synthetic pinned fulfillment evidence",
+            idempotency_key="test:promise-fulfilment-replay-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence_ref = ObjectRef(object_id=evidence.object_id, revision=1)
 
     fulfilled = tracker.record_promise(
-        description="重复兑现必须拒绝。",
+        description="重复兑现请求必须幂等。",
         committed_at=NOW,
     )
-    tracker.fulfill_promise(
+    first_receipt = tracker.fulfill_promise(
         promise_id=fulfilled.promise_id,
-        fulfilled_at=NOW + timedelta(hours=1),
+        fulfilment_note="[SYNTHETIC] completed exactly as committed",
+        fulfilled_at=fulfilled_at,
+        fulfilment_evidence_ref=evidence_ref,
     )
+    first_revision = store.get_payload(fulfilled.promise_id)["revision"]
+    replay_receipt = tracker.fulfill_promise(
+        promise_id=fulfilled.promise_id,
+        fulfilment_note="[SYNTHETIC] completed exactly as committed",
+        fulfilled_at=fulfilled_at,
+        fulfilment_evidence_ref=evidence_ref,
+    )
+    assert replay_receipt == first_receipt
+    assert replay_receipt.revision == first_revision == 2
+    assert store.get_payload(fulfilled.promise_id)["revision"] == first_revision
+
     with pytest.raises(ValueError, match="Cannot fulfill promise in status fulfilled"):
-        tracker.fulfill_promise(promise_id=fulfilled.promise_id)
+        tracker.fulfill_promise(
+            promise_id=fulfilled.promise_id,
+            fulfilment_note="[SYNTHETIC] completed exactly as committed",
+            fulfilled_at=fulfilled_at + timedelta(seconds=1),
+            fulfilment_evidence_ref=evidence_ref,
+        )
+    with pytest.raises(ValueError, match="Cannot fulfill promise in status fulfilled"):
+        tracker.fulfill_promise(
+            promise_id=fulfilled.promise_id,
+            fulfilment_note="[SYNTHETIC] completed exactly as committed",
+            fulfilled_at=fulfilled_at,
+            fulfilment_evidence_ref=ObjectRef(
+                object_id="evset:synthetic-different-evidence",
+                revision=1,
+            ),
+        )
 
     cancelled = tracker.record_promise(
         description="重复取消必须拒绝。",
