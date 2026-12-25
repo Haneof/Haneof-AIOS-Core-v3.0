@@ -101,6 +101,14 @@ def _world(tmp_path):
     return store, index
 
 
+def _derivation_wakes(store: SQLiteWorldStore):
+    return [
+        payload
+        for payload in store.list_payloads(object_type=ObjectType.WAKE)
+        if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
+    ]
+
+
 def _observation(
     store: SQLiteWorldStore,
     object_id: str,
@@ -595,7 +603,7 @@ def test_old_ai_claim_via_summary_cannot_self_ground_new_claim(tmp_path):
         store,
         "sum_c14_ai_recursion",
         (ObjectRef(object_id=old_claim.claim_id, revision=1),),
-        dimension="dim:ai_user_understanding",
+        dimension="dim:user_understanding",
     )
     scheduler = CognitiveDerivationScheduler(store=store, index=index)
     scheduled = scheduler.ensure(summary_ref)
@@ -868,6 +876,8 @@ def test_strategy_cognition_can_close_through_real_operation_outcome_case(tmp_pa
     )
     index.catch_up()
 
+    # Intentionally unchanged by Card A: OperationExperience has no explicit
+    # dimension contract yet. Card B must repair production; do not fixture around it.
     experience = PeriodicReviewService(store=store, index=index).commit_operation_experience(
         OperationExperienceRequest(
             problem_type="external_delivery",
@@ -1395,8 +1405,15 @@ def _commit_loop_budget(
     )
 
 
-def _two_c14_siblings(store, index, *, prefix: str):
+def _two_c14_siblings(
+    store,
+    index,
+    *,
+    prefix: str,
+    additional_sources_by_offset: dict[int, tuple[ObjectRef, ...]] | None = None,
+):
     items = []
+    additional_sources_by_offset = additional_sources_by_offset or {}
     for offset in range(2):
         leaf = _observation(
             store,
@@ -1405,10 +1422,11 @@ def _two_c14_siblings(store, index, *, prefix: str):
             dimension=f"dim:{prefix}:{offset}",
             at=NOW + timedelta(seconds=offset),
         )
+        source_refs = (leaf, *additional_sources_by_offset.get(offset, ()))
         summary_ref = _summary(
             store,
             f"sum_{prefix}_{offset}",
-            (leaf,),
+            source_refs,
             dimension=f"dim:{prefix}:{offset}",
             at=NOW + timedelta(minutes=10, seconds=offset),
         )
@@ -2827,35 +2845,19 @@ def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
         dimension="dim:cg001:corrective",
         at=NOW,
     )
-    summary_ref = _summary(
-        store,
-        "sum_cg001_corrective",
-        (t1_leaf,),
-        dimension="dim:cg001:corrective",
-        at=NOW + timedelta(minutes=10),
-    )
     t1_dependency_leaf = _observation(
         store,
         "obs_cg001_corrective_t1_dependency_leaf",
         value="cg001 corrective T1 dependency-only leaf",
         dimension="dim:cg001:corrective",
-        at=NOW + timedelta(minutes=15),
+        at=NOW + timedelta(minutes=5),
     )
-    t1_dependency = Dependency(
-        object_id="dep_cg001_corrective_t1_support",
-        subject_id="user_1",
-        learned_at=NOW + timedelta(minutes=20),
-        recorded_at=NOW + timedelta(minutes=20),
-        created_by="test:cg001:corrective",
-        dependent_ref=summary_ref,
-        dependency_ref=t1_dependency_leaf,
-        dependency_type="summary_uses_source",
-    )
-    _commit(
+    summary_ref = _summary(
         store,
-        [t1_dependency],
-        source_class=SourceClass.MAINTENANCE,
-        tag="cg001-corrective-t1-dependency",
+        "sum_cg001_corrective",
+        (t1_leaf, t1_dependency_leaf),
+        dimension="dim:cg001:corrective",
+        at=NOW + timedelta(minutes=10),
     )
     scheduled = _schedule(store, index, summary_ref)
     t1 = NOW + timedelta(minutes=30)
@@ -2950,36 +2952,20 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
 ):
     """Bundle members use the same T1-cut lineage reader on resume."""
     store, index = _world(tmp_path)
-    siblings = _two_c14_siblings(
-        store,
-        index,
-        prefix="cg001_corrective_bundle",
-    )
-    t1_leaf, target_summary, _scheduled = siblings[0]
     t1_dependency_leaf = _observation(
         store,
         "obs_cg001_corrective_bundle_t1_dependency_leaf",
         value="cg001 corrective bundle T1 dependency-only leaf",
-        dimension="dim:cg001:corrective:bundle",
-        at=NOW + timedelta(minutes=15),
+        dimension="dim:cg001_corrective_bundle:0",
+        at=NOW + timedelta(seconds=5),
     )
-    t1_dependency = Dependency(
-        object_id="dep_cg001_corrective_bundle_t1_support",
-        subject_id="user_1",
-        learned_at=NOW + timedelta(minutes=20),
-        recorded_at=NOW + timedelta(minutes=20),
-        created_by="test:cg001:corrective:bundle",
-        dependent_ref=target_summary,
-        dependency_ref=t1_dependency_leaf,
-        dependency_type="summary_uses_source",
-    )
-    _commit(
+    siblings = _two_c14_siblings(
         store,
-        [t1_dependency],
-        source_class=SourceClass.MAINTENANCE,
-        tag="cg001-corrective-bundle-t1-dependency",
+        index,
+        prefix="cg001_corrective_bundle",
+        additional_sources_by_offset={0: (t1_dependency_leaf,)},
     )
-    index.catch_up()
+    t1_leaf, target_summary, _scheduled = siblings[0]
     t1 = NOW + timedelta(minutes=30)
     t2 = t1 + timedelta(minutes=5)
 
@@ -3415,6 +3401,7 @@ def test_c14_maintains_user_and_ai_self_dimensions_and_next_chat_reads_current_r
     }
 
     def final_chat_model(snapshot):
+        snapshots.append(snapshot)
         current_items = snapshot.cockpit["ai_identity"][domain.value]
         other_domain = (
             AIWorldDomain.USER_UNDERSTANDING

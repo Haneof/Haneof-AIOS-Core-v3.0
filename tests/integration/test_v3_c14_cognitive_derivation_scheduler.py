@@ -304,12 +304,14 @@ def test_legacy_assistant_raw_is_ai_cognition_only_and_mixed_keeps_sources_separ
         store,
         "sum_ai_only",
         (assistant_ref,),
+        dimension="dim:user_ai_interaction",
         at=NOW + timedelta(minutes=20),
     )
     mixed = _summary(
         store,
         "sum_mixed",
         (user_ref, assistant_ref),
+        dimension="dim:user_ai_interaction",
         at=NOW + timedelta(minutes=30),
     )
     scheduler = CognitiveDerivationScheduler(store=store, index=index)
@@ -792,13 +794,19 @@ def test_loop_repro_reconcile_builds_support_dependency_graph_once_per_pass(
     monkeypatch,
 ) -> None:
     _db, store, index = _world(tmp_path)
-    source = _observation(store, "obs_c14_loop_scale")
     for offset in range(200):
+        dimension = f"dim:scale:{offset}"
+        source = _observation(
+            store,
+            f"obs_c14_loop_scale_{offset}",
+            dimension=dimension,
+            at=NOW + timedelta(seconds=offset),
+        )
         _summary(
             store,
             f"sum_c14_loop_scale_{offset}",
             (source,),
-            dimension=f"dim:scale:{offset}",
+            dimension=dimension,
             at=NOW + timedelta(minutes=20, seconds=offset),
         )
 
@@ -830,7 +838,7 @@ def test_loop_ai_claim_only_summary_has_no_immediate_derivation_but_mixed_new_re
         store,
         "obs_loop_old_claim_ground",
         source_class=SourceClass.USER,
-        dimension="dim:loop:self_excitation",
+        dimension="dim:ai_cognition",
     )
     old_claim = CognitionWritebackService(
         store=store,
@@ -865,14 +873,14 @@ def test_loop_ai_claim_only_summary_has_no_immediate_derivation_but_mixed_new_re
         store,
         "obs_loop_new_reality_for_mixed",
         source_class=SourceClass.USER,
-        dimension="dim:loop:self_excitation",
+        dimension="dim:ai_cognition",
         at=NOW + timedelta(minutes=11),
     )
     mixed_summary = _summary(
         store,
         "sum_loop_claim_plus_new_reality",
         (old_claim_ref, new_leaf),
-        dimension="dim:loop:self_excitation",
+        dimension="dim:ai_cognition",
         at=NOW + timedelta(minutes=20),
     )
     mixed = scheduler.ensure(mixed_summary)
