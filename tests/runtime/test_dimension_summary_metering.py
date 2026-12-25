@@ -865,7 +865,7 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
         if item.provider_request_id == "ai-self-summary-owner-request-001"
     ]
     assert len(reopened_self_records) == 1
-    assert reopened_user_records == ()
+    assert not reopened_user_records
     reopened_record = reopened_self_records[0]
     assert reopened_record.subject_id == AI_SELF_SUBJECT_ID
     assert reopened_record.usage_source == "provider_reported"
