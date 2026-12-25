@@ -1276,11 +1276,6 @@ class RealityIngestService:
                 stale_refs=tuple(invalidation.stale_refs),
             )
 
-        self._assert_no_active_external_identity(
-            spec,
-            external_record_id=record.external_record_id,
-            ai_self_owner_id=observation.metadata.get("ai_self_owner_id"),
-        )
         operation_identity = [
             self.subject_id,
             spec.adapter_id,
@@ -1292,27 +1287,76 @@ class RealityIngestService:
                 observation.metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID
             )
         operation_id = _stable_id("op_reality_record", *operation_identity)
-        result = self.store.commit(
-            [observation],
-            OperationRequest(
-                operation_id=operation_id,
-                operation_name="ingest.reality.record",
-                arguments={
-                    "subject_id": self.subject_id,
-                    "ai_self_owner_id": observation.metadata.get("ai_self_owner_id"),
-                    "adapter_id": spec.adapter_id,
-                    "external_record_id": record.external_record_id,
-                    "external_revision": record.external_revision,
-                    "dimension": spec.dimension,
-                    "source_class": spec.source_class.value,
-                    "schema_version": spec.schema_version,
-                },
-                expected_world_revision=self._expected_revision_for_retry(operation_id),
-                reason="persist canonical source fact without semantic interpretation",
-                idempotency_key=f"reality:{operation_id}",
-                source_class=spec.source_class,
-            ),
+        operation = OperationRequest(
+            operation_id=operation_id,
+            operation_name="ingest.reality.record",
+            arguments={
+                "subject_id": self.subject_id,
+                "ai_self_owner_id": observation.metadata.get("ai_self_owner_id"),
+                "adapter_id": spec.adapter_id,
+                "external_record_id": record.external_record_id,
+                "external_revision": record.external_revision,
+                "dimension": spec.dimension,
+                "source_class": spec.source_class.value,
+                "schema_version": spec.schema_version,
+            },
+            expected_world_revision=self._expected_revision_for_retry(operation_id),
+            reason="persist canonical source fact without semantic interpretation",
+            idempotency_key=f"reality:{operation_id}",
+            source_class=spec.source_class,
         )
+
+        # A lookup miss is not proof that this operation has never committed.
+        # Check the durable idempotency record before treating the active external
+        # identity as a competing first write.
+        replay = self.store.replay_exact_operation(operation)
+        if replay is not None:
+            if (
+                not replay.idempotent_replay
+                or len(replay.object_refs) != 1
+                or replay.object_refs[0][0] != observation.object_id
+            ):
+                raise SourceIdentityConflict(
+                    "exact Reality retry did not replay its single expected Observation"
+                )
+            replay_revision = int(replay.object_refs[0][1])
+            replayed_payload = self.store.get_payload(
+                observation.object_id,
+                revision=replay_revision,
+            )
+            replayed = Observation.model_validate(replayed_payload)
+            replayed_metadata = replayed.metadata
+            if (
+                replayed.subject_id != self.subject_id
+                or replayed_metadata.get("adapter_id") != spec.adapter_id
+                or replayed_metadata.get("external_record_id") != record.external_record_id
+                or replayed_metadata.get("external_revision") != record.external_revision
+                or replayed_metadata.get("source_digest") != observation.metadata["source_digest"]
+                or self._ai_self_owner_from_metadata(replayed_metadata)
+                != self._ai_self_owner_from_metadata(observation.metadata)
+            ):
+                raise SourceIdentityConflict(
+                    "durable exact retry does not match the submitted Reality source identity and digest"
+                )
+            self._catch_up()
+            latest_replayed = self._get_latest_payload_if_exists(observation.object_id)
+            if (
+                latest_replayed is not None
+                and str(latest_replayed.get("status") or "active") == "active"
+            ):
+                self._notify_observation(observation.object_id, replay_revision)
+            return IngestReceipt(
+                observation_id=observation.object_id,
+                world_revision=replay.world_revision,
+                reused_existing=True,
+            )
+
+        self._assert_no_active_external_identity(
+            spec,
+            external_record_id=record.external_record_id,
+            ai_self_owner_id=observation.metadata.get("ai_self_owner_id"),
+        )
+        result = self.store.commit([observation], operation)
         self._catch_up()
         self._notify_observation(observation.object_id, 1)
         return IngestReceipt(
