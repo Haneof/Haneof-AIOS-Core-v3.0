@@ -342,7 +342,7 @@ def test_fulfilment_rejects_invalid_evidence_before_claim_revision(tmp_path):
         ),
     )
 
-    with pytest.raises(ValueError, match="crosses AI-self/user subject boundary"):
+    with pytest.raises(ValueError, match="context evidence rejected by source admission policy"):
         tracker.fulfill_promise(
             promise_id=promise.promise_id,
             fulfilment_evidence_ref=ObjectRef(
@@ -558,7 +558,7 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
             context_evidence_refs=[ObjectRef(object_id=unpinned.object_id)],
         )
 
-    stale = seed_evidence("stale", stale=True)
+    stale = seed_evidence("stale", stale=True, learned_offset=timedelta(seconds=-1))
     with pytest.raises(ValueError, match="is stale"):
         tracker.record_promise(
             description="Reject stale context.",
@@ -982,7 +982,7 @@ def test_tracker_construction_bootstraps_ai_self_dimensions_without_a_promise(tm
 
 
 def test_tracker_construction_repairs_a_partially_bootstrapped_ai_world(tmp_path):
-    from aios_core.contracts.enums import SourceClass
+    from aios_core.contracts.enums import MaintenanceClass, SourceClass
     from aios_core.contracts.models import DimensionDefinition
     from aios_core.contracts.operations import OperationRequest
     from aios_core.contracts.time import TemporalExtent
@@ -1009,6 +1009,7 @@ def test_tracker_construction_repairs_a_partially_bootstrapped_ai_world(tmp_path
             reason="seed one of two mandatory AI-self dimensions",
             idempotency_key="test:partial-ai-self-world",
             source_class=SourceClass.MAINTENANCE,
+            maintenance_class=MaintenanceClass.PERIODIC_REVIEW,
         ),
     )
 
