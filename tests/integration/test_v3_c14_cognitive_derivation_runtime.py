@@ -127,6 +127,52 @@ def _observation(
     return ObjectRef(object_id=object_id, revision=1)
 
 
+def _commit_core_context_fixture_claim(
+    store: SQLiteWorldStore,
+    index: WorldSearchIndex,
+    service: AIWorldCognitionService,
+    *,
+    domain: AIWorldDomain,
+    suffix: str,
+    tags: tuple[str, ...],
+) -> str:
+    owner_id = (
+        "user_1"
+        if domain in (AIWorldDomain.USER_UNDERSTANDING, AIWorldDomain.RELATIONSHIP)
+        else AI_SELF_SUBJECT_ID
+    )
+    dimension = {
+        AIWorldDomain.USER_UNDERSTANDING: "dim:ai_user_understanding",
+        AIWorldDomain.RELATIONSHIP: "dim:ai_relationship",
+        AIWorldDomain.SELF: "dim:ai_self",
+    }[domain]
+    source_ref = _observation(
+        store,
+        f"obs_core_context_{suffix}",
+        value=f"synthetic_test_only evidence for {domain.value} core context",
+        dimension=dimension,
+        subject_id=owner_id,
+        source_class=(
+            SourceClass.USER
+            if owner_id == "user_1"
+            else SourceClass.AI_COGNITION
+        ),
+    )
+    index.catch_up()
+    receipt = service.commit(
+        AIWorldClaimRequest(
+            domain=domain,
+            statement=f"synthetic_test_only {domain.value} continuity sample",
+            evidence_refs=(source_ref,),
+            confidence=0.82,
+            scope_key=f"synthetic.core_context.{suffix}",
+            tags=tags,
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    return receipt.claim.claim_id
+
+
 def _summary(
     store: SQLiteWorldStore,
     object_id: str,
@@ -3026,6 +3072,105 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
     assert t1_leaf.object_id in str(observed["lineage"])
     assert t1_dependency_leaf.object_id in str(observed["lineage"])
 
+
+
+def test_core_context_empty_world_has_complete_empty_domain_shape(tmp_path):
+    store, index = _world(tmp_path)
+    context = AIWorldCognitionService(store=store, index=index).core_context()
+
+    assert context == {
+        "user_understanding": [],
+        "relationship": [],
+        "self": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("domain", "expected_domain"),
+    [
+        (AIWorldDomain.USER_UNDERSTANDING, "user_understanding"),
+        (AIWorldDomain.SELF, "self"),
+    ],
+)
+def test_core_context_single_owner_keeps_other_domains_empty_and_filters_untagged_claims(
+    tmp_path,
+    domain,
+    expected_domain,
+):
+    store, index = _world(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+    tagged_id = _commit_core_context_fixture_claim(
+        store,
+        index,
+        service,
+        domain=domain,
+        suffix=f"single_tagged_{domain.value}",
+        tags=("core_context",),
+    )
+    untagged_id = _commit_core_context_fixture_claim(
+        store,
+        index,
+        service,
+        domain=domain,
+        suffix=f"single_untagged_{domain.value}",
+        tags=(),
+    )
+
+    context = service.core_context()
+
+    assert set(context) == {"user_understanding", "relationship", "self"}
+    assert [item["object_id"] for item in context[expected_domain]] == [tagged_id]
+    assert untagged_id not in {
+        item["object_id"]
+        for items in context.values()
+        for item in items
+    }
+    for key in {"user_understanding", "relationship", "self"} - {expected_domain}:
+        assert context[key] == []
+
+
+def test_core_context_keeps_both_user_and_ai_self_domains_without_inventing_relationships(
+    tmp_path,
+):
+    store, index = _world(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+    user_claim_id = _commit_core_context_fixture_claim(
+        store,
+        index,
+        service,
+        domain=AIWorldDomain.USER_UNDERSTANDING,
+        suffix="dual_user",
+        tags=("core_context",),
+    )
+    self_claim_id = _commit_core_context_fixture_claim(
+        store,
+        index,
+        service,
+        domain=AIWorldDomain.SELF,
+        suffix="dual_self",
+        tags=("core_context",),
+    )
+
+    context = service.core_context()
+
+    assert set(context) == {"user_understanding", "relationship", "self"}
+    assert [item["object_id"] for item in context["user_understanding"]] == [
+        user_claim_id
+    ]
+    assert context["relationship"] == []
+    assert [item["object_id"] for item in context["self"]] == [self_claim_id]
+
+
+def test_core_context_does_not_swallow_partition_errors(tmp_path, monkeypatch):
+    store, index = _world(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+
+    def fail_partition(**_kwargs):
+        raise RuntimeError("synthetic_test_only core context store failure")
+
+    monkeypatch.setattr(service, "_current_partitioned", fail_partition)
+    with pytest.raises(RuntimeError, match="synthetic_test_only core context store failure"):
+        service.core_context()
 
 
 @pytest.mark.parametrize(

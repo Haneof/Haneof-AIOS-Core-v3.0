@@ -468,11 +468,10 @@ class AIWorldCognitionService:
         result: dict[str, list[dict[str, Any]]] = {}
         for domain in domains:
             selected = partitioned.get(domain, ())
-            if selected:
-                result[domain.value] = [
-                    item.model_dump(mode="json")
-                    for item in selected
-                ]
+            result[domain.value] = [
+                item.model_dump(mode="json")
+                for item in selected
+            ]
         return result
 
     def snapshot(
