@@ -177,7 +177,7 @@ class SQLiteWorldStore:
     """
 
     SQLITE_BUSY_TIMEOUT_MS = 5000
-    CURRENT_SCHEMA_VERSION = 1
+    CURRENT_SCHEMA_VERSION = 2
 
     def __init__(self, db_path: str | Path):
         self.db_path = str(db_path)
@@ -349,11 +349,79 @@ class SQLiteWorldStore:
                 );
                 """
             )
-            # Publish the compatibility marker only after all supported legacy
-            # migrations and current DDL completed successfully. A failed upgrade
-            # therefore never leaves the World falsely marked current.
+            # Migrate the private sharing ledger in its own explicit transaction.
+            # These tables are not WorldObjects and are never enumerated by World APIs.
+            # Keep the prior schema marker until every DDL statement succeeds.
+            if self._schema_user_version(conn) < 2:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS share_grants (
+                            grant_id TEXT NOT NULL,
+                            grant_revision INTEGER NOT NULL CHECK(grant_revision >= 1),
+                            grantor_subject_id TEXT NOT NULL,
+                            recipient_subject_id TEXT NOT NULL,
+                            purpose TEXT NOT NULL,
+                            source_ref_json TEXT NOT NULL,
+                            grant_json TEXT NOT NULL,
+                            created_at TEXT NOT NULL,
+                            PRIMARY KEY(grant_id, grant_revision)
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS share_revocations (
+                            grant_id TEXT NOT NULL,
+                            grant_revision INTEGER NOT NULL CHECK(grant_revision >= 1),
+                            revocation_json TEXT NOT NULL,
+                            revoked_at TEXT NOT NULL,
+                            PRIMARY KEY(grant_id, grant_revision),
+                            FOREIGN KEY(grant_id, grant_revision)
+                                REFERENCES share_grants(grant_id, grant_revision)
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS share_derivatives (
+                            derivative_object_id TEXT PRIMARY KEY,
+                            grant_id TEXT NOT NULL,
+                            grant_revision INTEGER NOT NULL,
+                            derivative_subject_id TEXT NOT NULL,
+                            private_audit_json TEXT NOT NULL,
+                            created_at TEXT NOT NULL,
+                            FOREIGN KEY(grant_id, grant_revision)
+                                REFERENCES share_grants(grant_id, grant_revision)
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS share_outbox (
+                            outbox_id TEXT PRIMARY KEY,
+                            grant_id TEXT NOT NULL,
+                            grant_revision INTEGER NOT NULL,
+                            derivative_object_id TEXT,
+                            event_type TEXT NOT NULL,
+                            payload_json TEXT NOT NULL,
+                            status TEXT NOT NULL CHECK(status IN ('pending','processing','done','failed')),
+                            created_at TEXT NOT NULL,
+                            updated_at TEXT NOT NULL,
+                            UNIQUE(grant_id, grant_revision, derivative_object_id, event_type)
+                        )
+                    """)
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_share_grants_owner ON share_grants(grantor_subject_id, recipient_subject_id)")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_share_outbox_status ON share_outbox(status, created_at)")
+                    conn.execute("PRAGMA user_version = 2")
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+
+            # Publish the compatibility marker only after all supported migrations
+            # and current DDL completed successfully.
             conn.execute(f"PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION}")
             conn.commit()
+
+    @staticmethod
+    def _schema_user_version(conn: sqlite3.Connection) -> int:
+        row = conn.execute("PRAGMA user_version").fetchone()
+        return 0 if row is None else int(row[0])
 
     def schema_version(self) -> int:
         with self._connection() as conn:
@@ -1810,6 +1878,173 @@ class SQLiteWorldStore:
                 )
             return dict(row)
 
+
+
+    # Private share-ledger API. These rows deliberately do not implement
+    # WorldObject enumeration and are never returned by get_payload/search APIs.
+    def share_ledger_create_grant(self, grant: dict, *, created_at: str) -> None:
+        required = ("grant_id", "grant_revision", "grantor_subject_id",
+                    "recipient_subject_id", "purpose", "source_ref")
+        if not isinstance(grant, dict) or any(k not in grant for k in required):
+            raise StoreError(ErrorCode.INVALID_ARGUMENT, "invalid share grant payload",
+                             context={"reason": "share_grant_invalid"})
+        encoded = json.dumps(grant, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        source_ref = json.dumps(grant["source_ref"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT INTO share_grants(grant_id,grant_revision,grantor_subject_id,"
+                    "recipient_subject_id,purpose,source_ref_json,grant_json,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (str(grant["grant_id"]), int(grant["grant_revision"]),
+                     str(grant["grantor_subject_id"]), str(grant["recipient_subject_id"]),
+                     str(grant["purpose"]), source_ref, encoded, created_at),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def share_ledger_get_grant(self, grant_id: str, grant_revision: int) -> dict | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT grant_json FROM share_grants WHERE grant_id=? AND grant_revision=?",
+                (str(grant_id), int(grant_revision)),
+            ).fetchone()
+        return None if row is None else _decode_durable_object_json(
+            row["grant_json"], reason="corrupt_share_grant"
+        )
+
+    def share_ledger_record_revocation(
+        self, grant_id: str, grant_revision: int, revocation: dict, *, revoked_at: str
+    ) -> bool:
+        encoded = json.dumps(revocation, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = conn.execute(
+                    "SELECT revocation_json FROM share_revocations WHERE grant_id=? AND grant_revision=?",
+                    (str(grant_id), int(grant_revision)),
+                ).fetchone()
+                if existing is not None:
+                    if str(existing["revocation_json"]) != encoded:
+                        raise StoreError(ErrorCode.IDEMPOTENCY_CONFLICT,
+                                         "grant already has a different immutable revocation",
+                                         context={"reason": "share_revocation_conflict"})
+                    conn.commit()
+                    return False
+                conn.execute(
+                    "INSERT INTO share_revocations(grant_id,grant_revision,revocation_json,revoked_at) "
+                    "VALUES(?,?,?,?)",
+                    (str(grant_id), int(grant_revision), encoded, revoked_at),
+                )
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
+                raise
+
+    def share_ledger_get_revocation(self, grant_id: str, grant_revision: int) -> dict | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT revocation_json FROM share_revocations WHERE grant_id=? AND grant_revision=?",
+                (str(grant_id), int(grant_revision)),
+            ).fetchone()
+        return None if row is None else _decode_durable_object_json(
+            row["revocation_json"], reason="corrupt_share_revocation"
+        )
+
+    def share_ledger_record_derivative(
+        self, *, derivative_object_id: str, grant_id: str, grant_revision: int,
+        derivative_subject_id: str, private_audit: dict, created_at: str
+    ) -> None:
+        encoded = json.dumps(private_audit, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                revoked = conn.execute(
+                    "SELECT 1 FROM share_revocations WHERE grant_id=? AND grant_revision=?",
+                    (str(grant_id), int(grant_revision)),
+                ).fetchone()
+                if revoked is not None:
+                    raise StoreError(ErrorCode.INVALID_ARGUMENT, "cannot record derivative for revoked grant",
+                                     context={"reason": "share_grant_revoked"})
+                conn.execute(
+                    "INSERT INTO share_derivatives(derivative_object_id,grant_id,grant_revision,"
+                    "derivative_subject_id,private_audit_json,created_at) VALUES(?,?,?,?,?,?)",
+                    (derivative_object_id, str(grant_id), int(grant_revision),
+                     derivative_subject_id, encoded, created_at),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def share_ledger_list_derivatives(self, grant_id: str, grant_revision: int) -> list[dict]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT derivative_object_id,derivative_subject_id,private_audit_json "
+                "FROM share_derivatives WHERE grant_id=? AND grant_revision=? ORDER BY created_at",
+                (str(grant_id), int(grant_revision)),
+            ).fetchall()
+        return [{"derivative_object_id": str(row["derivative_object_id"]),
+                 "derivative_subject_id": str(row["derivative_subject_id"]),
+                 "private_audit": _decode_durable_object_json(
+                     row["private_audit_json"], reason="corrupt_share_derivative_audit"
+                 )} for row in rows]
+
+    def share_ledger_enqueue_outbox(
+        self, *, outbox_id: str, grant_id: str, grant_revision: int,
+        derivative_object_id: str | None, event_type: str, payload: dict, now: str
+    ) -> bool:
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO share_outbox(outbox_id,grant_id,grant_revision,"
+                    "derivative_object_id,event_type,payload_json,status,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,'pending',?,?)",
+                    (outbox_id, str(grant_id), int(grant_revision), derivative_object_id,
+                     event_type, encoded, now, now),
+                )
+                conn.commit()
+                return cur.rowcount == 1
+            except Exception:
+                conn.rollback()
+                raise
+
+    def share_ledger_list_outbox(self, *, status: str = "pending", limit: int = 100) -> list[dict]:
+        if status not in {"pending", "processing", "done", "failed"} or not 1 <= limit <= 1000:
+            raise StoreError(ErrorCode.INVALID_ARGUMENT, "invalid share outbox query",
+                             context={"reason": "share_outbox_query_invalid"})
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM share_outbox WHERE status=? ORDER BY created_at,outbox_id LIMIT ?",
+                (status, int(limit)),
+            ).fetchall()
+        return [{"outbox_id": str(row["outbox_id"]), "grant_id": str(row["grant_id"]),
+                 "grant_revision": int(row["grant_revision"]),
+                 "derivative_object_id": row["derivative_object_id"],
+                 "event_type": str(row["event_type"]),
+                 "payload": _decode_durable_object_json(row["payload_json"], reason="corrupt_share_outbox"),
+                 "status": str(row["status"]), "created_at": str(row["created_at"]),
+                 "updated_at": str(row["updated_at"])} for row in rows]
+
+    def share_ledger_set_outbox_status(self, outbox_id: str, status: str, *, updated_at: str) -> None:
+        if status not in {"pending", "processing", "done", "failed"}:
+            raise StoreError(ErrorCode.INVALID_ARGUMENT, "invalid share outbox status",
+                             context={"reason": "share_outbox_status_invalid"})
+        with self._connection() as conn:
+            cur = conn.execute(
+                "UPDATE share_outbox SET status=?,updated_at=? WHERE outbox_id=?",
+                (status, updated_at, str(outbox_id)),
+            )
+            if cur.rowcount != 1:
+                raise StoreError(ErrorCode.NOT_FOUND, "share outbox item not found",
+                                 context={"reason": "share_outbox_item_missing"})
+            conn.commit()
 
     def prune(
         self,
