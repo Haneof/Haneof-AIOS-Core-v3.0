@@ -689,6 +689,8 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
         second_support = store.get_payload(
             second_support_ref["object_id"], revision=second_support_ref["revision"]
         )
+        assert second_support["metadata"]["ai_world"] is True
+        assert second_support["metadata"]["ai_domain"] == "self"
         assert {
             (item["object_id"], item["revision"]) for item in second_support["member_refs"]
         } == {
