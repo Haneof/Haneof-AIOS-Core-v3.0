@@ -18,43 +18,34 @@ def authorize_share(
     grant_id: UUID,
     grant_revision: int,
     *,
-    principal: AuthenticatedPrincipal,
     recipient_principal: AuthenticatedPrincipal,
     identity_resolver: ShareIdentityResolver,
     ledger: ShareLedger,
     now: datetime,
     store: SQLiteWorldStore,
-) -> Observation:
-    """Resolve trusted actors and return the pinned source only to internal service code.
+) -> tuple[ShareGrant, Observation]:
+    """Validate recipient authority and pinned source for the private transform.
 
-    A caller-provided actor_subject_id is deliberately not accepted. Returning the
-    source does not itself authorize exposing it; the service must transform it.
+    This internal policy function is used only by the service. Its source return
+    value must never cross the service boundary.
     """
     require_aware(now, "now")
     instant = as_utc(now, "now")
-    actor = identity_resolver.resolve_subject(principal)
     recipient = identity_resolver.resolve_subject(recipient_principal)
-    if actor == recipient:
-        raise ValueError("grantor and recipient must be distinct")
-    # Grant revision is explicit and immutable; never guess a latest revision.
     grant = ledger.get_grant(grant_id, grant_revision)
     if grant is None:
         raise ValueError("share grant is missing; denying access")
-    if actor != grant.grantor_subject_id:
-        raise ValueError("authenticated actor is not the grantor")
     if recipient != grant.recipient_subject_id:
         raise ValueError("authenticated recipient does not match grant")
-    if grant.purpose != "ai_self_calibration":
-        raise ValueError("share purpose is not authorized")
-    if grant.allow_redelegation is not False:
-        raise ValueError("redelegation is forbidden")
+    if grant.purpose != "ai_self_calibration" or grant.allow_redelegation is not False:
+        raise ValueError("share policy is not authorized")
     if instant < as_utc(grant.issued_at, "issued_at"):
         raise ValueError("grant has not been issued")
     if instant < as_utc(grant.valid_from, "valid_from"):
         raise ValueError("grant is not yet valid")
     if instant >= as_utc(grant.expires_at, "expires_at"):
         raise ValueError("grant has expired")
-    # Durable revocation is authoritative; missing/corrupt ledger state fails closed.
+    # Revocation is checked on every recipient authorization, before source read.
     revocation = ledger.get_revocation(grant.grant_id, grant.grant_revision)
     if revocation is not None:
         if revocation.revoked_by_subject_id != grant.grantor_subject_id:
@@ -82,4 +73,4 @@ def authorize_share(
     admission = GarbageSourceAdmission(store=store, subject_ids=(grant.grantor_subject_id,))
     if not admission.is_admitted(source.object_id, ObjectType.OBSERVATION.value, payload):
         raise ValueError("source Observation is excluded by garbage/admission policy")
-    return source
+    return grant, source
