@@ -1,3 +1,16 @@
+## 2026-12-26 — PM-NVIDIA-NIM-DEFAULT-REMOVAL-001 REMOVE EMBEDDED PRIMARY KEY DEFAULT
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Problem statement:** remove the embedded primary API-key default from `src/aios_core/runtime/resilient_handler.py`; the runtime must read only `AIOS_PRIMARY_API_KEY` and fail explicitly when it is absent.
+- **Exact four-file scope:** `governance/baseline.json` (append only this task ID; preserve all existing entries and `pinned_sha`); `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` (this registration only); `src/aios_core/runtime/resilient_handler.py` (environment-only key read, no fallback); `tests/runtime/test_resilient_rate_limit_isolation.py` (synthetic marked test values and missing-environment regression).
+- **Secret boundary:** never print, copy, inspect, validate, use, or inject the historical credential-shaped value. No real credential in tests or CI. Key rotation/revocation is the user's responsibility with NVIDIA.
+- **Historical exception:** do not remove the existing `secret_allowlist` exception in this task; evaluate it separately after default removal.
+- **Required implementation trailer:** `Authorized-Task: PM-NVIDIA-NIM-DEFAULT-REMOVAL-001`.
+- **Explicit exclusions:** no other files, no `ai_self.py`, `turn_runtime.py`, `cleaning/admission.py`, `ai_world/cognition.py`, workflow, merge, main write, public comment, reviewer request, paid service, or `pinned_sha` change.
+- **Acceptance:** synthetic missing-key test and relevant targeted tests must run on the exact implementation head; only SUCCESS is PASS. Keep #463 Draft pending full mainline acceptance.
+
+---
+
 ## 2026-12-26 — PM-AI-WORLD-SHARED-REVISION-READ-001 AI-WORLD SHARED REVISION READ / PROVENANCE
 
 - **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
