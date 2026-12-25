@@ -93,4 +93,6 @@ class ShareLedger:
         return self._store.share_ledger_list_outbox(status="pending", limit=limit)
 
     def set_outbox_status(self, outbox_id: str, status: str, *, now: datetime) -> None:
+        if status not in {"pending", "processing", "done", "failed"}:
+            raise ValueError("invalid revocation outbox status")
         self._store.share_ledger_set_outbox_status(outbox_id, status, updated_at=_stamp(now))
