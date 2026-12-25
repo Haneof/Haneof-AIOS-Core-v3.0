@@ -113,8 +113,8 @@ def test_dimension_summary_runtime_records_usage_outside_world_revision(tmp_path
     assert record.cached_input_tokens == 7
     assert record.world_revision == before
 
-    # The metering write itself is non-World. Only the actual Summary commit
-    # advances the World revision.
+    # The metering write itself is non-World. Summary and C14 Wake effects
+    # are separate World commits, each with its own revision advance.
     assert not [
         payload
         for payload in store.list_payloads(subject_id="user_1")
@@ -703,7 +703,7 @@ def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
         assert persisted_week_record.usage_source == "provider_reported"
         assert persisted_week_record.input_tokens == 71
         assert persisted_week_record.output_tokens == 24
-        assert persisted_week_record.total_tokens == 95
+        assert persisted_week_record.total_tokens == 101
         assert persisted_week_record.reasoning_tokens == 6
         assert persisted_week_record.cached_input_tokens == 17
 
@@ -796,7 +796,7 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
-        model_handler=_unused_model_handler,
+        model_handler=handler,
         dimension_summary_handler=handler.summarize_dimension,
     )
     before = int(store.current_world_revision())
