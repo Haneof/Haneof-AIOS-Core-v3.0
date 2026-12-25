@@ -143,3 +143,48 @@ def test_revocation_outbox_is_durable_and_idempotent(tmp_path):
     reopened = ShareLedger(SQLiteWorldStore(db))
     assert len(reopened.pending_outbox()) == 1
     assert reopened.pending_outbox()[0]["derivative_object_id"] == "obs_synthetic_B_001"
+
+
+def test_private_derivative_mapping_persists_but_is_not_a_world_object(tmp_path):
+    db = tmp_path / "synthetic-derivative.db"
+    store = SQLiteWorldStore(db)
+    ledger = ShareLedger(store)
+    g = grant()
+    ledger.create_grant(g)
+    audit = {
+        "grant_id": str(g.grant_id),
+        "grant_revision": 1,
+        "grantor_subject_id": A,
+        "recipient_subject_id": B,
+        "source_ref": {"object_id": "obs_synthetic_A_001", "revision": 1},
+        "derivative_object_id": "obs_synthetic_B_001",
+        "actor_subject_id": A,
+    }
+    ledger.record_derivative(
+        derivative_object_id="obs_synthetic_B_001", grant=g,
+        derivative_subject_id=B, private_audit=audit, created_at=NOW,
+    )
+    reopened = ShareLedger(SQLiteWorldStore(db))
+    rows = reopened.list_derivatives(g.grant_id, 1)
+    assert len(rows) == 1
+    assert rows[0]["derivative_subject_id"] == B
+    assert rows[0]["private_audit"]["source_ref"]["object_id"] == "obs_synthetic_A_001"
+    assert reopened._store.get_payload("obs_synthetic_B_001") is None
+
+
+def test_revoked_grant_cannot_register_a_new_derivative(tmp_path):
+    ledger = ShareLedger(SQLiteWorldStore(tmp_path / "synthetic-revoked-derivative.db"))
+    g = grant()
+    ledger.create_grant(g)
+    rev = ShareRevocation(
+        grant_id=g.grant_id, grant_revision=1, revoked_by_subject_id=A,
+        revoked_at=NOW + timedelta(minutes=1), reason_code="user_withdrew_consent",
+    )
+    ledger.revoke(rev)
+    with pytest.raises(Exception):
+        ledger.record_derivative(
+            derivative_object_id="obs_synthetic_B_after_revoke", grant=g,
+            derivative_subject_id=B,
+            private_audit={"grant_id": str(g.grant_id)},
+            created_at=NOW + timedelta(minutes=2),
+        )
