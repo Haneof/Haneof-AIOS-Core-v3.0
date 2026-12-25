@@ -1405,15 +1405,8 @@ def _commit_loop_budget(
     )
 
 
-def _two_c14_siblings(
-    store,
-    index,
-    *,
-    prefix: str,
-    additional_sources_by_offset: dict[int, tuple[ObjectRef, ...]] | None = None,
-):
+def _two_c14_siblings(store, index, *, prefix: str):
     items = []
-    additional_sources_by_offset = additional_sources_by_offset or {}
     for offset in range(2):
         leaf = _observation(
             store,
@@ -1422,11 +1415,10 @@ def _two_c14_siblings(
             dimension=f"dim:{prefix}:{offset}",
             at=NOW + timedelta(seconds=offset),
         )
-        source_refs = (leaf, *additional_sources_by_offset.get(offset, ()))
         summary_ref = _summary(
             store,
             f"sum_{prefix}_{offset}",
-            source_refs,
+            (leaf,),
             dimension=f"dim:{prefix}:{offset}",
             at=NOW + timedelta(minutes=10, seconds=offset),
         )
@@ -2845,19 +2837,35 @@ def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
         dimension="dim:cg001:corrective",
         at=NOW,
     )
+    summary_ref = _summary(
+        store,
+        "sum_cg001_corrective",
+        (t1_leaf,),
+        dimension="dim:cg001:corrective",
+        at=NOW + timedelta(minutes=10),
+    )
     t1_dependency_leaf = _observation(
         store,
         "obs_cg001_corrective_t1_dependency_leaf",
         value="cg001 corrective T1 dependency-only leaf",
         dimension="dim:cg001:corrective",
-        at=NOW + timedelta(minutes=5),
+        at=NOW + timedelta(minutes=15),
     )
-    summary_ref = _summary(
+    t1_dependency = Dependency(
+        object_id="dep_cg001_corrective_t1_support",
+        subject_id="user_1",
+        learned_at=NOW + timedelta(minutes=20),
+        recorded_at=NOW + timedelta(minutes=20),
+        created_by="test:cg001:corrective",
+        dependent_ref=summary_ref,
+        dependency_ref=t1_dependency_leaf,
+        dependency_type="summary_uses_source",
+    )
+    _commit(
         store,
-        "sum_cg001_corrective",
-        (t1_leaf, t1_dependency_leaf),
-        dimension="dim:cg001:corrective",
-        at=NOW + timedelta(minutes=10),
+        [t1_dependency],
+        source_class=SourceClass.MAINTENANCE,
+        tag="cg001-corrective-t1-dependency",
     )
     scheduled = _schedule(store, index, summary_ref)
     t1 = NOW + timedelta(minutes=30)
@@ -2952,20 +2960,36 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
 ):
     """Bundle members use the same T1-cut lineage reader on resume."""
     store, index = _world(tmp_path)
-    t1_dependency_leaf = _observation(
-        store,
-        "obs_cg001_corrective_bundle_t1_dependency_leaf",
-        value="cg001 corrective bundle T1 dependency-only leaf",
-        dimension="dim:cg001_corrective_bundle:0",
-        at=NOW + timedelta(seconds=5),
-    )
     siblings = _two_c14_siblings(
         store,
         index,
         prefix="cg001_corrective_bundle",
-        additional_sources_by_offset={0: (t1_dependency_leaf,)},
     )
     t1_leaf, target_summary, _scheduled = siblings[0]
+    t1_dependency_leaf = _observation(
+        store,
+        "obs_cg001_corrective_bundle_t1_dependency_leaf",
+        value="cg001 corrective bundle T1 dependency-only leaf",
+        dimension="dim:cg001:corrective:bundle",
+        at=NOW + timedelta(minutes=15),
+    )
+    t1_dependency = Dependency(
+        object_id="dep_cg001_corrective_bundle_t1_support",
+        subject_id="user_1",
+        learned_at=NOW + timedelta(minutes=20),
+        recorded_at=NOW + timedelta(minutes=20),
+        created_by="test:cg001:corrective:bundle",
+        dependent_ref=target_summary,
+        dependency_ref=t1_dependency_leaf,
+        dependency_type="summary_uses_source",
+    )
+    _commit(
+        store,
+        [t1_dependency],
+        source_class=SourceClass.MAINTENANCE,
+        tag="cg001-corrective-bundle-t1-dependency",
+    )
+    index.catch_up()
     t1 = NOW + timedelta(minutes=30)
     t2 = t1 + timedelta(minutes=5)
 
