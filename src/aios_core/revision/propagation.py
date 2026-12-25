@@ -15,9 +15,21 @@ from aios_core.contracts.enums import ObjectType, SummaryStatus
 from aios_core.contracts.models import Dependency
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.registry import canonical_model_for_object_type
-from aios_core.dependency.graph import collect_impacted_dependents
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+
+
+def _ai_self_owner(payload: dict) -> str | None:
+    metadata = payload.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    raw_owner = metadata.get("ai_self_owner_id")
+    if raw_owner is None:
+        raw_owner = metadata.get("target_user_id")
+    if raw_owner is None:
+        return "user_1" if payload.get("subject_id") == "ai_agent_self" else None
+    if not isinstance(raw_owner, str) or not raw_owner.strip():
+        raise ValueError("AI-Self dependency endpoint has an invalid owner tag")
+    return raw_owner.strip()
 
 
 @dataclass(frozen=True)
@@ -30,6 +42,8 @@ class InvalidationPlan:
 def plan_invalidation(
     store: SQLiteWorldStore, *, changed_ref: ObjectRef,
     changed_at: datetime, reason: str, subject_ids: Sequence[str],
+    stale_dependency_type: str = "stale_due_to_superseded_cognition",
+    ai_self_owner_id: str | None = None,
 ) -> InvalidationPlan:
     allowed = frozenset(subject_ids)
     payloads: dict[tuple[str, int | None], dict] = {}
@@ -42,6 +56,12 @@ def plan_invalidation(
 
     if changed_ref.revision is None or payload(changed_ref)["subject_id"] not in allowed:
         raise ValueError("invalidation root must be pinned within the private-world scope")
+    root_payload = payload(changed_ref)
+    if root_payload["subject_id"] == "ai_agent_self" and ai_self_owner_id is None:
+        ai_self_owner_id = _ai_self_owner(root_payload) or "user_1"
+    if ai_self_owner_id is not None:
+        if _ai_self_owner(root_payload) not in {None, ai_self_owner_id}:
+            raise ValueError("invalidation root does not belong to the requested AI-Self owner")
     dependencies = []
     for raw in store.list_payloads(object_type=ObjectType.DEPENDENCY):
         if raw["subject_id"] not in allowed:
@@ -52,14 +72,79 @@ def plan_invalidation(
         if any(payload(ref)["subject_id"] not in allowed for ref in
                (edge.dependent_ref, edge.dependency_ref)):
             continue
+        if ai_self_owner_id is not None:
+            endpoint_payloads = (payload(edge.dependent_ref), payload(edge.dependency_ref))
+            owner_tags = [
+                _ai_self_owner(item)
+                for item in endpoint_payloads
+                if item["subject_id"] == "ai_agent_self"
+            ]
+            if any(tag is not None and tag != ai_self_owner_id for tag in owner_tags):
+                continue
         dependencies.append(edge)
+
+    adjacency: dict[tuple[str, int], list[ObjectRef]] = {}
+    for edge in dependencies:
+        if edge.dependency_ref.revision is None or edge.dependent_ref.revision is None:
+            continue
+        dependency_key = (
+            edge.dependency_ref.object_id,
+            int(edge.dependency_ref.revision),
+        )
+        adjacency.setdefault(dependency_key, []).append(edge.dependent_ref)
+
+    root_key = (changed_ref.object_id, int(changed_ref.revision))
+    visited = {root_key}
+    queue = [changed_ref]
+    queue_index = 0
+    causes_by_dependent: dict[tuple[str, int], list[ObjectRef]] = {}
+    while queue_index < len(queue):
+        predecessor = queue[queue_index]
+        queue_index += 1
+        predecessor_key = (predecessor.object_id, int(predecessor.revision))
+        for dependent_ref in adjacency.get(predecessor_key, ()):
+            if dependent_ref.revision is None:
+                continue
+            dependent_key = (
+                dependent_ref.object_id,
+                int(dependent_ref.revision),
+            )
+            if dependent_key == root_key:
+                continue
+            direct_causes = causes_by_dependent.setdefault(dependent_key, [])
+            if not any(
+                item.object_id == predecessor.object_id
+                and item.revision == predecessor.revision
+                for item in direct_causes
+            ):
+                direct_causes.append(predecessor)
+            if dependent_key not in visited:
+                visited.add(dependent_key)
+                queue.append(dependent_ref)
 
     objects: list[WorldObject] = []
     stale, skipped = [], []
-    for ref in collect_impacted_dependents(dependencies, changed_ref, transitive=True):
-        latest = payload(ObjectRef(object_id=ref.object_id))
-        key = (ref.object_id, int(ref.revision))
-        if latest["revision"] != ref.revision or latest["subject_id"] not in allowed:
+    for key, direct_causes in causes_by_dependent.items():
+        object_id, old_revision = key
+        latest = payload(ObjectRef(object_id=object_id))
+        if latest["revision"] != old_revision or latest["subject_id"] not in allowed:
+            skipped.append(key)
+            continue
+        ref = ObjectRef(object_id=object_id, revision=old_revision)
+        kind = ObjectType(latest["object_type"])
+        if (
+            kind is ObjectType.GARBAGE_REVIEW_CANDIDATE
+            and latest.get("review_state") == "confirming"
+            # Compare the full pinned ObjectRef, including revision: a
+            # confirmation for Claim@N must not protect a candidate targeting
+            # another revision of the same Claim object.
+            and latest.get("target_claim_ref") == changed_ref.model_dump(mode="json")
+        ):
+            # This candidate is the durable two-pass decision record that is
+            # causing this exact Claim retraction. Invalidating it in the same
+            # propagation would stale its own recovery token and strand review.
+            # Source-record changes and all other candidate/Claim dependencies
+            # still follow normal invalidation.
             skipped.append(key)
             continue
         data = dict(latest)
@@ -68,13 +153,21 @@ def plan_invalidation(
                     recorded_at=changed_at, status="stale_review_required")
         metadata = dict(data.get("metadata") or {})
         markers = list(metadata.get("stale_due_to_refs") or [])
-        marker = changed_ref.model_dump(mode="json")
-        if marker not in markers:
-            markers.append(marker)
+        causal_refs: list[ObjectRef] = [changed_ref]
+        for direct_cause in direct_causes:
+            if not any(
+                item.object_id == direct_cause.object_id
+                and item.revision == direct_cause.revision
+                for item in causal_refs
+            ):
+                causal_refs.append(direct_cause)
+        for causal_ref in causal_refs:
+            marker = causal_ref.model_dump(mode="json")
+            if marker not in markers:
+                markers.append(marker)
         metadata.update(stale_due_to_refs=markers, stale_reason=reason,
                         stale_at=changed_at.isoformat())
         data["metadata"] = metadata
-        kind = ObjectType(data["object_type"])
         if kind is ObjectType.EVIDENCE_SET:
             data["stale"] = True
         elif kind is ObjectType.SUMMARY:
@@ -88,14 +181,22 @@ def plan_invalidation(
         obj = canonical_model_for_object_type(kind).model_validate(data)
         objects.append(obj)
         stale.append(key)
-        identity = [obj.object_id, obj.revision, changed_ref.object_id, changed_ref.revision]
-        suffix = hashlib.sha256(canonical_json_dumps(identity).encode()).hexdigest()[:24]
-        objects.append(Dependency(
-            object_id=f"dep_stale_{suffix}", subject_id=obj.subject_id,
-            learned_at=changed_at, recorded_at=changed_at,
-            created_by="cognition_revision:propagation",
-            dependent_ref=ObjectRef(object_id=obj.object_id, revision=obj.revision),
-            dependency_ref=changed_ref,
-            dependency_type="stale_due_to_superseded_cognition",
-        ))
+        for causal_ref in direct_causes:
+            identity = [
+                obj.object_id,
+                obj.revision,
+                causal_ref.object_id,
+                causal_ref.revision,
+            ]
+            suffix = hashlib.sha256(
+                canonical_json_dumps(identity).encode()
+            ).hexdigest()[:24]
+            objects.append(Dependency(
+                object_id=f"dep_stale_{suffix}", subject_id=obj.subject_id,
+                learned_at=changed_at, recorded_at=changed_at,
+                created_by="cognition_revision:propagation",
+                dependent_ref=ObjectRef(object_id=obj.object_id, revision=obj.revision),
+                dependency_ref=causal_ref,
+                dependency_type=stale_dependency_type,
+            ))
     return InvalidationPlan(tuple(objects), tuple(stale), tuple(skipped))

@@ -16,6 +16,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.cleaning import GarbageReviewService
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 
@@ -294,11 +295,11 @@ def _seed_subject_isolation_world(tmp_path):
             occurred=TemporalExtent.point(NOW - timedelta(days=2)),
             learned_at=NOW - timedelta(days=2),
             recorded_at=NOW - timedelta(days=2),
-            created_by="c15-subject-isolation",
+            created_by="synthetic_test_only:c15-subject-isolation",
             source_kind="conversation",
             modality="text",
             value="User A evidence",
-            metadata={"dimension": "dim:user_ai_interaction"},
+            metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
         ),
         "user_B": Observation(
             object_id="obs_subject_isolation_b",
@@ -306,11 +307,11 @@ def _seed_subject_isolation_world(tmp_path):
             occurred=TemporalExtent.point(NOW - timedelta(days=1)),
             learned_at=NOW - timedelta(days=1),
             recorded_at=NOW - timedelta(days=1),
-            created_by="c15-subject-isolation",
+            created_by="synthetic_test_only:c15-subject-isolation",
             source_kind="conversation",
             modality="text",
             value="User B evidence",
-            metadata={"dimension": "dim:user_ai_interaction"},
+            metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
         ),
     }
     store.commit(
@@ -455,7 +456,9 @@ def test_core_context_does_not_cross_user_but_keeps_ai_self(tmp_path):
 
     assert user_claim.claim.claim_id not in flattened
     assert relationship_claim.claim.claim_id not in flattened
-    assert self_claim.claim.claim_id in flattened
+    assert flattened == {self_claim.claim.claim_id}
+    # The private Observation is only a hidden derivation leaf, never a shared view item.
+    assert facts["user_A"].object_id not in flattened
 
 
 
@@ -703,3 +706,76 @@ def test_typed_mutation_rejects_malformed_ai_world_metadata(tmp_path, metadata, 
                 changed_at=NOW + timedelta(seconds=1),
             )
     assert store.get_payload(malformed.claim_id)["revision"] == 1
+
+def test_shared_ai_self_derivation_boundary_does_not_extend_to_intent(tmp_path):
+    store, index, facts = _seed_subject_isolation_world(tmp_path)
+    service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
+    service_b = AIWorldCognitionService(store=store, index=index, user_id="user_B")
+    intent_claim = _commit_for_subject(
+        service_a,
+        domain=AIWorldDomain.INTENT,
+        evidence=facts["user_A"],
+        statement="synthetic_test_only: User A's private evidence must not become a globally shared AI intent.",
+        scope_key="intent.private_source",
+        tags=("synthetic_test_only",),
+    )
+
+    assert intent_claim.subject_id == AI_SELF_SUBJECT_ID
+    assert {
+        item.object_id for item in service_a.current(domains=[AIWorldDomain.INTENT])
+    } == {intent_claim.claim.claim_id}
+    assert service_b.current(domains=[AIWorldDomain.INTENT]) == ()
+
+
+def test_shared_ai_self_claim_is_hidden_after_its_private_source_is_confirmed_garbage(
+    tmp_path,
+):
+    store, index, facts = _seed_subject_isolation_world(tmp_path)
+    service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
+    calibration = _commit_for_subject(
+        service_a,
+        domain=AIWorldDomain.CALIBRATION,
+        evidence=facts["user_A"],
+        statement="synthetic_test_only: shared calibration derived from a private source.",
+        scope_key="calibration.garbage_boundary",
+        tags=("synthetic_test_only",),
+    )
+
+    source_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_A",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only: one-off source claim for garbage admission regression.",
+            evidence_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+            metadata={"synthetic_test_only": True},
+        ),
+        learned_at=NOW + timedelta(seconds=1),
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_A",
+    )
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=source_claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
+        candidate_reason="synthetic private source is deliberately marked as garbage",
+        submitted_at=NOW + timedelta(seconds=2),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="synthetic test confirms this exact user-owned source is garbage",
+        reviewed_at=NOW + timedelta(seconds=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+
+    service_b = AIWorldCognitionService(store=store, index=index, user_id="user_B")
+    assert service_b.current(domains=[AIWorldDomain.CALIBRATION]) == ()
+    assert store.get_payload(calibration.claim.claim_id)["subject_id"] == AI_SELF_SUBJECT_ID
+

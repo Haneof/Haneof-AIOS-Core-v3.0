@@ -1,3 +1,99 @@
+## 2026-12-26 — PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001 SHARED OBSERVATION GRANT / DE-IDENTIFICATION CONTRACT
+
+- **Dispatch status:** OWNER-DIRECTED / EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Objective:** add a fail-closed, contract-only authorization and structured de-identification boundary for one A-owned pinned Observation shared to exactly one B recipient for `ai_self_calibration`; no persistence or runtime retrieval wiring in this stage.
+- **Exact eight-file scope:**
+  1. `governance/baseline.json` — append this Task ID only; preserve all existing task IDs and `pinned_sha`.
+  2. `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` — this task registration only.
+  3. `src/aios_core/contracts/sharing.py` — strict frozen ShareGrant, ShareRevocation, structured signal and private audit contracts.
+  4. `src/aios_core/sharing/__init__.py` — export only the stage-one public types/functions.
+  5. `src/aios_core/sharing/policy.py` — fail-closed actor/grant/recipient/purpose/time/revocation/source/revision/owner/garbage-admission checks; read-only against WorldStore.
+  6. `src/aios_core/sharing/deidentified_observation.py` — structured enum/bucket-only conversion to a new B-owned Observation; no free text, no A source refs, no private audit in the B object.
+  7. `tests/contracts/test_sharing_contracts.py` — strict-schema, pinned-reference, expiry, non-delegation and immutable-revocation tests.
+  8. `tests/sharing/test_deidentified_observation.py` — synthetic positive P1–P8 and negative N1–N14 authorization, conversion, closure, serialization and canary tests.
+- **Authorization contract:** exactly one grantor A, one recipient B, one pinned Observation revision, one purpose (`ai_self_calibration`), one transform profile (`calibration_signal_v1`); required expiry; `allow_redelegation=false`; UTC-aware time window; no wildcard recipients/purposes.
+- **Revocation:** immutable ShareRevocation contract; any matching revocation presented to the policy denies permanently. Durable grant/revocation ledger and cascade invalidation are explicitly deferred to stage two.
+- **Source closure:** accept only one current, active, pinned, A-owned Observation with no nested source refs and passing existing owner-scoped GarbageSourceAdmission. Reject Claim, EvidenceSet, Summary, Event, foreign/mixed-owner, stale, inactive, mechanical-ingest-failure or confirmed-garbage sources.
+- **Transformation:** accept only strict structured calibration enums/buckets; new random object ID; subject B; revision 1; unknown occurred time; no copied source_refs; no A ID/revision/raw_locator/grant/audit IDs in B-visible fields; metadata fixed allowlist. Original source mapping is represented only in a separate grantor-private audit model.
+- **Privacy boundary:** tests can prove absence of raw source values, identifiers, revisions, locator, refs and canary text from the B-visible serialized Observation. They cannot prove semantic non-inference from the coarse calibration signal; no claim of semantic anonymity or cross-user Calibration safety is made.
+- **Explicit exclusions:** no changes to `cleaning/admission.py`, `ai_world/cognition.py`, `cognition/ai_self.py`, `runtime/turn_runtime.py`, `query/search.py`, `projections/all_dimensions.py`, any `summaries/*`, `.github/workflows/dimension-summary.yml`, or any other workflow; no #423 transfer; no #433 registration/execution; no persistence, index/search/prompt/Summary wiring, main write, merge, new PR, public comment, reviewer request, real user data, real credentials, or paid service.
+- **Required commit trailer:** `Authorized-Task: PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001` on every commit in this task.
+- **Acceptance:** run only the new synthetic contract and transformation tests through naturally scheduled CI; only a SUCCESS job is PASS. Keep #463 Draft and do not change its base.
+
+---
+
+## 2026-12-26 — PM-AI-SELF-PROMISE-IDEMPOTENT-REPLAY-TEST-001 IDEMPOTENT PROMISE FULFILMENT REPLAY TEST
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Problem statement:** align the AI-Self promise fulfillment regression with the existing exact-request idempotent replay contract while preserving rejection of changed requests and foreign-subject evidence checks.
+- **Exact three-file scope:** `governance/baseline.json` (append only this Task ID; preserve all existing entries and `pinned_sha`); `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` (this registration only); `tests/cognition/test_ai_self.py` (only `test_fulfil_and_cancel_transitions_cannot_be_repeated` and its foreign-evidence fixture call within the existing test; no other tests).
+- **Required test behavior:** save the first `PromiseReceipt` and revision; replay the exact same fulfillment note/content, `fulfilled_at`, and pinned evidence reference; assert the original receipt is returned and the Promise revision does not increase. Changed fulfillment time and changed evidence reference must each continue to raise `ValueError`. Preserve cancellation behavior and every unrelated assertion.
+- **Foreign fixture boundary:** for the foreign-subject EvidenceSet only, explicitly set `learned_offset=timedelta(seconds=-1)` (or equivalent stale timestamp) so it reaches the cross-subject boundary assertion rather than future-context rejection. Keep the helper default `+1s`; preserve separate stale and future subcase semantics.
+- **Synthetic-only boundary:** all Promise, Observation, EvidenceSet, timestamps, and evidence references are synthetic test fixtures; no real user data or credentials.
+- **Required implementation trailer:** `Authorized-Task: PM-AI-SELF-PROMISE-IDEMPOTENT-REPLAY-TEST-001`.
+- **Explicit exclusions:** no production `ai_self.py`; no other test; no `turn_runtime.py`, `cleaning/admission.py`, `ai_world/cognition.py`, workflow, #423 code transfer, #433 registration/execution, main write, merge, force-push, `pinned_sha` change, public comment, reviewer request, real credentials, or paid service.
+- **Acceptance:** run the exact named test(s) and exact-head CI; only a SUCCESS job is PASS. Keep #463 Draft until independently accepted.
+
+---
+
+## 2026-12-26 — PM-NVIDIA-NIM-DEFAULT-REMOVAL-001 REMOVE EMBEDDED PRIMARY KEY DEFAULT
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Problem statement:** remove the embedded primary API-key default from `src/aios_core/runtime/resilient_handler.py`; the runtime must read only `AIOS_PRIMARY_API_KEY` and fail explicitly when it is absent.
+- **Exact four-file scope:** `governance/baseline.json` (append only this task ID; preserve all existing entries and `pinned_sha`); `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` (this registration only); `src/aios_core/runtime/resilient_handler.py` (environment-only key read, no fallback); `tests/runtime/test_resilient_rate_limit_isolation.py` (synthetic marked test values and missing-environment regression).
+- **Secret boundary:** never print, copy, inspect, validate, use, or inject the historical credential-shaped value. No real credential in tests or CI. Key rotation/revocation is the user's responsibility with NVIDIA.
+- **Historical exception:** do not remove the existing `secret_allowlist` exception in this task; evaluate it separately after default removal.
+- **Required implementation trailer:** `Authorized-Task: PM-NVIDIA-NIM-DEFAULT-REMOVAL-001`.
+- **Explicit exclusions:** no other files, no `ai_self.py`, `turn_runtime.py`, `cleaning/admission.py`, `ai_world/cognition.py`, workflow, merge, main write, public comment, reviewer request, paid service, or `pinned_sha` change.
+- **Acceptance:** synthetic missing-key test and relevant targeted tests must run on the exact implementation head; only SUCCESS is PASS. Keep #463 Draft pending full mainline acceptance.
+
+---
+
+## 2026-12-26 — PM-AI-WORLD-SHARED-REVISION-READ-001 AI-WORLD SHARED REVISION READ / PROVENANCE
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Problem statement:** preserve AI-World provenance when a shared AI-Self Claim is revised, so its new revision EvidenceSet remains admissible to the existing fail-closed shared-memory read gate. Do not weaken source admission or cross-user isolation.
+- **Exact protected implementation scope — only these three files:** `src/aios_core/revision/service.py`; `tests/integration/test_v3_fused_turn_runtime.py`; `tests/runtime/test_provider_memory_maintenance_runtime.py`.
+- **Required implementation:** in AI-World Claim revision EvidenceSet metadata, preserve only the allowlisted `ai_world` and `ai_domain` provenance metadata from the old Claim, alongside existing `dimension`; make no unrelated production logic changes. Add synthetic regressions proving User B can read the revised shared AI-Self Calibration Claim but cannot read User A's private User Understanding, and that the next Provider SSE chat prompt retains the correct AI-Self subject/domain/current revision. Correct the prompt-card guard test's expected rejection reason from `invalid_subject` to the actual `subject_mismatch` where that is the existing fail-closed behavior.
+- **Synthetic-only boundary:** all Claims, EvidenceSets, users, provider SSE, and test tokens are synthetic/local loopback. No real personal data, real credentials, network-backed provider, model download, or paid service.
+- **Required implementation trailer:** `Authorized-Task: PM-AI-WORLD-SHARED-REVISION-READ-001`.
+- **Explicit exclusions:** no `src/aios_core/runtime/turn_runtime.py`; `src/aios_core/cognition/ai_self.py` read-only; no `src/aios_core/cleaning/admission.py`, `src/aios_core/query/search.py`, `src/aios_core/projections/all_dimensions.py`, `src/aios_core/curves/provenance.py`, or `src/aios_core/ai_world/cognition.py`; no code moved from #423; no registration/execution of #433 without separate authorization; no workflow changes, other files, main writes, merge, force-push, pinned_sha change, public comments, or reviewer requests.
+- **Acceptance:** targeted tests must execute on the exact implementation head; only a SUCCESS job is PASS. A failed job's unlisted tests are “not observed failing”, not PASS. Full exact-head CI and relevant User/AI-Self owner-isolation evidence remain required; keep the PR Draft until independently accepted.
+
+---
+
+## 2026-12-26 — PM-SUMMARY-USAGE-PROVENANCE-PERSISTENCE-001 SUMMARY USAGE / PROVENANCE PERSISTENCE
+
+- **Dispatch status:** OWNER-DIRECTED / TASK REGISTERED IN `governance/baseline.json` / SYNTHETIC SUMMARY-METERING REGRESSIONS.
+- **Exact protected implementation scope — only these three files:** `src/aios_core/summaries/scheduler.py`; `src/aios_core/summaries/dimension_summary.py`; `tests/runtime/test_dimension_summary_metering.py`.
+- **Implementation boundary:** production Summary scheduling, persistence, provenance, and World-commit behavior remain unchanged; this dispatch corrects only test assertions/fixtures for non-World metering writes and separately committed C14 Wake effects.
+- **Required implementation trailer:** `Authorized-Task: PM-SUMMARY-USAGE-PROVENANCE-PERSISTENCE-001`.
+- **Explicit exclusions:** no `turn_runtime.py`; `ai_self.py` read-only; no unrelated AI-Self tests, credentials, paid services, merge, main write, or `pinned_sha` change.
+
+---
+
+## 2026-12-26 — PM-GROK-CACHED-TOKENS-NONE-SAFE-001 TARGETED EVIDENCE DISPATCH
+
+- **Dispatch status:** OWNER-DIRECTED / TASK ID ALREADY REGISTERED IN `governance/baseline.json` / TARGETED EVIDENCE JOB ONLY. The None-safe provider implementation and synthetic loopback regressions are already present on this branch; this entry records the exact scope for the independent targeted CI evidence job.
+- **Exact protected implementation scope — only these four files:** `src/aios_core/runtime/grok_provider.py`; `tests/runtime/test_stream_chat_usage.py`; `tests/runtime/test_native_tools_stream.py`; `.github/workflows/core-rc-refreeze-002-formal-gate.yml`.
+- **Workflow boundary:** the workflow path is authorized only to add the independent `grok-cached-tokens-targeted` evidence job. Preserve every existing trigger, path filter, job, and step; the targeted job uses synthetic loopback/stub tests only and no API key or secret.
+- **Required implementation trailer:** `Authorized-Task: PM-GROK-CACHED-TOKENS-NONE-SAFE-001`.
+- **Explicit exclusions:** no `governance/baseline.json` or `pinned_sha` change; no `turn_runtime.py`; no other production/test/workflow changes; no real credentials, paid services, network-backed provider calls, merge, or main write.
+
+---
+## 2026-12-24 — PM-GOVERNANCE-SECURITY-GATE-001 SUPPLEMENTAL C15 AUTHORIZATION SCOPE
+
+- **Dispatch status:** OWNER-DIRECTED / REGISTERED ON MEMORY MAINLINE BRANCH / IMPLEMENTATION NOT YET WRITTEN / NOT VERIFIED. This is a scope supplement to the already-registered `PM-GOVERNANCE-SECURITY-GATE-001`; it does not claim that the four previously self-reported GOV/MEMORY task IDs exist. Those four IDs were absent from this task board and from `baseline.json` at the reviewed head.
+- **Blocking evidence:** `tools/governance/check_baseline.py` currently aggregates `Authorized-Task` trailers by changed path, then evaluates the path once. This allows a trailer on one commit to mask a later trailerless commit touching the same protected path. Reproduced repository example: `18b9eb6ca8ce17ea9f8c25ac9d94b1dcf829f1dd` changes `tests/integration/test_v3_all_dimensions_projection.py` without a trailer, while `89752c6b1438b3066ca5dd09f701a0ce4ef6b1d4` changes that same path with an AI-Self task trailer. The checker also does not verify that the task's declared file scope includes the touched path.
+- **Exact protected implementation scope — only these two files:** `tools/governance/check_baseline.py`; `tests/audit/test_check_baseline.py`.
+- **Required behavior:** validate each commit independently for every protected path it changes; require a trailer on that commit; require at least one declared task ID to be registered and explicitly authorize that path; unknown or missing task scope fails closed. A trailer from another commit must never authorize the current commit.
+- **Required regressions:** (1) same-path authorized commit followed by same-path trailerless commit must FAIL; (2) same-path commit with a registered but out-of-scope task must FAIL; (3) registered task touching an explicitly allowed path must PASS; (4) missing task scope must FAIL closed; (5) unrelated governance-only changes remain outside protected-path authorization. Preserve existing secret scanning and historical pinned-baseline semantics.
+- **Authorization trailer for implementation commits:** `Authorized-Task: PM-GOVERNANCE-SECURITY-GATE-001` (this task ID is already present in the branch baseline task_id list).
+- **Explicit exclusions:** no `src/aios_core/query/search.py` change or retroactive authorization; no other production/test/workflow files; no baseline task-list or pinned_sha change in this dispatch; no main write, merge, force-push, secrets, paid services, public comments, or reviewer requests.
+- **Validation / acceptance:** focused `tests/audit/test_check_baseline.py`, exact-head `governance-drift` report and artifact, then memory-mainline CI and relevant end-to-end tests. Source presence is not runtime evidence. Until runner logs/artifacts complete, this task and the seven memory stages remain PARTIAL / NOT VERIFIED.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
@@ -2612,3 +2708,40 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **下一步：** 门禁可靠后，可令第一遍标注更激进提 recall（误标由门禁+护栏兜底）；可选换异构模型跑第二遍验证稳定性。
 - 证据：`experiments/cleaning_ab/RESULT_v5.md`、`/workspace/AIOS_数据清洗AB实测_v5_二次审核门禁_2026-10-30.md`。
 - Next unique READY after this state-writeback PR is merged: **C15-RCC-RES-B-PREFLIGHT-001**. No Resident experiment is released.
+
+---
+
+## 2026-12-26 — PM-AI-SELF-SHARED-OBSERVATION-GRANT-LIFECYCLE-002 SHARED OBSERVATION GRANT LIFECYCLE / STAGE 2A PERSISTENCE
+
+- **Dispatch status:** OWNER-AUTHORIZED / EXISTING MEMORY-MAINLINE DRAFT PR #463 / STAGE 2A ONLY / SYNTHETIC-ONLY.
+- **Objective:** persist the explicitly authorized A-to-B de-identified AI-Self calibration share lifecycle. Stage 2A covers trusted actor identity, private durable grant/revocation/derivative/outbox ledger, atomic ledger transactions, fail-closed revocation, and A/B/C synthetic isolation tests. It does not wire recipient retrieval, search, Summary, projection, prompt, or runtime consumption.
+- **Exact implementation scope:**
+  1. `governance/baseline.json` — append only this task ID; preserve all prior IDs, `pinned_sha=defddddde9396b7291f50914e393641c8036edaf`, all other fields and the existing `secret_allowlist` exception.
+  2. `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` — this registration only; preserve prior board entries.
+  3. `src/aios_core/contracts/sharing.py` — only stage-2a contract alignment needed for persisted lifecycle and trusted principal types.
+  4. `src/aios_core/sharing/policy.py` — align policy with trusted principal and persisted ledger; fail closed on missing, expired, revoked, mismatched, or unverifiable state; no caller-supplied bare actor identity as authority.
+  5. New `src/aios_core/sharing/identity.py` — define `AuthenticatedPrincipal` and `ShareIdentityResolver`; actor identity must be derived from a trusted authenticated principal, never from a self-asserted `actor_subject_id`.
+  6. New `src/aios_core/sharing/ledger.py` — typed private persistence facade for grants, revocations, derivative mappings/audit and outbox lifecycle.
+  7. New `src/aios_core/sharing/service.py` — stage-2a grant/revoke/record-derivative orchestration, idempotent replay and fail-closed authorization.
+  8. `src/aios_core/storage/sqlite_store.py` — only isolated private share-ledger schema migration, typed ledger APIs and atomic transactions. Ledger rows must not be WorldObjects and must not enter ordinary search, vector index, retrieval, or Summary enumeration. Migration is backward-compatible and all-or-nothing; failure rolls back without publishing a new schema version.
+  9. `tests/sharing/` — new synthetic-only tests for identity, persistence/restart, grant/revocation/derivative/outbox, and A/B/C privacy/isolation.
+  10. `tests/unit/test_store.py` — only share-ledger storage/migration/atomicity/restart/isolation cases.
+- **Persistence contract:** grants and revocations are durable and revision-pinned; revocation is immutable/idempotent; derivative-to-grant/source/audit mapping and outbox state remain private; all lifecycle state survives store close/reopen. The ledger API is the only supported access path. A revocation must deny authorization immediately (fail closed), independently of delayed derivative tombstone/outbox processing.
+- **Identity contract:** introduce an authenticated principal abstraction and resolver. Do not accept an arbitrary caller-supplied subject string as proof of actor identity. Only the grantor principal may create/revoke its grant; recipient identity is resolved independently; a third party cannot impersonate A or B; redelegation remains forbidden.
+- **Atomicity/migration contract:** schema changes must be versioned, transactional and backward-compatible for existing databases. Any DDL/data migration error rolls back the entire migration and does not advance `PRAGMA user_version`. Ledger mutation APIs must use explicit transactions and idempotency keys; no raw SQL from sharing services. Ledger data is not exposed through generic WorldObject APIs.
+- **Revocation contract:** durable revocation is the authorization source of truth. Any missing/corrupt/inconsistent grant or ledger record denies access. Outbox work is replayable/idempotent and may record derivative invalidation work, but delayed processing must never restore authorization.
+- **Synthetic A/B/C acceptance matrix:** use only explicit synthetic labels `synthetic-user-A`, `synthetic-user-B`, `synthetic-user-C`, synthetic timestamps, refs, and canary values. Verify (a) before grant B and C cannot access A's source or private ledger; (b) after grant B can receive only a separately de-identified B-owned derivative through the already-defined transformation boundary, and neither B nor C can read A's grant/audit/source mapping; (c) C cannot impersonate A/B; (d) wrong purpose, expiry, invalid source, malformed principal, missing/corrupt ledger and redelegation fail closed; (e) revoke persists across restart and immediately denies; (f) repeated grant/revoke/outbox requests are idempotent; (g) ledger tables/rows are absent from generic WorldObject/search/Summary enumeration; (h) no real personal data or real credentials appear in fixtures.
+- **Stage-2a limitation:** this stage persists and governs share lifecycle state, but does not yet wire B's derivative into chat retrieval, Search, Summary, All-Dimensions projection, prompt assembly, or C14. It must not claim end-to-end consumption safety until stage 2b is separately authorized and tested.
+- **Explicit exclusions / not authorized:** `src/aios_core/query/search.py`; `src/aios_core/summaries/dimension_summary.py`; `src/aios_core/projections/all_dimensions.py`; `tests/runtime/test_turn_vector_wiring.py`; all `tests/integration/`; `src/aios_core/sharing/deidentified_observation.py`; `src/aios_core/revision/propagation.py`; `src/aios_core/summaries/cognitive_derivation.py`; `src/aios_core/cleaning/admission.py`; `src/aios_core/ai_world/cognition.py`; `src/aios_core/runtime/turn_runtime.py`; `src/aios_core/cognition/ai_self.py` (read-only); `.github/workflows/dimension-summary.yml`; any other workflow; governance baseline fields other than appending this ID; #423 code transfer; #433 registration/execution; main writes; merge; new PR; public comments; reviewer requests; real data/credentials; paid services; triggering/cancelling/rerunning CI.
+- **Commit discipline:** after the two governance registration commits, each implementation commit changes exactly one file and carries the exact trailer `Authorized-Task: PM-AI-SELF-SHARED-OBSERVATION-GRANT-LIFECYCLE-002`. No multi-file commits. Keep PR #463 Open/Draft and do not change its base or pinned SHA.
+- **Acceptance:** run no CI manually. Wait only for naturally scheduled exact-head CI. A SUCCESS conclusion on the exact relevant job is required for each claimed test. Queued/in-progress/cancelled/neutral/skipped/no conclusion is NOT VERIFIED, not PASS. Stage 2a completion requires focused ledger/identity/store tests plus restart, rollback and synthetic A/B/C assertions; stage 2b requires a separate owner decision after 2a evidence.
+
+
+## 2026-12-26 — PM-AI-SELF-SHARED-OBSERVATION-GAP-CLOSURE-001
+
+- Scope: close stage-2a shared-observation lifecycle gaps only; recipient-only authorization, in-service de-identification, fail-closed revocation/outbox processing, and authenticated session binding.
+- Authorized paths: governance/baseline.json, this task board, src/aios_core/sharing/{identity.py,policy.py,service.py,ledger.py,deidentified_observation.py}, optional src/aios_core/contracts/sharing.py only if required, and synthetic tests under tests/sharing/.
+- Explicit exclusions: query/search.py, summaries/dimension_summary.py, projections/all_dimensions.py, tests/runtime/test_turn_vector_wiring.py, tests/integration/, revision/propagation.py, summaries/cognitive_derivation.py, cleaning/admission.py, ai_world/cognition.py, runtime/turn_runtime.py, .github/workflows/dimension-summary.yml, storage/sqlite_store.py; ai_self.py read-only.
+- Constraints: no main/base/pinned_sha changes, no merge, no CI trigger/cancel/rerun, no real credentials or personal data, no paid services, no #423 code reuse, and no #433 registration/execution.
+- Verification: exact-head CI must be terminal SUCCESS before any test group is called PASS; queued/in-progress is NOT RUN / NOT VERIFIED. Draft only; independent review required.
+- Commit trailer: Authorized-Task: PM-AI-SELF-SHARED-OBSERVATION-GAP-CLOSURE-001

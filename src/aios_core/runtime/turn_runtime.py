@@ -1,5 +1,7 @@
 """First runnable fused AIOS v3.0 turn loop.
 
+Authorization provenance: PM-SEARCH-LIST-FIELDS-INDEX-001.
+
 This module connects proactive recommendation, context assembly, model-driven
 capabilities and unified-world conversation writeback. It is intentionally small:
 advanced summaries, AI-self writeback and policy learning are layered on after this
@@ -9,12 +11,16 @@ vertical slice stays green.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
 
 from aios_core.storage.idempotency import canonical_json_dumps
+from aios_core.cleaning import GarbageReviewService
+from aios_core.cleaning.admission import GarbageSourceAdmission
 
 from .turn_execution import TurnExecutionStore
 
@@ -36,6 +42,11 @@ from aios_core.communication import CommunicationExperienceRequest, Communicatio
 from aios_core.communication.experience_tracker import ExperienceTracker
 from aios_core.cognition.ai_self import AISelfMindTracker
 from aios_core.curves.dimension_curve import DimensionCurveTracker
+from aios_core.curves.provenance import (
+    ai_self_memory_is_owned_by_user,
+    dimension_curve_point_is_admissible,
+)
+from aios_core.cleaning.admission import AI_SELF_MAINTENANCE_DIMENSION
 from aios_core.narrative.segmenter import NarrativeSegmenter
 from aios_core.query.topic_associator import DynamicTopicAssociator
 from aios_core.tools.proposal_pipeline import ToolProposalPipeline
@@ -66,10 +77,12 @@ from aios_core.policy import (
     CognitivePolicyUpdateRequest,
 )
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
-from aios_core.query.search import WorldSearchIndex
+from aios_core.query.search import PromptCardCheck, WorldSearchIndex, derive_dimension
+from aios_core.query.vector_index import WorldVectorIndex
 from aios_core.recommendation.proactive import (
     ProactiveMemoryRecommender,
     RecommendationBundle,
+    RecommendationSnapshotUnavailable,
 )
 from aios_core.recommendation.topic_state import TopicState, TopicStateService
 from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
@@ -80,7 +93,7 @@ from aios_core.review import (
     ReviewSchedulePolicy,
     ReviewWakeReceipt,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 from aios_core.summaries import (
     CognitiveDerivationScheduler,
     DimensionSummaryInput,
@@ -88,10 +101,11 @@ from aios_core.summaries import (
     SummaryScale,
     SummaryScheduleResult,
 )
+from aios_core.summaries.dimension_summary import summary_window_is_within
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc, canonical_utc_iso
-from aios_core.contracts.enums import AttentionClass, ObjectType, PolicyClass, UserReaction, WakeSource
+from aios_core.contracts.enums import AttentionClass, ErrorCode, ObjectType, PolicyClass, UserReaction, WakeSource
 from aios_core.wake import (
     AttentionRouter,
     AttentionSchedulingPolicy,
@@ -126,8 +140,10 @@ from .capabilities import (
 )
 from .cognitive_runtime import (
     CognitiveRuntime,
+    ModelCallProvenance,
     ModelDirective,
     ModelHandler,
+    ModelUsage,
     RecoveredModelResponse,
     RuntimeSnapshot,
     RuntimeTurnResult,
@@ -273,13 +289,15 @@ class FusedTurnRuntime:
         store: SQLiteWorldStore,
         index: WorldSearchIndex,
         model_handler: ModelHandler,
+        vector_index: WorldVectorIndex | None = None,
         subject_id: str = "user_1",
         context_controller: ContextController | None = None,
         recommendation_limit: int = 5,
         max_tool_rounds: int = 4,
         round_summary_handler: Callable[[RoundSummaryRequest], str] | None = None,
         dimension_summary_handler: Callable[[DimensionSummaryInput], str] | None = None,
-        durable_fact_extractor: Callable[[str, str], Sequence[Mapping[str, Any]]] | None = None,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
+        durable_fact_extractor: Callable[..., Sequence[Mapping[str, Any]]] | None = None,
         recent_turn_limit: int = 8,
         summary_chunk_turns: int = 12,
         max_round_summaries_per_turn: int = 1,
@@ -295,7 +313,62 @@ class FusedTurnRuntime:
             raise ValueError("max_round_summaries_per_turn must be >= 0")
         self.store = store
         self.index = index
+        self.vector_index = vector_index
+        candidate_reviewer = getattr(model_handler, "review_garbage_candidate", None)
+        self.garbage_review_reviewer = (
+            candidate_reviewer if callable(candidate_reviewer) else None
+        )
         self.subject_id = subject_id.strip()
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+        )
+        self._external_source_admission = source_admission
+
+        def admit_memory_source_at(
+            object_id: str,
+            object_type: str,
+            payload: dict[str, Any],
+            *,
+            knowledge_cutoff: datetime | None,
+            allow_historical_claim_revision: bool = False,
+        ) -> bool:
+            if not self._durable_source_admission.is_admitted(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=knowledge_cutoff,
+                allow_historical_claim_revision=allow_historical_claim_revision,
+            ):
+                return False
+            if not ai_self_memory_is_owned_by_user(
+                self.store,
+                object_id,
+                object_type,
+                payload,
+                owner_user_id=self.subject_id,
+                knowledge_cutoff=knowledge_cutoff,
+            ):
+                return False
+            return (
+                self._external_source_admission is None
+                or bool(self._external_source_admission(object_id, object_type, payload))
+            )
+
+        def admit_memory_source(
+            object_id: str,
+            object_type: str,
+            payload: dict[str, Any],
+        ) -> bool:
+            return admit_memory_source_at(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=self._active_turn_time,
+            )
+
+        self._admit_memory_source_at = admit_memory_source_at
+        self._admit_memory_source = admit_memory_source
         self.ingestor = ConversationIngestor(store, subject_id=self.subject_id)
         self.turn_executions = TurnExecutionStore(store.db_path)
         self.continuity = ConversationContinuityService(
@@ -325,6 +398,8 @@ class FusedTurnRuntime:
             index=index,
             store=store,
             default_limit=recommendation_limit,
+            vector_index=vector_index,
+            source_admission=self._admit_memory_source,
         )
         self.topic_state = TopicStateService()
         self.context_controller = context_controller or ContextController()
@@ -332,6 +407,8 @@ class FusedTurnRuntime:
             store=store,
             index=index,
             subject_id=subject_id,
+            source_admission=self._admit_memory_source,
+            allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
         )
         self.evidence_policy = CognitionEvidencePolicy(
             store=store,
@@ -367,6 +444,7 @@ class FusedTurnRuntime:
             store=store,
             index=index,
             subject_id=subject_id,
+            source_admission=self._durable_source_admission,
         )
         self.execution_world = GoalTaskActionService(
             store=store,
@@ -398,6 +476,13 @@ class FusedTurnRuntime:
                 summary_handler=dimension_summary_handler,
                 subject_id=subject_id,
                 source_subject_ids=(self.subject_id, self.ai_world.ai_subject_id),
+                source_admission=source_admission,
+                ai_self_owner_id=self.subject_id,
+                # Resolve lazily because AISelfMindTracker is constructed below;
+                # scheduler calls this only after runtime initialization.
+                source_snapshot_guard=(
+                    lambda: self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                ),
             )
         )
         self.periodic_review = PeriodicReviewService(
@@ -424,12 +509,31 @@ class FusedTurnRuntime:
             execution_world=self.execution_world,
             wake_bus=self.wake_bus,
             subject_id=self.subject_id,
+            source_admission=self._admit_memory_source,
         )
         self.attention_router = AttentionRouter(
             store=store,
             wake_bus=self.wake_bus,
             subject_id=self.subject_id,
         )
+        # User and AI Self have distinct private World owners. C14 summaries
+        # therefore create owner-scoped Wakes; keep a matching bus/router for
+        # each owner rather than trying to read an AI-self Wake through the
+        # user-scoped WakeBus.
+        self._wake_buses = {self.subject_id: self.wake_bus}
+        self._attention_routers = {self.subject_id: self.attention_router}
+        if AI_SELF_SUBJECT_ID != self.subject_id:
+            ai_self_wake_bus = WakeBus(
+                store=store,
+                index=index,
+                subject_id=AI_SELF_SUBJECT_ID,
+            )
+            self._wake_buses[AI_SELF_SUBJECT_ID] = ai_self_wake_bus
+            self._attention_routers[AI_SELF_SUBJECT_ID] = AttentionRouter(
+                store=store,
+                wake_bus=ai_self_wake_bus,
+                subject_id=AI_SELF_SUBJECT_ID,
+            )
         self.background_model_attempts = BackgroundModelAttemptStore(store)
         self.metering = ModelMeteringLedger(store)
         self.background_budget_gate = BackgroundBudgetGate(
@@ -437,6 +541,13 @@ class FusedTurnRuntime:
             subject_id=self.subject_id,
             metering_ledger=self.metering,
         )
+        self._background_budget_gates = {self.subject_id: self.background_budget_gate}
+        if AI_SELF_SUBJECT_ID != self.subject_id:
+            self._background_budget_gates[AI_SELF_SUBJECT_ID] = BackgroundBudgetGate(
+                store=store,
+                subject_id=AI_SELF_SUBJECT_ID,
+                metering_ledger=self.metering,
+            )
         self.reality_ingest = RealityIngestService(
             store=store,
             index=index,
@@ -482,6 +593,41 @@ class FusedTurnRuntime:
         self._active_wake_source: WakeSource | None = None
         self._active_review_request: PeriodicReviewRequest | None = None
         self._active_user_turn_execution_id: str | None = None
+        self._durable_extractor_accepts_current_claims = False
+        if durable_fact_extractor is not None:
+            try:
+                params = inspect.signature(durable_fact_extractor).parameters.values()
+                self._durable_extractor_accepts_current_claims = any(
+                    item.name == "current_claims"
+                    or item.kind is inspect.Parameter.VAR_KEYWORD
+                    for item in params
+                )
+            except (TypeError, ValueError):
+                self._durable_extractor_accepts_current_claims = False
+
+        # Auxiliary provider passes (dimension summaries and T2') may be supplied
+        # independently from the main dialogue handler. Bind every explicit adapter
+        # to the same non-World ledger, de-duplicating methods that share one provider.
+        bound_recorder_owners: set[int] = set()
+        for adapter in (
+            model_handler,
+            dimension_summary_handler,
+            durable_fact_extractor,
+        ):
+            if adapter is None:
+                continue
+            recorder_setter = getattr(adapter, "set_model_call_recorder", None)
+            if not callable(recorder_setter):
+                adapter_owner = getattr(adapter, "__self__", None)
+                recorder_setter = getattr(adapter_owner, "set_model_call_recorder", None)
+            if not callable(recorder_setter):
+                continue
+            recorder_owner = getattr(recorder_setter, "__self__", adapter)
+            owner_key = id(recorder_owner)
+            if owner_key in bound_recorder_owners:
+                continue
+            recorder_setter(self._record_auxiliary_model_call)
+            bound_recorder_owners.add(owner_key)
 
         registry = CapabilityRegistry()
         registry.register(
@@ -742,6 +888,55 @@ class FusedTurnRuntime:
                 },
             ),
             self._commit_ai_world_claim,
+        )
+        registry.register(
+            CapabilitySpec(
+                name="submit_garbage_review_candidate",
+                description=(
+                    "Submit a first-pass semantic garbage hypothesis for a current Claim. "
+                    "The operation only creates an evidence-pinned review candidate; it never "
+                    "retracts a Claim or deletes an Observation. Every record_ref must already "
+                    "support the target Claim. Do not use keyword rules or fixed psychological labels."
+                ),
+                kind=CapabilityKind.WRITE,
+                side_effecting=True,
+                input_schema={
+                    "claim_ref": "{object_id:string,revision:integer}",
+                    "record_refs": "array[{object_id:string,revision:integer}]",
+                    "candidate_reason": "string",
+                },
+            ),
+            self._submit_garbage_review_candidate,
+        )
+        registry.register(
+            CapabilitySpec(
+                name="list_pending_garbage_review_candidates",
+                description=(
+                    "List a bounded set of unresolved evidence-pinned garbage review candidates "
+                    "so the Resident can continue a prior review without guessing object ids."
+                ),
+                kind=CapabilityKind.READ,
+                input_schema={"limit": "integer?"},
+            ),
+            self._list_pending_garbage_review_candidates,
+        )
+        registry.register(
+            CapabilitySpec(
+                name="review_garbage_review_candidate",
+                description=(
+                    "Run an independent second semantic pass over one pending candidate. "
+                    "The configured reviewer must explicitly return confirm/reject and a reason. "
+                    "Malformed or ambiguous output fails closed. Confirm retracts only the linked "
+                    "Claim using its pinned evidence; reject preserves the Claim and all source "
+                    "Observations. This is not available to background cognitive-derivation wakes."
+                ),
+                kind=CapabilityKind.WRITE,
+                side_effecting=True,
+                input_schema={
+                    "candidate_ref": "{object_id:string,revision:integer}",
+                },
+            ),
+            self._review_garbage_review_candidate,
         )
         registry.register(
             CapabilitySpec(
@@ -1414,6 +1609,27 @@ class FusedTurnRuntime:
             self._active_wake_id,
         )
 
+    def _active_execution_subject_id(self) -> str:
+        """Resolve the private World owner for the currently executing model work."""
+        if self._active_wake_id is not None:
+            payload = self.store.get_payload(self._active_wake_id)
+            if str(payload.get("object_type") or "") == ObjectType.WAKE.value:
+                owner = str(payload.get("subject_id") or "")
+                if owner not in self._wake_buses:
+                    raise ValueError(
+                        f"active Wake owner is outside runtime scope: {owner!r}"
+                    )
+                return owner
+        return self.subject_id
+
+    def _background_budget_gate_for_subject(self, subject_id: str) -> BackgroundBudgetGate:
+        gate = self._background_budget_gates.get(str(subject_id))
+        if gate is None:
+            raise ValueError(
+                f"background budget owner is outside runtime scope: {subject_id!r}"
+            )
+        return gate
+
     def _active_model_attempt_scope(self) -> tuple[str, str] | None:
         background = self._active_background_attempt_scope()
         if background is not None:
@@ -1427,6 +1643,7 @@ class FusedTurnRuntime:
         *,
         wake_id: str,
         metadata: Mapping[str, Any],
+        subject_id: str | None = None,
     ) -> int:
         if not bool(metadata.get("runtime_incomplete")):
             return 0
@@ -1440,7 +1657,7 @@ class FusedTurnRuntime:
         # prove that the old provider rounds returned; use their count only to choose
         # a fresh post-upgrade round identity. Missing meter evidence fails closed.
         legacy_records = self.metering.list_model_calls(
-            subject_id=self.subject_id,
+            subject_id=str(subject_id or self._active_execution_subject_id()),
             wake_id=wake_id,
         )
         if not legacy_records:
@@ -1457,14 +1674,16 @@ class FusedTurnRuntime:
         wake_reason: str,
         now: datetime,
         model_round_offset: int,
+        subject_id: str | None = None,
     ) -> None:
         if wake.wake_state.value != "running":
             return
         metadata = wake.metadata
         if bool(metadata.get("runtime_incomplete")):
             return
+        owner = str(subject_id or wake.subject_id)
         existing = self.background_model_attempts.inspect(
-            subject_id=self.subject_id,
+            subject_id=owner,
             work_kind=work_kind,
             work_id=wake.object_id,
             model_round_index=model_round_offset,
@@ -1477,7 +1696,7 @@ class FusedTurnRuntime:
             # No attempt row therefore proves dispatch did not start yet.
             return
         adopted = self.background_model_attempts.adopt_legacy_in_doubt(
-            subject_id=self.subject_id,
+            subject_id=owner,
             work_kind=work_kind,
             work_id=wake.object_id,
             wake_reason=wake_reason,
@@ -1498,7 +1717,7 @@ class FusedTurnRuntime:
             raise RuntimeError("background model attempt is missing execution time")
         work_kind, work_id = scope
         attempt = self.background_model_attempts.admit(
-            subject_id=self.subject_id,
+            subject_id=self._active_execution_subject_id(),
             work_kind=work_kind,
             work_id=work_id,
             wake_reason=snapshot.wake_reason,
@@ -1534,7 +1753,7 @@ class FusedTurnRuntime:
             "cockpit": dict(snapshot.cockpit),
             "remaining_tool_rounds": int(snapshot.remaining_tool_rounds),
             "round_index": int(snapshot.round_index),
-            "subject_id": self.subject_id,
+            "subject_id": self._active_execution_subject_id(),
             "user_input": snapshot.user_input,
             "wake_reason": snapshot.wake_reason,
             "work_id": work_id,
@@ -1637,8 +1856,17 @@ class FusedTurnRuntime:
         or mismatched identity stays fail-closed.
         """
 
+        if work_kind == "wake":
+            work_payload = self.store.get_payload(work_id)
+            if str(work_payload.get("object_type") or "") != ObjectType.WAKE.value:
+                raise ValueError("wake work_id must identify a durable Wake")
+            owner = str(work_payload.get("subject_id") or "")
+            self._wake_bus_for_subject(owner)
+        else:
+            # PERIODIC_REVIEW and USER_TURN remain in the user-owned runtime scope.
+            owner = self.subject_id
         attempt = self.background_model_attempts.inspect(
-            subject_id=self.subject_id,
+            subject_id=owner,
             work_kind=work_kind,
             work_id=work_id,
             model_round_index=model_round_index,
@@ -1665,9 +1893,10 @@ class FusedTurnRuntime:
         *,
         work_kind: str,
         work_id: str,
+        subject_id: str | None = None,
     ) -> tuple[BackgroundModelAttempt, BackgroundModelResponseStaging] | None:
         return self.background_model_attempts.recover_trusted_handoff(
-            subject_id=self.subject_id,
+            subject_id=str(subject_id or self._active_execution_subject_id()),
             work_kind=work_kind,
             work_id=work_id,
         )
@@ -1728,7 +1957,7 @@ class FusedTurnRuntime:
             execution_class = "other"
 
         self.metering.record_model_call(
-            subject_id=self.subject_id,
+            subject_id=self._active_execution_subject_id(),
             world_revision=int(self.store.current_world_revision()),
             recorded_at=self._active_meter_time,
             execution_class=execution_class,
@@ -1775,24 +2004,177 @@ class FusedTurnRuntime:
             catalog.append(entry)
         return tuple(catalog)
 
+    @staticmethod
+    def _admission_candidate_limit(take: int) -> int:
+        """First bounded candidate window for admission-aware retrieval."""
+        return min(1000, max(100, int(take) * 8))
+
+    def _admitted_ranked_memory_hits(
+        self,
+        *,
+        take: int,
+        fetch_pages: Callable[[int], Sequence[Any]],
+    ) -> list[Any]:
+        """Filter each bounded candidate window before applying the final Top-K.
+
+        If rejected entries fill the current candidate window, progressively widen
+        it up to a hard cap. This prevents a burst of confirmed garbage from starving
+        valid lower-ranked sources without allowing unbounded index scans.
+        """
+        candidate_limit = self._admission_candidate_limit(take)
+        while True:
+            pages = tuple(fetch_pages(candidate_limit))
+            merged = [
+                (rank, hit)
+                for rank, page in enumerate(pages)
+                for hit in page.hits
+            ]
+            merged.sort(
+                key=lambda item: (
+                    -int(item[1].score),
+                    item[0],
+                    item[1].subject_id,
+                    item[1].object_id,
+                    item[1].revision,
+                )
+            )
+            hits: list[Any] = []
+            seen: set[tuple[str, int]] = set()
+            for _rank, hit in merged:
+                if not self._search_hit_is_admitted(hit):
+                    continue
+                identity = (hit.object_id, hit.revision)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                hits.append(hit)
+                if len(hits) >= take:
+                    return hits
+            if candidate_limit >= 1000 or not any(
+                len(page.hits) >= candidate_limit for page in pages
+            ):
+                return hits
+            candidate_limit = min(1000, candidate_limit * 2)
+
+    def _hybrid_memory_hits(
+        self,
+        query: str,
+        *,
+        dimension: str | None = None,
+        limit: int,
+    ) -> list[Any]:
+        """Search the current user and AI-self Worlds independently, then merge."""
+        take = max(1, min(int(limit), 100))
+        subjects = tuple(dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)))
+        return self._admitted_ranked_memory_hits(
+            take=take,
+            fetch_pages=lambda candidate_limit: tuple(
+                self.index.hybrid_recall(
+                    str(query),
+                    vector_index=self.vector_index,
+                    subject=subject,
+                    dimension=dimension,
+                    as_of=self._active_turn_time,
+                    limit=candidate_limit,
+                )
+                for subject in subjects
+            ),
+        )
+
+    def _mind_memory_hits(
+        self,
+        *,
+        keywords: Sequence[str] = (),
+        dimension: str | None = None,
+        object_types: Sequence[str] | None = None,
+        time_range: tuple[datetime, datetime] | None = None,
+        limit: int,
+    ) -> list[Any]:
+        """Run keyword/timeline search per authorized World before ranking merge."""
+        take = max(1, min(int(limit), 100))
+        subjects = tuple(dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)))
+        return self._admitted_ranked_memory_hits(
+            take=take,
+            fetch_pages=lambda candidate_limit: tuple(
+                self.index.search_mind(
+                    keywords=keywords,
+                    subject=subject,
+                    dimension=dimension,
+                    object_types=object_types,
+                    time_range=time_range,
+                    as_of=self._active_turn_time,
+                    limit=candidate_limit,
+                )
+                for subject in subjects
+            ),
+        )
+
+    def _entity_memory_hits(
+        self,
+        entity_id: str,
+        *,
+        keywords: Sequence[str] = (),
+        limit: int,
+    ) -> list[Any]:
+        """Search entity-linked memory independently inside each authorized World."""
+        take = max(1, min(int(limit), 100))
+        subjects = tuple(dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)))
+        return self._admitted_ranked_memory_hits(
+            take=take,
+            fetch_pages=lambda candidate_limit: tuple(
+                self.index.search_by_entity(
+                    str(entity_id),
+                    keywords=keywords,
+                    subject=subject,
+                    as_of=self._active_turn_time,
+                    limit=candidate_limit,
+                )
+                for subject in subjects
+            ),
+        )
+
     def _search_world(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
-        page = self.index.recall_candidates(
+        hits = self._hybrid_memory_hits(
             str(query),
-            subject=self.subject_id,
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
         )
-        return [
-            {
+        results: list[dict[str, Any]] = []
+        for hit in hits:
+            if not self._search_hit_is_admitted(hit):
+                continue
+            result = {
                 "object_id": hit.object_id,
                 "revision": hit.revision,
                 "object_type": hit.object_type,
                 "dimension": hit.dimension,
                 "excerpt": hit.excerpt,
                 "retrieval_score": hit.score,
+                "retrieval_source": hit.retrieval_source,
             }
-            for hit in page.hits
-        ]
+            # Promise status is a state transition, not part of the immutable
+            # description text. Surface the current metadata explicitly so a
+            # recalled cancelled Promise cannot look like an outstanding one.
+            if hit.object_type == ObjectType.CLAIM.value:
+                payload = self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                )
+                metadata = payload.get("metadata")
+                metadata = metadata if isinstance(metadata, Mapping) else {}
+                if metadata.get("dimension") == "dim:ai_promises_ledger":
+                    promise_status = metadata.get("promise_status")
+                    if promise_status in {"promised", "fulfilled", "cancelled"}:
+                        result["promise_status"] = str(promise_status)
+                        state_changed_at = (
+                            metadata.get("cancelled_at")
+                            or metadata.get("fulfilled_at")
+                            or payload.get("asserted_at")
+                        )
+                        if isinstance(state_changed_at, str) and state_changed_at:
+                            result["promise_state_changed_at"] = state_changed_at
+            results.append(result)
+        return results
 
     def _cutoff_store(
         self,
@@ -1922,7 +2304,14 @@ class FusedTurnRuntime:
         object_id: str,
         revision: int | None = None,
     ) -> dict[str, Any]:
-        return self._scoped_payload(str(object_id), revision=revision)
+        payload = self._scoped_payload(str(object_id), revision=revision)
+        if not self._admit_memory_source(
+            str(object_id),
+            str(payload.get("object_type") or ""),
+            payload,
+        ):
+            raise ValueError("world object rejected by source admission policy")
+        return payload
 
     def _read_periodic_review_anchors(
         self,
@@ -1934,12 +2323,34 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 "read_periodic_review_anchors is only available during periodic review"
             )
+
+        # A resumed review keeps its original model-write timestamp for idempotent
+        # replay, but its model-facing reads must use the CURRENT admission state.
+        # Otherwise a garbage audit completed after the review began could remain
+        # visible merely because the review is replaying at an older write cutoff.
+        admitted: list[dict[str, Any]] = []
+        for anchor in request.anchors:
+            try:
+                payload = self.store.get_payload(
+                    anchor.object_ref.object_id,
+                    revision=anchor.object_ref.revision,
+                )
+            except StoreError as exc:
+                if exc.code is not ErrorCode.NOT_FOUND:
+                    raise
+                continue
+            if not self._admit_memory_source_at(
+                anchor.object_ref.object_id,
+                str(payload.get("object_type") or ""),
+                payload,
+                knowledge_cutoff=None,
+            ):
+                continue
+            admitted.append(anchor.model_dump(mode="json"))
+
         start = max(0, int(offset))
         take = max(1, min(int(limit), 50))
-        return [
-            anchor.model_dump(mode="json")
-            for anchor in request.anchors[start : start + take]
-        ]
+        return admitted[start : start + take]
 
     def _list_conversation_summaries(
         self,
@@ -2081,6 +2492,13 @@ class FusedTurnRuntime:
             subject_id=self.subject_id,
             knowledge_cutoff=as_of,
         ):
+            if not self._admit_memory_source_at(
+                str(definition.get("object_id") or ""),
+                ObjectType.DIMENSION_DEFINITION.value,
+                definition,
+                knowledge_cutoff=as_of,
+            ):
+                continue
             metadata = definition.get("metadata")
             if not isinstance(metadata, Mapping):
                 metadata = {}
@@ -2162,6 +2580,12 @@ class FusedTurnRuntime:
             object_type=ObjectType.TASK,
             subject_id=self.subject_id,
         ):
+            if not self._admit_memory_source(
+                str(payload.get("object_id") or ""),
+                ObjectType.TASK.value,
+                payload,
+            ):
+                continue
             if str(payload.get("task_type") or "") != "observation":
                 continue
             if str(payload.get("task_state") or "") != "waiting_evidence":
@@ -2185,7 +2609,9 @@ class FusedTurnRuntime:
             raise RuntimeError(
                 "read_background_budget is only available during an active AIOS turn"
             )
-        return self.background_budget_gate.status(now=self._active_turn_time)
+        return self._background_budget_gate_for_subject(
+            self._active_execution_subject_id()
+        ).status(now=self._active_turn_time)
 
     def _create_attention_watch(
         self,
@@ -2257,25 +2683,38 @@ class FusedTurnRuntime:
                 object_type=ObjectType.DIMENSION_DEFINITION,
                 subject_id=self.subject_id,
             )
-            if bool(include_terminal)
-            or str(payload.get("lifecycle") or "") not in terminal_lifecycles
+            if self._admit_memory_source(
+                str(payload.get("object_id") or ""),
+                ObjectType.DIMENSION_DEFINITION.value,
+                payload,
+            )
+            and (
+                bool(include_terminal)
+                or str(payload.get("lifecycle") or "") not in terminal_lifecycles
+            )
         ]
 
     def _read_execution_world(self) -> dict[str, Any]:
         reader = self._cutoff_store()
+
+        def admitted(object_type: ObjectType) -> list[dict[str, Any]]:
+            return [
+                payload
+                for payload in reader.list_payloads(
+                    object_type=object_type,
+                    subject_id=self.subject_id,
+                )
+                if self._admit_memory_source(
+                    str(payload.get("object_id") or ""),
+                    object_type.value,
+                    payload,
+                )
+            ]
+
         return {
-            "goals": reader.list_payloads(
-                object_type=ObjectType.GOAL,
-                subject_id=self.subject_id,
-            ),
-            "tasks": reader.list_payloads(
-                object_type=ObjectType.TASK,
-                subject_id=self.subject_id,
-            ),
-            "actions": reader.list_payloads(
-                object_type=ObjectType.ACTION,
-                subject_id=self.subject_id,
-            ),
+            "goals": admitted(ObjectType.GOAL),
+            "tasks": admitted(ObjectType.TASK),
+            "actions": admitted(ObjectType.ACTION),
         }
 
     @staticmethod
@@ -2598,20 +3037,497 @@ class FusedTurnRuntime:
     ) -> dict[str, Any]:
         start = datetime.fromisoformat(str(window_start).replace("Z", "+00:00"))
         end = datetime.fromisoformat(str(window_end).replace("Z", "+00:00"))
+        # A single pre-read barrier is insufficient: a peer may advance the
+        # owner-local Promise ledger while the index is being queried. Discard
+        # that projection and retry until both sides of selection share a token.
         projection_reader = AllDimensionsProjectionService(
             store=self._cutoff_store(),
             index=self.index,
             subject_id=self.subject_id,
             max_items_per_dimension=self.all_dimensions.max_items_per_dimension,
+            source_admission=self._admit_memory_source,
+            allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
         )
-        projection = projection_reader.project(
-            dimensions=dimensions,
-            window_start=start,
-            window_end=end,
-            query=query,
+        for _attempt in range(3):
+            before = self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+            projection = projection_reader.project(
+                dimensions=dimensions,
+                window_start=start,
+                window_end=end,
+                query=query,
+                as_of=self._active_turn_time,
+            )
+            after = self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+            if before == after:
+                return projection.model_dump(mode="json")
+        raise RuntimeError(
+            "AI-self Promise ledger kept changing during ALL_DIMENSIONS projection"
+        )
+
+    def _recommendation_source_is_admitted(
+        self,
+        object_id: str,
+        object_type: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime,
+    ) -> bool:
+        """Apply durable, owner and pinned-CurvePoint gates to every recall path."""
+        if not self._admit_memory_source_at(
+            object_id,
+            object_type,
+            dict(payload),
+            knowledge_cutoff=knowledge_cutoff,
+        ):
+            return False
+        if object_type == ObjectType.DIMENSION_CURVE_POINT.value:
+            metadata = payload.get("metadata")
+            dimension = (
+                str(metadata.get("dimension") or "").strip()
+                if isinstance(metadata, Mapping)
+                else ""
+            )
+            if not dimension:
+                return False
+            return dimension_curve_point_is_admissible(
+                self.store,
+                dict(payload),
+                expected_dimension=dimension,
+                knowledge_cutoff=knowledge_cutoff,
+                expected_owner_id=self.subject_id,
+            )
+        return True
+
+    def _summary_source_snapshot_is_fresh(
+        self,
+        summary_payload: Mapping[str, Any],
+        *,
+        as_of: datetime,
+        ancestry: tuple[str, ...] = (),
+    ) -> bool:
+        """Fail closed when a CURRENT Summary no longer matches its source window.
+
+        This is a read-side counterpart to Summary publication validation. It
+        compares the complete admitted source identity set at the same knowledge
+        cutoff used for the chat turn, so a newly learned CurvePoint, source
+        revision, retraction, stale child Summary, or index lag cannot leave an
+        old CURRENT Summary readable until the scheduler's next maintenance tick.
+        """
+        summary_id = str(summary_payload.get("object_id") or "")
+        if (
+            not summary_id
+            or summary_id in ancestry
+            or len(ancestry) >= 12
+        ):
+            return False
+        metadata = summary_payload.get("metadata")
+        if not isinstance(metadata, Mapping):
+            return False
+        dimension = derive_dimension(
+            dict(summary_payload),
+            ObjectType.SUMMARY.value,
+        ).strip()
+        if not dimension or dimension == "dim_unclassified":
+            return False
+        summary_time = summary_payload.get("summary_time")
+        if not isinstance(summary_time, Mapping):
+            return False
+        raw_start, raw_end = summary_time.get("start"), summary_time.get("end")
+        if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+            return False
+        try:
+            window_start = as_utc(
+                datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+                "summary_time.start",
+            )
+            window_end = as_utc(
+                datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+                "summary_time.end",
+            )
+        except (TypeError, ValueError):
+            return False
+        if window_end < window_start:
+            return False
+
+        granularity = str(summary_payload.get("granularity") or "")
+        scale_rank = {
+            "day": 0,
+            "week": 1,
+            "month": 2,
+            "quarter": 3,
+            "half_year": 4,
+            "year": 5,
+            "multi_year": 6,
+            "multi_year_3y": 6,
+            "multi_year_5y": 7,
+            "decade": 8,
+        }
+        target_rank = scale_rank.get(granularity)
+        if target_rank is None:
+            return False
+        include_summary_sources = target_rank > scale_rank["day"]
+
+        coverage = summary_payload.get("coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        try:
+            source_cap = int(coverage.get("max_source_objects") or 500)
+        except (TypeError, ValueError):
+            return False
+        if source_cap < 1:
+            return False
+        scan_limit = max(source_cap + 1, min(10_000, source_cap * 8 + 64))
+
+        subject_id = str(summary_payload.get("subject_id") or "").strip()
+        if not subject_id:
+            return False
+        source_subjects = (
+            (AI_SELF_SUBJECT_ID,)
+            if subject_id == AI_SELF_SUBJECT_ID
+            or dimension == AI_SELF_MAINTENANCE_DIMENSION
+            else (subject_id,)
+        )
+
+        source_refs = summary_payload.get("source_refs")
+        if not isinstance(source_refs, list) or not source_refs:
+            return False
+        expected_refs: set[tuple[str, int]] = set()
+        for ref in source_refs:
+            if not isinstance(ref, Mapping):
+                return False
+            source_id = ref.get("object_id")
+            source_revision = ref.get("revision")
+            if (
+                not isinstance(source_id, str)
+                or not source_id.strip()
+                or isinstance(source_revision, bool)
+                or not isinstance(source_revision, int)
+                or source_revision < 1
+            ):
+                return False
+            identity = (source_id, source_revision)
+            if identity in expected_refs:
+                return False
+            expected_refs.add(identity)
+
+        is_cross_dimension_digest = (
+            metadata.get("summary_kind") == "cross_dimension_daily_digest"
+            or dimension == "dim:daily_digest"
+        )
+        if is_cross_dimension_digest:
+            # GarbageSourceAdmission has one deliberately narrow cross-owner
+            # exception: a User-owned daily digest may aggregate only admitted
+            # day Summaries from that User and the shared AI-Self World. Its
+            # source dimensions differ by design, so the ordinary same-axis
+            # index scan below would incorrectly reject every valid digest.
+            if (
+                dimension != "dim:daily_digest"
+                or granularity != "day"
+                or subject_id != self.subject_id
+            ):
+                return False
+            self._catch_up_memory_index()
+            cutoff_store = self._cutoff_store(as_of)
+            eligible_digest_refs: set[tuple[str, int]] = set()
+            digest_ancestry = (*ancestry, summary_id)
+            for source_subject in (self.subject_id, AI_SELF_SUBJECT_ID):
+                for child_payload in cutoff_store.iter_latest_payloads(
+                    object_type=ObjectType.SUMMARY,
+                    subject_id=source_subject,
+                ):
+                    child_id = str(child_payload.get("object_id") or "")
+                    child_revision = int(child_payload.get("revision") or 0)
+                    child_dimension = derive_dimension(
+                        dict(child_payload),
+                        ObjectType.SUMMARY.value,
+                    ).strip()
+                    if (
+                        not child_id
+                        or child_revision < 1
+                        or child_id == summary_id
+                        or child_payload.get("subject_id") != source_subject
+                        or child_payload.get("summary_status") != "current"
+                        or child_payload.get("status", "active") != "active"
+                        or child_payload.get("stale")
+                        or str(child_payload.get("granularity") or "") != "day"
+                        or not child_dimension
+                        or child_dimension in {"dim_unclassified", "dim:daily_digest"}
+                    ):
+                        continue
+                    if not summary_window_is_within(
+                        child_payload,
+                        window_start=window_start,
+                        window_end=window_end,
+                    ):
+                        continue
+                    if not self._summary_source_snapshot_is_fresh(
+                        child_payload,
+                        as_of=as_of,
+                        ancestry=digest_ancestry,
+                    ):
+                        continue
+                    if not self._recommendation_source_is_admitted(
+                        child_id,
+                        ObjectType.SUMMARY.value,
+                        child_payload,
+                        knowledge_cutoff=as_of,
+                    ):
+                        continue
+                    eligible_digest_refs.add((child_id, child_revision))
+                    if len(eligible_digest_refs) > source_cap:
+                        return False
+            return eligible_digest_refs == expected_refs
+
+        self._catch_up_memory_index()
+        cutoff_store = self._cutoff_store(as_of)
+        eligible_refs: set[tuple[str, int]] = set()
+        next_ancestry = (*ancestry, summary_id)
+        for source_subject in source_subjects:
+            page = self.index.search_mind(
+                subject=source_subject,
+                dimension=dimension,
+                time_range=(window_start, window_end),
+                include_annotations=False,
+                as_of=as_of,
+                limit=scan_limit,
+            )
+            if page.lag > 0 or len(page.hits) >= scan_limit:
+                return False
+            for hit in page.hits:
+                if hit.object_id == summary_id:
+                    continue
+                try:
+                    source_payload = cutoff_store.get_payload(
+                        hit.object_id,
+                        revision=hit.revision,
+                    )
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        continue
+                    raise
+                source_type = str(source_payload.get("object_type") or "")
+                if (
+                    source_payload.get("subject_id") != source_subject
+                    or source_type != hit.object_type
+                ):
+                    continue
+                if source_type == ObjectType.SUMMARY.value:
+                    if not include_summary_sources:
+                        continue
+                    child_rank = scale_rank.get(
+                        str(source_payload.get("granularity") or "")
+                    )
+                    if (
+                        child_rank is None
+                        or child_rank >= target_rank
+                        or not summary_window_is_within(
+                            source_payload,
+                            window_start=window_start,
+                            window_end=window_end,
+                        )
+                    ):
+                        continue
+                    if not self._summary_source_snapshot_is_fresh(
+                        source_payload,
+                        as_of=as_of,
+                        ancestry=next_ancestry,
+                    ):
+                        continue
+                if source_type == ObjectType.DIMENSION_CURVE_POINT.value:
+                    if not dimension_curve_point_is_admissible(
+                        self.store,
+                        source_payload,
+                        expected_dimension=dimension,
+                        knowledge_cutoff=as_of,
+                        expected_owner_id=str(
+                            summary_payload.get("metadata", {}).get("ai_self_owner_id")
+                            or self.subject_id
+                        ),
+                    ):
+                        continue
+                if not self._recommendation_source_is_admitted(
+                    hit.object_id,
+                    source_type,
+                    source_payload,
+                    knowledge_cutoff=as_of,
+                ):
+                    continue
+                eligible_refs.add((hit.object_id, hit.revision))
+                if len(eligible_refs) > source_cap:
+                    return False
+
+        # Match DimensionSummaryService.prepare()'s bottom-up repair: lower-scale
+        # summaries can be durable while omitted from a partial/rebuilt index. Use
+        # the same cutoff store, so later STALE revisions cannot erase historical
+        # child summaries that were still CURRENT at this turn's knowledge cut.
+        if include_summary_sources:
+            for source_subject in source_subjects:
+                for source_payload in cutoff_store.iter_latest_payloads(
+                    object_type=ObjectType.SUMMARY,
+                    subject_id=source_subject,
+                ):
+                    source_id = str(source_payload.get("object_id") or "")
+                    source_revision = int(source_payload.get("revision") or 0)
+                    identity = (source_id, source_revision)
+                    source_metadata = source_payload.get("metadata")
+                    source_metadata = (
+                        source_metadata if isinstance(source_metadata, Mapping) else {}
+                    )
+                    if (
+                        not source_id
+                        or source_revision < 1
+                        or identity in eligible_refs
+                        or source_id == summary_id
+                        or source_payload.get("summary_status") != "current"
+                        or source_payload.get("status", "active") != "active"
+                        or derive_dimension(
+                            dict(source_payload),
+                            ObjectType.SUMMARY.value,
+                        ) != dimension
+                    ):
+                        continue
+                    child_rank = scale_rank.get(
+                        str(source_payload.get("granularity") or "")
+                    )
+                    if child_rank is None or child_rank >= target_rank:
+                        continue
+                    if not summary_window_is_within(
+                        source_payload,
+                        window_start=window_start,
+                        window_end=window_end,
+                    ):
+                        continue
+                    if not self._summary_source_snapshot_is_fresh(
+                        source_payload,
+                        as_of=as_of,
+                        ancestry=next_ancestry,
+                    ):
+                        continue
+                    if not self._recommendation_source_is_admitted(
+                        source_id,
+                        ObjectType.SUMMARY.value,
+                        source_payload,
+                        knowledge_cutoff=as_of,
+                    ):
+                        continue
+                    eligible_refs.add(identity)
+                    if len(eligible_refs) > source_cap:
+                        return False
+        return eligible_refs == expected_refs
+
+    def _recommendation_delivery_guard(
+        self,
+        card: Any,
+        *,
+        as_of: datetime,
+    ) -> PromptCardCheck:
+        """Re-run the exact source admission policy at the model delivery boundary."""
+        check = self.index.check_prompt_card(
+            card.object_id,
+            card.revision,
+            card.object_type,
+            allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+            as_of=as_of,
+        )
+        if not check.ok:
+            return check
+
+        # Projection-only reinterpretations inherit the trust boundary of their
+        # target. Ordinary World cards are reloaded at the turn's exact cutoff.
+        if card.object_type == "reinterpretation":
+            target = self.index.get_annotation_target_payload(
+                card.object_id,
+                as_of=as_of,
+            )
+            if target is None:
+                return PromptCardCheck(ok=False, reason="annotation_target_not_found")
+            source_id, source_type, payload = target
+        else:
+            try:
+                payload = self._cutoff_store(as_of).get_payload(
+                    card.object_id,
+                    revision=card.revision,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    return PromptCardCheck(ok=False, reason="not_found")
+                raise
+            source_id = card.object_id
+            source_type = card.object_type
+
+        if not self._recommendation_source_is_admitted(
+            source_id,
+            source_type,
+            payload,
+            knowledge_cutoff=as_of,
+        ):
+            return PromptCardCheck(
+                ok=False,
+                reason="source_admission_rejected",
+            )
+        if source_type == ObjectType.SUMMARY.value:
+            if not self._summary_source_snapshot_is_fresh(
+                payload,
+                as_of=as_of,
+            ):
+                return PromptCardCheck(
+                    ok=False,
+                    reason="summary_source_snapshot_stale",
+                )
+        return check
+
+    def _search_hit_is_admitted(self, hit: Any) -> bool:
+        """Apply one World-backed admission boundary to World and projection hits."""
+        if hit.object_type == "reinterpretation":
+            guard = self.index.check_prompt_card(
+                hit.object_id,
+                hit.revision,
+                hit.object_type,
+                allowed_subject_ids=(
+                    self.subject_id,
+                    self.ai_world.ai_subject_id,
+                ),
+                as_of=self._active_turn_time,
+            )
+            if not guard.ok:
+                return False
+            target = self.index.get_annotation_target_payload(
+                hit.object_id,
+                as_of=self._active_turn_time,
+            )
+            if target is None:
+                return False
+            target_id, target_type, target_payload = target
+            return self._admit_memory_source(
+                target_id,
+                target_type,
+                target_payload,
+            )
+
+        # World hits and projection-only annotations share the same final
+        # prompt-time trust boundary. Candidate generation is rebuildable and may
+        # race a new revision, retraction, tombstone, or invalidating annotation.
+        guard = self.index.check_prompt_card(
+            hit.object_id,
+            hit.revision,
+            hit.object_type,
+            allowed_subject_ids=(
+                self.subject_id,
+                self.ai_world.ai_subject_id,
+            ),
             as_of=self._active_turn_time,
         )
-        return projection.model_dump(mode="json")
+        if not guard.ok:
+            return False
+        payload = self.store.get_payload(
+            hit.object_id,
+            revision=hit.revision,
+            knowledge_cutoff=self._active_turn_time,
+        )
+        return self._admit_memory_source(
+            hit.object_id,
+            hit.object_type,
+            payload,
+        )
 
     @staticmethod
     def _search_hit_payload(hit) -> dict[str, Any]:
@@ -2622,6 +3538,7 @@ class FusedTurnRuntime:
             "dimension": hit.dimension,
             "excerpt": hit.excerpt,
             "retrieval_score": hit.score,
+            "retrieval_source": hit.retrieval_source,
         }
 
     def _focus_entity(
@@ -2630,14 +3547,16 @@ class FusedTurnRuntime:
         query: str | None = None,
         limit: int = 12,
     ) -> list[dict[str, Any]]:
-        page = self.index.search_by_entity(
+        hits = self._entity_memory_hits(
             str(entity_id),
             keywords=(() if query is None or not str(query).strip() else (str(query),)),
-            subject=self.subject_id,
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 50)),
         )
-        return [self._search_hit_payload(hit) for hit in page.hits]
+        return [
+            self._search_hit_payload(hit)
+            for hit in hits
+            if self._search_hit_is_admitted(hit)
+        ]
 
     def _search_timeline(
         self,
@@ -2650,16 +3569,18 @@ class FusedTurnRuntime:
     ) -> list[dict[str, Any]]:
         start = datetime.fromisoformat(str(window_start).replace("Z", "+00:00"))
         end = datetime.fromisoformat(str(window_end).replace("Z", "+00:00"))
-        page = self.index.search_mind(
+        hits = self._mind_memory_hits(
             keywords=(() if query is None or not str(query).strip() else (str(query),)),
-            subject=self.subject_id,
             dimension=(None if dimension is None else str(dimension)),
             object_types=(None if object_types is None else tuple(str(x) for x in object_types)),
             time_range=(start, end),
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 100)),
         )
-        return [self._search_hit_payload(hit) for hit in page.hits]
+        return [
+            self._search_hit_payload(hit)
+            for hit in hits
+            if self._search_hit_is_admitted(hit)
+        ]
 
     def _follow_relation(
         self,
@@ -2668,17 +3589,24 @@ class FusedTurnRuntime:
     ) -> list[dict[str, Any]]:
         target = str(object_id)
         matched: list[dict[str, Any]] = []
-        for payload in self._cutoff_store().list_payloads(
-            object_type=ObjectType.RELATION,
-            subject_id=self.subject_id,
-        ):
-            left = payload.get("left") or {}
-            right = payload.get("right") or {}
-            if str(left.get("object_id") or "") != target and str(right.get("object_id") or "") != target:
-                continue
-            matched.append(payload)
-            if len(matched) >= max(1, min(int(limit), 100)):
-                break
+        for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)):
+            for payload in self._cutoff_store().list_payloads(
+                object_type=ObjectType.RELATION,
+                subject_id=subject,
+            ):
+                left = payload.get("left") or {}
+                right = payload.get("right") or {}
+                if str(left.get("object_id") or "") != target and str(right.get("object_id") or "") != target:
+                    continue
+                if not self._admit_memory_source(
+                    str(payload.get("object_id") or ""),
+                    ObjectType.RELATION.value,
+                    payload,
+                ):
+                    continue
+                matched.append(payload)
+                if len(matched) >= max(1, min(int(limit), 100)):
+                    return matched
         return matched
 
     def _compare_claims(
@@ -2693,6 +3621,14 @@ class FusedTurnRuntime:
             )
             if payload.get("object_type") != ObjectType.CLAIM.value:
                 raise ValueError("compare_claims accepts only Claim references")
+            if not self._admit_memory_source_at(
+                ref.object_id,
+                ObjectType.CLAIM.value,
+                payload,
+                knowledge_cutoff=self._active_turn_time,
+                allow_historical_claim_revision=True,
+            ):
+                raise ValueError("Claim rejected by source admission policy")
             result.append(
                 {
                     "claim": payload,
@@ -2722,6 +3658,12 @@ class FusedTurnRuntime:
         payload = self._scoped_payload(str(object_id), revision=revision)
         if payload.get("object_type") != ObjectType.OBSERVATION.value:
             raise ValueError("requested object is not an Observation")
+        if not self._admit_memory_source(
+            str(object_id),
+            ObjectType.OBSERVATION.value,
+            payload,
+        ):
+            raise ValueError("Observation rejected by source admission policy")
         return payload
 
     def _expand_recall(
@@ -2730,14 +3672,16 @@ class FusedTurnRuntime:
         dimension: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        page = self.index.recall_candidates(
+        hits = self._hybrid_memory_hits(
             str(query),
-            subject=self.subject_id,
             dimension=(None if dimension is None else str(dimension)),
-            as_of=self._active_turn_time,
             limit=max(1, min(int(limit), 100)),
         )
-        return [self._search_hit_payload(hit) for hit in page.hits]
+        return [
+            self._search_hit_payload(hit)
+            for hit in hits
+            if self._search_hit_is_admitted(hit)
+        ]
 
     def _inspect_outcome(
         self,
@@ -2753,11 +3697,23 @@ class FusedTurnRuntime:
         )
         if payload.get("object_type") != ObjectType.OUTCOME.value:
             raise ValueError("outcome_ref must point to an Outcome")
+        if not self._admit_memory_source(
+            ref.object_id,
+            ObjectType.OUTCOME.value,
+            payload,
+        ):
+            raise ValueError("Outcome rejected by source admission policy")
         action_ref = payload.get("action_ref") or {}
         action = self._scoped_payload(
             str(action_ref["object_id"]),
             revision=int(action_ref["revision"]),
         )
+        if not self._admit_memory_source(
+            str(action_ref["object_id"]),
+            ObjectType.ACTION.value,
+            action,
+        ):
+            raise ValueError("Action rejected by source admission policy")
         return {"outcome": payload, "action": action}
 
     def _read_cognitive_policies(
@@ -2767,11 +3723,28 @@ class FusedTurnRuntime:
         reader = self._policy_reader()
         if policy_id is not None and str(policy_id).strip():
             item = reader.latest(str(policy_id))
-            return [] if item is None else [item.model_dump(mode="json")]
-        return [
-            item.model_dump(mode="json")
-            for item in reader.list_current()
-        ]
+            if item is None:
+                return []
+            payload = item.model_dump(mode="json")
+            return (
+                [payload]
+                if self._admit_memory_source(
+                    item.object_id,
+                    ObjectType.COGNITIVE_POLICY.value,
+                    payload,
+                )
+                else []
+            )
+        result = []
+        for item in reader.list_current():
+            payload = item.model_dump(mode="json")
+            if self._admit_memory_source(
+                item.object_id,
+                ObjectType.COGNITIVE_POLICY.value,
+                payload,
+            ):
+                result.append(payload)
+        return result
 
     def _propose_cognitive_policy(
         self,
@@ -3095,7 +4068,9 @@ class FusedTurnRuntime:
         }
 
     def _inspect_ai_self_mind(self) -> dict[str, Any]:
-        return self.ai_self_tracker.get_mind_summary()
+        return self.ai_self_tracker.get_mind_summary(
+            as_of=self._active_turn_time,
+        )
 
     def _open_narrative_segment(
         self,
@@ -3316,6 +4291,15 @@ class FusedTurnRuntime:
         if not spec.side_effecting:
             return True
 
+        # Candidate submission and a potentially irreversible confirm/retract
+        # require an explicit user-interaction turn. They are never authorized by
+        # Periodic Review, scheduled wakes, or background cognitive derivation.
+        if spec.name in {
+            "submit_garbage_review_candidate",
+            "review_garbage_review_candidate",
+        }:
+            return snapshot.wake_reason == WakeSource.USER_INTERACTION.value
+
         # C14 is a bounded background cognition-derivation wake. It may persist only
         # cognition create/revise/retract operations; every other present or future
         # side-effecting capability is denied by default. The four allowed handlers
@@ -3328,6 +4312,8 @@ class FusedTurnRuntime:
         return spec.name in {
             "commit_claim",
             "commit_ai_world_claim",
+            "submit_garbage_review_candidate",
+            "review_garbage_review_candidate",
             "propose_entity",
             "revise_entity",
             "upsert_relation",
@@ -3402,6 +4388,190 @@ class FusedTurnRuntime:
         Every durable Claim create/revise/retract route requires leaf-grounded reality support.
         """
         self.evidence_policy.validate(refs, operation=operation)
+
+    def _t2_claim_evidence_context(
+        self,
+        claim_payload: Mapping[str, Any],
+        *,
+        store: Any | None = None,
+        max_sources: int = 3,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Render a small, pinned evidence preview for T2' semantic maintenance.
+
+        The Claim and EvidenceSet graph remains authoritative. This is only a
+        bounded read-only prompt projection; it never changes evidence or chooses
+        a maintenance action. All referenced subjects are checked before text is
+        exposed to the model.
+        """
+        metadata = claim_payload.get("metadata")
+        metadata = metadata if isinstance(metadata, Mapping) else {}
+        expected_dimension = str(metadata.get("dimension") or "")
+        claim_subject_id = str(claim_payload.get("subject_id") or "")
+        allowed_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
+        source_store = self.store if store is None else store
+        knowledge_cutoff = self._active_turn_time
+        if claim_subject_id not in allowed_subjects:
+            raise ValueError("T2' Claim owner is outside the configured subject scope")
+
+        def collect(
+            field_name: str,
+            *,
+            default_role: str,
+        ) -> dict[str, list[dict[str, Any]]]:
+            rendered: dict[str, list[dict[str, Any]]] = {
+                "support": [],
+                "counter": [],
+                "context": [],
+            }
+            for raw_set_ref in claim_payload.get(field_name) or ():
+                if not isinstance(raw_set_ref, Mapping):
+                    raise ValueError(f"T2' {field_name} contains an invalid EvidenceSet ref")
+                set_ref = ObjectRef.model_validate(raw_set_ref)
+                if set_ref.revision is None:
+                    raise ValueError(f"T2' {field_name} must pin EvidenceSet revisions")
+                evidence_set = source_store.get_payload(
+                    set_ref.object_id,
+                    revision=set_ref.revision,
+                )
+                if evidence_set.get("object_type") != ObjectType.EVIDENCE_SET.value:
+                    raise ValueError(f"T2' {field_name} ref is not an EvidenceSet")
+                evidence_set_subject = str(evidence_set.get("subject_id") or "")
+                if evidence_set_subject != claim_subject_id:
+                    raise ValueError(
+                        f"T2' {field_name} EvidenceSet owner does not match its Claim owner"
+                    )
+                evidence_metadata = evidence_set.get("metadata")
+                evidence_metadata = evidence_metadata if isinstance(evidence_metadata, Mapping) else {}
+                if expected_dimension and evidence_metadata.get("dimension") != expected_dimension:
+                    raise ValueError(f"T2' {field_name} EvidenceSet dimension mismatch")
+                evidence_set_type = str(evidence_set.get("object_type") or "")
+                evidence_set_check = self.index.check_prompt_card(
+                    set_ref.object_id,
+                    set_ref.revision,
+                    evidence_set_type,
+                    expected_subject_id=claim_subject_id,
+                    as_of=knowledge_cutoff,
+                )
+                if (
+                    not evidence_set_check.ok
+                    or not self._admit_memory_source_at(
+                        set_ref.object_id,
+                        evidence_set_type,
+                        evidence_set,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                ):
+                    continue
+
+                # Explicit role fields are authoritative. member_refs is the
+                # membership closure and commonly duplicates support_refs or
+                # counter_refs; treating every member as support would relabel
+                # counter evidence and can hide context provenance.
+                source_roles: dict[tuple[str, int], list[str]] = {}
+                source_refs: dict[tuple[str, int], ObjectRef] = {}
+                for ref_field, evidence_role in (
+                    ("support_refs", "support"),
+                    ("counter_refs", "counter"),
+                    ("context_refs", "context"),
+                ):
+                    for raw_member in evidence_set.get(ref_field) or ():
+                        if not isinstance(raw_member, Mapping):
+                            raise ValueError(f"T2' {field_name} contains an invalid source ref")
+                        member = ObjectRef.model_validate(raw_member)
+                        if member.revision is None:
+                            raise ValueError(f"T2' {field_name} source refs must pin revisions")
+                        key = (member.object_id, member.revision)
+                        source_refs[key] = member
+                        roles = source_roles.setdefault(key, [])
+                        if evidence_role not in roles:
+                            roles.append(evidence_role)
+
+                for raw_member in evidence_set.get("member_refs") or ():
+                    if not isinstance(raw_member, Mapping):
+                        raise ValueError(f"T2' {field_name} contains an invalid member ref")
+                    member = ObjectRef.model_validate(raw_member)
+                    if member.revision is None:
+                        raise ValueError(f"T2' {field_name} member refs must pin revisions")
+                    key = (member.object_id, member.revision)
+                    source_refs[key] = member
+                    if key not in source_roles:
+                        source_roles[key] = [default_role]
+
+                for key, roles in source_roles.items():
+                    member = source_refs[key]
+                    try:
+                        source = source_store.get_payload(
+                            member.object_id,
+                            revision=member.revision,
+                        )
+                    except StoreError as exc:
+                        if exc.code is not ErrorCode.NOT_FOUND:
+                            raise
+                        # A missing pinned source is not prompt material. The
+                        # durable ref remains in the audit graph.
+                        continue
+                    source_subject = str(source.get("subject_id") or "")
+                    if source_subject not in allowed_subjects:
+                        raise ValueError(f"T2' {field_name} source crosses allowed subjects")
+                    source_type = str(source.get("object_type") or "")
+                    source_check = self.index.check_prompt_card(
+                        member.object_id,
+                        member.revision,
+                        source_type,
+                        expected_subject_id=source_subject,
+                        as_of=knowledge_cutoff,
+                    )
+                    if (
+                        not source_check.ok
+                        or not self._admit_memory_source_at(
+                            member.object_id,
+                            source_type,
+                            source,
+                            knowledge_cutoff=knowledge_cutoff,
+                        )
+                    ):
+                        continue
+                    raw_text = (
+                        source.get("value")
+                        if source.get("value") is not None
+                        else source.get("content")
+                        if source.get("content") is not None
+                        else source.get("text")
+                    )
+                    if raw_text is None:
+                        continue
+                    excerpt = (
+                        raw_text
+                        if isinstance(raw_text, str)
+                        else json.dumps(raw_text, ensure_ascii=False, sort_keys=True, default=str)
+                    ).strip()
+                    if not excerpt:
+                        continue
+                    for evidence_role in roles:
+                        if len(rendered[evidence_role]) >= max_sources:
+                            continue
+                        rendered[evidence_role].append({
+                            "object_id": member.object_id,
+                            "revision": member.revision,
+                            "object_type": source_type,
+                            "subject_id": source_subject,
+                            "source_kind": str(source.get("source_kind") or ""),
+                            "dimension": str(
+                                (source.get("metadata") or {}).get("dimension") or ""
+                            ) if isinstance(source.get("metadata"), Mapping) else "",
+                            "role": evidence_role,
+                            "evidence_role": evidence_role,
+                            "excerpt": excerpt[:320],
+                        })
+            return rendered
+
+        support = collect("support_evidence_set_refs", default_role="support")
+        counter = collect("counter_evidence_set_refs", default_role="counter")
+        return {
+            "support_evidence": support["support"] + counter["support"],
+            "counter_evidence": support["counter"] + counter["counter"],
+            "context_evidence": support["context"] + counter["context"],
+        }
 
     def _commit_ai_world_claim(
         self,
@@ -3489,6 +4659,121 @@ class FusedTurnRuntime:
             "claim": asdict(receipt.claim),
             "duplicate": False,
         }
+
+    def _garbage_review_service(
+        self,
+        *,
+        subject_id: str | None = None,
+    ) -> GarbageReviewService:
+        target_subject = self.subject_id if subject_id is None else str(subject_id).strip()
+        allowed_target_subjects = {self.subject_id, AI_SELF_SUBJECT_ID}
+        if target_subject not in allowed_target_subjects:
+            raise ValueError("garbage review target Claim is outside user/AI-Self subject scope")
+        return GarbageReviewService(
+            store=self.store,
+            index=self.index,
+            subject_id=target_subject,
+            evidence_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+        )
+
+    def _submit_garbage_review_candidate(
+        self,
+        claim_ref: Mapping[str, Any],
+        record_refs: Sequence[Mapping[str, Any]],
+        candidate_reason: str,
+    ) -> dict[str, Any]:
+        if self._active_turn_time is None:
+            raise RuntimeError(
+                "submit_garbage_review_candidate is only available during an active AIOS turn"
+            )
+        target = ObjectRef(
+            object_id=str(claim_ref["object_id"]),
+            revision=int(claim_ref["revision"]),
+        )
+        target_claim = self.store.get_payload(
+            target.object_id,
+            revision=target.revision,
+        )
+        target_subject = str(target_claim.get("subject_id") or "")
+        candidate = self._garbage_review_service(subject_id=target_subject).submit_candidate(
+            claim_ref=target,
+            record_refs=self._coerce_refs(record_refs),
+            candidate_reason=candidate_reason,
+            submitted_at=self._active_turn_time,
+        )
+        return {
+            "candidate_ref": candidate.model_dump(mode="json"),
+            "review_state": "pending",
+            "next_capability": "review_garbage_review_candidate",
+        }
+
+    def _list_pending_garbage_review_candidates(
+        self,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        candidates = (
+            *self._garbage_review_service().list_pending_candidates(),
+            *self._garbage_review_service(
+                subject_id=AI_SELF_SUBJECT_ID
+            ).list_pending_candidates(),
+        )
+        unique = {item.object_id: item for item in candidates}
+        ordered = sorted(
+            unique.values(),
+            key=lambda item: (-item.learned_at.timestamp(), item.object_id),
+        )
+        bounded = ordered[: max(1, min(int(limit), 50))]
+        return {
+            "candidates": [
+                {
+                    "candidate_ref": {
+                        "object_id": item.object_id,
+                        "revision": item.revision,
+                    },
+                    "subject_id": item.subject_id,
+                    "target_claim_ref": item.target_claim_ref.model_dump(mode="json"),
+                    "record_refs": [
+                        ref.model_dump(mode="json") for ref in item.record_refs
+                    ],
+                    "candidate_reason": item.candidate_reason,
+                    "review_state": item.review_state.value,
+                    "review_reason": item.review_reason,
+                }
+                for item in bounded
+            ],
+            "total_pending": len(candidates),
+        }
+
+    def _review_garbage_review_candidate(
+        self,
+        candidate_ref: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if self._active_turn_time is None:
+            raise RuntimeError(
+                "review_garbage_review_candidate is only available during an active AIOS turn"
+            )
+        if self.garbage_review_reviewer is None:
+            raise RuntimeError(
+                "configured model handler does not expose the independent garbage reviewer"
+            )
+        target = ObjectRef(
+            object_id=str(candidate_ref["object_id"]),
+            revision=int(candidate_ref["revision"]),
+        )
+        candidate_payload = self.store.get_payload(
+            target.object_id,
+            revision=target.revision,
+        )
+        candidate_subject = str(candidate_payload.get("subject_id") or "")
+        service = self._garbage_review_service(subject_id=candidate_subject)
+        candidate = service.get_candidate(target)
+        reviewed = service.review_candidate_with_model(
+            candidate_ref=target,
+            reviewer=self.garbage_review_reviewer,
+            reviewed_at=self._active_turn_time,
+            reviewer_id="resident_ai:independent_second_pass",
+        )
+        return reviewed.model_dump(mode="json")
 
     def _commit_claim(
         self,
@@ -3675,23 +4960,70 @@ class FusedTurnRuntime:
         max_jobs: int = 64,
         dimensions: Sequence[str] | None = None,
     ) -> SummaryScheduleResult:
-        """Run deterministic summary scheduling with model-generated content.
-
-        This is maintenance, not resident cognition. The scheduler chooses only
-        dimensions/windows/sources; the injected dimension_summary_handler writes the
-        descriptive text and cannot alter raw facts.
-        """
-
+        """Run semantic summaries and meter their auxiliary provider invocation."""
         if self.dimension_summary_scheduler is None:
             raise RuntimeError(
                 "dimension_summary_handler is required for semantic dimension summaries"
             )
-        parsed = tuple(SummaryScale(item) for item in scales)
-        return self.dimension_summary_scheduler.run_due(
-            now=now,
-            scales=parsed,
-            max_jobs=max_jobs,
-            dimensions=dimensions,
+        # Summary preparation consumes durable curve points directly; reconcile
+        # same-process interrupted AI-self writes before selecting its sources.
+        self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+        previous_meter_time = self._active_meter_time
+        self._active_meter_time = now
+        try:
+            parsed = tuple(SummaryScale(item) for item in scales)
+            return self.dimension_summary_scheduler.run_due(
+                now=now,
+                scales=parsed,
+                max_jobs=max_jobs,
+                dimensions=dimensions,
+            )
+        finally:
+            self._active_meter_time = previous_meter_time
+
+    def _record_auxiliary_model_call(
+        self,
+        call_kind: str,
+        usage: ModelUsage | None,
+        provenance: ModelCallProvenance | None,
+        *,
+        subject_id: str | None = None,
+    ) -> None:
+        """Record non-turn provider calls without writing provenance into World."""
+        # A provider call remains an auditable call even when it reports neither
+        # token usage nor request provenance. Persist it as unavailable with null
+        # token fields rather than silently losing the invocation.
+        recorded_at = self._active_meter_time or self._active_turn_time
+        if recorded_at is None:
+            raise RuntimeError(
+                f"auxiliary model call {call_kind!r} has no active metering timestamp"
+            )
+        active_wake = self._active_wake_id is not None
+        owner = str(subject_id or self._active_execution_subject_id())
+        if owner not in self._wake_buses:
+            raise ValueError(
+                f"auxiliary model-call owner is outside runtime scope: {owner!r}"
+            )
+        self.metering.record_model_call(
+            subject_id=owner,
+            world_revision=int(self.store.current_world_revision()),
+            recorded_at=recorded_at,
+            execution_class=(
+                "background"
+                if active_wake
+                else (
+                    "user_interaction"
+                    if call_kind in {"durable_memory_maintenance", "garbage_review"}
+                    else "background"
+                )
+            ),
+            wake_id=self._active_wake_id,
+            session_id=self._active_session_id,
+            wake_reason=call_kind,
+            model_round_index=0,
+            usage=usage,
+            provenance=provenance,
+            background_attempt_id=None,
         )
 
     def _structured_topic_history_signal(
@@ -3752,43 +5084,62 @@ class FusedTurnRuntime:
             ObjectType.TASK.value,
             ObjectType.ENTITY.value,
             ObjectType.RELATION.value,
+            ObjectType.DIMENSION_CURVE_POINT.value,
         )
-        structured_page = self.index.recall_candidates(
-            current,
-            subject=self.subject_id,
-            object_types=structured_types,
-            limit=8,
-        )
-        if any(hit.score >= 2 for hit in structured_page.hits):
-            return True, "indexed_current_world_anchor"
+        for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)):
+            structured_page = self.index.recall_candidates(
+                current,
+                subject=subject,
+                object_types=structured_types,
+                as_of=self._active_turn_time,
+                limit=8,
+            )
+            for hit in structured_page.hits:
+                if hit.score < 2:
+                    continue
+                payload = self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                )
+                if self._admit_memory_source(hit.object_id, hit.object_type, payload):
+                    return True, "indexed_current_world_anchor"
+
 
         # External factual observations may also carry current state (for example a
         # calendar entry). Old conversation turns are intentionally not eligible here;
         # those remain available through explicit history cues or model deep search.
-        observation_page = self.index.recall_candidates(
-            current,
-            subject=self.subject_id,
-            object_types=(ObjectType.OBSERVATION.value,),
-            limit=16,
-        )
-        for hit in observation_page.hits:
-            if hit.score < 2:
-                continue
-            payload = self.store.get_payload(hit.object_id, revision=hit.revision)
-            source_kind = str(payload.get("source_kind") or "").strip().casefold()
-            metadata = payload.get("metadata")
-            if not isinstance(metadata, Mapping):
-                metadata = {}
-            dimension = str(metadata.get("dimension") or "").strip()
-            # ConversationIngestor uses source_kind="user_ai_interaction"; the
-            # canonical interaction dimension is the stronger guard because it
-            # survives compatible ingestors that choose a different source label.
-            if (
-                source_kind in {"conversation", "user_ai_interaction"}
-                or dimension == INTERACTION_DIMENSION
-            ):
-                continue
-            return True, "indexed_external_observation_anchor"
+        for subject in dict.fromkeys((self.subject_id, self.ai_world.ai_subject_id)):
+            observation_page = self.index.recall_candidates(
+                current,
+                subject=subject,
+                object_types=(ObjectType.OBSERVATION.value,),
+                as_of=self._active_turn_time,
+                limit=16,
+            )
+            for hit in observation_page.hits:
+                if hit.score < 2:
+                    continue
+                payload = self.store.get_payload(
+                    hit.object_id,
+                    revision=hit.revision,
+                    knowledge_cutoff=self._active_turn_time,
+                )
+                if not self._admit_memory_source(hit.object_id, hit.object_type, payload):
+                    continue
+                source_kind = str(payload.get("source_kind") or "").strip().casefold()
+                metadata = payload.get("metadata")
+                if not isinstance(metadata, Mapping):
+                    metadata = {}
+                dimension = str(metadata.get("dimension") or "").strip()
+                # Conversation Observations never open the history gate; non-dialogue
+                # facts in either authorized World can.
+                if (
+                    source_kind in {"conversation", "user_ai_interaction"}
+                    or dimension == INTERACTION_DIMENSION
+                ):
+                    continue
+                return True, "indexed_external_observation_anchor"
 
         return False, None
 
@@ -3950,6 +5301,23 @@ class FusedTurnRuntime:
             occurred_at=occurred_at,
         )
 
+    def _catch_up_memory_index(self) -> None:
+        """Do not begin ordinary-turn recall until the durable World is fully indexed."""
+        for _attempt in range(128):
+            if self.index.lag() == 0:
+                return
+            applied = self.index.catch_up()
+            remaining = self.index.lag()
+            if remaining == 0:
+                return
+            if applied <= 0:
+                raise RuntimeError(
+                    "search index has durable World lag but catch_up made no progress"
+                )
+        raise RuntimeError(
+            "search index did not reach the current World revision before memory recall"
+        )
+
     def run_turn(
         self,
         *,
@@ -3976,6 +5344,8 @@ class FusedTurnRuntime:
             raise ValueError("turn_index must be a positive integer")
         if not isinstance(user_input, str):
             raise ValueError("user_input must be text")
+        if not user_input.strip():
+            raise ValueError("user_input must be non-blank text")
         occurred_iso = canonical_utc_iso(occurred_at, "occurred_at")
         _, _, assistant_id = self.ingestor._turn_identity(session, turn_index)
         execution_id = self.turn_executions.execution_id_for(
@@ -4051,6 +5421,9 @@ class FusedTurnRuntime:
             assistant_id=assistant_id,
         )
 
+        # Repair pending AI-self projections before capturing this turn's
+        # knowledge-cutoff reads, recall cards, and ALL_DIMENSIONS snapshots.
+        self.ai_self_tracker.reconcile_pending_rapport_snapshot()
         self.attention_watches.expire_due(now=occurred_at)
 
         # The current user utterance enters the world before model inference. The
@@ -4062,7 +5435,10 @@ class FusedTurnRuntime:
             user_text=user_input,
             occurred_at=occurred_at,
         )
-        self.index.catch_up()
+        # A single catch_up call applies at most 50,000 revisions. A restarted
+        # or rebuilt projection can be further behind; never select memory from
+        # a partial index on the first ordinary turn.
+        self._catch_up_memory_index()
 
         effective_token_budget = (
             self.context_controller.default_token_budget
@@ -4124,43 +5500,60 @@ class FusedTurnRuntime:
         except (TypeError, ValueError):
             effective_recommendation_limit = self.recommender.default_limit
 
-        recommendation = ProactiveMemoryRecommender(
+        recommender = ProactiveMemoryRecommender(
             index=self.index,
             store=self._cutoff_store(occurred_at),
             default_limit=self.recommender.default_limit,
-        ).recommend(
-            current_topic=topic_state.topic,
-            subject_id=self.subject_id,
-            exclude_session_id=session,
-            limit=effective_recommendation_limit,
-            history_needed=topic_state.history_may_help,
-            antecedent_fallback=topic_state.antecedent_recall_needed,
-            memory_directive_reference=topic_state.memory_directive_reference,
-            current_utterance=user_input,
-            as_of=occurred_at,
+            vector_index=self.vector_index,
+            source_admission=(
+                lambda object_id, object_type, payload: self._recommendation_source_is_admitted(
+                    object_id,
+                    object_type,
+                    payload,
+                    knowledge_cutoff=occurred_at,
+                )
+            ),
         )
+        recommendation: RecommendationBundle
 
-        continuity_context = (
-            dict(ai_identity)
-            if ai_identity is not None
-            else self._ai_world_core_context(occurred_at, per_domain=3)
-        )
-        mind_summary = self.ai_self_tracker.get_mind_summary()
-        continuity_context.setdefault("symbiotic_posture", mind_summary["posture"])
-        continuity_context.setdefault("rapport_score", mind_summary["rapport_score"])
-        continuity_context.setdefault("rapport_tier", mind_summary["rapport_tier"])
-        continuity_context.setdefault(
-            "active_promise_count", len(mind_summary["outstanding_promises"])
-        )
-        # Open promises and invariant constraints are part of the identity anchor,
-        # not bookkeeping: they are how a resumed conversation knows what this
-        # assistant already committed to and what it will not become.
-        continuity_context.setdefault(
-            "outstanding_promises", list(mind_summary["outstanding_promises"])
-        )
-        continuity_context.setdefault(
-            "ethical_invariants", list(mind_summary["ethical_invariants"])
-        )
+        def _build_continuity_context():
+            current_identity = (
+                dict(ai_identity)
+                if ai_identity is not None
+                else self._ai_world_core_context(occurred_at, per_domain=3)
+            )
+            current_mind_summary = self.ai_self_tracker.get_mind_summary(
+                as_of=occurred_at
+            )
+            current_identity.setdefault(
+                "symbiotic_posture", current_mind_summary["posture"]
+            )
+            current_identity.setdefault(
+                "rapport_score", current_mind_summary["rapport_score"]
+            )
+            current_identity.setdefault(
+                "rapport_tier", current_mind_summary["rapport_tier"]
+            )
+            current_identity.setdefault(
+                "rapport_history", list(current_mind_summary["rapport_history"])
+            )
+            current_identity.setdefault(
+                "active_promise_count",
+                len(current_mind_summary["outstanding_promises"]),
+            )
+            # Open promises and invariant constraints are part of the identity
+            # anchor, not bookkeeping.
+            current_identity.setdefault(
+                "outstanding_promises",
+                list(current_mind_summary["outstanding_promises"]),
+            )
+            current_identity.setdefault(
+                "ethical_invariants",
+                list(current_mind_summary["ethical_invariants"]),
+            )
+            return current_identity
+
+        continuity_context = _build_continuity_context()
 
         current_task_context = dict(task_context or {})
         current_task_context["topic_state"] = topic_state.model_dump(mode="json")
@@ -4209,18 +5602,26 @@ class FusedTurnRuntime:
             ),
         }
 
-        context = self.context_controller.assemble(
-            user_input=user_input,
-            current_topic=topic_state.topic,
-            recommendation=recommendation,
-            recent_turns=continuity_snapshot.recent_turns,
-            conversation_summaries=continuity_snapshot.round_summaries,
-            ai_identity=continuity_context,
-            world_map=self._world_map_context(occurred_at),
-            task_context=current_task_context,
-            capability_catalog=self._cockpit_capability_catalog(),
-            token_budget=token_budget,
-        )
+        def _prompt_card_guard(card: Any) -> Any:
+            return self._recommendation_delivery_guard(
+                card,
+                as_of=occurred_at,
+            )
+
+        def _assemble_prompt_context():
+            return self.context_controller.assemble(
+                user_input=user_input,
+                current_topic=topic_state.topic,
+                recommendation=recommendation,
+                recent_turns=continuity_snapshot.recent_turns,
+                conversation_summaries=continuity_snapshot.round_summaries,
+                ai_identity=continuity_context,
+                world_map=self._world_map_context(occurred_at),
+                task_context=current_task_context,
+                capability_catalog=self._cockpit_capability_catalog(),
+                token_budget=token_budget,
+                card_guard=_prompt_card_guard,
+            )
 
         self._active_turn_time = occurred_at
         self._active_meter_time = occurred_at
@@ -4230,46 +5631,85 @@ class FusedTurnRuntime:
         extracted_facts: tuple[dict[str, Any], ...] = ()
         extraction_error: str | None = None
         try:
+            # Pin the same historical revision around every owner read and the
+            # complete context assembly. A peer write can land between User and
+            # AI-Self pages, so any changed cutoff, watermark gap, or Promise/Rapport
+            # fingerprint invalidates the entire bundle and both derived contexts.
+            for _attempt in range(3):
+                fingerprint_before = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                world_revision_before = int(
+                    self.store.world_revision_at_knowledge_cutoff(occurred_at)
+                )
+                index_watermark_before = int(self.index.watermark())
+                if index_watermark_before < world_revision_before:
+                    self._catch_up_memory_index()
+                    continue
+
+                try:
+                    recommendation = recommender.recommend(
+                        current_topic=topic_state.topic,
+                        subject_id=self.subject_id,
+                        source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+                        exclude_session_id=session,
+                        limit=effective_recommendation_limit,
+                        history_needed=topic_state.history_may_help,
+                        antecedent_fallback=topic_state.antecedent_recall_needed,
+                        memory_directive_reference=topic_state.memory_directive_reference,
+                        current_utterance=user_input,
+                        as_of=occurred_at,
+                    )
+                except RecommendationSnapshotUnavailable:
+                    self._catch_up_memory_index()
+                    continue
+
+                continuity_context = _build_continuity_context()
+                context = _assemble_prompt_context()
+
+                fingerprint_after = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                index_watermark_after = int(self.index.watermark())
+                world_revision_after = int(
+                    self.store.world_revision_at_knowledge_cutoff(occurred_at)
+                )
+                # Re-sample after the index read as well: an in-cutoff write can land
+                # after the preceding cutoff query but before the watermark sample.
+                fingerprint_final = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                index_watermark_final = int(self.index.watermark())
+                world_revision_final = int(
+                    self.store.world_revision_at_knowledge_cutoff(occurred_at)
+                )
+
+                stable_world_snapshot = (
+                    world_revision_before
+                    == world_revision_after
+                    == world_revision_final
+                    == recommendation.world_revision
+                    and index_watermark_before >= world_revision_final
+                    and index_watermark_after >= world_revision_final
+                    and index_watermark_final >= world_revision_final
+                    and recommendation.index_watermark >= world_revision_final
+                )
+                stable_rapport_snapshot = (
+                    fingerprint_before == fingerprint_after == fingerprint_final
+                )
+                if stable_rapport_snapshot and stable_world_snapshot:
+                    break
+                self._catch_up_memory_index()
+            else:
+                raise RuntimeError(
+                    "memory source World revision kept changing before ordinary-turn model delivery"
+                )
             runtime_result = self.cognitive_runtime.run_turn(
                 user_input,
                 wake_reason="user_interaction",
                 cockpit=context.as_cockpit(),
                 model_round_offset=model_round_offset,
             )
-            # T2' 记忆抽取轮：主对话轮结束后，用独立的低温度抽取 pass
-            # 确定性落地 durable facts，不再依赖主模型「顺便」调用
-            # commit_ai_world_claim（真实端点常直接回复而跳过，导致 claim == 0）。
-            if self.durable_fact_extractor is not None:
-                response_now = runtime_result.response or ""
-                if response_now.strip():
-                    try:
-                        raw_facts = self.durable_fact_extractor(
-                            user_input, response_now
-                        )
-                        persisted: list[dict[str, Any]] = []
-                        for fact in raw_facts:
-                            if not isinstance(fact, Mapping):
-                                continue
-                            self._commit_ai_world_claim(
-                                domain=str(fact.get("domain", "")),
-                                statement=str(fact.get("statement", "")),
-                                evidence_refs=[
-                                    {
-                                        "object_id": user_commit.observation_id,
-                                        "revision": 1,
-                                    }
-                                ],
-                                confidence=float(fact.get("confidence", 0.9)),
-                                tags=tuple(fact.get("tags") or ["core_context"]),
-                                # The pass re-reads every turn, so it can re-derive
-                                # a fact the anchor already holds. Dedup belongs
-                                # here, not on the capability path.
-                                dedupe=True,
-                            )
-                            persisted.append(dict(fact))
-                        extracted_facts = tuple(persisted)
-                    except Exception as exc:  # noqa: BLE001
-                        extraction_error = f"{type(exc).__name__}: {exc}"
         finally:
             self._active_turn_time = None
             self._active_meter_time = None
@@ -4284,6 +5724,241 @@ class FusedTurnRuntime:
             assistant_text=assistant_text,
             occurred_at=occurred_at,
         )
+
+        # T2' receives current claim cards for semantic maintenance. Core binds
+        # evidence to this turn and validates exact target revision/domain/owner.
+        if self.durable_fact_extractor is not None and assistant_text.strip():
+            self._active_turn_time = occurred_at
+            self._active_meter_time = occurred_at
+            self._active_session_id = session
+            try:
+                self.index.catch_up()
+                current_claims = []
+                cutoff_store = self._cutoff_store(occurred_at)
+                for claim_index, item in enumerate(self._ai_world_reader(occurred_at).current(
+                    domains=(AIWorldDomain.USER_UNDERSTANDING,
+                             AIWorldDomain.RELATIONSHIP, AIWorldDomain.SELF),
+                    limit=200,
+                )):
+                    claim_payload = cutoff_store.get_payload(
+                        item.object_id,
+                        revision=item.revision,
+                    )
+                    evidence_context = (
+                        self._t2_claim_evidence_context(
+                            claim_payload,
+                            store=cutoff_store,
+                        )
+                        if claim_index < 24
+                        else {"support_evidence": [], "counter_evidence": [], "context_evidence": []}
+                    )
+                    current_claims.append({
+                        "object_id": item.object_id,
+                        "revision": item.revision,
+                        "domain": item.domain.value,
+                        "subject_id": item.subject_id,
+                        "dimension": item.dimension,
+                        "statement": item.statement,
+                        "scope_key": item.scope_key,
+                        "confidence": item.confidence,
+                        "tags": list(item.tags),
+                        "knowledge_state": item.knowledge_state.value,
+                        "claim_type": item.claim_type.value,
+                        "valid_time": item.valid_time.model_dump(mode="json"),
+                        "unknown_items": list(item.unknown_items),
+                        **evidence_context,
+                    })
+                if self._durable_extractor_accepts_current_claims:
+                    raw_facts = self.durable_fact_extractor(
+                        user_input, assistant_text, current_claims=current_claims
+                    )
+                else:
+                    raw_facts = self.durable_fact_extractor(user_input, assistant_text)
+                current_by_ref = {
+                    (item["object_id"], item["revision"]): item for item in current_claims
+                }
+                # Validate the entire proposal before applying any writes. This
+                # prevents a valid first action being persisted when a malformed or
+                # stale later action would otherwise fail halfway through the batch.
+                seen_targets: set[tuple[str, int]] = set()
+                allowed_actions = {"add", "keep", "revise", "retract", "uncertain"}
+                for proposed in raw_facts:
+                    if not isinstance(proposed, Mapping):
+                        raise ValueError("T2' action must be a mapping")
+                    proposed_domain = str(proposed.get("domain") or "").strip()
+                    if proposed_domain not in {
+                        AIWorldDomain.USER_UNDERSTANDING.value,
+                        AIWorldDomain.RELATIONSHIP.value,
+                        AIWorldDomain.SELF.value,
+                    }:
+                        raise ValueError("T2' action has an unsupported memory domain")
+                    proposed_action = str(proposed.get("action") or "add").strip().lower()
+                    if proposed_action not in allowed_actions:
+                        raise ValueError(f"unsupported T2' action {proposed_action!r}")
+                    if proposed_action == "add":
+                        if not str(proposed.get("statement") or "").strip():
+                            raise ValueError("T2' add action requires a non-blank statement")
+                        try:
+                            confidence = float(proposed.get("confidence", 0.9))
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("T2' add confidence must be numeric") from exc
+                        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                            raise ValueError("T2' add confidence must be between 0 and 1")
+                        tags = proposed.get("tags") or ["core_context"]
+                        if (
+                            not isinstance(tags, Sequence)
+                            or isinstance(tags, (str, bytes))
+                            or any(not isinstance(tag, str) or not tag.strip() for tag in tags)
+                        ):
+                            raise ValueError("T2' add tags must be a sequence of non-blank strings")
+                        continue
+                    if proposed_action == "uncertain":
+                        if not str(proposed.get("reason") or "").strip():
+                            raise ValueError("T2' uncertain action requires a reason")
+                        continue
+
+                    proposed_ref = proposed.get("target_ref")
+                    if not isinstance(proposed_ref, Mapping):
+                        raise ValueError("T2' maintenance action lacks exact target_ref")
+                    proposed_id = str(proposed_ref.get("object_id") or "")
+                    proposed_revision = proposed_ref.get("revision")
+                    if (
+                        not proposed_id
+                        or not isinstance(proposed_revision, int)
+                        or isinstance(proposed_revision, bool)
+                        or proposed_revision < 1
+                    ):
+                        raise ValueError("T2' target_ref is invalid")
+                    target_key = (proposed_id, proposed_revision)
+                    if target_key in seen_targets:
+                        raise ValueError(
+                            "T2' emitted multiple maintenance actions for one Claim revision"
+                        )
+                    seen_targets.add(target_key)
+
+                    candidate = current_by_ref.get(target_key)
+                    if candidate is None or candidate["domain"] != proposed_domain:
+                        raise ValueError(
+                            "T2' target is not a supplied current claim in this domain"
+                        )
+                    latest = self.store.get_payload(proposed_id)
+                    metadata = latest.get("metadata")
+                    if (
+                        int(latest.get("revision") or 0) != proposed_revision
+                        or not isinstance(metadata, Mapping)
+                        or metadata.get("ai_world") is not True
+                        or metadata.get("ai_domain") != proposed_domain
+                        or latest.get("subject_id") != candidate["subject_id"]
+                    ):
+                        raise ValueError(
+                            "T2' target revision/owner/domain changed before write"
+                        )
+                    if not str(proposed.get("reason") or "").strip():
+                        raise ValueError("T2' maintenance action requires reason")
+                    if proposed_action == "revise":
+                        if not str(proposed.get("replacement_statement") or "").strip():
+                            raise ValueError("T2' revise requires replacement_statement")
+                        try:
+                            confidence = float(proposed.get("confidence", candidate["confidence"]))
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("T2' revise confidence must be numeric") from exc
+                        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                            raise ValueError("T2' revise confidence must be between 0 and 1")
+                persisted: list[dict[str, Any]] = []
+                for fact in raw_facts:
+                    if not isinstance(fact, Mapping):
+                        continue
+                    domain = str(fact.get("domain") or "").strip()
+                    if domain not in {
+                        AIWorldDomain.USER_UNDERSTANDING.value,
+                        AIWorldDomain.RELATIONSHIP.value, AIWorldDomain.SELF.value,
+                    }:
+                        continue
+                    action = str(fact.get("action") or "add").strip().lower()
+                    evidence_refs = [{"object_id": user_commit.observation_id, "revision": 1}]
+                    if domain in {AIWorldDomain.RELATIONSHIP.value, AIWorldDomain.SELF.value}:
+                        evidence_refs.append({
+                            "object_id": assistant_commit.observation_id, "revision": 1
+                        })
+                    if action == "add":
+                        receipt = self._commit_ai_world_claim(
+                            domain=domain, statement=str(fact.get("statement") or ""),
+                            evidence_refs=evidence_refs,
+                            confidence=float(fact.get("confidence", 0.9)),
+                            tags=tuple(fact.get("tags") or ["core_context"]), dedupe=True,
+                        )
+                        claim = receipt.get("claim")
+                        claim_id = (
+                            claim.get("claim_id")
+                            if isinstance(claim, Mapping)
+                            else receipt.get("matched_object_id")
+                        )
+                        persisted.append({
+                            **receipt,
+                            "action": "add",
+                            "claim_id": claim_id,
+                            "matched_object_id": receipt.get("matched_object_id"),
+                        })
+                        continue
+                    if action in {"keep", "revise", "retract"}:
+                        target_ref = fact.get("target_ref")
+                        if not isinstance(target_ref, Mapping):
+                            raise ValueError("T2' action lacks exact target_ref")
+                        target_id = str(target_ref.get("object_id") or "")
+                        target_revision = target_ref.get("revision")
+                        if (not target_id or not isinstance(target_revision, int)
+                                or isinstance(target_revision, bool)):
+                            raise ValueError("T2' target_ref is invalid")
+                        candidate = current_by_ref.get((target_id, target_revision))
+                        if candidate is None or candidate["domain"] != domain:
+                            raise ValueError("T2' target is not a supplied current claim in this domain")
+                        latest = self.store.get_payload(target_id)
+                        metadata = latest.get("metadata")
+                        if (int(latest.get("revision") or 0) != target_revision
+                                or not isinstance(metadata, Mapping)
+                                or metadata.get("ai_world") is not True
+                                or metadata.get("ai_domain") != domain
+                                or latest.get("subject_id") != candidate["subject_id"]):
+                            raise ValueError("T2' target revision/owner/domain changed before write")
+                        reason = str(fact.get("reason") or "").strip()
+                        if not reason:
+                            raise ValueError("T2' action requires reason")
+                        exact = {"object_id": target_id, "revision": target_revision}
+                        if action == "keep":
+                            persisted.append({"action": "keep", "domain": domain,
+                                              "target_ref": exact, "duplicate": True,
+                                              "reason": reason})
+                        elif action == "revise":
+                            replacement = str(fact.get("replacement_statement") or "").strip()
+                            if not replacement:
+                                raise ValueError("T2' revise requires replacement_statement")
+                            persisted.append({"action": "revise", "domain": domain,
+                                "target_ref": exact, "duplicate": False,
+                                "revision": self._revise_claim(
+                                    target_ref=exact, reason=reason, evidence_refs=evidence_refs,
+                                    replacement_content=replacement,
+                                    confidence=float(fact.get("confidence", candidate["confidence"])),
+                                )})
+                        else:
+                            persisted.append({"action": "retract", "domain": domain,
+                                "target_ref": exact, "duplicate": False,
+                                "revision": self._retract_claim(
+                                    target_ref=exact, reason=reason, evidence_refs=evidence_refs
+                                )})
+                        continue
+                    if action == "uncertain":
+                        persisted.append({"action": "uncertain", "domain": domain,
+                                          "reason": str(fact.get("reason") or "insufficient evidence")})
+                        continue
+                    raise ValueError(f"unsupported T2' action {action!r}")
+                extracted_facts = tuple(persisted)
+            except Exception as exc:  # noqa: BLE001
+                extraction_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self._active_turn_time = None
+                self._active_meter_time = None
+                self._active_session_id = None
+
         commit = ConversationCommit(
             world_revision=assistant_commit.world_revision,
             user_observation_id=user_commit.observation_id,
@@ -4371,6 +6046,83 @@ class FusedTurnRuntime:
 
 
 
+    def _c14_wake_summaries_are_operational(self, wake: Any) -> bool:
+        """Check every pinned Summary before dispatching a queued C14 Wake.
+
+        Direct C14 Wakes carry one summary_ref. C14 AttentionBundles carry the
+        same pointer on each member. Historical summaries remain readable; this
+        gate only stops stale queued work from invoking the Resident after its
+        registered dimension has left an operational lifecycle.
+        """
+        if wake.wake_source is WakeSource.COGNITIVE_DERIVATION:
+            raw_refs = [wake.metadata.get("summary_ref")]
+        elif wake.wake_source is WakeSource.ATTENTION_BUNDLE:
+            bundle = wake.metadata.get("attention_bundle")
+            if not isinstance(bundle, Mapping):
+                return True
+            if bundle.get("execution_contract") != AttentionRouter.C14_EXECUTION_CONTRACT:
+                return True
+            members = bundle.get("members")
+            if not isinstance(members, list) or not members:
+                return False
+            raw_refs = []
+            for member in members:
+                if not isinstance(member, Mapping):
+                    return False
+                if member.get("wake_source") != WakeSource.COGNITIVE_DERIVATION.value:
+                    return False
+                raw_refs.append(member.get("summary_ref"))
+        else:
+            return True
+
+        for raw_ref in raw_refs:
+            if not isinstance(raw_ref, Mapping):
+                return False
+            try:
+                summary_ref = ObjectRef.model_validate(raw_ref)
+                if summary_ref.revision is None:
+                    return False
+                summary_payload = self.store.get_payload(
+                    summary_ref.object_id,
+                    revision=summary_ref.revision,
+                )
+            except (StoreError, TypeError, ValueError):
+                return False
+            if (
+                summary_payload.get("object_type") != ObjectType.SUMMARY.value
+                or str(summary_payload.get("subject_id") or "") != str(wake.subject_id)
+            ):
+                return False
+
+            owner_scheduler = CognitiveDerivationScheduler(
+                store=self.store,
+                index=self.index,
+                wake_bus=self._wake_bus_for_subject(str(wake.subject_id)),
+                subject_id=str(wake.subject_id),
+                allowed_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+                evidence_policy=self.evidence_policy,
+            )
+            summary, _reason = owner_scheduler._current_eligible_summary(summary_ref)
+            if summary is None:
+                return False
+        return True
+
+    def _wake_bus_for_subject(self, subject_id: str) -> WakeBus:
+        bus = self._wake_buses.get(str(subject_id))
+        if bus is None:
+            raise ValueError(
+                f"Wake owner is outside the runtime's private World scope: {subject_id!r}"
+            )
+        return bus
+
+    def _attention_router_for_subject(self, subject_id: str) -> AttentionRouter:
+        router = self._attention_routers.get(str(subject_id))
+        if router is None:
+            raise ValueError(
+                f"Wake owner is outside the runtime's private World scope: {subject_id!r}"
+            )
+        return router
+
     def dispatch_next_pending_wake(
         self,
         *,
@@ -4378,25 +6130,32 @@ class FusedTurnRuntime:
         step0: Step0GateInput | None = None,
         token_budget: int | None = None,
     ) -> WakeDispatchRunResult | None:
-        """Advance mechanical timers and dispatch one eligible Resident Wake.
-
-        This is the runtime-facing attention scheduler entrypoint. It expires stale
-        watches, materializes due Task Wakes, then chooses exactly one pending Wake.
-        REVIEW_QUEUE and conversation turns are intentionally excluded.
-        """
-
+        """Advance due work and dispatch the highest-priority owner-scoped Wake."""
         self.attention_watches.expire_due(now=now)
         self.execution_world.wake_due_tasks(now=now)
 
-        wake = self.attention_router.next_dispatchable(
-            now=now,
-            background_batch_window_seconds=(
-                self.attention_scheduling_policy.background_batch_window_seconds
+        candidates = [
+            wake
+            for router in self._attention_routers.values()
+            if (wake := router.next_dispatchable(
+                now=now,
+                background_batch_window_seconds=(
+                    self.attention_scheduling_policy.background_batch_window_seconds
+                ),
+            )) is not None
+        ]
+        if not candidates:
+            return None
+        # Compare candidates across owners without merging their private Wakes.
+        # run_wake will apply batching only within the selected owner's router.
+        wake = min(
+            candidates,
+            key=lambda item: (
+                -item.priority,
+                as_utc(item.first_hit_at, "first_hit_at"),
+                item.object_id,
             ),
         )
-        if wake is None:
-            return None
-
         return self.run_wake(
             wake_ref=ObjectRef(
                 object_id=wake.object_id,
@@ -4440,9 +6199,12 @@ class FusedTurnRuntime:
         )
         if exact_payload.get("object_type") != "wake":
             raise ValueError("wake_ref must point to a Wake object")
+        wake_owner = str(exact_payload.get("subject_id") or "")
+        wake_bus = self._wake_bus_for_subject(wake_owner)
+        attention_router = self._attention_router_for_subject(wake_owner)
 
-        initial_wake = self.wake_bus.current_wake(ref.object_id)
-        initial_attention_class = self.wake_bus.attention_class_for_wake(
+        initial_wake = wake_bus.current_wake(ref.object_id)
+        initial_attention_class = wake_bus.attention_class_for_wake(
             initial_wake
         )
         bundle_excluded_sources = {
@@ -4456,7 +6218,7 @@ class FusedTurnRuntime:
             and initial_wake.wake_source not in bundle_excluded_sources
             and initial_attention_class is AttentionClass.BACKGROUND
         ):
-            bundle = self.attention_router.bundle_pending(
+            bundle = attention_router.bundle_pending(
                 now=now,
                 window_seconds=(
                     self.attention_scheduling_policy.background_batch_window_seconds
@@ -4473,7 +6235,7 @@ class FusedTurnRuntime:
                     revision=bundle.revision,
                 )
 
-        wake = self.wake_bus.current_wake(ref.object_id)
+        wake = wake_bus.current_wake(ref.object_id)
         if wake.wake_source is WakeSource.PERIODIC_REVIEW:
             raise ValueError(
                 "PERIODIC_REVIEW Wake must use run_periodic_review so review anchors remain intact"
@@ -4486,7 +6248,13 @@ class FusedTurnRuntime:
         # A delivery fact may already exist if the process failed after persisting
         # the user-facing assistant output but before making the Wake terminal.
         # Recover from that durable boundary without invoking the model again.
-        persisted_delivery = self.ingestor.assistant_delivery_payload(wake.object_id)
+        # Assistant delivery observations belong to the user's interaction World.
+        # An AI-self-owned Wake must not be read through the user-scoped ingestor.
+        persisted_delivery = (
+            self.ingestor.assistant_delivery_payload(wake.object_id)
+            if wake_owner == self.subject_id
+            else None
+        )
         if persisted_delivery is not None:
             metadata = persisted_delivery.get("metadata")
             if not isinstance(metadata, Mapping):
@@ -4528,7 +6296,7 @@ class FusedTurnRuntime:
                 )
 
             if wake.wake_state.value == "running":
-                recovered_wake = self.wake_bus.complete(
+                recovered_wake = wake_bus.complete(
                     wake.object_id,
                     completed_at=now,
                     termination_reason=termination_reason,
@@ -4568,7 +6336,40 @@ class FusedTurnRuntime:
                 delivery_observation_ref=delivery_observation_ref,
             )
 
-        budget_decision = self.background_budget_gate.evaluate(
+        # Revalidate all not-yet-delivered C14 work, including RUNNING wakes
+        # resumed after a crash. A persisted assistant delivery was recovered above;
+        # an unfinished wake must not execute from a Summary whose source admission
+        # changed while the process was down.
+        if (
+            wake.wake_state.value in {"new", "queued", "running"}
+            and not self._c14_wake_summaries_are_operational(wake)
+        ):
+            lifecycle_gate = wake_bus.evaluate_step0(
+                wake,
+                Step0GateInput(
+                    cognition_allowed=False,
+                    reasons=("c14_summary_dimension_not_operational",),
+                ),
+            )
+            suppressed = wake_bus.suppress(
+                wake.object_id,
+                suppressed_at=now,
+                step0=lifecycle_gate,
+            )
+            return WakeDispatchRunResult(
+                wake_ref=ObjectRef(
+                    object_id=suppressed.wake_id,
+                    revision=suppressed.revision,
+                ),
+                runtime=None,
+                context=None,
+                step0=lifecycle_gate,
+                wake=suppressed,
+                delivery_response=None,
+                delivery_suppressed=True,
+            )
+
+        budget_decision = self._background_budget_gate_for_subject(wake_owner).evaluate(
             wake,
             now=now,
             max_model_rounds=self.cognitive_runtime.max_tool_rounds + 1,
@@ -4592,7 +6393,7 @@ class FusedTurnRuntime:
                 }
             )
 
-        gate_result = self.wake_bus.evaluate_step0(wake, effective_step0)
+        gate_result = wake_bus.evaluate_step0(wake, effective_step0)
         if not gate_result.model_allowed:
             if wake.wake_state.value == "running" and not budget_decision.hard_deny:
                 terminal = WakeStateReceipt(
@@ -4603,13 +6404,13 @@ class FusedTurnRuntime:
                 )
             else:
                 terminal = (
-                    self.wake_bus.suppress(
+                    wake_bus.suppress(
                         wake.object_id,
                         suppressed_at=now,
                         step0=gate_result,
                     )
                     if budget_decision.hard_deny
-                    else self.wake_bus.defer(
+                    else wake_bus.defer(
                         wake.object_id,
                         deferred_at=now,
                         step0=gate_result,
@@ -4631,10 +6432,12 @@ class FusedTurnRuntime:
         model_round_offset = self._background_model_round_offset(
             wake_id=wake.object_id,
             metadata=wake.metadata,
+            subject_id=wake_owner,
         )
         exact_response = self._pending_exact_response(
             work_kind="wake",
             work_id=wake.object_id,
+            subject_id=wake_owner,
         )
         recovered_attempt: BackgroundModelAttempt | None = None
         if exact_response is not None:
@@ -4652,6 +6455,7 @@ class FusedTurnRuntime:
             wake_reason=wake.wake_source.value,
             now=now,
             model_round_offset=model_round_offset,
+            subject_id=wake_owner,
         )
         claim_metadata = budget_decision.reservation_metadata()
         if wake.metadata.get("background_model_attempt_protocol") != "v1":
@@ -4659,7 +6463,7 @@ class FusedTurnRuntime:
                 **claim_metadata,
                 "background_model_attempt_protocol": "v1",
             }
-        claimed = self.wake_bus.claim(
+        claimed = wake_bus.claim(
             wake.object_id,
             started_at=now,
             expected_world_revision=(
@@ -4669,7 +6473,7 @@ class FusedTurnRuntime:
             ),
             metadata_update=claim_metadata,
         )
-        running = self.wake_bus.current_wake(claimed.wake_id)
+        running = wake_bus.current_wake(claimed.wake_id)
         running_ref = ObjectRef(
             object_id=running.object_id,
             revision=running.revision,
@@ -4789,7 +6593,7 @@ class FusedTurnRuntime:
             "effective_wake_source": effective_wake_source.value,
             "rule_id": running.rule_id,
             "priority": running.priority,
-            "attention_class": self.wake_bus.attention_class_for_wake(
+            "attention_class": wake_bus.attention_class_for_wake(
                 running
             ).value,
             "dedupe_key": running.dedupe_key,
@@ -5035,6 +6839,7 @@ class FusedTurnRuntime:
 
         delivery_allowed = (
             gate_result.delivery_allowed
+            and wake_owner == self.subject_id
             and effective_wake_source is not WakeSource.COGNITIVE_DERIVATION
         )
         delivery_response = (
@@ -5077,7 +6882,7 @@ class FusedTurnRuntime:
             self.index.catch_up()
 
         if runtime_incomplete:
-            completed = self.wake_bus.requeue_runtime_incomplete(
+            completed = wake_bus.requeue_runtime_incomplete(
                 running.object_id,
                 requeued_at=now,
                 termination_reason=runtime_result.termination_reason,
@@ -5091,7 +6896,7 @@ class FusedTurnRuntime:
                 step0_state=gate_result.state,
             )
         else:
-            completed = self.wake_bus.complete(
+            completed = wake_bus.complete(
                 running.object_id,
                 completed_at=now,
                 termination_reason=runtime_result.termination_reason,

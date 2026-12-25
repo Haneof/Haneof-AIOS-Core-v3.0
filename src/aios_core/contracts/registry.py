@@ -20,6 +20,7 @@ from .models import (
     EventAnchor,
     EvidenceSet,
     Goal,
+    GarbageReviewCandidate,
     LifeChapter,
     NarrativeSegment,
     Observation,
@@ -56,6 +57,7 @@ CANONICAL_WORLD_OBJECT_MODELS: Mapping[ObjectType, type[WorldObject]] = MappingP
     ObjectType.OUTCOME: Outcome,
     ObjectType.OPERATION_EXPERIENCE: OperationExperience,
     ObjectType.TOOL_PROPOSAL: ToolProposal,
+    ObjectType.GARBAGE_REVIEW_CANDIDATE: GarbageReviewCandidate,
     # --- R4 修改案（M0-023~028）候选契约 ---
     ObjectType.PREDICTION: Prediction,
     ObjectType.LIFE_CHAPTER: LifeChapter,

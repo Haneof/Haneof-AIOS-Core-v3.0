@@ -34,6 +34,108 @@ SECRET_PATTERNS = [
 TRAILER_RE = re.compile(r"^Authorized-Task:\s*(\S+)\s*$", re.MULTILINE)
 
 
+SCOPE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])("
+    r"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)?/?"
+    r"|[A-Za-z0-9_.-]+\.(?:py|toml|yml|yaml|json|md|txt)"
+    r")"
+)
+EXACT_SCOPE_PATTERNS = (
+    re.compile(r"Exact protected implementation scope[^:]*:\s*(.*)", re.IGNORECASE),
+    re.compile(r"Exact scope:\s*(.*)", re.IGNORECASE),
+    re.compile(r"exactly two protected files:\s*(.*)", re.IGNORECASE),
+)
+PROTECTED_SCOPE_PATTERNS = (
+    re.compile(r"Protected paths?(?: are limited to| is limited to|:)\s*(.*)", re.IGNORECASE),
+    re.compile(r"Protected-path scope(?: is limited to|:)\s*(.*)", re.IGNORECASE),
+)
+GENERAL_SCOPE_PATTERNS = (
+    re.compile(r"Scope is limited to\s*(.*)", re.IGNORECASE),
+    re.compile(r"\bScope:\s*(.*)", re.IGNORECASE),
+    re.compile(r"修复范围(?:限定为|:)\s*(.*)"),
+)
+
+
+def _scope_paths_from_text(text: str, patterns: tuple[re.Pattern[str], ...]) -> set[str]:
+    paths: set[str] = set()
+    for line in text.splitlines():
+        for pattern in patterns:
+            match = pattern.search(line)
+            if match is None:
+                continue
+            value = re.split(
+                r"\b(?:out of scope|explicitly excluded|remain unchanged)\b",
+                match.group(1),
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0]
+            for path_match in SCOPE_PATH_RE.finditer(value):
+                path = path_match.group(1).strip().rstrip(".,;:)]}")
+                if path:
+                    paths.add(path)
+            break
+    return paths
+
+
+def _task_board_sections(board_text: str, task_id: str) -> list[str]:
+    headings = list(re.finditer(r"(?m)^##\s+.*$", board_text))
+    if not headings:
+        return [board_text] if task_id in board_text else []
+    sections: list[str] = []
+    for index, heading in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(board_text)
+        section = board_text[heading.start():end]
+        if task_id in section:
+            sections.append(section)
+    return sections
+
+
+def load_task_file_scopes(repo: Path, baseline: dict, registered_tasks: set[str]) -> dict[str, set[str]]:
+    """Load explicit dispatch scopes; task registration alone grants no file authority."""
+    scopes: dict[str, set[str]] = {}
+    raw_scopes = baseline.get("task_scopes", {})
+    if isinstance(raw_scopes, dict):
+        for task_id, declared in raw_scopes.items():
+            if task_id not in registered_tasks:
+                continue
+            values = [declared] if isinstance(declared, str) else declared
+            if not isinstance(values, list):
+                continue
+            clean = {
+                str(value).strip().strip(chr(96)).rstrip(".,;:)]}")
+                for value in values
+                if isinstance(value, str) and str(value).strip()
+            }
+            if clean:
+                scopes[task_id] = clean
+    try:
+        board_text = (repo / "governance" / "AIOS_SINGLE_WINDOW_TASK_BOARD.md").read_text(encoding="utf-8")
+    except OSError:
+        board_text = ""
+    notes = baseline.get("notes", [])
+    if not isinstance(notes, list):
+        notes = []
+    for task_id in registered_tasks:
+        if task_id in scopes:
+            continue
+        sources = [note for note in notes if isinstance(note, str) and task_id in note]
+        sources.extend(_task_board_sections(board_text, task_id))
+        for patterns in (EXACT_SCOPE_PATTERNS, PROTECTED_SCOPE_PATTERNS, GENERAL_SCOPE_PATTERNS):
+            extracted: set[str] = set()
+            for source in sources:
+                extracted.update(_scope_paths_from_text(source, patterns))
+            if extracted:
+                scopes[task_id] = extracted
+                break
+    return scopes
+
+
+def _task_scope_allows(path: str, declared_paths: set[str]) -> bool:
+    return any(path.startswith(scope) if scope.endswith("/") else path == scope for scope in declared_paths)
+
+
+
+
 def run_git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
@@ -154,39 +256,65 @@ def main() -> int:
     files = changed_files(repo, pinned, args.head)
     commits = commits_in_range(repo, pinned, args.head)
 
-    # 逐提交 + 逐路径授权：只有「带 Authorized-Task trailer 且触碰该路径」的提交
-    # 才能授权该路径的变更；区间内其他提交的 trailer 不能跨路径放行。
-    authorized_tasks_by_path: dict[str, set[str]] = {}
-    for _sha, body, commit_files in commits:
-        tasks = TRAILER_RE.findall(body)
-        if not tasks:
-            continue
-        for path in commit_files:
-            authorized_tasks_by_path.setdefault(path, set()).update(tasks)
-
-    authorized_tasks: set[str] = set()
-    for tasks in authorized_tasks_by_path.values():
-        authorized_tasks.update(tasks)
-
+    task_file_scopes = load_task_file_scopes(repo, baseline, expected_tasks)
     unauthorized: list[dict] = []
-    authorized: list[dict] = []
+    authorized_details: list[dict] = []
     governance_only: list[str] = []
+    registered_tasks_found: set[str] = set()
+    protected_paths_seen: set[str] = set()
+
+    # Validate every commit/path pair independently; no trailer can cross-authorize commits.
+    for commit_sha, body, commit_files in commits:
+        commit_tasks = sorted(set(TRAILER_RE.findall(body)))
+        registered_commit_tasks = [task_id for task_id in commit_tasks if task_id in expected_tasks]
+        registered_tasks_found.update(registered_commit_tasks)
+        for path in sorted(set(commit_files)):
+            if match_prefix(path, protected) is None:
+                continue
+            protected_paths_seen.add(path)
+            entry = {"commit_sha": commit_sha, "file": path, "task_ids": commit_tasks, "reason": None}
+            if not require_trailer:
+                authorized_details.append(entry)
+                continue
+            if not commit_tasks:
+                entry["reason"] = "missing Authorized-Task trailer on this commit"
+                unauthorized.append(entry)
+                continue
+            if not registered_commit_tasks:
+                entry["reason"] = "commit trailer contains no task ID registered in baseline.task_id"
+                unauthorized.append(entry)
+                continue
+            matching_tasks = [
+                task_id for task_id in registered_commit_tasks
+                if _task_scope_allows(path, task_file_scopes.get(task_id, set()))
+            ]
+            if matching_tasks:
+                entry["authorized_task"] = matching_tasks[0]
+                authorized_details.append(entry)
+                continue
+            missing_scope = [task_id for task_id in registered_commit_tasks if not task_file_scopes.get(task_id)]
+            if missing_scope:
+                entry["reason"] = (
+                    "registered task has no explicit file scope (fail-closed): " + ", ".join(missing_scope)
+                )
+                entry["missing_scope_tasks"] = missing_scope
+            else:
+                entry["reason"] = "changed path is outside every registered trailer task's declared file scope"
+                entry["declared_task_scopes"] = {
+                    task_id: sorted(task_file_scopes[task_id]) for task_id in registered_commit_tasks
+                }
+            unauthorized.append(entry)
 
     for path in files:
         if match_prefix(path, protected) is None:
             governance_only.append(path)
-            continue
-        entry = {"file": path, "reason": None}
-        path_tasks = authorized_tasks_by_path.get(path, set())
-        if require_trailer and not (expected_tasks & path_tasks):
-            entry["reason"] = (
-                f"no authorized task ({sorted(expected_tasks)}) declared via "
-                f"'Authorized-Task' in any commit touching this path "
-                f"({pinned[:7]}..{args.head})"
-            )
-            unauthorized.append(entry)
-        else:
-            authorized.append(entry)
+        elif path not in protected_paths_seen:
+            unauthorized.append({
+                "commit_sha": None, "file": path, "task_ids": [],
+                "reason": "no per-commit file metadata found for protected path (fail-closed)",
+            })
+    authorized_paths = sorted({entry["file"] for entry in authorized_details})
+    authorized_tasks = sorted(registered_tasks_found)
 
     secrets = scan_secrets(repo, files, args.head, scan_prefixes, allowlist)
 
@@ -197,8 +325,10 @@ def main() -> int:
         "authorized_tasks_found": sorted(authorized_tasks),
         "total_changed_files": len(files),
         "governance_only_changes": len(governance_only),
-        "authorized_protected_changes": [e["file"] for e in authorized],
+        "authorized_protected_changes": authorized_paths,
+        "authorized_protected_change_details": authorized_details,
         "unauthorized_protected_changes": unauthorized,
+        "task_file_scopes": {task_id: sorted(paths) for task_id, paths in sorted(task_file_scopes.items())},
         "secret_findings": secrets,
         "verdict": "PASS" if not unauthorized and not secrets else "FAIL",
     }
@@ -212,15 +342,20 @@ def main() -> int:
     print(f"pinned_sha        : {pinned}")
     print(f"head              : {report['head']}")
     print(f"expected task     : {task_id}")
-    print(f"tasks found       : {sorted(authorized_tasks) or '(none)'}")
+    print(f"tasks found       : {authorized_tasks or '(none)'}")
+    print(f"scoped tasks      : {sorted(task_file_scopes) or '(none)'}")
     print(f"changed files     : {len(files)} (governance-only: {len(governance_only)})")
-    print(f"protected changes : {len(authorized) + len(unauthorized)} (authorized: {len(authorized)})")
+    print(
+        f"protected commit/path changes : {len(authorized_details) + len(unauthorized)} "
+        f"(authorized: {len(authorized_details)})"
+    )
     print("-" * 68)
 
     if unauthorized:
         print("[FAIL] 未授权的受保护路径变更：")
         for entry in unauthorized:
-            print(f"  - {entry['file']}  ({entry['reason']})")
+            commit_label = (entry["commit_sha"] or "UNKNOWN")[:12]
+            print(f"  - {commit_label} {entry['file']}  ({entry['reason']})")
     else:
         print("[OK] 受保护路径无未授权变更")
 

@@ -35,9 +35,10 @@ already applies.
 
 from __future__ import annotations
 
+import inspect
 import os
 import urllib.parse
-from typing import Final
+from typing import Any, Callable, Final, Mapping, Sequence
 
 from aios_core.runtime.cognitive_runtime import ModelDirective, ModelHandler, RuntimeSnapshot
 from aios_core.runtime.grok_provider import (
@@ -161,13 +162,91 @@ def build_handler(
 _cached: ModelHandler | None = None
 
 
-def handler(snapshot: RuntimeSnapshot) -> ModelDirective:
-    """Headless entry point: ``--model-handler aios_core.runtime.live_handler:handler``."""
-
+def _cached_handler() -> ModelHandler:
     global _cached
     if _cached is None:
         _cached = build_handler()
-    return _cached(snapshot)
+    return _cached
+
+
+def handler(snapshot: RuntimeSnapshot) -> ModelDirective:
+    """Headless entry point: ``--model-handler aios_core.runtime.live_handler:handler``."""
+
+    return _cached_handler()(snapshot)
+
+
+def _review_garbage_candidate(candidate: Mapping[str, Any]) -> dict[str, str]:
+    """Forward second-pass semantic review through the cached live provider."""
+
+    reviewer = getattr(_cached_handler(), "review_garbage_candidate", None)
+    if not callable(reviewer):
+        raise RuntimeError(
+            "configured live model handler does not expose review_garbage_candidate"
+        )
+    return reviewer(candidate)
+
+
+def _summarize_dimension(prepared: object) -> str:
+    """Forward dimension summarization through the cached live provider."""
+
+    summarizer = getattr(_cached_handler(), "summarize_dimension", None)
+    if not callable(summarizer):
+        raise RuntimeError(
+            "configured live model handler does not expose summarize_dimension"
+        )
+    return summarizer(prepared)
+
+
+def _extract_durable_facts(
+    user_input: str,
+    assistant_text: str,
+    *,
+    current_claims: Sequence[Mapping[str, object]] = (),
+) -> list[dict[str, object]]:
+    """Forward T2' extraction and current claim cards through the CLI wrapper."""
+
+    extractor = getattr(_cached_handler(), "extract_durable_facts", None)
+    if not callable(extractor):
+        raise RuntimeError(
+            "configured live model handler does not expose extract_durable_facts"
+        )
+    # New providers may consume current Claim cards, while older provider
+    # adapters intentionally expose the original two-positional-argument
+    # contract. Inspect the callable rather than catching TypeError, so a
+    # TypeError raised inside provider logic is never mistaken for an old API.
+    try:
+        parameters = inspect.signature(extractor).parameters.values()
+        accepts_current_claims = any(
+            parameter.name == "current_claims"
+            or parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+    except (TypeError, ValueError):
+        # Some opaque extension callables do not expose a signature. Preserve
+        # the richer contract for those; any genuine call error must propagate.
+        accepts_current_claims = True
+
+    if accepts_current_claims:
+        return extractor(
+            user_input, assistant_text, current_claims=current_claims
+        )
+    return extractor(user_input, assistant_text)
+
+
+# HeadlessCore discovers optional T2' functionality on the configured callable.
+# Preserve the provider capability across this module-level cached wrapper.
+handler.extract_durable_facts = _extract_durable_facts  # type: ignore[attr-defined]
+handler.summarize_dimension = _summarize_dimension  # type: ignore[attr-defined]
+
+
+def _set_model_call_recorder(recorder: Callable[..., None] | None) -> None:
+    setter = getattr(_cached_handler(), "set_model_call_recorder", None)
+    if callable(setter):
+        setter(recorder)
+
+
+handler.set_model_call_recorder = _set_model_call_recorder  # type: ignore[attr-defined]
+handler.review_garbage_candidate = _review_garbage_candidate  # type: ignore[attr-defined]
 
 
 def reset_handler_cache() -> None:

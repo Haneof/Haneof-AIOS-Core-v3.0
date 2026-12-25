@@ -5,16 +5,60 @@ on:
     branches: [main]
     paths:
       - "src/aios_core/contracts/models.py"
+      - "src/aios_core/cognition/ai_self.py"
+      - "src/aios_core/curves/**"
+      - "src/aios_core/cleaning/**"
+      - "src/aios_core/revision/**"
+      - "src/aios_core/headless/core.py"
+      - "src/aios_core/ingest/reality.py"
+      - "src/aios_core/ingest/multimodal_edge.py"
+      - "src/aios_core/ingest/sensor_pipeline.py"
       - "src/aios_core/query/search.py"
+      - "src/aios_core/runtime/turn_runtime.py"
       - "src/aios_core/summaries/**"
+      - "src/aios_core/storage/**"
+      - "tests/unit/test_store.py"
+      - "tests/ingest/test_sensor_pipeline.py"
+      - "tests/integration/test_core_headless.py"
       - "tests/integration/test_v3_dimension_summary.py"
+      - "tests/integration/test_v3_reality_ingest.py"
+      - "tests/integration/test_v3_conversation_world_ingest.py"
+      - "tests/integration/test_v3_sensor_dimension_summary.py"
+      - "tests/integration/test_v3_garbage_review.py"
+      - "tests/integration/test_v3_daily_digest.py"
+      - "tests/cognition/test_ai_self.py"
+      - "tests/runtime/test_durable_fact_extraction.py"
+      - "tests/runtime/test_dimension_summary_metering.py"
       - ".github/workflows/dimension-summary.yml"
   pull_request:
     paths:
       - "src/aios_core/contracts/models.py"
+      - "src/aios_core/cognition/ai_self.py"
+      - "src/aios_core/curves/**"
+      - "tests/curves/test_dimension_curve.py"
+      - "src/aios_core/cleaning/**"
+      - "src/aios_core/revision/**"
+      - "src/aios_core/headless/core.py"
+      - "src/aios_core/ingest/reality.py"
+      - "src/aios_core/ingest/multimodal_edge.py"
+      - "tests/integration/test_v3_reality_ingest.py"
+      - "tests/integration/test_v3_conversation_world_ingest.py"
+      - "src/aios_core/ingest/sensor_pipeline.py"
       - "src/aios_core/query/search.py"
+      - "src/aios_core/runtime/turn_runtime.py"
       - "src/aios_core/summaries/**"
+      - "src/aios_core/storage/**"
+      - "tests/unit/test_store.py"
+      - "tests/ingest/test_sensor_pipeline.py"
+      - "tests/integration/test_core_headless.py"
       - "tests/integration/test_v3_dimension_summary.py"
+      - "tests/integration/test_v3_sensor_dimension_summary.py"
+      - "tests/integration/test_v3_garbage_review.py"
+      - "tests/integration/test_v3_daily_digest.py"
+      - "tests/cognition/test_ai_self.py"
+      - "tests/runtime/test_durable_fact_extraction.py"
+      - "tests/runtime/test_dimension_summary_metering.py"
+
 
 jobs:
   test:
@@ -28,4 +72,23 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
-      - run: pytest tests/integration/test_v3_dimension_summary.py
+      - name: Run multi-dimensional memory summary and source admission regressions
+        run: |
+          pytest -q \
+            tests/integration/test_v3_dimension_summary.py \
+            tests/integration/test_v3_reality_ingest.py \
+            tests/integration/test_v3_conversation_world_ingest.py \
+            tests/integration/test_v3_sensor_dimension_summary.py \
+            tests/integration/test_v3_daily_digest.py \
+            tests/ingest/test_sensor_pipeline.py \
+            tests/integration/test_core_headless.py \
+            tests/cognition/test_ai_self.py \
+            tests/curves/test_dimension_curve.py \
+            tests/unit/test_store.py \
+            tests/runtime/test_durable_fact_extraction.py \
+            tests/runtime/test_dimension_summary_metering.py
+
+      - name: Execute user and AI-Self semantic garbage-review regressions
+        run: |
+          pytest -q \
+            tests/integration/test_v3_garbage_review.py

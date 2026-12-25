@@ -30,6 +30,7 @@ FTS5 仍是可替换适配器（第 18 条反教条）：对外只暴露 ``co_se
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -131,6 +132,68 @@ def tokens_for(text: str) -> set[str]:
             tokens.add(run)
         tokens.update(a + b for a, b in zip(run, run[1:]))
     return tokens
+
+
+def index_texts_for(payload: dict, object_type: str) -> list[str]:
+    """Return only contract-whitelisted searchable text for one World object.
+
+    Shared by keyword and semantic projections. This is mechanical indexing,
+    not a durable write or semantic interpretation; unknown fields are ignored.
+    """
+    texts: list[str] = []
+    if object_type == "dimension_curve_point":
+        # Numeric trajectories are first-class dimension memory. Project only
+        # the declared dimension/value and a small, contract-owned rapport
+        # metadata allowlist; never dump arbitrary metadata into search.
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        dimension = metadata.get("dimension")
+        if isinstance(dimension, str) and dimension.strip():
+            texts.append(dimension.strip())
+        value = payload.get("value")
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        ):
+            texts.append(f"value {float(value):.6g}")
+        granularity = payload.get("granularity")
+        if isinstance(granularity, str) and granularity.strip():
+            texts.append(f"granularity {granularity.strip()}")
+        for key in (
+            "rapport_tier",
+            "active_promises",
+            "fulfilled_promises",
+            "fulfilment_rate",
+        ):
+            selected = metadata.get(key)
+            if isinstance(selected, str) and selected.strip():
+                texts.append(f"{key} {selected.strip()}")
+            elif (
+                isinstance(selected, (int, float))
+                and not isinstance(selected, bool)
+                and math.isfinite(float(selected))
+            ):
+                texts.append(f"{key} {float(selected):.6g}")
+    for name in _TEXT_FIELDS.get(object_type, ()):
+        value = payload.get(name)
+        if object_type == "observation" and name == "value":
+            texts.extend(_iter_projection_scalar_texts(value))
+        elif (
+            isinstance(value, list)
+            and (
+                (object_type == "tool_proposal" and name in {"use_cases", "current_limitations"})
+                or (object_type == "narrative_segment" and name == "theme_tags")
+            )
+        ):
+            texts.extend(
+                item.strip()
+                for item in value
+                if isinstance(item, str) and item.strip()
+            )
+        elif isinstance(value, str) and value.strip():
+            texts.append(value.strip())
+    return texts
 
 
 def normalize_alias(text: str) -> str:
@@ -254,6 +317,7 @@ class MindSearchHit:
     is_annotation: bool = False
     related_entity_ids: list[str] = field(default_factory=list)
     estimated_tokens: int = 0
+    retrieval_source: str = "keyword"
 
 
 @dataclass
@@ -265,6 +329,14 @@ class MindSearchPage:
     hits: list[MindSearchHit] = field(default_factory=list)
     total_estimated_tokens: int = 0
     query_intent: str = ""
+
+
+@dataclass(frozen=True)
+class PromptCardCheck:
+    """Store-backed verdict for one candidate memory card at prompt time."""
+
+    ok: bool
+    reason: str
 
 
 class WorldSearchIndex:
@@ -287,6 +359,18 @@ class WorldSearchIndex:
                 yield conn
         finally:
             conn.close()
+
+    @staticmethod
+    def _raise_index_read_failure(exc: sqlite3.Error, *, operation: str) -> None:
+        """Do not turn an unavailable search projection into an empty memory result."""
+        raise StoreError(
+            ErrorCode.STORAGE_FAILURE,
+            "search index read failed; retry recall from a rebuilt/current projection",
+            context={
+                "operation": operation,
+                "reason": "search_index_read_failure",
+            },
+        ) from exc
 
     def _ensure_schema(self) -> None:
         with self._connect() as conn:
@@ -341,8 +425,11 @@ class WorldSearchIndex:
             )
             try:
                 conn.execute("ALTER TABLE search_occurred ADD COLUMN dimension TEXT DEFAULT ''")
-            except Exception:
-                pass
+            except sqlite3.OperationalError as exc:
+                # Idempotent compatibility only: every other SQL failure (busy,
+                # locked, malformed schema, unavailable DB) must abort indexing.
+                if "duplicate column name" not in str(exc).lower():
+                    raise
 
     def drop_projection(self) -> None:
         """索引可弃（第 86.4 条：投影坏了删掉重建，不许与真相谈判）。"""
@@ -430,25 +517,7 @@ class WorldSearchIndex:
         if not isinstance(payload, dict):
             return
 
-        texts: list[str] = []
-        for name in _TEXT_FIELDS.get(object_type, ()):
-            value = payload.get(name)
-            if object_type == "observation" and name == "value":
-                texts.extend(_iter_projection_scalar_texts(value))
-            elif (
-                isinstance(value, list)
-                and (
-                    (object_type == "tool_proposal" and name in {"use_cases", "current_limitations"})
-                    or (object_type == "narrative_segment" and name == "theme_tags")
-                )
-            ):
-                texts.extend(
-                    item.strip()
-                    for item in value
-                    if isinstance(item, str) and item.strip()
-                )
-            elif isinstance(value, str) and value.strip():
-                texts.append(value.strip())
+        texts = index_texts_for(payload, object_type)
         tokens: set[str] = set()
         for text in texts:
             tokens |= tokens_for(text)
@@ -847,6 +916,326 @@ class WorldSearchIndex:
                 return False
         return True
 
+    @staticmethod
+    def _annotation_invalidates_at(
+        raw_created_at: Any,
+        cutoff: datetime | None,
+    ) -> tuple[bool, str | None]:
+        """Apply the prompt-guard invalidation rule to one annotation timestamp.
+
+        A malformed timestamp fails closed because the system cannot prove that
+        the invalidation was learned after the requested knowledge cut.
+        """
+        if cutoff is None:
+            return True, "invalidated"
+        if not isinstance(raw_created_at, str) or not raw_created_at.strip():
+            return True, "invalid_annotation_timestamp"
+        try:
+            created_at = as_utc(
+                datetime.fromisoformat(raw_created_at.replace("Z", "+00:00")),
+                "annotation_created_at",
+            )
+        except (TypeError, ValueError):
+            return True, "invalid_annotation_timestamp"
+        if created_at <= cutoff:
+            return True, "invalidated"
+        return False, None
+
+    def _invalidation_status(
+        self,
+        conn: sqlite3.Connection,
+        object_id: str,
+        *,
+        as_of: datetime | None,
+        exclude_annotation_id: str | None = None,
+    ) -> tuple[bool, str | None]:
+        sql = (
+            "SELECT created_at FROM search_annotations "
+            "WHERE target_object_id=? AND is_invalidating=1"
+        )
+        params: tuple[Any, ...] = (object_id,)
+        if exclude_annotation_id is not None:
+            sql += " AND annotation_id<>?"
+            params = (*params, exclude_annotation_id)
+        rows = conn.execute(sql, params).fetchall()
+        for row in rows:
+            invalidated, reason = self._annotation_invalidates_at(row["created_at"], as_of)
+            if invalidated:
+                return True, reason
+        return False, None
+
+    def _invalidated_object_ids(
+        self,
+        conn: sqlite3.Connection,
+        object_ids: Sequence[str],
+        *,
+        as_of: datetime | None,
+    ) -> set[str]:
+        """Batch the same knowledge-time invalidation rule used at prompt time."""
+        ids = tuple(sorted({str(value) for value in object_ids if str(value)}))
+        invalidated: set[str] = set()
+        for offset in range(0, len(ids), 400):
+            chunk = ids[offset : offset + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                "SELECT target_object_id, created_at FROM search_annotations "
+                f"WHERE is_invalidating=1 AND target_object_id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                target_id = str(row["target_object_id"])
+                is_invalid, _reason = self._annotation_invalidates_at(
+                    row["created_at"],
+                    as_of,
+                )
+                if is_invalid:
+                    invalidated.add(target_id)
+        return invalidated
+
+    def get_annotation_target_payload(
+        self,
+        annotation_id: str,
+        *,
+        as_of: datetime | None = None,
+    ) -> tuple[str, str, dict[str, Any]] | None:
+        """Resolve a projection-only annotation to its target World payload.
+
+        This is intentionally a data accessor, not an authorization decision.
+        Callers must still run check_prompt_card() and source admission before
+        exposing the annotation to a model.
+        """
+        if not isinstance(annotation_id, str) or not annotation_id.strip():
+            return None
+        try:
+            cutoff = None if as_of is None else as_utc(as_of, "as_of")
+        except (TypeError, ValueError):
+            return None
+        try:
+            with self._connect() as conn:
+                annotation = conn.execute(
+                    "SELECT target_object_id, target_object_type, created_at "
+                    "FROM search_annotations WHERE annotation_id=?",
+                    (annotation_id,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            self._raise_index_read_failure(
+                exc,
+                operation="get_annotation_target_payload",
+            )
+        if annotation is None:
+            return None
+        created_raw = annotation["created_at"]
+        if cutoff is not None:
+            if not isinstance(created_raw, str) or not created_raw.strip():
+                return None
+            try:
+                created = as_utc(
+                    datetime.fromisoformat(created_raw.replace("Z", "+00:00")),
+                    "annotation_created_at",
+                )
+            except (TypeError, ValueError):
+                return None
+            if created > cutoff:
+                return None
+        target_id = str(annotation["target_object_id"] or "").strip()
+        target_type = str(annotation["target_object_type"] or "").strip()
+        if not target_id or not target_type:
+            return None
+        try:
+            payload = self._store.get_payload(target_id, knowledge_cutoff=cutoff)
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return None
+            raise
+        if payload.get("object_type") != target_type:
+            return None
+        return target_id, target_type, payload
+
+    def check_prompt_card(
+        self,
+        object_id: str,
+        revision: int,
+        object_type: str,
+        *,
+        expected_subject_id: str | None = None,
+        allowed_subject_ids: Sequence[str] | None = None,
+        as_of: datetime | None = None,
+    ) -> PromptCardCheck:
+        """Revalidate a recalled card against World immediately before prompting.
+
+        This checks exact revision, object type, subject, activity and invalidating
+        annotations. It does not infer semantic contradictions or age-expire facts.
+        Historical turns use the same knowledge-time cutoff as recall.
+        """
+        if (
+            not isinstance(object_id, str)
+            or not object_id.strip()
+            or isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 1
+            or not isinstance(object_type, str)
+            or not object_type.strip()
+        ):
+            return PromptCardCheck(ok=False, reason="invalid_reference")
+        if expected_subject_id is not None and (
+            not isinstance(expected_subject_id, str) or not expected_subject_id.strip()
+        ):
+            return PromptCardCheck(ok=False, reason="invalid_subject")
+        subject_scope: frozenset[str] | None = None
+        if allowed_subject_ids is not None:
+            if isinstance(allowed_subject_ids, (str, bytes)):
+                return PromptCardCheck(ok=False, reason="invalid_subject")
+            try:
+                allowed_subjects = tuple(allowed_subject_ids)
+            except TypeError:
+                return PromptCardCheck(ok=False, reason="invalid_subject")
+            if not allowed_subjects or any(
+                not isinstance(item, str) or not item.strip()
+                for item in allowed_subjects
+            ):
+                return PromptCardCheck(ok=False, reason="invalid_subject")
+            subject_scope = frozenset(allowed_subjects)
+            if expected_subject_id is not None:
+                subject_scope = subject_scope.intersection({expected_subject_id})
+                if not subject_scope:
+                    return PromptCardCheck(ok=False, reason="invalid_subject")
+        elif expected_subject_id is not None:
+            subject_scope = frozenset({expected_subject_id})
+        try:
+            cutoff = None if as_of is None else as_utc(as_of, "as_of")
+        except (TypeError, ValueError):
+            return PromptCardCheck(ok=False, reason="invalid_as_of")
+
+        # Reinterpretations are projection-only rows without a World payload.
+        # Resolve target ownership and invalidating status before prompt delivery.
+        try:
+            with self._connect() as conn:
+                annotation = conn.execute(
+                    "SELECT target_object_id, target_object_type, created_at, is_invalidating "
+                    "FROM search_annotations WHERE annotation_id=?",
+                    (object_id,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            self._raise_index_read_failure(
+                exc,
+                operation="check_prompt_card.annotation_lookup",
+            )
+
+        if annotation is not None:
+            if object_type != "reinterpretation":
+                return PromptCardCheck(ok=False, reason="type_mismatch")
+            if bool(annotation["is_invalidating"]):
+                return PromptCardCheck(ok=False, reason="invalidating_annotation")
+            created_at = annotation["created_at"]
+            if cutoff is not None:
+                if not isinstance(created_at, str) or not created_at.strip():
+                    return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
+                try:
+                    created = as_utc(
+                        datetime.fromisoformat(created_at.replace("Z", "+00:00")),
+                        "annotation_created_at",
+                    )
+                except (TypeError, ValueError):
+                    return PromptCardCheck(ok=False, reason="invalid_annotation_timestamp")
+                if created > cutoff:
+                    return PromptCardCheck(ok=False, reason="not_found")
+            target_id = str(annotation["target_object_id"] or "").strip()
+            if not target_id:
+                return PromptCardCheck(ok=False, reason="invalid_annotation_target")
+            try:
+                target = self._store.get_payload(target_id, knowledge_cutoff=cutoff)
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    return PromptCardCheck(ok=False, reason="not_found")
+                raise
+            if target.get("object_type") != str(annotation["target_object_type"] or ""):
+                return PromptCardCheck(ok=False, reason="annotation_target_type_mismatch")
+            if subject_scope is not None and target.get("subject_id") not in subject_scope:
+                return PromptCardCheck(ok=False, reason="subject_mismatch")
+            # A projection-only annotation inherits the target's trust boundary.
+            # It must not survive after its target is retracted, stale, archived,
+            # pruned, tombstoned, or invalidated by a different annotation.
+            if not self._payload_visible(target):
+                return PromptCardCheck(ok=False, reason="inactive_status")
+            try:
+                with self._connect() as conn:
+                    if cutoff is None:
+                        tombstoned = conn.execute(
+                            "SELECT 1 FROM search_tombstones WHERE object_id=?",
+                            (target_id,),
+                        ).fetchone() is not None
+                    else:
+                        tombstoned = False
+                    if tombstoned:
+                        return PromptCardCheck(ok=False, reason="tombstoned")
+                    invalidated, invalidation_reason = self._invalidation_status(
+                        conn,
+                        target_id,
+                        as_of=cutoff,
+                    )
+            except sqlite3.Error as exc:
+                self._raise_index_read_failure(
+                    exc,
+                    operation="check_prompt_card.annotation_target_visibility",
+                )
+            if invalidated:
+                return PromptCardCheck(
+                    ok=False,
+                    reason=invalidation_reason or "invalidated",
+                )
+            return PromptCardCheck(ok=True, reason="ok")
+
+        if cutoff is None:
+            try:
+                with self._connect() as conn:
+                    tombstoned = conn.execute(
+                        "SELECT 1 FROM search_tombstones WHERE object_id=?",
+                        (object_id,),
+                    ).fetchone() is not None
+            except sqlite3.Error as exc:
+                self._raise_index_read_failure(
+                    exc,
+                    operation="check_prompt_card.tombstone_lookup",
+                )
+            if tombstoned:
+                return PromptCardCheck(ok=False, reason="tombstoned")
+
+        try:
+            payload = self._store.get_payload(object_id, knowledge_cutoff=cutoff)
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return PromptCardCheck(ok=False, reason="not_found")
+            raise
+
+        if payload.get("object_type") != object_type:
+            return PromptCardCheck(ok=False, reason="type_mismatch")
+        if int(payload.get("revision", 0)) != revision:
+            return PromptCardCheck(ok=False, reason="superseded_revision")
+        if subject_scope is not None and payload.get("subject_id") not in subject_scope:
+            return PromptCardCheck(ok=False, reason="subject_mismatch")
+        if not self._payload_visible(payload):
+            return PromptCardCheck(ok=False, reason="inactive_status")
+
+        try:
+            with self._connect() as conn:
+                invalidated, invalidation_reason = self._invalidation_status(
+                    conn,
+                    object_id,
+                    as_of=cutoff,
+                )
+        except sqlite3.Error as exc:
+            self._raise_index_read_failure(
+                exc,
+                operation="check_prompt_card.invalidation_lookup",
+            )
+        if invalidated:
+            return PromptCardCheck(
+                ok=False,
+                reason=invalidation_reason or "invalidated",
+            )
+
+        return PromptCardCheck(ok=True, reason="ok")
+
     def _payload_at_cutoff(
         self,
         object_id: str,
@@ -985,24 +1374,61 @@ class WorldSearchIndex:
             where_sql = " AND ".join(clauses)
             sql = f"""
                 SELECT o.object_id, o.revision, o.object_type, o.subject_id, o.dimension,
-                       d.haystack, d.excerpt
+                       d.haystack, d.excerpt,
+                       a.target_object_id AS annotation_target_id,
+                       a.target_object_type AS annotation_target_type,
+                       a.is_invalidating AS annotation_is_invalidating
                 FROM search_occurred o
                 JOIN search_doc d ON d.object_id = o.object_id AND d.revision = o.revision
+                LEFT JOIN search_annotations a ON a.annotation_id = o.object_id
                 WHERE {where_sql}
                 ORDER BY o.occurred_start_us DESC
             """
             rows = conn.execute(sql, params).fetchall()
+            annotation_target_ids = tuple(sorted({
+                str(row["annotation_target_id"])
+                for row in rows
+                if str(row["object_type"]) == "reinterpretation"
+                and str(row["annotation_target_id"] or "").strip()
+            }))
+            invalidated_ids = self._invalidated_object_ids(
+                conn,
+                [
+                    *(str(row["object_id"]) for row in rows),
+                    *annotation_target_ids,
+                ],
+                as_of=None if as_of is None else as_utc(as_of, "as_of"),
+            )
 
             mind_hits: list[MindSearchHit] = []
             total_toks = 0
             retrieved_object_ids: set[str] = set()
             retrieved_scores: dict[str, int] = {}
             retrieved_subjects: dict[str, str] = {}
+            annotation_target_payloads: dict[str, dict[str, Any]] = {}
+            if annotation_target_ids:
+                if hasattr(self._store, "get_payloads_for_ids"):
+                    annotation_target_payloads = self._store.get_payloads_for_ids(
+                        annotation_target_ids,
+                        knowledge_cutoff=as_of,
+                    )
+                else:
+                    for target_id in annotation_target_ids:
+                        try:
+                            annotation_target_payloads[target_id] = self._store.get_payload(
+                                target_id,
+                                knowledge_cutoff=as_of,
+                            )
+                        except StoreError as exc:
+                            if exc.code is not ErrorCode.NOT_FOUND:
+                                raise
 
             for r in rows:
                 oid = r["object_id"]
                 rev = int(r["revision"])
                 if as_of is None and oid in tombstones:
+                    continue
+                if oid in invalidated_ids:
                     continue
                 if candidate_pairs is not None and (oid, rev) not in candidate_pairs:
                     continue
@@ -1024,6 +1450,23 @@ class WorldSearchIndex:
                     str(r["object_type"]),
                 ):
                     continue
+
+                if str(r["object_type"]) == "reinterpretation":
+                    target_id = str(r["annotation_target_id"] or "").strip()
+                    target_type = str(r["annotation_target_type"] or "").strip()
+                    target_payload = annotation_target_payloads.get(target_id)
+                    if (
+                        bool(r["annotation_is_invalidating"])
+                        or not target_id
+                        or not target_type
+                        or target_id in invalidated_ids
+                        or (as_of is None and target_id in tombstones)
+                        or target_payload is None
+                        or str(target_payload.get("object_type") or "") != target_type
+                        or str(target_payload.get("subject_id") or "") != str(r["subject_id"])
+                        or not self._payload_visible(target_payload)
+                    ):
+                        continue
 
                 haystack = r["haystack"] or ""
                 matched_all = True
@@ -1091,7 +1534,7 @@ class WorldSearchIndex:
                 anno_rows = conn.execute(
                     f"""
                     SELECT annotation_id, target_object_id, target_object_type,
-                           reinterpretation_claim, dimension
+                           reinterpretation_claim, dimension, is_invalidating
                     FROM search_annotations
                     WHERE target_object_id IN ({placeholders})
                     """,
@@ -1105,6 +1548,8 @@ class WorldSearchIndex:
                         1,
                         as_of,
                     ):
+                        continue
+                    if bool(ar[5]):
                         continue
                     if aid not in retrieved_object_ids:
                         claim_txt = str(ar[3])
@@ -1240,7 +1685,10 @@ class WorldSearchIndex:
                     f"""
                     SELECT o.object_id, o.revision, o.object_type, o.subject_id,
                            o.dimension, o.occurred_start_us, o.occurred_end_us,
-                           d.excerpt, a.created_at AS annotation_created_at
+                           d.excerpt, a.created_at AS annotation_created_at,
+                           a.target_object_id AS annotation_target_id,
+                           a.target_object_type AS annotation_target_type,
+                           a.is_invalidating AS annotation_is_invalidating
                     FROM search_occurred o
                     JOIN search_doc d
                       ON d.object_id=o.object_id AND d.revision=o.revision
@@ -1259,6 +1707,17 @@ class WorldSearchIndex:
                     pair = (object_id, revision)
                     if pair in candidate_pairs:
                         candidate_rows[pair] = row
+            annotation_target_ids = {
+                str(row["annotation_target_id"])
+                for row in candidate_rows.values()
+                if str(row["object_type"]) == "reinterpretation"
+                and str(row["annotation_target_id"] or "").strip()
+            }
+            invalidated_ids = self._invalidated_object_ids(
+                conn,
+                (*object_ids, *annotation_target_ids),
+                as_of=cutoff,
+            )
 
         world_ids = tuple(
             sorted(
@@ -1267,6 +1726,7 @@ class WorldSearchIndex:
                     for (object_id, revision), row in candidate_rows.items()
                     if str(row["object_type"]) != "reinterpretation"
                 }
+                | annotation_target_ids
             )
         )
         if hasattr(self._store, "get_payloads_for_ids"):
@@ -1289,6 +1749,8 @@ class WorldSearchIndex:
         rows: list[tuple[sqlite3.Row, int]] = []
         for (object_id, revision), score in hits_map.items():
             if cutoff is None and object_id in tombstones:
+                continue
+            if str(object_id) in invalidated_ids:
                 continue
             row = candidate_rows.get((str(object_id), int(revision)))
             if row is None:
@@ -1328,6 +1790,23 @@ class WorldSearchIndex:
                         continue
                     if not self._payload_visible(current_payload):
                         continue
+
+            if object_type == "reinterpretation":
+                target_id = str(row["annotation_target_id"] or "").strip()
+                target_type = str(row["annotation_target_type"] or "").strip()
+                target_payload = world_payloads.get(target_id)
+                if (
+                    bool(row["annotation_is_invalidating"])
+                    or not target_id
+                    or not target_type
+                    or target_id in invalidated_ids
+                    or target_id in tombstones
+                    or target_payload is None
+                    or str(target_payload.get("object_type") or "") != target_type
+                    or str(target_payload.get("subject_id") or "") != str(row["subject_id"])
+                    or not self._payload_visible(target_payload)
+                ):
+                    continue
 
             if subject is not None and str(row["subject_id"]) != subject:
                 continue
@@ -1722,6 +2201,389 @@ class WorldSearchIndex:
         """按外挂解释图层检索。"""
         return self.search_mind(annotation_id=annotation_id, limit=limit)
 
+
+
+    def _verify_vector_candidates(
+        self,
+        conn: sqlite3.Connection,
+        candidates: list[tuple[str, int, float]],
+        *,
+        subject: str | None,
+        dimension: str | None,
+        object_types: Sequence[str] | None,
+        time_range: Tuple[datetime, datetime] | None,
+        include_inactive: bool,
+        as_of: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Verify raw vector candidates against the World and historical knowledge cut.
+
+        Mirrors the verification inside ``recall_candidates`` for the
+        no-cutoff path: tombstone exclusion, latest-revision check,
+        payload revision match + visibility (skipped for
+        ``reinterpretation`` and when ``include_inactive``), plus the
+        caller-supplied subject / dimension / type / time filters.
+        Returned rows keep the input (cosine-desc) order.
+        """
+
+        if not candidates:
+            return []
+        object_ids = tuple(sorted({oid for oid, _rev, _cos in candidates}))
+        # Tombstones are current-view invalidations. A tombstone created
+        # after the requested knowledge cut must not erase what was knowable then.
+        tombstones = (
+            {
+                str(r[0])
+                for r in conn.execute("SELECT object_id FROM search_tombstones").fetchall()
+            }
+            if as_of is None
+            else set()
+        )
+        latest: dict[str, int] = {}
+        rows: dict[tuple[str, int], sqlite3.Row] = {}
+        chunk_size = 400
+        for offset in range(0, len(object_ids), chunk_size):
+            chunk = object_ids[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            fetched = conn.execute(
+                f"""
+                SELECT o.object_id, o.revision, o.object_type, o.subject_id,
+                       o.dimension, o.occurred_start_us, o.occurred_end_us,
+                       d.excerpt, a.created_at AS annotation_created_at
+                FROM search_occurred o
+                JOIN search_doc d
+                  ON d.object_id=o.object_id AND d.revision=o.revision
+                LEFT JOIN search_annotations a
+                  ON a.annotation_id=o.object_id
+                WHERE o.object_id IN ({placeholders})
+                """,
+                tuple(chunk),
+            ).fetchall()
+            for row in fetched:
+                oid = str(row["object_id"])
+                rev = int(row["revision"])
+                previous = latest.get(oid)
+                if previous is None or rev > previous:
+                    latest[oid] = rev
+                rows[(oid, rev)] = row
+
+        invalidated_ids = self._invalidated_object_ids(
+            conn,
+            object_ids,
+            as_of=None if as_of is None else as_utc(as_of, "as_of"),
+        )
+        world_ids = tuple(
+            sorted(
+                {
+                    oid
+                    for (oid, _rev) in rows
+                    if str(rows[(oid, _rev)]["object_type"]) != "reinterpretation"
+                }
+            )
+        )
+        cutoff = None if as_of is None else as_utc(as_of, "as_of")
+        if hasattr(self._store, "get_payloads_for_ids"):
+            world_payloads = self._store.get_payloads_for_ids(
+                world_ids,
+                knowledge_cutoff=cutoff,
+            )
+        else:
+            world_payloads = {}
+            for object_id in world_ids:
+                try:
+                    world_payloads[object_id] = self._store.get_payload(
+                        object_id,
+                        knowledge_cutoff=cutoff,
+                    )
+                except StoreError as exc:
+                    if exc.code is not ErrorCode.NOT_FOUND:
+                        raise
+
+        if time_range is None:
+            time_bounds: tuple[int, int] | None = None
+        else:
+            time_bounds = (
+                int(time_range[0].astimezone(timezone.utc).timestamp() * 1_000_000),
+                int(time_range[1].astimezone(timezone.utc).timestamp() * 1_000_000),
+            )
+        object_type_filter = set(object_types or ())
+
+        verified: list[dict[str, Any]] = []
+        for oid, rev, cosine in candidates:
+            if oid in tombstones or oid in invalidated_ids:
+                continue
+            row = rows.get((oid, rev))
+            if row is None:
+                continue
+            # The projection's latest revision is authoritative only for the
+            # current view. Historical reads may legitimately select an older
+            # World revision, which is verified against the payload at as_of below.
+            if cutoff is None and latest.get(oid) != rev:
+                continue
+            object_type = str(row["object_type"])
+            if object_type == "reinterpretation":
+                # Projection-side annotations are not World revisions. Their own
+                # created_at timestamp is the knowledge-time authority, and World
+                # revision checks cannot detect annotations added after as_of.
+                if cutoff is not None:
+                    raw_created_at = row["annotation_created_at"]
+                    if not isinstance(raw_created_at, str) or not raw_created_at.strip():
+                        continue
+                    try:
+                        created_at = as_utc(
+                            datetime.fromisoformat(raw_created_at),
+                            "annotation_created_at",
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                    if created_at > cutoff:
+                        continue
+            else:
+                # Match the exact revision visible at the requested knowledge cut.
+                # include_inactive relaxes status filtering, never revision identity.
+                current_payload = world_payloads.get(oid)
+                if current_payload is None:
+                    continue
+                if int(current_payload.get("revision", 0)) != rev:
+                    continue
+                if not include_inactive and not self._payload_visible(current_payload):
+                    continue
+            if subject is not None and str(row["subject_id"]) != subject:
+                continue
+            if dimension is not None and str(row["dimension"] or "") != dimension:
+                continue
+            if object_type_filter and object_type not in object_type_filter:
+                continue
+            if time_bounds is not None:
+                start_us = row["occurred_start_us"]
+                end_us = row["occurred_end_us"]
+                if start_us is None:
+                    continue
+                effective_end = int(end_us if end_us is not None else start_us)
+                if effective_end < time_bounds[0] or int(start_us) > time_bounds[1]:
+                    continue
+            verified.append(
+                {
+                    "object_id": oid,
+                    "revision": rev,
+                    "object_type": object_type,
+                    "subject_id": str(row["subject_id"]),
+                    "dimension": str(row["dimension"] or "dim_unclassified"),
+                    "excerpt": str(row["excerpt"] or ""),
+                    "cosine": cosine,
+                }
+            )
+        return verified
+
+    def hybrid_recall(
+        self,
+        query_text: str,
+        *,
+        vector_index: Any | None = None,
+        subject: str | None = None,
+        dimension: str | None = None,
+        object_types: Sequence[str] | None = None,
+        time_range: Tuple[datetime, datetime] | None = None,
+        include_inactive: bool = False,
+        as_of: datetime | None = None,
+        limit: int = 20,
+        vector_limit: int | None = None,
+        rrf_k: int = 60,
+    ) -> MindSearchPage:
+        """Keyword + semantic-vector hybrid recall (Step 1).
+
+        Runs ``recall_candidates`` (keyword, already verified) and the
+        vector index (semantic, raw) together, verifies the vector-only
+        candidates against the world with the same checks as the keyword
+        path, then fuses both rankings with reciprocal rank fusion
+        (``score = sum 1 / (rrf_k + rank)`` per channel present).
+
+        Fallbacks — the keyword path never degrades:
+        * ``vector_index`` is None -> identical to ``recall_candidates``.
+        * ``as_of`` is set -> keyword-only (the vector view is
+          current-only; historical cutoffs stay on the keyword path).
+        * the vector index fails (missing model, missing dependency,
+          empty index) -> keyword-only page.
+
+        Fused ``score`` is ``int(rrf * 1_000_000)`` and is NOT
+        comparable to keyword token-overlap counts; ordering inside the
+        page is what carries the ranking. ``retrieval_source`` on each
+        hit records which channel(s) produced it.
+        """
+
+        query = query_text.strip()
+        if not query:
+            raise ValueError("hybrid_recall requires non-blank query_text")
+        if type(rrf_k) is not int or rrf_k < 1:
+            raise ValueError("rrf_k must be a positive integer")
+        if vector_index is None:
+            return self.recall_candidates(
+                query_text,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                include_inactive=include_inactive,
+                as_of=as_of,
+                limit=limit,
+            )
+        # The vector index is a current-view projection. It is safe for a historical
+        # cutoff only when no durable revision was learned after that cutoff; in that
+        # case the current World and as-of World views are identical. Otherwise use
+        # the historical keyword path so later facts cannot leak into replay.
+        if as_of is not None and self._store.has_revisions_learned_after(as_of):
+            return self.recall_candidates(
+                query_text,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                include_inactive=include_inactive,
+                as_of=as_of,
+                limit=limit,
+            )
+
+        current = int(self._store.current_world_revision())
+        if self.watermark() < current:
+            self.catch_up()
+        try:
+            if vector_index.watermark() < current:
+                vector_index.catch_up()
+            vec_candidates = vector_index.search(
+                query,
+                top_k=max(limit * 3, 50) if vector_limit is None else vector_limit,
+                subject=subject,
+            )
+        except (StoreError, sqlite3.Error):
+            # A missing/failed optional embedding provider may degrade to keyword
+            # recall, but a WorldStore or vector-sidecar read failure is not an
+            # empty semantic channel: surface the operational fault to the caller.
+            raise
+        except Exception:
+            return self.recall_candidates(
+                query_text,
+                subject=subject,
+                dimension=dimension,
+                object_types=object_types,
+                time_range=time_range,
+                include_inactive=include_inactive,
+                as_of=as_of,
+                limit=limit,
+            )
+
+        kw_page = self.recall_candidates(
+            query_text,
+            subject=subject,
+            dimension=dimension,
+            object_types=object_types,
+            time_range=time_range,
+            include_inactive=include_inactive,
+            as_of=as_of,
+            limit=max(limit * 3, 50),
+        )
+
+        kw_ids = {(hit.object_id, hit.revision) for hit in kw_page.hits}
+        vec_pairs = {(hit.object_id, hit.revision) for hit in vec_candidates}
+        vec_only = [
+            (hit.object_id, hit.revision, hit.cosine)
+            for hit in vec_candidates
+            if (hit.object_id, hit.revision) not in kw_ids
+        ]
+        verified_vec: list[dict[str, Any]] = []
+        if vec_only:
+            with self._connect() as conn:
+                verified_vec = self._verify_vector_candidates(
+                    conn,
+                    vec_only,
+                    subject=subject,
+                    dimension=dimension,
+                    object_types=object_types,
+                    time_range=time_range,
+                    include_inactive=include_inactive,
+                    as_of=as_of,
+                )
+
+        kw_by_id = {hit.object_id: hit for hit in kw_page.hits}
+        kw_score = {hit.object_id: int(hit.score) for hit in kw_page.hits}
+        vec_by_id = {row["object_id"]: row for row in verified_vec}
+        # Ranks: keyword ranks from the verified keyword page; vector ranks
+        # from the raw vector ranking. A vector rank only counts when the
+        # candidate survived verification (vec-only) or is already a
+        # verified keyword hit (both channels, same revision).
+        kw_rank = {hit.object_id: rank for rank, hit in enumerate(kw_page.hits, start=1)}
+        vec_rank = {
+            hit.object_id: rank for rank, hit in enumerate(vec_candidates, start=1)
+        }
+        fused: dict[str, float] = {}
+        for oid, rank in kw_rank.items():
+            fused[oid] = 1.0 / (rrf_k + rank)
+        for oid, rank in vec_rank.items():
+            if oid in vec_by_id or oid in kw_by_id:
+                fused[oid] = fused.get(oid, 0.0) + 1.0 / (rrf_k + rank)
+
+        merged: list[MindSearchHit] = []
+        for oid in sorted(fused, key=lambda o: (-fused[o], -kw_score.get(o, 0), o)):
+            fused_score = int(fused[oid] * 1_000_000)
+            in_both = oid in kw_by_id and (
+                oid in vec_by_id or (oid, kw_by_id[oid].revision) in vec_pairs
+            )
+            if in_both:
+                base = kw_by_id[oid]
+                merged.append(
+                    MindSearchHit(
+                        object_id=oid,
+                        revision=base.revision,
+                        object_type=base.object_type,
+                        subject_id=base.subject_id,
+                        score=fused_score,
+                        dimension=base.dimension,
+                        excerpt=base.excerpt,
+                        estimated_tokens=base.estimated_tokens,
+                        retrieval_source="hybrid",
+                    )
+                )
+            elif oid in kw_by_id:
+                base = kw_by_id[oid]
+                merged.append(
+                    MindSearchHit(
+                        object_id=oid,
+                        revision=base.revision,
+                        object_type=base.object_type,
+                        subject_id=base.subject_id,
+                        score=fused_score,
+                        dimension=base.dimension,
+                        excerpt=base.excerpt,
+                        estimated_tokens=base.estimated_tokens,
+                        retrieval_source="keyword",
+                    )
+                )
+            else:
+                row = vec_by_id[oid]
+                excerpt = str(row["excerpt"] or "")
+                merged.append(
+                    MindSearchHit(
+                        object_id=oid,
+                        revision=int(row["revision"]),
+                        object_type=str(row["object_type"]),
+                        subject_id=str(row["subject_id"]),
+                        score=fused_score,
+                        dimension=str(row["dimension"] or "dim_unclassified"),
+                        excerpt=excerpt,
+                        estimated_tokens=max(10, len(excerpt) // 3),
+                        retrieval_source="vector",
+                    )
+                )
+
+        hits = merged[: max(0, int(limit))]
+        wm = min(self.watermark(), vector_index.watermark())
+        return MindSearchPage(
+            status="ok",
+            lag=current - wm,
+            world_revision=current,
+            index_watermark=wm,
+            hits=hits,
+            total_estimated_tokens=sum(h.estimated_tokens for h in hits),
+            query_intent=query,
+        )
 
 # 别名导出与类型对齐（最高法统命名规范）
 MultidimensionalSearchEngine = WorldSearchIndex

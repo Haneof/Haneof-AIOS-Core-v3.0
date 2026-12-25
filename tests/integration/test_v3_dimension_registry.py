@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from aios_core.contracts.enums import DimensionLifecycle, SourceClass
-from aios_core.contracts.models import Observation
+from aios_core.cleaning import GarbageReviewService
+from aios_core.contracts.models import DimensionDefinition, Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
@@ -14,6 +15,7 @@ from aios_core.dimensions import (
 )
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 
 NOW = datetime(2026, 9, 20, 13, 20, tzinfo=timezone.utc)
@@ -81,6 +83,119 @@ def test_single_evidence_can_enter_candidate_without_legacy_semantic_thresholds(
     # P11 intentionally has no 2-domain / 3-day / 30-day / 70% promotion gate.
     # The system records the AI proposal; semantic worth is evaluated through real use.
     assert receipt.lifecycle == "candidate"
+
+
+
+def test_dimension_proposal_rejects_future_evidence_and_pins_historical_world_cut(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+
+    # A source may exist in today's World but must not be backdated into a
+    # proposal whose knowledge time precedes the source's learned_at.
+    future_time = NOW + timedelta(days=1)
+    future_observation = Observation(
+        object_id="obs_dimension_evidence_learned_in_future",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=future_time,
+        recorded_at=future_time,
+        created_by="p11-future-evidence-test",
+        source_kind="conversation",
+        modality="text",
+        value="这条证据直到未来才进入 AIOS。",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [future_observation],
+        OperationRequest(
+            operation_name="test.seed.future_dimension_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed evidence that is later than the dimension decision time",
+            idempotency_key="p11-future-dimension-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    with pytest.raises(ValueError, match="not yet known"):
+        service.propose(
+            _request(future_observation),
+            proposed_at=NOW,
+        )
+
+    # The KnowledgeWindow must pin the highest World commit actually knowable
+    # at proposed_at, not the newer current World revision.
+    before = store.world_revision_at_knowledge_cutoff(NOW)
+    proposed = service.propose(_request(obs), proposed_at=NOW)
+    evidence = store.get_payload(proposed.evidence_set_id, revision=1)
+    assert datetime.fromisoformat(
+        evidence["knowledge_window"]["knowledge_cutoff"].replace("Z", "+00:00")
+    ) == NOW
+    assert evidence["knowledge_window"]["world_revision"] == before
+    assert evidence["knowledge_window"]["world_revision"] < store.current_world_revision()
+
+
+def test_dimension_transition_rejects_future_evidence(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    proposed = service.propose(_request(obs), proposed_at=NOW)
+
+    future_time = NOW + timedelta(days=2)
+    future_observation = Observation(
+        object_id="obs_dimension_transition_evidence_future",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW),
+        learned_at=future_time,
+        recorded_at=future_time,
+        created_by="p11-future-transition-evidence-test",
+        source_kind="conversation",
+        modality="text",
+        value="这条证据在生命周期变化发生后才会被系统获知。",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [future_observation],
+        OperationRequest(
+            operation_name="test.seed.future_dimension_transition_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed evidence beyond transition knowledge time",
+            idempotency_key="p11-future-transition-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    with pytest.raises(ValueError, match="not yet known"):
+        service.transition(
+            DimensionTransitionRequest(
+                dimension_ref=ObjectRef(
+                    object_id=proposed.dimension_id,
+                    revision=1,
+                ),
+                new_lifecycle=DimensionLifecycle.TRIAL,
+                reason="Reject a lifecycle transition grounded in future evidence.",
+                evidence_refs=(ObjectRef(object_id=future_observation.object_id, revision=1),),
+            ),
+            changed_at=NOW + timedelta(days=1),
+        )
+
+
+
+def test_dimension_transition_rejects_target_not_yet_known_at_changed_at(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    proposed_at = NOW + timedelta(days=2)
+    proposed = service.propose(_request(obs), proposed_at=proposed_at)
+
+    with pytest.raises(ValueError, match="target was not yet known"):
+        service.transition(
+            DimensionTransitionRequest(
+                dimension_ref=ObjectRef(
+                    object_id=proposed.dimension_id,
+                    revision=1,
+                ),
+                new_lifecycle=DimensionLifecycle.TRIAL,
+                reason="A dimension cannot be transitioned before it is proposed.",
+                evidence_refs=(ObjectRef(object_id=obs.object_id, revision=1),),
+            ),
+            changed_at=NOW + timedelta(days=1),
+        )
 
 
 def test_duplicate_dimension_key_is_rejected_deterministically(tmp_path):
@@ -202,3 +317,346 @@ def test_archive_preserves_all_previous_dimension_revisions(tmp_path):
         object_types=["dimension_definition"],
     )
     assert proposed.dimension_id not in {hit.object_id for hit in current.hits}
+
+def _seed_clean_observation(store, *, object_id: str):
+    moment = NOW + timedelta(minutes=10)
+    clean = Observation(
+        object_id=object_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(moment),
+        learned_at=moment,
+        recorded_at=moment,
+        created_by="dimension-registry-admission-test",
+        source_kind="conversation",
+        modality="text",
+        value="An independent clean observation used to support a safe dimension transition.",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [clean],
+        OperationRequest(
+            operation_name=f"test.seed.dimension.clean.{object_id}",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed independent clean dimension evidence",
+            idempotency_key=f"test:seed-dimension-clean:{object_id}",
+            source_class=SourceClass.USER,
+        ),
+    )
+    return ObjectRef(object_id=object_id, revision=1)
+
+
+def _confirm_garbage_observation(store, index, observation_ref, *, at):
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="A synthetic claim used only to establish the dimension garbage audit.",
+            evidence_refs=(observation_ref,),
+            confidence=0.9,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=at,
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
+        record_refs=(observation_ref,),
+        candidate_reason="synthetic one-off dimension source has no durable memory value",
+        submitted_at=at + timedelta(seconds=1),
+    )
+    receipt = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent second pass confirms the pinned source is transient garbage",
+        reviewed_at=at + timedelta(seconds=2),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert receipt.review_state.value == "confirmed"
+    index.catch_up()
+    return receipt
+
+
+def test_dimension_registry_rejects_garbage_backed_proposals_and_only_allows_rejection(
+    tmp_path,
+):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    proposed = service.propose(_request(obs), proposed_at=NOW)
+    assert proposed.lifecycle == "candidate"
+
+    source_ref = ObjectRef(object_id=obs.object_id, revision=1)
+    _confirm_garbage_observation(
+        store,
+        index,
+        source_ref,
+        at=NOW + timedelta(minutes=1),
+    )
+
+    # The physically retained candidate no longer appears as current dimension
+    # memory, and the old source cannot be used to propose a second axis.
+    assert service.current_dimensions() == ()
+    invalid_request = _request(obs).model_copy(
+        update={"dimension_key": "dim:garbage_backed_new_axis"}
+    )
+    with pytest.raises(ValueError, match="source admission policy"):
+        service.propose(
+            invalid_request,
+            proposed_at=NOW + timedelta(minutes=4),
+        )
+
+    clean_ref = _seed_clean_observation(
+        store,
+        object_id="obs_dimension_rejection_clean_evidence",
+    )
+    with pytest.raises(ValueError, match="dimension transition target rejected"):
+        service.transition(
+            DimensionTransitionRequest(
+                dimension_ref=ObjectRef(
+                    object_id=proposed.dimension_id,
+                    revision=1,
+                ),
+                new_lifecycle=DimensionLifecycle.TRIAL,
+                reason="A source-invalid dimension cannot be promoted.",
+                evidence_refs=(clean_ref,),
+            ),
+            changed_at=NOW + timedelta(minutes=11),
+        )
+
+    # A source-invalid candidate can still be retired using independent,
+    # admissible evidence; it cannot remain as a live observation axis.
+    rejected = service.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(
+                object_id=proposed.dimension_id,
+                revision=1,
+            ),
+            new_lifecycle=DimensionLifecycle.REJECTED,
+            reason="Independent review rejects the dimension after its original source was excluded.",
+            evidence_refs=(clean_ref,),
+        ),
+        changed_at=NOW + timedelta(minutes=12),
+    )
+    assert rejected.previous_lifecycle == "candidate"
+    assert rejected.new_lifecycle == "rejected"
+    assert store.get_payload(
+        proposed.dimension_id,
+        revision=rejected.new_revision,
+    )["lifecycle"] == "rejected"
+
+
+def test_dimension_transition_exact_replay_survives_later_source_exclusion(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    proposed = service.propose(_request(obs), proposed_at=NOW)
+    clean_ref = _seed_clean_observation(
+        store,
+        object_id="obs_dimension_transition_replay_clean",
+    )
+    request = DimensionTransitionRequest(
+        dimension_ref=ObjectRef(
+            object_id=proposed.dimension_id,
+            revision=1,
+        ),
+        new_lifecycle=DimensionLifecycle.TRIAL,
+        reason="Enter trial with an independent valid source.",
+        evidence_refs=(clean_ref,),
+    )
+    changed_at = NOW + timedelta(minutes=20)
+    first = service.transition(request, changed_at=changed_at)
+    assert first.new_revision == 2
+
+    _confirm_garbage_observation(
+        store,
+        index,
+        ObjectRef(object_id=obs.object_id, revision=1),
+        at=NOW + timedelta(minutes=21),
+    )
+
+    # The pinned proposal revision is now source-invalid, but this exact
+    # completed transition must replay its existing durable result.
+    replay = service.transition(request, changed_at=changed_at)
+    assert replay == first
+
+
+
+
+def test_dimension_proposal_source_admission_uses_proposal_knowledge_cutoff(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    _confirm_garbage_observation(
+        store,
+        index,
+        ObjectRef(object_id=obs.object_id, revision=1),
+        at=NOW + timedelta(minutes=10),
+    )
+
+    service = DimensionRegistryService(store=store, index=index)
+    receipt = service.propose(_request(obs), proposed_at=NOW)
+
+    # The source was valid at the proposal's historical knowledge time even
+    # though a later garbage decision is present in today's World.
+    assert receipt.lifecycle == DimensionLifecycle.CANDIDATE.value
+    assert store.get_payload(receipt.dimension_id, revision=1)[
+        "lifecycle"
+    ] == DimensionLifecycle.CANDIDATE.value
+    # A present-time read must still apply the later confirmed exclusion.
+    assert service.current_dimensions() == ()
+
+
+def test_dimension_transition_admission_uses_changed_at_for_target_and_related_refs(
+    tmp_path,
+):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    target = service.propose(
+        _request(obs).model_copy(update={"dimension_key": "dim:historical_target"}),
+        proposed_at=NOW,
+    )
+    related = service.propose(
+        _request(obs).model_copy(update={"dimension_key": "dim:historical_related"}),
+        proposed_at=NOW,
+    )
+    clean_ref = _seed_clean_observation(
+        store,
+        object_id="obs_dimension_transition_known_before_later_garbage",
+    )
+    _confirm_garbage_observation(
+        store,
+        index,
+        ObjectRef(object_id=obs.object_id, revision=1),
+        at=NOW + timedelta(minutes=30),
+    )
+
+    receipt = service.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(
+                object_id=target.dimension_id,
+                revision=1,
+            ),
+            new_lifecycle=DimensionLifecycle.REVISED,
+            reason="The target and related axis were admissible at this decision time.",
+            evidence_refs=(clean_ref,),
+            related_dimension_refs=(
+                ObjectRef(object_id=related.dimension_id, revision=1),
+            ),
+        ),
+        changed_at=NOW + timedelta(minutes=20),
+    )
+
+    assert receipt.previous_revision == 1
+    assert receipt.new_revision == 2
+    assert receipt.new_lifecycle == DimensionLifecycle.REVISED.value
+
+
+def test_synthetic_transition_evidence_uses_changed_at_before_later_garbage_review(
+    tmp_path,
+):
+    """A later garbage decision must not rewrite a historical dimension transition."""
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    target = service.propose(
+        _request(obs).model_copy(
+            update={"dimension_key": "dim:synthetic_temporal_transition"}
+        ),
+        proposed_at=NOW,
+    )
+
+    evidence_at = NOW + timedelta(minutes=10)
+    evidence = Observation(
+        object_id="obs_synthetic_test_only_transition_evidence",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(evidence_at),
+        learned_at=evidence_at,
+        recorded_at=evidence_at,
+        created_by="synthetic test-only dimension transition fixture",
+        source_kind="conversation",
+        modality="text",
+        value="synthetic test-only evidence for a historical dimension transition",
+        metadata={
+            "dimension": "dim:user_ai_interaction",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed.synthetic_dimension_transition_evidence",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="synthetic test-only evidence known before the historical decision",
+            idempotency_key="test:synthetic-dimension-transition-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    evidence_ref = ObjectRef(object_id=evidence.object_id, revision=1)
+
+    changed_at = NOW + timedelta(minutes=20)
+    # Current World now knows a later confirmed-garbage decision for this exact
+    # source revision, but that decision was not knowable at changed_at.
+    _confirm_garbage_observation(
+        store,
+        index,
+        evidence_ref,
+        at=NOW + timedelta(minutes=30),
+    )
+
+    receipt = service.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=target.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="synthetic test-only historical transition before later garbage review",
+            evidence_refs=(evidence_ref,),
+        ),
+        changed_at=changed_at,
+    )
+
+    assert receipt.previous_revision == 1
+    assert receipt.new_revision == 2
+    assert receipt.new_lifecycle == DimensionLifecycle.TRIAL.value
+    # The decision is valid at its own knowledge cutoff, while today's memory
+    # view must still exclude the dimension backed by the now-confirmed garbage.
+    historical = service.current_dimensions(knowledge_cutoff=changed_at)
+    assert any(
+        item.object_id == target.dimension_id
+        and item.lifecycle is DimensionLifecycle.TRIAL
+        for item in historical
+    )
+    assert service.current_dimensions() == ()
+
+
+def test_dimension_proposal_duplicate_key_check_uses_proposal_knowledge_cutoff(tmp_path):
+    store, index, obs = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    key = "dim:historically_reusable_key"
+    later = NOW + timedelta(minutes=10)
+    future_definition = DimensionDefinition(
+        object_id="dimdef_future_historical_key",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(later),
+        learned_at=later,
+        recorded_at=later,
+        created_by="test:dimension_future_key",
+        name="Future key owner",
+        description="A key definition learned after the historical proposal time.",
+        data_shape="text",
+        metadata={"dimension_key": key},
+    )
+    store.commit(
+        [future_definition],
+        OperationRequest(
+            operation_name="test.seed_future_dimension_key",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a duplicate dimension key after the historical decision cutoff",
+            idempotency_key="test:future-dimension-key",
+            source_class=SourceClass.USER,
+        ),
+    )
+    receipt = service.propose(
+        _request(obs).model_copy(update={"dimension_key": key}),
+        proposed_at=NOW,
+    )
+    assert receipt.dimension_key == key
+    assert receipt.lifecycle == DimensionLifecycle.CANDIDATE.value
+    assert service.find_by_key(key) is not None
+    assert service.find_by_key(key, knowledge_cutoff=NOW) is not None

@@ -190,3 +190,54 @@ def test_anomaly_detection_with_description_requirement(tmp_path):
             point_time=NOW + timedelta(days=1),
             value=55.0,
         )
+
+def test_evidence_keyed_curve_points_and_knowledge_cutoff(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    dimension = _seed_dim(store, dim_id="dim_rapport_test")
+    tracker = DimensionCurveTracker(store=store)
+    dimension_ref = ObjectRef(object_id=dimension.object_id, revision=1)
+    point_time = NOW + timedelta(days=1)
+
+    first = tracker.record_point(
+        dimension_ref=dimension_ref,
+        point_time=point_time,
+        value=0.45,
+        granularity="hour",
+        identity_key="evidence:first",
+        metadata={"dimension": "dim_rapport_test", "state": "promised"},
+    )
+    second = tracker.record_point(
+        dimension_ref=dimension_ref,
+        point_time=point_time,
+        value=0.60,
+        granularity="hour",
+        identity_key="evidence:second",
+        metadata={"dimension": "dim_rapport_test", "state": "fulfilled"},
+    )
+
+    assert first.point_id != second.point_id
+    assert tracker.query_points(
+        dimension.object_id,
+        knowledge_cutoff=point_time - timedelta(microseconds=1),
+    ) == []
+
+    visible = tracker.query_points(
+        dimension.object_id,
+        ascending=True,
+        knowledge_cutoff=point_time + timedelta(seconds=1),
+    )
+    assert {point.object_id for point in visible} == {first.point_id, second.point_id}
+    assert {point.metadata["state"] for point in visible} == {"promised", "fulfilled"}
+
+    # Same evidence identity remains the same deterministic point ID on retry.
+    retried = tracker.record_point(
+        dimension_ref=dimension_ref,
+        point_time=point_time,
+        value=0.45,
+        granularity="hour",
+        identity_key="evidence:first",
+        metadata={"dimension": "dim_rapport_test", "state": "promised"},
+    )
+    assert retried.point_id == first.point_id
+    assert len(tracker.query_points(dimension.object_id)) == 2
+

@@ -26,7 +26,9 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
         usage=ModelUsage(
             input_tokens=11,
             output_tokens=4,
-            total_tokens=15,
+            total_tokens=17,
+            reasoning_tokens=2,
+            cached_input_tokens=3,
             provider="openai",
             model="test-model",
             request_id="resp_meter_1",
@@ -35,7 +37,10 @@ def test_metering_write_does_not_advance_world_revision_or_create_world_object(t
 
     assert int(store.current_world_revision()) == before
     assert store.list_payloads(subject_id="user_1") == []
-    assert record.total_tokens == 15
+    assert record.total_tokens == 17
+    assert record.reasoning_tokens == 2
+    assert record.cached_input_tokens == 3
+    assert record.usage_source == "provider_reported"
 
     rows = ledger.list_model_calls(subject_id="user_1")
     assert rows == (record,)
@@ -116,6 +121,7 @@ def test_missing_provider_usage_records_unknown_call_without_fake_zero_tokens(tm
     assert first.model == "test-model"
     assert first.provider_request_id == "resp_unknown_usage"
     assert first.usage_complete is False
+    assert first.usage_source == "unavailable"
     assert first.input_tokens is None
     assert first.output_tokens is None
     assert first.total_tokens is None
@@ -182,6 +188,22 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
             )
             """
         )
+        conn.execute(
+            """
+            INSERT INTO metering_records(
+                record_id, subject_id, world_revision, recorded_at,
+                execution_class, wake_id, session_id, wake_reason,
+                model_round_index, provider, model, provider_request_id,
+                usage_complete, input_tokens, output_tokens, total_tokens
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "meter_legacy_existing", "user_1", 0, NOW.isoformat(),
+                "background", None, None, "dimension_summary", 0,
+                "legacy-provider", "legacy-model", "legacy-response-001",
+                1, 8, 3, 11,
+            ),
+        )
         conn.commit()
 
     before = int(store.current_world_revision())
@@ -198,5 +220,127 @@ def test_metering_schema_additively_upgrades_background_attempt_link(tmp_path):
         }
 
     assert "background_attempt_id" in columns
+    assert "reasoning_tokens" in columns
+    assert "cached_input_tokens" in columns
+    assert "usage_source" in columns
     assert "idx_meter_background_attempt" in indexes
+    migrated_ledger = ModelMeteringLedger(store)
+    legacy_records = migrated_ledger.list_model_calls(subject_id="user_1")
+    legacy_record = next(item for item in legacy_records if item.record_id == "meter_legacy_existing")
+    assert legacy_record.usage_complete is True
+    assert legacy_record.usage_source == "legacy_unknown"
+    assert legacy_record.total_tokens == 11
+
+    migrated_record = migrated_ledger.record_model_call(
+        subject_id="user_1",
+        world_revision=before,
+        recorded_at=NOW,
+        execution_class="background",
+        wake_reason="dimension_summary",
+        model_round_index=0,
+        usage=ModelUsage(
+            input_tokens=9,
+            output_tokens=4,
+            reasoning_tokens=2,
+            cached_input_tokens=3,
+            total_tokens=15,
+            provider="xai",
+            model="migrated-schema-test",
+            request_id="migrated-schema-request-001",
+        ),
+    )
+    assert migrated_record.reasoning_tokens == 2
+    assert migrated_record.cached_input_tokens == 3
+    assert migrated_record.usage_source == "provider_reported"
+    migrated_records = migrated_ledger.list_model_calls(subject_id="user_1")
+    assert len(migrated_records) == 2
+    assert legacy_record in migrated_records
+    assert migrated_record in migrated_records
     assert int(store.current_world_revision()) == before
+
+
+
+def test_estimated_provider_fallback_is_persisted_as_estimated_not_exact(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.db")
+    ledger = ModelMeteringLedger(store)
+    usage = ModelUsage(
+        input_tokens=14,
+        output_tokens=6,
+        total_tokens=20,
+        provider="grok",
+        model="estimated-model",
+        request_id="estimated-response-001",
+        usage_source="estimated",
+    )
+
+    record = ledger.record_model_call(
+        subject_id="user_1",
+        world_revision=0,
+        recorded_at=NOW,
+        execution_class="user_interaction",
+        wake_reason="user_interaction",
+        model_round_index=0,
+        usage=usage,
+        provenance=ModelCallProvenance(
+            provider="grok",
+            model="estimated-model",
+            request_id="estimated-response-001",
+        ),
+    )
+
+    assert record.usage_complete is True
+    assert record.usage_source == "estimated"
+    assert (record.input_tokens, record.output_tokens, record.total_tokens) == (14, 6, 20)
+    assert ledger.list_model_calls(subject_id="user_1") == (record,)
+
+def test_metering_records_survive_sqlite_store_reopen(tmp_path):
+    db = tmp_path / "metering-restart.sqlite"
+    store = SQLiteWorldStore(db)
+    ledger = ModelMeteringLedger(store)
+    world_revision = int(store.current_world_revision())
+    usage = ModelUsage(
+        input_tokens=23,
+        output_tokens=9,
+        reasoning_tokens=4,
+        cached_input_tokens=5,
+        total_tokens=32,
+        provider="synthetic-provider",
+        model="synthetic-memory-maintenance",
+        request_id="synthetic-metering-restart-001",
+    )
+
+    first = ledger.record_model_call(
+        subject_id="synthetic_user_restart",
+        world_revision=world_revision,
+        recorded_at=NOW,
+        execution_class="background",
+        wake_id="synthetic-wake-restart",
+        wake_reason="dimension_summary",
+        model_round_index=0,
+        usage=usage,
+    )
+
+    # A new store/ledger instance models a process restart against the same DB.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_ledger = ModelMeteringLedger(reopened_store)
+    assert int(reopened_store.current_world_revision()) == world_revision
+    assert reopened_ledger.list_model_calls(
+        subject_id="synthetic_user_restart"
+    ) == (first,)
+
+    # The provider response identity remains durable and replay-safe after restart.
+    replay = reopened_ledger.record_model_call(
+        subject_id="synthetic_user_restart",
+        world_revision=world_revision,
+        recorded_at=NOW,
+        execution_class="background",
+        wake_id="synthetic-wake-restart",
+        wake_reason="dimension_summary",
+        model_round_index=0,
+        usage=usage,
+    )
+    assert replay == first
+    assert reopened_ledger.list_model_calls(
+        subject_id="synthetic_user_restart"
+    ) == (first,)
+    assert int(reopened_store.current_world_revision()) == world_revision

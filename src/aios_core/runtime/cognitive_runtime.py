@@ -9,7 +9,7 @@ executes calls, enforces budgets/authorization, records results, and terminates 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 from .capabilities import (
     CapabilityCall,
@@ -22,7 +22,7 @@ from .capabilities import (
 
 @dataclass(frozen=True)
 class ModelUsage:
-    """Exact provider-reported usage for one model invocation."""
+    """Token usage with explicit provider-reported versus estimated provenance."""
 
     total_tokens: int
     input_tokens: int | None = None
@@ -38,6 +38,7 @@ class ModelUsage:
     provider: str | None = None
     model: str | None = None
     request_id: str | None = None
+    usage_source: Literal["provider_reported", "estimated"] = "provider_reported"
 
     def __post_init__(self) -> None:
         for field_name in ("total_tokens", "input_tokens", "output_tokens", "reasoning_tokens", "cached_input_tokens"):
@@ -55,6 +56,8 @@ class ModelUsage:
             raise ValueError(
                 "total_tokens must cover reported input_tokens + output_tokens + reasoning_tokens"
             )
+        if self.usage_source not in {"provider_reported", "estimated"}:
+            raise ValueError("usage_source must be provider_reported or estimated")
         for field_name in ("provider", "model", "request_id"):
             value = getattr(self, field_name)
             if value is not None and (not isinstance(value, str) or not value.strip()):

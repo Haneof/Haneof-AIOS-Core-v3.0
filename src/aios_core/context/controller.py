@@ -8,11 +8,12 @@ empty.
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aios_core.context.budget_policy import resolve_context_budget_policy
+from aios_core.query.search import PromptCardCheck
 from aios_core.recommendation.proactive import MemoryCard, RecommendationBundle
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,8 @@ class ModelContextBundle(BaseModel):
     # truncation is invisible: `truncated` never reaches the prompt, so the model
     # experiences silent amnesia it cannot explain.
     dropped_sections: Mapping[str, int] = Field(default_factory=dict)
+    # Audit-only refusals. Object excerpts are omitted so rejected content cannot leak.
+    guard_rejections: tuple[Mapping[str, Any], ...] = ()
 
     def as_cockpit(self) -> dict[str, Any]:
         return self.model_dump(mode="python")
@@ -84,6 +87,7 @@ class ContextController:
         task_context: Mapping[str, Any] | None = None,
         capability_catalog: Sequence[Mapping[str, Any]] = (),
         token_budget: int | None = None,
+        card_guard: Callable[[MemoryCard], PromptCardCheck] | None = None,
     ) -> ModelContextBundle:
         if not user_input.strip():
             raise ValueError("user_input must be non-blank")
@@ -123,9 +127,54 @@ class ContextController:
             used += cost
         selected_turns.reverse()
 
+        selected_cards: list[MemoryCard] = []
+        guard_rejections: list[Mapping[str, Any]] = []
+        # Explicit memory-act anchors remain first. A recovered AI-Self Rapport
+        # CurvePoint is next; topic cards then follow their recommendation rank.
+        ordered_cards = sorted(
+            enumerate(recommendation.cards),
+            key=lambda item: (
+                0 if item[1].match_reason == "explicit_memory_directive_anchor"
+                else 1 if item[1].match_reason == "ai_self_rapport_antecedent"
+                else 2,
+                item[0],
+            ),
+        )
+        for _position, card in ordered_cards:
+            if card_guard is not None:
+                try:
+                    check = card_guard(card)
+                    if not isinstance(check, PromptCardCheck):
+                        check = PromptCardCheck(ok=False, reason="guard_error:invalid_result")
+                except Exception as exc:  # noqa: BLE001 - fail closed per card
+                    reason = f"guard_error:{type(exc).__name__}"
+                    _LOGGER.warning(
+                        "prompt-guard failed for %s; refusing only this card (%s)",
+                        card.object_id,
+                        reason,
+                        exc_info=True,
+                    )
+                    check = PromptCardCheck(ok=False, reason=reason)
+                if not check.ok:
+                    guard_rejections.append(
+                        {
+                            "object_id": card.object_id,
+                            "revision": card.revision,
+                            "reason": check.reason,
+                        }
+                    )
+                    continue
+            cost = estimate_tokens(card.model_dump(mode="python"))
+            if used + cost > budget:
+                truncated = True
+                dropped["memory_cards"] = dropped.get("memory_cards", 0) + 1
+                continue
+            selected_cards.append(card)
+            used += cost
+
         selected_summaries: list[Mapping[str, Any]] = []
-        # Same-session summaries are continuity indexes. Keep recent raw dialogue
-        # higher priority, then admit the newest summary windows that still fit.
+        # Durable cross-session memories precede same-session digest summaries;
+        # otherwise an oversized digest can crowd out the exact recalled source.
         for summary in reversed(list(conversation_summaries)):
             cost = estimate_tokens(summary)
             if used + cost > budget:
@@ -137,16 +186,6 @@ class ContextController:
             selected_summaries.append(dict(summary))
             used += cost
         selected_summaries.reverse()
-
-        selected_cards: list[MemoryCard] = []
-        for card in recommendation.cards:
-            cost = estimate_tokens(card.model_dump(mode="python"))
-            if used + cost > budget:
-                truncated = True
-                dropped["memory_cards"] = dropped.get("memory_cards", 0) + 1
-                continue
-            selected_cards.append(card)
-            used += cost
 
         return ModelContextBundle(
             user_input=user_input,
@@ -162,4 +201,5 @@ class ContextController:
             estimated_tokens=used,
             truncated=truncated,
             dropped_sections=dict(dropped),
+            guard_rejections=tuple(guard_rejections),
         )
