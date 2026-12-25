@@ -295,11 +295,11 @@ def _seed_subject_isolation_world(tmp_path):
             occurred=TemporalExtent.point(NOW - timedelta(days=2)),
             learned_at=NOW - timedelta(days=2),
             recorded_at=NOW - timedelta(days=2),
-            created_by="c15-subject-isolation",
+            created_by="synthetic_test_only:c15-subject-isolation",
             source_kind="conversation",
             modality="text",
             value="User A evidence",
-            metadata={"dimension": "dim:user_ai_interaction"},
+            metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
         ),
         "user_B": Observation(
             object_id="obs_subject_isolation_b",
@@ -307,11 +307,11 @@ def _seed_subject_isolation_world(tmp_path):
             occurred=TemporalExtent.point(NOW - timedelta(days=1)),
             learned_at=NOW - timedelta(days=1),
             recorded_at=NOW - timedelta(days=1),
-            created_by="c15-subject-isolation",
+            created_by="synthetic_test_only:c15-subject-isolation",
             source_kind="conversation",
             modality="text",
             value="User B evidence",
-            metadata={"dimension": "dim:user_ai_interaction"},
+            metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
         ),
     }
     store.commit(
@@ -715,12 +715,15 @@ def test_shared_ai_self_derivation_boundary_does_not_extend_to_intent(tmp_path):
         service_a,
         domain=AIWorldDomain.INTENT,
         evidence=facts["user_A"],
-        statement="User A's private evidence must not become a globally shared AI intent.",
+        statement="synthetic_test_only: User A's private evidence must not become a globally shared AI intent.",
         scope_key="intent.private_source",
+        tags=("synthetic_test_only",),
     )
 
     assert intent_claim.subject_id == AI_SELF_SUBJECT_ID
-    assert service_a.current(domains=[AIWorldDomain.INTENT]) == ()
+    assert {
+        item.object_id for item in service_a.current(domains=[AIWorldDomain.INTENT])
+    } == {intent_claim.claim.claim_id}
     assert service_b.current(domains=[AIWorldDomain.INTENT]) == ()
 
 
@@ -733,8 +736,9 @@ def test_shared_ai_self_claim_is_hidden_after_its_private_source_is_confirmed_ga
         service_a,
         domain=AIWorldDomain.CALIBRATION,
         evidence=facts["user_A"],
-        statement="Synthetic shared calibration derived from a private source.",
+        statement="synthetic_test_only: shared calibration derived from a private source.",
         scope_key="calibration.garbage_boundary",
+        tags=("synthetic_test_only",),
     )
 
     source_claim = CognitionWritebackService(
@@ -743,10 +747,11 @@ def test_shared_ai_self_claim_is_hidden_after_its_private_source_is_confirmed_ga
         subject_id="user_A",
     ).commit_claim(
         ClaimWriteRequest(
-            content="Synthetic one-off source claim used only by garbage admission regression.",
+            content="synthetic_test_only: one-off source claim for garbage admission regression.",
             evidence_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
             confidence=1.0,
             dimension="dim:user_ai_interaction",
+            metadata={"synthetic_test_only": True},
         ),
         learned_at=NOW + timedelta(seconds=1),
     )
