@@ -17,7 +17,7 @@ from aios_core.dimensions import (
     DimensionTransitionRequest,
 )
 from aios_core.ingest import AUDIT_DIMENSION, RealityRecord, SourceAdapterSpec
-from aios_core.contracts.models import Claim, Dependency, EvidenceSet, Observation, Summary
+from aios_core.contracts.models import Claim, Dependency, EventAnchor, EvidenceSet, Observation, Summary
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, TimePrecision
@@ -3282,6 +3282,213 @@ def test_imported_summary_recursively_rejects_confirmed_garbage_claim_child_afte
         occurred_at=DAY + timedelta(days=2),
     )
     assert outcome.runtime.response == "synthetic nested provenance checked"
+    assert len(observed) == 1
+    assert forged.object_id not in {item["object_id"] for item in observed[0]}
+
+
+
+def test_summary_claim_evidence_closure_traverses_event_anchor_to_confirmed_garbage(tmp_path):
+    db = tmp_path / "summary-event-anchor-nested-evidence.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    noise = _commit_read_admission_observation(
+        store,
+        object_id="obs_event_anchor_nested_garbage",
+        subject_id="user_1",
+        dimension="dim:event_anchor_nested_closure",
+        value="synthetic transient noise reachable only through EventAnchor evidence refs",
+    )
+
+    writer = CognitionWritebackService(store=store, index=index, subject_id="user_1")
+    garbage_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic review-only Claim for the EventAnchor closure test.",
+            evidence_refs=(noise,),
+            confidence=0.95,
+            dimension="dim:event_anchor_nested_closure",
+        ),
+        learned_at=DAY + timedelta(hours=8, minutes=1),
+    )
+
+    inner_at = DAY + timedelta(hours=8, minutes=2)
+    inner_evidence = EvidenceSet(
+        object_id="evs_event_anchor_inner_garbage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(inner_at),
+        learned_at=inner_at,
+        recorded_at=inner_at,
+        created_by="test.summary-read-admission-fixture",
+        purpose="Synthetic EventAnchor evidence leaf set.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=inner_at,
+            world_revision=int(store.current_world_revision()),
+        ),
+        member_refs=[noise],
+        selection_method="synthetic_event_anchor_nested_closure.v1",
+    )
+    inner_ref = ObjectRef(object_id=inner_evidence.object_id, revision=1)
+    store.commit(
+        [inner_evidence],
+        OperationRequest(
+            operation_name="test.seed.event_anchor_inner_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a synthetic inner EvidenceSet for EventAnchor provenance",
+            idempotency_key="test:event-anchor-inner-evidence",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    event_at = DAY + timedelta(hours=8, minutes=3)
+    event = EventAnchor(
+        object_id="evt_summary_nested_garbage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(event_at),
+        learned_at=event_at,
+        recorded_at=event_at,
+        created_by="test.summary-read-admission-fixture",
+        title="Synthetic EventAnchor with nested evidence",
+        interpretation="This synthetic event pins an EvidenceSet whose leaf is later confirmed garbage.",
+        evidence_set_refs=[inner_ref],
+        confidence=0.91,
+        metadata={"dimension": "dim:event_anchor_nested_closure", "synthetic_test_only": True},
+    )
+    event_ref = ObjectRef(object_id=event.object_id, revision=1)
+    outer_at = DAY + timedelta(hours=8, minutes=4)
+    outer_evidence = EvidenceSet(
+        object_id="evs_event_anchor_outer",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(outer_at),
+        learned_at=outer_at,
+        recorded_at=outer_at,
+        created_by="test.summary-read-admission-fixture",
+        purpose="Synthetic outer EvidenceSet that cites the EventAnchor.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=outer_at,
+            world_revision=int(store.current_world_revision()),
+        ),
+        member_refs=[event_ref],
+        selection_method="synthetic_event_anchor_nested_closure.v1",
+    )
+    outer_ref = ObjectRef(object_id=outer_evidence.object_id, revision=1)
+    store.commit(
+        [event, outer_evidence],
+        OperationRequest(
+            operation_name="test.seed.event_anchor_outer_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic EventAnchor -> EvidenceSet provenance",
+            idempotency_key="test:event-anchor-outer-evidence",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+
+    claim_at = DAY + timedelta(hours=8, minutes=5)
+    active_claim = Claim(
+        object_id="clm_event_anchor_nested_garbage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(claim_at),
+        learned_at=claim_at,
+        recorded_at=claim_at,
+        created_by="test.summary-read-admission-fixture",
+        claimant_id="synthetic_test_claimant",
+        claim_type=ClaimType.FACT,
+        content="An active synthetic Claim grounded by the EventAnchor's nested evidence.",
+        asserted_at=claim_at,
+        knowledge_state=KnowledgeState.REPORTED,
+        confidence=0.93,
+        support_evidence_set_refs=[outer_ref],
+        metadata={"dimension": "dim:event_anchor_nested_closure", "synthetic_test_only": True},
+    )
+    store.commit(
+        [active_claim],
+        OperationRequest(
+            operation_name="test.seed.event_anchor_active_claim",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed active synthetic Claim with EventAnchor provenance",
+            idempotency_key="test:event-anchor-active-claim",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    forged = _commit_read_admission_summary(
+        store,
+        object_id="sum_event_anchor_nested_garbage",
+        subject_id="user_1",
+        dimension="dim:event_anchor_nested_closure",
+        granularity="day",
+        source_refs=(ObjectRef(object_id=active_claim.object_id, revision=1),),
+        generated_at=DAY + timedelta(hours=10),
+    )
+
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
+        record_refs=(noise,),
+        candidate_reason="synthetic transient source used only for this adversarial test",
+        submitted_at=DAY + timedelta(hours=11),
+    )
+    result = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent synthetic second pass confirms non-durable noise",
+        reviewed_at=DAY + timedelta(hours=12),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert result.review_state.value == "confirmed"
+    assert store.get_payload(active_claim.object_id)["status"] == "active"
+    assert store.get_payload(active_claim.object_id)["revision"] == 1
+
+    index.rebuild()
+    reopened = SQLiteWorldStore(db)
+    admission = GarbageSourceAdmission(store=reopened, subject_ids=("user_1",))
+    assert admission.is_admitted(
+        outer_evidence.object_id,
+        ObjectType.EVIDENCE_SET.value,
+        reopened.get_payload(outer_evidence.object_id),
+    ) is False
+    assert admission.is_admitted(
+        active_claim.object_id,
+        ObjectType.CLAIM.value,
+        reopened.get_payload(active_claim.object_id),
+    ) is False
+    summary_payload = reopened.get_payload(forged.object_id, revision=forged.revision)
+    assert admission.is_admitted(
+        forged.object_id,
+        ObjectType.SUMMARY.value,
+        summary_payload,
+    ) is False
+
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    observed: list[list[dict]] = []
+
+    def model(snapshot):
+        if not snapshot.capability_history:
+            return ModelDirective(
+                capability_calls=(
+                    CapabilityCall(
+                        name="search_world",
+                        arguments={"query": "synthetic EventAnchor nested closure", "limit": 20},
+                    ),
+                )
+            )
+        result = snapshot.capability_history[-1]
+        assert result.ok is True
+        observed.append(list(result.data))
+        return ModelDirective(response="synthetic EventAnchor provenance checked")
+
+    runtime = FusedTurnRuntime(
+        store=reopened,
+        index=reopened_index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    outcome = runtime.run_turn(
+        session_id="summary-event-anchor-nested-provenance-restart",
+        turn_index=1,
+        user_input="Search synthetic EventAnchor nested closure memory.",
+        current_topic="synthetic EventAnchor nested closure",
+        occurred_at=DAY + timedelta(days=2),
+    )
+    assert outcome.runtime.response == "synthetic EventAnchor provenance checked"
     assert len(observed) == 1
     assert forged.object_id not in {item["object_id"] for item in observed[0]}
 
