@@ -1089,6 +1089,8 @@ def test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users(
         calibration_support_ref["object_id"],
         revision=calibration_support_ref["revision"],
     )
+    assert calibration_support["metadata"]["ai_world"] is True
+    assert calibration_support["metadata"]["ai_domain"] == "calibration"
     assert {
         "object_id": user_claim_id,
         "revision": 2,
@@ -2894,7 +2896,7 @@ def test_prompt_card_guard_allows_only_explicit_user_and_ai_self_owners(tmp_path
     assert check(
         ai_self_memory.object_id,
         expected_subject_id="user_1",
-    ).reason == "invalid_subject"
+    ).reason == "subject_mismatch"
     assert check(
         ai_self_memory.object_id,
         allowed_subject_ids=("user_1", " "),
