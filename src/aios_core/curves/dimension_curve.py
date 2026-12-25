@@ -145,6 +145,100 @@ class DimensionCurveTracker:
             )
         return payload
 
+    def _rapport_point_is_admitted(
+        self,
+        payload: dict[str, Any],
+        *,
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Admit a historical Rapport snapshot without confusing its two clocks.
+
+        The CurvePoint and EvidenceSet containers must be visible/current at the
+        requested read cutoff. The immutable Promise revisions are validated by
+        the provenance gate, while the latest Promise revisions are independently
+        checked for current source admission so a later garbage decision still
+        hides the old Rapport point from current reads.
+        """
+        from aios_core.curves.provenance import dimension_curve_point_is_admissible
+
+        try:
+            point = DimensionCurvePoint.model_validate(payload)
+            point_revision = int(payload.get("revision") or 0)
+            if (
+                point_revision < 1
+                or point.subject_id != self.subject_id
+                or not self.source_admission._source_ref_is_current_and_active(
+                    point.object_id,
+                    point_revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                or point.source_evidence_set_ref is None
+                or point.source_evidence_set_ref.revision is None
+            ):
+                return False
+
+            evidence_ref = point.source_evidence_set_ref
+            evidence_payload = self.store.get_payload(
+                evidence_ref.object_id,
+                revision=evidence_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if (
+                str(evidence_payload.get("object_type") or "")
+                != ObjectType.EVIDENCE_SET.value
+                or str(evidence_payload.get("subject_id") or "") != self.subject_id
+                or bool(evidence_payload.get("stale"))
+                or not self.source_admission._source_ref_is_current_and_active(
+                    evidence_ref.object_id,
+                    evidence_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                or not dimension_curve_point_is_admissible(
+                    self.store,
+                    payload,
+                    expected_dimension="dim:ai_rapport_depth",
+                    knowledge_cutoff=knowledge_cutoff,
+                    expected_owner_id=self.ai_self_owner_id,
+                )
+            ):
+                return False
+
+            member_refs = evidence_payload.get("member_refs")
+            if not isinstance(member_refs, list) or not member_refs:
+                return False
+            for raw_ref in member_refs:
+                ref = ObjectRef.model_validate(raw_ref)
+                if ref.revision is None:
+                    return False
+                latest_claim = self.store.get_payload(
+                    ref.object_id,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                metadata = latest_claim.get("metadata")
+                metadata = metadata if isinstance(metadata, dict) else {}
+                if (
+                    str(latest_claim.get("object_type") or "") != ObjectType.CLAIM.value
+                    or str(latest_claim.get("subject_id") or "") != self.subject_id
+                    or str(latest_claim.get("claim_type") or "").lower() != "promise"
+                    or metadata.get("dimension") != "dim:ai_promises_ledger"
+                    or str(metadata.get("target_user_id") or "user_1")
+                    != self.ai_self_owner_id
+                    or not self._is_admitted(
+                        ref.object_id,
+                        ObjectType.CLAIM.value,
+                        latest_claim,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                ):
+                    return False
+            return True
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return False
+            raise
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return False
+
     def query_points(
         self,
         dimension_id: str,
@@ -171,7 +265,13 @@ class DimensionCurveTracker:
                 continue
             if payload.get("deleted_at") is not None:
                 continue
-            if not self._is_admitted(
+            if dimension_id == "dim:ai_rapport_depth":
+                if not self._rapport_point_is_admitted(
+                    dict(payload),
+                    knowledge_cutoff=knowledge_cutoff,
+                ):
+                    continue
+            elif not self._is_admitted(
                 str(payload.get("object_id") or ""),
                 ObjectType.DIMENSION_CURVE_POINT.value,
                 dict(payload),
@@ -179,17 +279,6 @@ class DimensionCurveTracker:
             ):
                 continue
             point = DimensionCurvePoint.model_validate(payload)
-            if dimension_id == "dim:ai_rapport_depth":
-                from aios_core.curves.provenance import dimension_curve_point_is_admissible
-
-                if not dimension_curve_point_is_admissible(
-                    self.store,
-                    dict(payload),
-                    expected_dimension=dimension_id,
-                    knowledge_cutoff=knowledge_cutoff,
-                    expected_owner_id=self.ai_self_owner_id,
-                ):
-                    continue
             if start_time is not None and point.point_time < start_time:
                 continue
             if end_time is not None and point.point_time > end_time:
@@ -303,13 +392,6 @@ class DimensionCurveTracker:
                 revision=source_evidence_set_ref.revision,
                 knowledge_cutoff=evidence_container_cutoff,
             )
-            if not self._is_admitted(
-                source_evidence_set_ref.object_id,
-                str(evidence_payload.get("object_type") or ""),
-                evidence_payload,
-                knowledge_cutoff=evidence_container_cutoff,
-            ):
-                raise ValueError("curve source EvidenceSet rejected by source admission policy")
             if is_ai_rapport:
                 from aios_core.contracts.models import EvidenceSet
                 from aios_core.curves.provenance import (
@@ -317,6 +399,23 @@ class DimensionCurveTracker:
                     ai_self_memory_is_owned_by_user,
                 )
 
+                # The EvidenceSet is a newly persisted container. Check its own
+                # visibility/currentness at point_known_at without recursively
+                # applying that later cutoff to historical Promise revisions.
+                if (
+                    str(evidence_payload.get("object_type") or "")
+                    != ObjectType.EVIDENCE_SET.value
+                    or str(evidence_payload.get("subject_id") or "") != self.subject_id
+                    or bool(evidence_payload.get("stale"))
+                    or not self.source_admission._source_ref_is_current_and_active(
+                        source_evidence_set_ref.object_id,
+                        source_evidence_set_ref.revision,
+                        knowledge_cutoff=evidence_container_cutoff,
+                    )
+                ):
+                    raise ValueError(
+                        "curve source EvidenceSet rejected by container admission policy"
+                    )
                 evidence = EvidenceSet.model_validate(evidence_payload)
                 evidence_cutoff = as_utc(
                     evidence.knowledge_window.knowledge_cutoff,
@@ -329,6 +428,36 @@ class DimensionCurveTracker:
                     raise ValueError(
                         "rapport EvidenceSet must pin a snapshot no later than the requested knowledge cutoff"
                     )
+
+                # Validate the pinned Promise and dimension sources at the
+                # historical decision cutoff. In particular, a later Promise
+                # revision is not evidence that the earlier pinned revision was
+                # invalid when the Rapport snapshot was made.
+                for source_ref in (
+                    *evidence.member_refs,
+                    *evidence.support_refs,
+                    *evidence.counter_refs,
+                    *evidence.context_refs,
+                ):
+                    if source_ref.revision is None:
+                        raise ValueError(
+                            "rapport EvidenceSet source references must pin revisions"
+                        )
+                    source_payload = self.store.get_payload(
+                        source_ref.object_id,
+                        revision=source_ref.revision,
+                        knowledge_cutoff=evidence_cutoff,
+                    )
+                    if not self._is_admitted(
+                        source_ref.object_id,
+                        str(source_payload.get("object_type") or ""),
+                        source_payload,
+                        knowledge_cutoff=evidence_cutoff,
+                    ):
+                        raise ValueError(
+                            "Rapport EvidenceSet source rejected at its historical decision cutoff"
+                        )
+
                 if not ai_self_memory_is_owned_by_user(
                     self.store,
                     source_evidence_set_ref.object_id,
@@ -338,6 +467,13 @@ class DimensionCurveTracker:
                     knowledge_cutoff=evidence_cutoff,
                 ):
                     raise ValueError("rapport EvidenceSet belongs to another user owner")
+            elif not self._is_admitted(
+                source_evidence_set_ref.object_id,
+                str(evidence_payload.get("object_type") or ""),
+                evidence_payload,
+                knowledge_cutoff=evidence_container_cutoff,
+            ):
+                raise ValueError("curve source EvidenceSet rejected by source admission policy")
 
         # Derivatives use prior points known when this point became durable.
         # For AI Rapport the container is persisted after its historical source
