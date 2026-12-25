@@ -729,13 +729,41 @@ class GarbageSourceAdmission:
                             excluded = True
                             break
                 else:
-                    expected_source_dimension = dimension
+                    expected_source_dimension = (
+                        "dim:ai_self"
+                        if dimension == AI_SELF_MAINTENANCE_DIMENSION
+                        else dimension
+                    )
                     if (
                         is_cross_dimension_digest
                         or derive_dimension(source, source_type) != expected_source_dimension
                     ):
                         excluded = True
                         break
+                    if dimension == AI_SELF_MAINTENANCE_DIMENSION:
+                        from aios_core.curves.provenance import (
+                            LEGACY_AI_SELF_OWNER_ID,
+                            ai_self_memory_is_owned_by_user,
+                        )
+
+                        summary_owner_id = str(
+                            metadata.get("ai_self_owner_id")
+                            or (
+                                LEGACY_AI_SELF_OWNER_ID
+                                if subject_id == AI_SELF_SUBJECT_ID
+                                else subject_id
+                            )
+                        )
+                        if not ai_self_memory_is_owned_by_user(
+                            self.store,
+                            source_id,
+                            source_type,
+                            source,
+                            owner_user_id=summary_owner_id,
+                            knowledge_cutoff=knowledge_cutoff,
+                        ):
+                            excluded = True
+                            break
                     if is_conversation_round:
                         source_metadata = source.get("metadata")
                         source_metadata = (
