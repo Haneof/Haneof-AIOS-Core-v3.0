@@ -155,7 +155,7 @@ def _commit_core_context_fixture_claim(
         source_class=(
             SourceClass.USER
             if owner_id == "user_1"
-            else SourceClass.AI_COGNITION
+            else SourceClass.SENSOR
         ),
     )
     index.catch_up()
