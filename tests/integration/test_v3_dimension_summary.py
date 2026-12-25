@@ -2400,6 +2400,64 @@ def test_read_admission_keeps_ai_self_maintenance_daily_digest_exceptions_and_ow
         generated_at=generated_at + timedelta(minutes=2),
     )
 
+    # A User-owned source cannot masquerade as an AI-self maintenance source,
+    # even when its declared dimension string matches the AI-self source dimension.
+    non_ai_self_source = _commit_read_admission_observation(
+        store,
+        object_id="obs_non_ai_self_maintenance_source",
+        subject_id="user_1",
+        dimension="dim:ai_self",
+        value="synthetic_test_only non-AI-self source must not enter AI-self maintenance",
+    )
+    non_ai_self_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_non_ai_self_maintenance_source",
+        subject_id="user_1",
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        granularity="day",
+        source_refs=(non_ai_self_source,),
+        generated_at=generated_at + timedelta(minutes=1),
+    )
+
+    # The AI-self subject is shared: an explicit owner tag for user_2 must not
+    # be laundered into the user_1-readable maintenance Summary.
+    cross_owner_time = DAY + timedelta(hours=8)
+    cross_owner_ai_source = Observation(
+        object_id="obs_cross_owner_ai_self_maintenance_source",
+        subject_id="ai_agent_self",
+        occurred=TemporalExtent.point(cross_owner_time),
+        learned_at=cross_owner_time,
+        recorded_at=cross_owner_time,
+        created_by="test.summary-read-admission-fixture",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only AI-self source owned by user_2",
+        metadata={
+            "dimension": "dim:ai_self",
+            "ai_self_owner_id": "user_2",
+            "synthetic_test_only": True,
+        },
+    )
+    store.commit(
+        [cross_owner_ai_source],
+        OperationRequest(
+            operation_name="test.seed.cross_owner_ai_self_maintenance_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed explicitly user_2-owned synthetic AI-self source",
+            idempotency_key="test:cross-owner-ai-self-maintenance-source",
+            source_class=SourceClass.AI_COGNITION,
+        ),
+    )
+    cross_owner_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_cross_owner_ai_self_maintenance_source",
+        subject_id="user_1",
+        dimension=AI_SELF_MAINTENANCE_DIMENSION,
+        granularity="day",
+        source_refs=(ObjectRef(object_id=cross_owner_ai_source.object_id, revision=1),),
+        generated_at=generated_at + timedelta(minutes=2),
+    )
+
     assert admission.is_admitted(
         maintenance_summary.object_id,
         ObjectType.SUMMARY.value,
@@ -2414,6 +2472,16 @@ def test_read_admission_keeps_ai_self_maintenance_daily_digest_exceptions_and_ow
         mixed_owner_summary.object_id,
         ObjectType.SUMMARY.value,
         store.get_payload(mixed_owner_summary.object_id, revision=mixed_owner_summary.revision),
+    )
+    assert not admission.is_admitted(
+        non_ai_self_summary.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(non_ai_self_summary.object_id, revision=non_ai_self_summary.revision),
+    )
+    assert not admission.is_admitted(
+        cross_owner_summary.object_id,
+        ObjectType.SUMMARY.value,
+        store.get_payload(cross_owner_summary.object_id, revision=cross_owner_summary.revision),
     )
 
 
