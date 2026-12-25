@@ -1097,13 +1097,18 @@ class GarbageSourceAdmission:
         visiting: set[tuple[str, int]],
         knowledge_cutoff: datetime | None,
         allow_shared_ai_self_derivation: bool = False,
+        allow_counter_only: bool = False,
     ) -> bool:
-        """Reject EvidenceSets with missing, cross-owner, stale, or excluded closure."""
+        """Validate positive closure; preserve explicit counter evidence as audit lineage."""
         key = (object_id, revision)
         cache = (
-            self._shared_ai_self_evidence_exclusion_cache
-            if allow_shared_ai_self_derivation
-            else self._evidence_exclusion_cache
+            {}
+            if allow_counter_only
+            else (
+                self._shared_ai_self_evidence_exclusion_cache
+                if allow_shared_ai_self_derivation
+                else self._evidence_exclusion_cache
+            )
         )
         if key in self._excluded:
             return True
@@ -1131,6 +1136,23 @@ class GarbageSourceAdmission:
             cache[key] = True
             return True
 
+        positive_refs = (
+            *evidence.member_refs,
+            *evidence.support_refs,
+            *evidence.context_refs,
+        )
+        counter_only = (
+            bool(evidence.counter_refs)
+            and evidence.selector is None
+            and not positive_refs
+            and len({(ref.object_id, ref.revision) for ref in evidence.counter_refs})
+                == len(evidence.counter_refs)
+            and all(ref.revision is not None for ref in evidence.counter_refs)
+        )
+        if counter_only and not allow_counter_only:
+            cache[key] = True
+            return True
+
         if allow_shared_ai_self_derivation:
             evidence_metadata = evidence.metadata
             evidence_domain = str(evidence_metadata.get("ai_domain") or "")
@@ -1153,16 +1175,11 @@ class GarbageSourceAdmission:
                 cache[key] = True
                 return True
 
-        source_refs = (
-            *evidence.member_refs,
-            *evidence.support_refs,
-            *evidence.counter_refs,
-            *evidence.context_refs,
-        )
+        source_refs = positive_refs
         # A selector may describe how to find evidence, but dimension refs are
         # not the selected evidence itself. Selector-only EvidenceSets have no
         # durable source closure and must not be exposed as grounded memory.
-        if not source_refs:
+        if not source_refs and not counter_only:
             cache[key] = True
             return True
         selector_dimension_refs = (
@@ -1177,7 +1194,30 @@ class GarbageSourceAdmission:
             # Selector dimension refs identify registered axes; they are not
             # observations or other evidence members. Validate their object
             # type separately instead of silently treating them as source facts.
+            for counter_ref in evidence.counter_refs:
+                if counter_ref.revision is None:
+                    excluded = True
+                    break
+                counter_payload = self._read_payload_for_admission(
+                    counter_ref.object_id,
+                    revision=counter_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                # Negative evidence remains an audit reference after ordinary
+                # retraction or confirmed-garbage review. It must still be pinned,
+                # durable at this knowledge cut, and owned by the EvidenceSet's
+                # subject; it is never positive support.
+                if (
+                    counter_payload is None
+                    or str(counter_payload.get("subject_id") or "") != evidence.subject_id
+                    or evidence.subject_id not in self.subject_ids
+                ):
+                    excluded = True
+                    break
+
             for dimension_ref in selector_dimension_refs:
+                if excluded:
+                    break
                 if dimension_ref.revision is None:
                     excluded = True
                     break
@@ -1306,6 +1346,58 @@ class GarbageSourceAdmission:
         cache[key] = excluded
         return excluded
 
+    def _historical_claim_revision_is_linked(
+        self,
+        object_id: str,
+        revision: int,
+        payload: dict[str, Any],
+        *,
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Verify a complete same-owner revise/retract chain for explicit history reads."""
+        try:
+            requested = Claim.model_validate(payload)
+            latest_payload = self._read_payload_for_admission(
+                object_id,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if latest_payload is None:
+                return False
+            latest = Claim.model_validate(latest_payload)
+        except Exception:
+            return False
+        if (
+            requested.object_id != object_id
+            or requested.revision != revision
+            or requested.subject_id not in self.subject_ids
+            or latest.object_id != object_id
+            or latest.subject_id != requested.subject_id
+            or latest.revision <= revision
+        ):
+            return False
+        for next_revision in range(revision + 1, latest.revision + 1):
+            raw = self._read_payload_for_admission(
+                object_id,
+                revision=next_revision,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if raw is None:
+                return False
+            try:
+                linked = Claim.model_validate(raw)
+            except Exception:
+                return False
+            metadata = linked.metadata
+            if (
+                linked.object_id != object_id
+                or linked.revision != next_revision
+                or linked.subject_id != requested.subject_id
+                or metadata.get("revision_mode") not in {"revise", "retract"}
+                or metadata.get("supersedes_revision") != next_revision - 1
+            ):
+                return False
+        return True
+
     def _claim_is_excluded(
         self,
         *,
@@ -1314,21 +1406,24 @@ class GarbageSourceAdmission:
         payload: dict[str, Any],
         visiting: set[tuple[str, int]],
         knowledge_cutoff: datetime | None,
+        allow_historical_revision: bool = False,
     ) -> bool:
         """Reject Claims whose pinned evidence/source closure contains excluded sources."""
         key = (object_id, revision)
         if key in self._excluded:
             return True
-        if not self._source_ref_is_current_and_active(
-            object_id, revision, knowledge_cutoff=knowledge_cutoff
-        ):
-            self._claim_exclusion_cache[key] = True
-            return True
-        cached = self._claim_exclusion_cache.get(key)
-        if cached is not None:
-            return cached
+        if not allow_historical_revision:
+            if not self._source_ref_is_current_and_active(
+                object_id, revision, knowledge_cutoff=knowledge_cutoff
+            ):
+                self._claim_exclusion_cache[key] = True
+                return True
+            cached = self._claim_exclusion_cache.get(key)
+            if cached is not None:
+                return cached
         if key in visiting:
-            self._claim_exclusion_cache[key] = True
+            if not allow_historical_revision:
+                self._claim_exclusion_cache[key] = True
             return True
         try:
             claim = Claim.model_validate(payload)
@@ -1358,9 +1453,18 @@ class GarbageSourceAdmission:
         evidence_refs: dict[tuple[str, int], ObjectRef] = {}
         for evidence_ref in claim.support_evidence_set_refs:
             if evidence_ref.revision is None:
-                self._claim_exclusion_cache[key] = True
+                if not allow_historical_revision:
+                    self._claim_exclusion_cache[key] = True
                 return True
             evidence_refs[(evidence_ref.object_id, evidence_ref.revision)] = evidence_ref
+
+        counter_evidence_refs: dict[tuple[str, int], ObjectRef] = {}
+        for evidence_ref in claim.counter_evidence_set_refs:
+            if evidence_ref.revision is None:
+                if not allow_historical_revision:
+                    self._claim_exclusion_cache[key] = True
+                return True
+            counter_evidence_refs[(evidence_ref.object_id, evidence_ref.revision)] = evidence_ref
 
         # A subset of first-class cognition (notably AI-self promises) pins
         # EvidenceSets through WorldObject.source_refs rather than Claim's typed
@@ -1411,10 +1515,13 @@ class GarbageSourceAdmission:
             and not direct_source_refs
         )
 
-        # Legacy Claims with no durable evidence/source refs remain readable.
+        # Counter-only lineage cannot ground a Claim. A Claim with positive roots
+        # may additionally retain counter sets as a separate audit channel.
         if not evidence_refs and not direct_source_refs:
-            self._claim_exclusion_cache[key] = False
-            return False
+            excluded = bool(counter_evidence_refs)
+            if not allow_historical_revision:
+                self._claim_exclusion_cache[key] = excluded
+            return excluded
 
         def is_same_promise_history_revision(
             source_ref: ObjectRef,
@@ -1573,7 +1680,32 @@ class GarbageSourceAdmission:
         visiting.add(key)
         excluded = False
         try:
+            for counter_ref in counter_evidence_refs.values():
+                counter_payload = self._read_payload_for_admission(
+                    counter_ref.object_id,
+                    revision=counter_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if (
+                    counter_payload is None
+                    or str(counter_payload.get("object_type") or "")
+                    != ObjectType.EVIDENCE_SET.value
+                    or str(counter_payload.get("subject_id") or "") != claim.subject_id
+                    or self._evidence_set_is_excluded(
+                        object_id=counter_ref.object_id,
+                        revision=int(counter_ref.revision),
+                        payload=counter_payload,
+                        visiting=visiting,
+                        knowledge_cutoff=knowledge_cutoff,
+                        allow_counter_only=True,
+                    )
+                ):
+                    excluded = True
+                    break
+
             for source_ref in direct_source_refs.values():
+                if excluded:
+                    break
                 if source_is_excluded(source_ref):
                     excluded = True
                     break
@@ -1639,7 +1771,8 @@ class GarbageSourceAdmission:
         finally:
             visiting.discard(key)
 
-        self._claim_exclusion_cache[key] = excluded
+        if not allow_historical_revision:
+            self._claim_exclusion_cache[key] = excluded
         return excluded
 
     _PROVENANCE_REFERENCE_FIELDS = (
@@ -1794,6 +1927,7 @@ class GarbageSourceAdmission:
         payload: dict[str, Any],
         *,
         knowledge_cutoff: datetime | None = None,
+        allow_historical_claim_revision: bool = False,
     ) -> bool:
         # A rejected adapter payload remains an auditable World object, not memory.
         if self._is_mechanical_ingest_failure(object_type, payload):
@@ -1813,9 +1947,19 @@ class GarbageSourceAdmission:
         source_revision = int(payload.get("revision") or 0)
         if (object_id, source_revision) in self._excluded:
             return False
-        # Durable World objects (unlike projection-only annotations) must be the
-        # latest visible revision for this exact knowledge cutoff.
-        if object_type in {kind.value for kind in ObjectType}:
+        historical_claim = (
+            str(object_type) == ObjectType.CLAIM.value
+            and allow_historical_claim_revision
+            and self._historical_claim_revision_is_linked(
+                object_id,
+                source_revision,
+                payload,
+                knowledge_cutoff=cutoff,
+            )
+        )
+        # Durable World objects must be current except for an explicit comparison
+        # of a complete, same-owner Claim revision chain.
+        if object_type in {kind.value for kind in ObjectType} and not historical_claim:
             if not self._source_ref_is_current_and_active(
                 object_id, source_revision, knowledge_cutoff=cutoff
             ):
@@ -1835,6 +1979,7 @@ class GarbageSourceAdmission:
                 payload=payload,
                 visiting=set(),
                 knowledge_cutoff=cutoff,
+                allow_historical_revision=historical_claim,
             )
         if str(object_type) == ObjectType.EVIDENCE_SET.value:
             return not self._evidence_set_is_excluded(

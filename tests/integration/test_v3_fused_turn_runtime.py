@@ -32,6 +32,7 @@ from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
+from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
 
 
 NOW = datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
@@ -3664,6 +3665,11 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         "user_1",
         "synthetic target invalidated by a correction",
     )
+    garbage_target = observation(
+        "obs_runtime_annotation_confirmed_garbage",
+        "user_1",
+        "synthetic_test_only confirmed garbage annotation target",
+    )
     for payload, key in (
         (active, "runtime-annotation-active"),
         (foreign, "runtime-annotation-foreign"),
@@ -3684,9 +3690,46 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         }
     )
     commit(retracted_v2, "runtime-annotation-retracted-v2")
+    commit(
+        garbage_target,
+        "runtime-annotation-confirmed-garbage",
+        SourceClass.SENSOR,
+    )
 
     index = WorldSearchIndex(db, store=store)
     index.rebuild()
+    garbage_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only claim used to confirm a garbage source",
+            evidence_refs=(ObjectRef(object_id=garbage_target.object_id, revision=1),),
+            confidence=0.91,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=NOW - timedelta(minutes=8),
+    )
+    garbage_review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    garbage_candidate = garbage_review.submit_candidate(
+        claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=garbage_target.object_id, revision=1),),
+        candidate_reason="synthetic_test_only confirmed garbage source",
+        submitted_at=NOW - timedelta(minutes=5),
+    )
+    garbage_review.review_candidate(
+        candidate_ref=garbage_candidate,
+        decision="confirm",
+        reason="synthetic_test_only independent confirmation",
+        reviewed_at=NOW - timedelta(minutes=4),
+        reviewer_id="synthetic-test-reviewer",
+    )
+    index.catch_up()
     annotations = [
         (
             "ann_runtime_annotation_active",
@@ -3716,7 +3759,13 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
             "ann_runtime_annotation_correction",
             invalidated.object_id,
             1,
-            "This correction marker itself remains readable.",
+            "This correction marker must not enter ordinary search or prompt.",
+        ),
+        (
+            "ann_runtime_annotation_garbage",
+            garbage_target.object_id,
+            0,
+            "This annotation must not surface its confirmed-garbage target.",
         ),
     ]
     annotation_subjects = {
@@ -3724,6 +3773,7 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
         foreign.object_id: "user_2",
         retracted_v1.object_id: "user_1",
         invalidated.object_id: "user_1",
+        garbage_target.object_id: "user_1",
     }
     annotation_time = NOW - timedelta(minutes=1)
     annotation_us = int(annotation_time.timestamp() * 1_000_000)
@@ -3812,20 +3862,40 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
     assert runtime._search_hit_is_admitted(
         hit("ann_runtime_annotation_stale", "user_1")
     ) is False
-    # The actual invalidating correction must remain discoverable as a correction,
-    # while ordinary annotations on the same invalidated target are rejected.
     assert runtime._search_hit_is_admitted(
         hit("ann_runtime_annotation_correction", "user_1")
-    ) is True
+    ) is False
+    assert runtime._search_hit_is_admitted(
+        hit("ann_runtime_annotation_garbage", "user_1")
+    ) is False
 
-    # Exercise all four runtime retrieval APIs against the actual SQLite
-    # annotation projection. The foreign owner is independently absent from the
-    # authorized search pages; the direct guard assertions above still prove that
-    # even a contaminated candidate cannot cross the boundary.
+    # Prompt delivery repeats validation after candidate selection.
+    def prompt_card(annotation_id):
+        return SimpleNamespace(
+            object_id=annotation_id,
+            revision=1,
+            object_type="reinterpretation",
+        )
+
+    assert runtime._recommendation_delivery_guard(
+        prompt_card("ann_runtime_annotation_active"),
+        as_of=NOW,
+    ).ok is True
+    for rejected_id in (
+        "ann_runtime_annotation_foreign",
+        "ann_runtime_annotation_retracted",
+        "ann_runtime_annotation_stale",
+        "ann_runtime_annotation_correction",
+        "ann_runtime_annotation_garbage",
+    ):
+        assert runtime._recommendation_delivery_guard(
+            prompt_card(rejected_id),
+            as_of=NOW,
+        ).ok is False
+
     expected = {
         active.object_id,
         "ann_runtime_annotation_active",
-        "ann_runtime_annotation_correction",
     }
     search_world_ids = {
         item["object_id"]
@@ -3868,12 +3938,21 @@ def test_runtime_annotation_admission_rejects_foreign_retracted_and_invalidated_
             limit=20,
         )
     }
+    focus_garbage_ids = {
+        item["object_id"]
+        for item in runtime._focus_entity(
+            garbage_target.object_id,
+            query="synthetic annotation boundary marker",
+            limit=20,
+        )
+    }
     assert search_world_ids == expected
     assert expand_ids == expected
     assert timeline_ids == expected
     assert focus_active_ids == {"ann_runtime_annotation_active"}
-    assert focus_invalidated_ids == {"ann_runtime_annotation_correction"}
+    assert focus_invalidated_ids == set()
     assert focus_foreign_ids == set()
+    assert focus_garbage_ids == set()
 
 
 
@@ -7342,3 +7421,170 @@ def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_rea
         "synthetic_test_only both owner pages were reselected consistently"
     )
 
+
+
+
+def test_synthetic_counter_evidence_stays_audit_only_and_historical_claims_compare(tmp_path):
+    db = tmp_path / "synthetic-counter-evidence-admission.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+
+    def commit_observation(object_id, value, at, *, source_class=SourceClass.USER):
+        payload = Observation(
+            object_id=object_id,
+            subject_id="user_1",
+            occurred=TemporalExtent.point(at),
+            learned_at=at,
+            recorded_at=at,
+            created_by="test.synthetic_counter_evidence",
+            source_kind="test_external",
+            modality="text",
+            value=f"synthetic_test_only {value}",
+            metadata={"dimension": "dim:user_ai_interaction"},
+        )
+        store.commit(
+            [payload],
+            OperationRequest(
+                operation_name="test.synthetic_counter_evidence.seed",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed synthetic-only counter-evidence admission case",
+                idempotency_key=f"test:synthetic-counter:{object_id}",
+                source_class=source_class,
+            ),
+        )
+        return ObjectRef(object_id=object_id, revision=1)
+
+    old_ref = commit_observation(
+        "obs_synthetic_counter_old_preference",
+        "old preference source",
+        NOW - timedelta(minutes=20),
+    )
+    new_ref = commit_observation(
+        "obs_synthetic_counter_new_preference",
+        "new explicit preference source",
+        NOW - timedelta(minutes=19),
+    )
+    garbage_ref = commit_observation(
+        "obs_synthetic_counter_confirmed_garbage",
+        "expired synthetic promotion",
+        NOW - timedelta(minutes=18),
+        source_class=SourceClass.SENSOR,
+    )
+    clean_ref = commit_observation(
+        "obs_synthetic_counter_clean_support",
+        "clean support after garbage review",
+        NOW - timedelta(minutes=17),
+        source_class=SourceClass.SENSOR,
+    )
+    index.rebuild()
+    writer = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+
+    original = writer.commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only the user preferred concise answers",
+            evidence_refs=(old_ref,),
+            confidence=0.9,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=NOW - timedelta(minutes=15),
+    )
+    revised = CognitionRevisionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).apply(
+        ClaimRevisionRequest(
+            target_ref=ObjectRef(object_id=original.claim_id, revision=1),
+            mode="revise",
+            reason="synthetic_test_only explicit newer preference",
+            evidence_refs=(new_ref,),
+            counter_evidence_refs=(old_ref,),
+            replacement_content="synthetic_test_only the user now prefers detailed answers",
+            confidence=0.98,
+        ),
+        changed_at=NOW - timedelta(minutes=14),
+    )
+    assert revised.new_revision == 2
+
+    garbage_claim = writer.commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only expired promotion source before review",
+            evidence_refs=(garbage_ref,),
+            confidence=0.9,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=NOW - timedelta(minutes=13),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
+        record_refs=(garbage_ref,),
+        candidate_reason="synthetic_test_only expired one-off promotion",
+        submitted_at=NOW - timedelta(minutes=12),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="synthetic_test_only independently confirmed garbage",
+        reviewed_at=NOW - timedelta(minutes=11),
+        reviewer_id="synthetic-test-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+    index.catch_up()
+
+    counter_supported = writer.commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only clean support with garbage retained only as counter evidence",
+            evidence_refs=(clean_ref,),
+            counter_evidence_refs=(garbage_ref,),
+            confidence=0.98,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=NOW - timedelta(minutes=10),
+    )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="synthetic_test_only no model call required"),
+    )
+    runtime._active_turn_time = NOW
+    compared = runtime._compare_claims(
+        [
+            {"object_id": original.claim_id, "revision": 1},
+            {"object_id": original.claim_id, "revision": 2},
+            {"object_id": counter_supported.claim_id, "revision": 1},
+        ]
+    )
+    assert [item["claim"]["revision"] for item in compared[:2]] == [1, 2]
+    assert compared[0]["claim"]["content"].endswith("concise answers")
+    assert compared[1]["counter_evidence_sets"][0]["counter_refs"] == [
+        {"object_id": old_ref.object_id, "revision": old_ref.revision}
+    ]
+    assert compared[2]["counter_evidence_sets"][0]["counter_refs"] == [
+        {"object_id": garbage_ref.object_id, "revision": garbage_ref.revision}
+    ]
+    with pytest.raises(ValueError, match="source admission policy"):
+        writer.commit_claim(
+            ClaimWriteRequest(
+                content="synthetic_test_only must not resurrect confirmed garbage",
+                evidence_refs=(garbage_ref,),
+                confidence=0.99,
+                dimension="dim:user_ai_interaction",
+            ),
+            learned_at=NOW - timedelta(minutes=9),
+        )
+    with pytest.raises(ValueError, match="source admission policy"):
+        runtime._inspect_world_object(
+            garbage_ref.object_id,
+            revision=garbage_ref.revision,
+        )
+    search_ids = {
+        item["object_id"]
+        for item in runtime._search_world("expired synthetic promotion", limit=20)
+    }
+    assert garbage_ref.object_id not in search_ids

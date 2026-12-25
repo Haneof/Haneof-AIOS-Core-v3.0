@@ -331,12 +331,14 @@ class FusedTurnRuntime:
             payload: dict[str, Any],
             *,
             knowledge_cutoff: datetime | None,
+            allow_historical_claim_revision: bool = False,
         ) -> bool:
             if not self._durable_source_admission.is_admitted(
                 object_id,
                 object_type,
                 payload,
                 knowledge_cutoff=knowledge_cutoff,
+                allow_historical_claim_revision=allow_historical_claim_revision,
             ):
                 return False
             if not ai_self_memory_is_owned_by_user(
@@ -3619,10 +3621,12 @@ class FusedTurnRuntime:
             )
             if payload.get("object_type") != ObjectType.CLAIM.value:
                 raise ValueError("compare_claims accepts only Claim references")
-            if not self._admit_memory_source(
+            if not self._admit_memory_source_at(
                 ref.object_id,
                 ObjectType.CLAIM.value,
                 payload,
+                knowledge_cutoff=self._active_turn_time,
+                allow_historical_claim_revision=True,
             ):
                 raise ValueError("Claim rejected by source admission policy")
             result.append(

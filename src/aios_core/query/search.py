@@ -1107,11 +1107,11 @@ class WorldSearchIndex:
             return PromptCardCheck(ok=False, reason="invalid_as_of")
 
         # Reinterpretations are projection-only rows without a World payload.
-        # Resolve their target so an annotation cannot cross subject boundaries.
+        # Resolve target ownership and invalidating status before prompt delivery.
         try:
             with self._connect() as conn:
                 annotation = conn.execute(
-                    "SELECT target_object_id, target_object_type, created_at "
+                    "SELECT target_object_id, target_object_type, created_at, is_invalidating "
                     "FROM search_annotations WHERE annotation_id=?",
                     (object_id,),
                 ).fetchone()
@@ -1124,6 +1124,8 @@ class WorldSearchIndex:
         if annotation is not None:
             if object_type != "reinterpretation":
                 return PromptCardCheck(ok=False, reason="type_mismatch")
+            if bool(annotation["is_invalidating"]):
+                return PromptCardCheck(ok=False, reason="invalidating_annotation")
             created_at = annotation["created_at"]
             if cutoff is not None:
                 if not isinstance(created_at, str) or not created_at.strip():
@@ -1170,9 +1172,6 @@ class WorldSearchIndex:
                         conn,
                         target_id,
                         as_of=cutoff,
-                        # An invalidating annotation is itself a valid correction
-                        # marker. Other invalidations still make this target unsafe.
-                        exclude_annotation_id=object_id,
                     )
             except sqlite3.Error as exc:
                 self._raise_index_read_failure(
@@ -1375,16 +1374,29 @@ class WorldSearchIndex:
             where_sql = " AND ".join(clauses)
             sql = f"""
                 SELECT o.object_id, o.revision, o.object_type, o.subject_id, o.dimension,
-                       d.haystack, d.excerpt
+                       d.haystack, d.excerpt,
+                       a.target_object_id AS annotation_target_id,
+                       a.target_object_type AS annotation_target_type,
+                       a.is_invalidating AS annotation_is_invalidating
                 FROM search_occurred o
                 JOIN search_doc d ON d.object_id = o.object_id AND d.revision = o.revision
+                LEFT JOIN search_annotations a ON a.annotation_id = o.object_id
                 WHERE {where_sql}
                 ORDER BY o.occurred_start_us DESC
             """
             rows = conn.execute(sql, params).fetchall()
+            annotation_target_ids = tuple(sorted({
+                str(row["annotation_target_id"])
+                for row in rows
+                if str(row["object_type"]) == "reinterpretation"
+                and str(row["annotation_target_id"] or "").strip()
+            }))
             invalidated_ids = self._invalidated_object_ids(
                 conn,
-                [str(row["object_id"]) for row in rows],
+                [
+                    *(str(row["object_id"]) for row in rows),
+                    *annotation_target_ids,
+                ],
                 as_of=None if as_of is None else as_utc(as_of, "as_of"),
             )
 
@@ -1393,6 +1405,23 @@ class WorldSearchIndex:
             retrieved_object_ids: set[str] = set()
             retrieved_scores: dict[str, int] = {}
             retrieved_subjects: dict[str, str] = {}
+            annotation_target_payloads: dict[str, dict[str, Any]] = {}
+            if annotation_target_ids:
+                if hasattr(self._store, "get_payloads_for_ids"):
+                    annotation_target_payloads = self._store.get_payloads_for_ids(
+                        annotation_target_ids,
+                        knowledge_cutoff=as_of,
+                    )
+                else:
+                    for target_id in annotation_target_ids:
+                        try:
+                            annotation_target_payloads[target_id] = self._store.get_payload(
+                                target_id,
+                                knowledge_cutoff=as_of,
+                            )
+                        except StoreError as exc:
+                            if exc.code is not ErrorCode.NOT_FOUND:
+                                raise
 
             for r in rows:
                 oid = r["object_id"]
@@ -1421,6 +1450,23 @@ class WorldSearchIndex:
                     str(r["object_type"]),
                 ):
                     continue
+
+                if str(r["object_type"]) == "reinterpretation":
+                    target_id = str(r["annotation_target_id"] or "").strip()
+                    target_type = str(r["annotation_target_type"] or "").strip()
+                    target_payload = annotation_target_payloads.get(target_id)
+                    if (
+                        bool(r["annotation_is_invalidating"])
+                        or not target_id
+                        or not target_type
+                        or target_id in invalidated_ids
+                        or (as_of is None and target_id in tombstones)
+                        or target_payload is None
+                        or str(target_payload.get("object_type") or "") != target_type
+                        or str(target_payload.get("subject_id") or "") != str(r["subject_id"])
+                        or not self._payload_visible(target_payload)
+                    ):
+                        continue
 
                 haystack = r["haystack"] or ""
                 matched_all = True
@@ -1488,7 +1534,7 @@ class WorldSearchIndex:
                 anno_rows = conn.execute(
                     f"""
                     SELECT annotation_id, target_object_id, target_object_type,
-                           reinterpretation_claim, dimension
+                           reinterpretation_claim, dimension, is_invalidating
                     FROM search_annotations
                     WHERE target_object_id IN ({placeholders})
                     """,
@@ -1502,6 +1548,8 @@ class WorldSearchIndex:
                         1,
                         as_of,
                     ):
+                        continue
+                    if bool(ar[5]):
                         continue
                     if aid not in retrieved_object_ids:
                         claim_txt = str(ar[3])
@@ -1637,7 +1685,10 @@ class WorldSearchIndex:
                     f"""
                     SELECT o.object_id, o.revision, o.object_type, o.subject_id,
                            o.dimension, o.occurred_start_us, o.occurred_end_us,
-                           d.excerpt, a.created_at AS annotation_created_at
+                           d.excerpt, a.created_at AS annotation_created_at,
+                           a.target_object_id AS annotation_target_id,
+                           a.target_object_type AS annotation_target_type,
+                           a.is_invalidating AS annotation_is_invalidating
                     FROM search_occurred o
                     JOIN search_doc d
                       ON d.object_id=o.object_id AND d.revision=o.revision
@@ -1656,9 +1707,15 @@ class WorldSearchIndex:
                     pair = (object_id, revision)
                     if pair in candidate_pairs:
                         candidate_rows[pair] = row
+            annotation_target_ids = {
+                str(row["annotation_target_id"])
+                for row in candidate_rows.values()
+                if str(row["object_type"]) == "reinterpretation"
+                and str(row["annotation_target_id"] or "").strip()
+            }
             invalidated_ids = self._invalidated_object_ids(
                 conn,
-                object_ids,
+                (*object_ids, *annotation_target_ids),
                 as_of=cutoff,
             )
 
@@ -1669,6 +1726,7 @@ class WorldSearchIndex:
                     for (object_id, revision), row in candidate_rows.items()
                     if str(row["object_type"]) != "reinterpretation"
                 }
+                | annotation_target_ids
             )
         )
         if hasattr(self._store, "get_payloads_for_ids"):
@@ -1732,6 +1790,23 @@ class WorldSearchIndex:
                         continue
                     if not self._payload_visible(current_payload):
                         continue
+
+            if object_type == "reinterpretation":
+                target_id = str(row["annotation_target_id"] or "").strip()
+                target_type = str(row["annotation_target_type"] or "").strip()
+                target_payload = world_payloads.get(target_id)
+                if (
+                    bool(row["annotation_is_invalidating"])
+                    or not target_id
+                    or not target_type
+                    or target_id in invalidated_ids
+                    or target_id in tombstones
+                    or target_payload is None
+                    or str(target_payload.get("object_type") or "") != target_type
+                    or str(target_payload.get("subject_id") or "") != str(row["subject_id"])
+                    or not self._payload_visible(target_payload)
+                ):
+                    continue
 
             if subject is not None and str(row["subject_id"]) != subject:
                 continue
