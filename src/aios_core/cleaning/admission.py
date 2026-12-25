@@ -85,7 +85,8 @@ class GarbageSourceAdmission:
         self._excluded: frozenset[tuple[str, int]] = frozenset()
         self._summary_exclusion_cache: dict[tuple[str, int], bool] = {}
         self._claim_exclusion_cache: dict[tuple[str, int], bool] = {}
-        self._evidence_exclusion_cache: dict[tuple[str, int, bool], bool] = {}
+        self._evidence_exclusion_cache: dict[tuple[str, int], bool] = {}
+        self._shared_ai_self_evidence_exclusion_cache: dict[tuple[str, int], bool] = {}
 
     def _read_payload_for_admission(
         self,
@@ -500,6 +501,7 @@ class GarbageSourceAdmission:
         self._summary_exclusion_cache.clear()
         self._claim_exclusion_cache.clear()
         self._evidence_exclusion_cache.clear()
+        self._shared_ai_self_evidence_exclusion_cache.clear()
         self._world_revision = world_revision
         self._knowledge_cutoff = knowledge_cutoff
 
@@ -1044,10 +1046,11 @@ class GarbageSourceAdmission:
         *,
         knowledge_cutoff: datetime | None,
     ) -> bool:
-        """Allow a foreign owner's Observation only as hidden AI-self derivation input.
+        """Validate a private Observation only as hidden AI-self derivation input.
 
-        The returned AI-world Claim may be shared; the private Observation never is.
-        Its own owner's durable garbage-review chain remains authoritative.
+        The owner-scoped validator is deliberately separate from this reader's
+        subject scope. It enforces the owner's confirmed-garbage audit without
+        granting the reader access to the Observation or its private World.
         """
         source_subject = str(payload.get("subject_id") or "")
         source_key = (
@@ -1074,17 +1077,15 @@ class GarbageSourceAdmission:
         ):
             return False
 
-        # This admission instance may serve another user and therefore does not
-        # include the Observation owner in subject_ids. Re-check the owner's
-        # immutable confirmed-garbage audit directly; do not weaken that owner's
-        # isolation or treat the derived AI-self Claim as a way around retraction.
-        confirmed = self._confirmed_garbage_records(
-            subject_id=source_subject,
-            knowledge_cutoff=knowledge_cutoff,
+        owner_admission = GarbageSourceAdmission(
+            store=self.store,
+            subject_ids=(source_subject,),
         )
-        return not any(
-            source_key in source_refs
-            for source_refs in confirmed.values()
+        return owner_admission.is_admitted(
+            source_key[0],
+            ObjectType.OBSERVATION.value,
+            payload,
+            knowledge_cutoff=knowledge_cutoff,
         )
 
     def _evidence_set_is_excluded(
@@ -1099,32 +1100,58 @@ class GarbageSourceAdmission:
     ) -> bool:
         """Reject EvidenceSets with missing, cross-owner, stale, or excluded closure."""
         key = (object_id, revision)
-        cache_key = (object_id, revision, allow_shared_ai_self_derivation)
+        cache = (
+            self._shared_ai_self_evidence_exclusion_cache
+            if allow_shared_ai_self_derivation
+            else self._evidence_exclusion_cache
+        )
         if key in self._excluded:
             return True
         if not self._source_ref_is_current_and_active(
             object_id, revision, knowledge_cutoff=knowledge_cutoff
         ):
-            self._evidence_exclusion_cache[cache_key] = True
+            cache[key] = True
             return True
-        cached = self._evidence_exclusion_cache.get(cache_key)
+        cached = cache.get(key)
         if cached is not None:
             return cached
         if key in visiting:
-            self._evidence_exclusion_cache[cache_key] = True
+            cache[key] = True
             return True
         try:
             evidence = EvidenceSet.model_validate(payload)
         except Exception:
-            self._evidence_exclusion_cache[cache_key] = True
+            cache[key] = True
             return True
         if (
             str(payload.get("object_type") or "") != ObjectType.EVIDENCE_SET.value
             or evidence.subject_id not in self.subject_ids
             or evidence.stale
         ):
-            self._evidence_exclusion_cache[cache_key] = True
+            cache[key] = True
             return True
+
+        if allow_shared_ai_self_derivation:
+            evidence_metadata = evidence.metadata
+            evidence_domain = str(evidence_metadata.get("ai_domain") or "")
+            evidence_dimension = evidence_metadata.get("dimension")
+            if (
+                evidence.subject_id != AI_SELF_SUBJECT_ID
+                or evidence_metadata.get("ai_world") is not True
+                or not (
+                    (evidence_domain == "self" and evidence_dimension == "dim:ai_self")
+                    or (
+                        evidence_domain == "calibration"
+                        and evidence_dimension == "dim:ai_calibration"
+                    )
+                )
+                or evidence.selector is not None
+                or evidence.counter_refs
+                or evidence.context_refs
+                or not evidence.member_refs
+            ):
+                cache[key] = True
+                return True
 
         source_refs = (
             *evidence.member_refs,
@@ -1136,7 +1163,7 @@ class GarbageSourceAdmission:
         # not the selected evidence itself. Selector-only EvidenceSets have no
         # durable source closure and must not be exposed as grounded memory.
         if not source_refs:
-            self._evidence_exclusion_cache[cache_key] = True
+            cache[key] = True
             return True
         selector_dimension_refs = (
             evidence.selector.dimension_refs
@@ -1172,6 +1199,7 @@ class GarbageSourceAdmission:
                     break
 
             seen: set[tuple[str, int]] = set()
+            shared_source_owner: str | None = None
             for ref in source_refs:
                 if excluded:
                     break
@@ -1192,6 +1220,19 @@ class GarbageSourceAdmission:
                     break
                 source_type = str(source.get("object_type") or "")
                 source_subject = str(source.get("subject_id") or "")
+                if allow_shared_ai_self_derivation:
+                    if (
+                        source_type != ObjectType.OBSERVATION.value
+                        or not source_subject
+                        or source_subject == AI_SELF_SUBJECT_ID
+                        or (
+                            shared_source_owner is not None
+                            and source_subject != shared_source_owner
+                        )
+                    ):
+                        excluded = True
+                        break
+                    shared_source_owner = source_subject
                 source_owner_admitted = source_subject in self.subject_ids
                 if not source_owner_admitted and allow_shared_ai_self_derivation:
                     source_owner_admitted = self._shared_ai_self_observation_is_admitted(
@@ -1262,7 +1303,7 @@ class GarbageSourceAdmission:
         finally:
             visiting.discard(key)
 
-        self._evidence_exclusion_cache[cache_key] = excluded
+        cache[key] = excluded
         return excluded
 
     def _claim_is_excluded(
@@ -1360,6 +1401,15 @@ class GarbageSourceAdmission:
                 evidence_refs[source_key] = pinned
             else:
                 direct_source_refs[source_key] = pinned
+
+        # Cross-user sharing is limited to one direct EvidenceSet. A second
+        # EvidenceSet, a direct source ref, or any nested Claim/container remains
+        # subject-scoped and cannot be laundered through AI-self cognition.
+        allow_shared_ai_self_derivation = (
+            allow_shared_ai_self_derivation
+            and len(evidence_refs) == 1
+            and not direct_source_refs
+        )
 
         # Legacy Claims with no durable evidence/source refs remain readable.
         if not evidence_refs and not direct_source_refs:
