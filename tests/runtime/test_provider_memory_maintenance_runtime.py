@@ -1249,9 +1249,9 @@ def test_provider_sse_add_receipt_shape_and_user_ai_self_owner_isolation(tmp_pat
             self.end_headers()
             for item in response:
                 self.wfile.write(
-                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\\n\\n"
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\n\n"
                 )
-            self.wfile.write(b"data: [DONE]\\n\\n")
+            self.wfile.write(b"data: [DONE]\n\n")
 
         def log_message(self, *args: Any) -> None:
             return
