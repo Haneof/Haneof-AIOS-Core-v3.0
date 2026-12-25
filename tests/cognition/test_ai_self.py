@@ -9,6 +9,7 @@ from aios_core.cognition.ai_self import (
     SymbioticPosture,
 )
 from aios_core.cleaning import GarbageReviewService
+from aios_core.curves.dimension_curve import DimensionCurveTracker
 from aios_core.contracts.enums import ClaimType, KnowledgeState, ObjectType, SourceClass
 from aios_core.contracts.models import Claim, EvidenceSet, Observation, ObjectRef
 from aios_core.contracts.operations import OperationRequest
@@ -2602,7 +2603,7 @@ def test_rapport_curve_write_separates_container_visibility_from_promise_cutoff(
     assert tracker.dimension_curves.query_points(
         "dim:ai_rapport_depth",
         knowledge_cutoff=first_evidence_learned_at,
-    )[0].point_id == first_point.point_id
+    )[0].object_id == first_point.object_id
     assert tracker.dimension_curves.query_points(
         "dim:ai_rapport_depth",
         knowledge_cutoff=first_evidence_cutoff,
@@ -3007,3 +3008,153 @@ def test_synthetic_promise_advance_between_evidence_and_curve_commits_skips_stal
         (item["object_id"], item["revision"])
         for item in summary["source_refs"]
     } == expected_refs
+
+
+
+def test_rapport_historical_cutoff_survives_later_confirmed_garbage_after_curve_restart(
+    tmp_path,
+):
+    """Synthetic two-clock regression: keep the old snapshot, hide it from current reads."""
+    db = tmp_path / "synthetic-rapport-two-clock-garbage.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    learned_at = datetime.now(timezone.utc)
+
+    source = Observation(
+        object_id="obs_synthetic_rapport_two_clock_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:synthetic_rapport_two_clock_garbage",
+        source_kind="conversation",
+        modality="text",
+        value="Synthetic one-off promotion used only for a garbage-admission regression.",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed.synthetic_rapport_two_clock_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic source for an AI-Self historical Rapport regression",
+            idempotency_key="test:synthetic-rapport-two-clock-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    context = EvidenceSet(
+        object_id="evs_synthetic_rapport_two_clock_context",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(learned_at),
+        learned_at=learned_at,
+        recorded_at=learned_at,
+        created_by="test:synthetic_rapport_two_clock_garbage",
+        purpose="Synthetic pinned context for the AI-Self Promise under test.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=learned_at,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="test.synthetic_rapport_two_clock.v1",
+    )
+    store.commit(
+        [context],
+        OperationRequest(
+            operation_name="test.seed.synthetic_rapport_two_clock_context",
+            expected_world_revision=store.current_world_revision(),
+            reason="pin synthetic source context before the Promise decision",
+            idempotency_key="test:synthetic-rapport-two-clock-context",
+            source_class=SourceClass.USER,
+        ),
+    )
+
+    tracker = AISelfMindTracker(
+        store=store,
+        ai_subject_id="ai_agent_self",
+        user_subject_id="user_1",
+    )
+    promise = tracker.record_promise(
+        description="Synthetic test-only Promise for historical Rapport admission.",
+        context_evidence_refs=(ObjectRef(object_id=context.object_id, revision=1),),
+        committed_at=learned_at,
+    )
+    before_garbage = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        ascending=True,
+    )
+    assert len(before_garbage) == 1
+    promise_payload = store.get_payload(promise.promise_id, revision=promise.revision)
+    promise_known_at = datetime.fromisoformat(
+        promise_payload["learned_at"].replace("Z", "+00:00")
+    )
+    historical_cutoff = max(before_garbage[0].learned_at, promise_known_at) + timedelta(
+        seconds=1
+    )
+    historical_snapshot = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=historical_cutoff,
+        ascending=True,
+    )
+    assert len(historical_snapshot) == 1
+    assert historical_snapshot[0].object_id == before_garbage[0].object_id
+
+    garbage_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic disposable promotion is not durable user memory.",
+            evidence_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+        ),
+        learned_at=historical_cutoff + timedelta(seconds=1),
+    )
+    review = GarbageReviewService(store=store, index=index, subject_id="user_1")
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
+        candidate_reason="synthetic one-off promotion has no durable relevance",
+        submitted_at=historical_cutoff + timedelta(seconds=2),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="synthetic independent second pass confirms the exact source as garbage",
+        reviewed_at=historical_cutoff + timedelta(seconds=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+
+    # The same immutable Rapport point remains reproducible at its historic cut,
+    # while the current model-facing curve must drop its now-garbage source closure.
+    assert tracker.dimension_curves.query_points("dim:ai_rapport_depth") == []
+    historical_after_review = tracker.dimension_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=historical_cutoff,
+        ascending=True,
+    )
+    assert [point.object_id for point in historical_after_review] == [
+        point.object_id for point in historical_snapshot
+    ]
+
+    # Re-open the durable World without invoking unrelated Promise reconciliation;
+    # this isolates persisted curve admission and its two knowledge-time boundaries.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_curves = DimensionCurveTracker(
+        store=reopened_store,
+        subject_id="ai_agent_self",
+        admission_subject_ids=("ai_agent_self", "user_1"),
+        ai_self_owner_id="user_1",
+    )
+    assert reopened_curves.query_points("dim:ai_rapport_depth") == []
+    historical_after_restart = reopened_curves.query_points(
+        "dim:ai_rapport_depth",
+        knowledge_cutoff=historical_cutoff,
+        ascending=True,
+    )
+    assert [point.object_id for point in historical_after_restart] == [
+        point.object_id for point in historical_snapshot
+    ]
