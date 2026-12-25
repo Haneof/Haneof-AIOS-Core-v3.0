@@ -1,3 +1,13 @@
+## 2026-12-26 — PM-SUMMARY-USAGE-PROVENANCE-PERSISTENCE-001 SUMMARY USAGE / PROVENANCE PERSISTENCE
+
+- **Dispatch status:** OWNER-DIRECTED / TASK REGISTERED IN `governance/baseline.json` / SYNTHETIC SUMMARY-METERING REGRESSIONS.
+- **Exact protected implementation scope — only these three files:** `src/aios_core/summaries/scheduler.py`; `src/aios_core/summaries/dimension_summary.py`; `tests/runtime/test_dimension_summary_metering.py`.
+- **Implementation boundary:** production Summary scheduling, persistence, provenance, and World-commit behavior remain unchanged; this dispatch corrects only test assertions/fixtures for non-World metering writes and separately committed C14 Wake effects.
+- **Required implementation trailer:** `Authorized-Task: PM-SUMMARY-USAGE-PROVENANCE-PERSISTENCE-001`.
+- **Explicit exclusions:** no `turn_runtime.py`; `ai_self.py` read-only; no unrelated AI-Self tests, credentials, paid services, merge, main write, or `pinned_sha` change.
+
+---
+
 ## 2026-12-26 — PM-GROK-CACHED-TOKENS-NONE-SAFE-001 TARGETED EVIDENCE DISPATCH
 
 - **Dispatch status:** OWNER-DIRECTED / TASK ID ALREADY REGISTERED IN `governance/baseline.json` / TARGETED EVIDENCE JOB ONLY. The None-safe provider implementation and synthetic loopback regressions are already present on this branch; this entry records the exact scope for the independent targeted CI evidence job.

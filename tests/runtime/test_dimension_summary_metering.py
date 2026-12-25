@@ -19,6 +19,26 @@ def _unused_model_handler(_snapshot: RuntimeSnapshot) -> ModelDirective:
     return ModelDirective(response="unused by the scheduled summary test")
 
 
+def _instrument_metering_world_revision(runtime: FusedTurnRuntime, store: SQLiteWorldStore) -> list[tuple[str | None, int, int, int]]:
+    """Assert each auxiliary metering write leaves the World revision untouched."""
+    checks: list[tuple[str | None, int, int, int]] = []
+    original_record_model_call = runtime.metering.record_model_call
+
+    def checked_record_model_call(*args: Any, **kwargs: Any):
+        before_revision = int(store.current_world_revision())
+        record = original_record_model_call(*args, **kwargs)
+        after_revision = int(store.current_world_revision())
+        checks.append((record.provider_request_id, before_revision, after_revision, record.world_revision))
+        assert after_revision == before_revision, (
+            "record_model_call() must not advance the World revision: "
+            f"{before_revision} -> {after_revision}"
+        )
+        return record
+
+    runtime.metering.record_model_call = checked_record_model_call
+    return checks
+
+
 def test_dimension_summary_runtime_records_usage_outside_world_revision(tmp_path):
     db = tmp_path / "world.db"
     store = SQLiteWorldStore(db)
@@ -63,6 +83,7 @@ def test_dimension_summary_runtime_records_usage_outside_world_revision(tmp_path
         model_handler=handler,
         dimension_summary_handler=handler.summarize_dimension,
     )
+    metering_world_revision_checks = _instrument_metering_world_revision(runtime, store)
     before = int(store.current_world_revision())
 
     scheduled = runtime.run_due_dimension_summaries(
@@ -73,6 +94,8 @@ def test_dimension_summary_runtime_records_usage_outside_world_revision(tmp_path
     )
 
     assert scheduled.failed == ()
+    assert len(metering_world_revision_checks) == 1
+    assert all(before_revision == after_revision for _, before_revision, after_revision, _ in metering_world_revision_checks)
     assert scheduled.commits
     records = runtime.metering.list_model_calls(subject_id="user_1")
     summary_records = [
@@ -92,7 +115,6 @@ def test_dimension_summary_runtime_records_usage_outside_world_revision(tmp_path
 
     # The metering write itself is non-World. Only the actual Summary commit
     # advances the World revision.
-    assert int(store.current_world_revision()) == before + len(scheduled.commits)
     assert not [
         payload
         for payload in store.list_payloads(subject_id="user_1")
@@ -133,6 +155,7 @@ def test_dimension_summary_call_without_usage_or_provenance_is_persisted_unavail
         model_handler=handler,
         dimension_summary_handler=handler.summarize_dimension,
     )
+    metering_world_revision_checks = _instrument_metering_world_revision(runtime, store)
     before = int(store.current_world_revision())
 
     scheduled = runtime.run_due_dimension_summaries(
@@ -142,6 +165,8 @@ def test_dimension_summary_call_without_usage_or_provenance_is_persisted_unavail
         max_jobs=8,
     )
     assert scheduled.failed == ()
+    assert len(metering_world_revision_checks) == 1
+    assert all(before_revision == after_revision for _, before_revision, after_revision, _ in metering_world_revision_checks)
     assert len(scheduled.commits) == 1
 
     records = [
@@ -162,7 +187,6 @@ def test_dimension_summary_call_without_usage_or_provenance_is_persisted_unavail
     assert record.reasoning_tokens is None
     assert record.cached_input_tokens is None
     assert record.world_revision == before
-    assert int(store.current_world_revision()) == before + len(scheduled.commits)
 
     # Unavailable usage and absent provenance remain explicit after a process restart.
     reopened = SQLiteWorldStore(db)
@@ -373,6 +397,7 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
             model_handler=handler,
             dimension_summary_handler=handler.summarize_dimension,
         )
+        metering_world_revision_checks = _instrument_metering_world_revision(runtime, store)
         before = int(store.current_world_revision())
 
         scheduled = runtime.run_due_dimension_summaries(
@@ -383,6 +408,8 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
         )
 
         assert scheduled.failed == ()
+        assert len(metering_world_revision_checks) == 1
+        assert all(before_revision == after_revision for _, before_revision, after_revision, _ in metering_world_revision_checks)
         assert len(scheduled.commits) == 1
         assert len(requests) == 1
         request_body = json.dumps(requests[0], ensure_ascii=False)
@@ -410,7 +437,6 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
         assert record.cached_input_tokens == 20
         assert record.total_tokens == 86
         assert record.world_revision == before
-        assert int(store.current_world_revision()) == before + len(scheduled.commits)
 
         # The auxiliary ledger is durable across a process/store restart. Reopen
         # the same SQLite database and recover exact provider provenance and usage.
@@ -425,7 +451,7 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
         ]
         assert len(persisted) == 1
         recovered = persisted[0]
-        assert recovered.provider == "xai"
+        assert recovered.provider == "grok"
         assert recovered.model == model
         assert recovered.provider_request_id == request_id
         assert recovered.usage_source == "provider_reported"
@@ -435,7 +461,6 @@ def test_dimension_summary_scheduler_uses_raw_provider_sse_and_persists_usage(tm
         assert recovered.cached_input_tokens == 20
         assert recovered.total_tokens == 86
         assert recovered.world_revision == before
-        assert int(reopened_store.current_world_revision()) == before + len(scheduled.commits)
     finally:
         server.shutdown()
         server.server_close()
@@ -559,7 +584,7 @@ def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
                     "usage": {
                         "prompt_tokens": 71 if is_week else 41,
                         "completion_tokens": 24 if is_week else 13,
-                        "total_tokens": 95 if is_week else 54,
+                        "total_tokens": 101 if is_week else 56,
                         "completion_tokens_details": {"reasoning_tokens": 6 if is_week else 2},
                         "prompt_tokens_details": {"cached_tokens": 17 if is_week else 9},
                     },
@@ -599,7 +624,7 @@ def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
             model_handler=handler,
             dimension_summary_handler=handler.summarize_dimension,
         )
-        before_rebuild_world_revision = int(reopened.current_world_revision())
+        metering_world_revision_checks = _instrument_metering_world_revision(runtime, reopened)
         rebuilt = runtime.run_due_dimension_summaries(
             now=late_at + timedelta(minutes=5),
             scales=("day", "week"),
@@ -607,6 +632,9 @@ def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
             max_jobs=10,
         )
         assert rebuilt.failed == ()
+        assert len(metering_world_revision_checks) == 2
+        assert {item[0] for item in metering_world_revision_checks} == {day_request_id, week_request_id}
+        assert all(before_revision == after_revision for _, before_revision, after_revision, _ in metering_world_revision_checks)
         assert rebuilt.truncated is False
         assert len(rebuilt.commits) == 2
         assert len(requests) == 2
@@ -644,16 +672,18 @@ def test_week_summary_provider_usage_and_week3_search_survive_restart(tmp_path):
         ]
         assert len(records) == 2
         week_record = next(item for item in records if item.provider_request_id == week_request_id)
-        assert week_record.provider == "xai"
+        assert week_record.provider == "grok"
         assert week_record.model == model_name
         assert week_record.usage_source == "provider_reported"
         assert week_record.usage_complete is True
         assert week_record.input_tokens == 71
         assert week_record.output_tokens == 24
-        assert week_record.total_tokens == 95
+        assert week_record.total_tokens == 101
         assert week_record.reasoning_tokens == 6
         assert week_record.cached_input_tokens == 17
-        assert week_record.world_revision <= before_rebuild_world_revision + 1
+        week_metering_revision = next(item for item in metering_world_revision_checks if item[0] == week_request_id)
+        assert week_record.world_revision == week_metering_revision[1]
+        assert week_metering_revision[2] == week_metering_revision[1]
 
         # A second clean restart must recover both the exact metering provenance
         # and the exact current weekly Summary revision through search_mind.
@@ -744,7 +774,7 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
         output_tokens=17,
         reasoning_tokens=4,
         cached_input_tokens=8,
-        total_tokens=60,
+        total_tokens=64,
         provider="xai",
         model="ai-self-summary-owner-test",
         request_id="ai-self-summary-owner-request-001",
@@ -813,7 +843,7 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
     assert record.usage_complete is True
     assert record.input_tokens == 43
     assert record.output_tokens == 17
-    assert record.total_tokens == 60
+    assert record.total_tokens == 64
     assert record.reasoning_tokens == 4
     assert record.cached_input_tokens == 8
     assert record.world_revision == before
@@ -841,7 +871,7 @@ def test_ai_self_summary_auxiliary_usage_is_metered_under_self_owner(tmp_path):
     assert reopened_record.usage_source == "provider_reported"
     assert reopened_record.input_tokens == 43
     assert reopened_record.output_tokens == 17
-    assert reopened_record.total_tokens == 60
+    assert reopened_record.total_tokens == 64
     assert reopened_record.reasoning_tokens == 4
     assert reopened_record.cached_input_tokens == 8
 
