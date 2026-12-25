@@ -284,6 +284,7 @@ def ai_self_memory_is_owned_by_user(
         raw_refs: list[Any] = []
         for field_name in (
             "primary_claim_refs",
+            "participant_refs",
             "evidence_set_refs",
             "support_evidence_set_refs",
             "counter_evidence_set_refs",

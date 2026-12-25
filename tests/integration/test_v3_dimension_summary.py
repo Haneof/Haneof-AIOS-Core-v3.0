@@ -1046,7 +1046,7 @@ def test_ai_self_rapport_curve_is_evidence_checked_and_summarizable(tmp_path):
     )
     source_refs = {(item.object_id, item.revision) for item in prepared.sources}
     assert source_refs == {(authentic.object_id, authentic.revision)}
-    assert (forged.object_id, forged.revision) not in source_refs
+    assert (forged.point_id, forged.revision) not in source_refs
     assert len(prepared.sources) == 1
     assert "rapport_tier" in prepared.sources[0].text
 

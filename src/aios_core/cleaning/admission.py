@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Iterable, Mapping
 
-from aios_core.contracts.enums import ErrorCode, GarbageReviewState, ObjectType
+from aios_core.contracts.enums import ClaimType, ErrorCode, GarbageReviewState, ObjectType
 from aios_core.contracts.models import (
     Claim,
     Dependency,
@@ -1293,6 +1293,84 @@ class GarbageSourceAdmission:
             self._claim_exclusion_cache[key] = False
             return False
 
+        def is_same_promise_history_revision(
+            source_ref: ObjectRef,
+            source_payload: dict[str, Any],
+        ) -> bool:
+            """Recognize only a prior revision of this exact AI-self Promise.
+
+            Promise state transitions pin their prior Claim revision as immutable
+            lineage. That one edge is historical rather than a stale external source.
+            The current revision must still carry every source pinned by the prior
+            revision, so all external evidence is independently revalidated below.
+            """
+            if (
+                source_ref.object_id != object_id
+                or source_ref.revision is None
+                or source_ref.revision >= revision
+            ):
+                return False
+            source_key = (source_ref.object_id, source_ref.revision)
+            # A durable garbage/retraction decision always outranks lineage.
+            if source_key in self._excluded:
+                return False
+            if (
+                source_payload.get("object_type") != ObjectType.CLAIM.value
+                or source_payload.get("object_id") != object_id
+                or int(source_payload.get("revision") or 0) != source_ref.revision
+                or str(source_payload.get("status") or "active").strip().lower()
+                in self._INACTIVE_SOURCE_STATUSES
+            ):
+                return False
+            try:
+                historical_claim = Claim.model_validate(source_payload)
+            except Exception:
+                return False
+
+            current_metadata = claim.metadata
+            historical_metadata = historical_claim.metadata
+            if (
+                claim.object_id != object_id
+                or claim.revision != revision
+                or claim.subject_id != AI_SELF_SUBJECT_ID
+                or claim.claim_type is not ClaimType.PROMISE
+                or current_metadata.get("dimension") != "dim:ai_promises_ledger"
+                or historical_claim.subject_id != AI_SELF_SUBJECT_ID
+                or historical_claim.claim_type is not ClaimType.PROMISE
+                or historical_metadata.get("dimension") != "dim:ai_promises_ledger"
+            ):
+                return False
+
+            def promise_owner(metadata: Mapping[str, Any]) -> str | None:
+                target = str(metadata.get("target_user_id") or "user_1").strip()
+                explicit_owner = metadata.get("ai_self_owner_id")
+                if explicit_owner is not None and str(explicit_owner).strip() != target:
+                    return None
+                return target or None
+
+            if (
+                promise_owner(current_metadata) is None
+                or promise_owner(current_metadata)
+                != promise_owner(historical_metadata)
+            ):
+                return False
+
+            # State transitions must preserve the prior revision's full positive
+            # source closure. Those direct refs are checked by source_is_excluded;
+            # do not recurse through the stale Claim as though it were latest.
+            prior_refs = (
+                *historical_claim.source_refs,
+                *historical_claim.support_evidence_set_refs,
+            )
+            if any(ref.revision is None for ref in prior_refs):
+                return False
+            current_ref_keys = set(direct_source_refs) | set(evidence_refs)
+            prior_ref_keys = {
+                (ref.object_id, int(ref.revision))
+                for ref in prior_refs
+            }
+            return prior_ref_keys.issubset(current_ref_keys)
+
         def source_is_excluded(source_ref: ObjectRef) -> bool:
             if source_ref.revision is None:
                 return True
@@ -1312,10 +1390,17 @@ class GarbageSourceAdmission:
                 source_subject not in self.subject_ids
                 or self._is_mechanical_ingest_failure(source_type, source_payload)
                 or source_key in self._excluded
-                or not self._source_ref_is_current_and_active(
-                    source_ref.object_id, source_ref.revision,
-                    knowledge_cutoff=knowledge_cutoff,
-                )
+            ):
+                return True
+            if (
+                source_ref.object_id == object_id
+                and source_ref.revision < revision
+            ):
+                return not is_same_promise_history_revision(source_ref, source_payload)
+            if not self._source_ref_is_current_and_active(
+                source_ref.object_id,
+                source_ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
             ):
                 return True
             if source_type == ObjectType.SUMMARY.value:

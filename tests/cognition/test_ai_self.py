@@ -1315,6 +1315,18 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         committed_at=now,
     )
     assert promise.status is PromiseStatus.PROMISED
+    cancelled = tracker.cancel_promise(
+        promise_id=promise.promise_id,
+        cancellation_reason="synthetic_test_only cancel before independent garbage audit",
+        cancelled_at=now + timedelta(seconds=1),
+    )
+    assert cancelled.revision == 2
+    cancelled_payload = store.get_payload(promise.promise_id, revision=cancelled.revision)
+    assert tracker.source_admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        cancelled_payload,
+    ) is True
     assert any(item.promise_id == promise.promise_id for item in tracker.get_all_promises())
 
     historical_cutoff = now + timedelta(milliseconds=2500)
@@ -1397,6 +1409,44 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
             fulfilled_at=now + timedelta(seconds=5),
         )
 
+
+
+
+def test_promise_self_lineage_does_not_revive_an_exactly_excluded_revision(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "synthetic-promise-self-lineage-exclusion.sqlite")
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    promise = tracker.record_promise(
+        description="synthetic_test_only Promise lineage exclusion control",
+        committed_at=datetime.now(timezone.utc),
+    )
+    cancelled = tracker.cancel_promise(
+        promise_id=promise.promise_id,
+        cancellation_reason="synthetic_test_only lineage exclusion guard",
+        cancelled_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+    assert cancelled.revision == 2
+
+    current_payload = store.get_payload(promise.promise_id)
+    admission = tracker.source_admission
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is True
+
+    # Model an exact revision already emitted by the durable garbage/retraction
+    # rebuild. The exclusion check must run before the Promise-lineage exception.
+    admission._excluded = frozenset(
+        {*admission._excluded, (promise.promise_id, promise.revision)}
+    )
+    admission._claim_exclusion_cache.clear()
+    assert admission._claim_is_excluded(
+        object_id=promise.promise_id,
+        revision=cancelled.revision,
+        payload=current_payload,
+        visiting=set(),
+        knowledge_cutoff=None,
+    ) is True
 
 
 def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(tmp_path):
@@ -2130,7 +2180,6 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         committed_at=event_at,
     )
     learned_at = datetime.now(timezone.utc)
-    cutoff = learned_at
 
     def seed_evidence(object_id, owner, member_refs, learned):
         evidence = EvidenceSet(
@@ -2142,7 +2191,7 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
             created_by="synthetic_test_only:promise_context_owner_isolation",
             purpose="Synthetic owner-isolated Promise context evidence.",
             knowledge_window=KnowledgeWindow(
-                knowledge_cutoff=cutoff,
+                knowledge_cutoff=learned,
                 world_revision=store.current_world_revision(),
             ),
             member_refs=list(member_refs),
@@ -2255,18 +2304,18 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
         "evset_synthetic_user1_promise_context_inner",
         "user_1",
         [ObjectRef(object_id=promise_a.promise_id, revision=1)],
-        learned_at + timedelta(seconds=1),
+        learned_at + timedelta(microseconds=1),
     )
     event_a = seed_event_anchor(
         "evt_synthetic_user1_promise_context",
         ObjectRef(object_id=inner_a.object_id, revision=1),
-        learned_at + timedelta(seconds=1, microseconds=1),
+        learned_at + timedelta(microseconds=2),
     )
     outer_a = seed_evidence(
         "evset_synthetic_user1_promise_context_outer",
         "user_1",
         [ObjectRef(object_id=event_a.object_id, revision=1)],
-        learned_at + timedelta(seconds=1, microseconds=2),
+        learned_at + timedelta(microseconds=3),
     )
     accepted_a = tracker_a.record_promise(
         description="Synthetic user_1 may use their own nested context.",
@@ -2280,6 +2329,93 @@ def test_promise_context_evidence_rejects_nested_foreign_ai_self_owner(tmp_path)
     assert (outer_a.object_id, 1) in refs_a
 
 
+
+
+    # A participant-only EventAnchor must enforce the same private Promise owner
+    # gate as its evidence-set lineage. Participants are not support evidence.
+    def seed_participant_event_anchor(object_id, participant_ref, learned):
+        event = EventAnchor(
+            object_id=object_id,
+            subject_id="ai_agent_self",
+            occurred=TemporalExtent.point(event_at),
+            learned_at=learned,
+            recorded_at=learned,
+            created_by="synthetic_test_only:participant_owner_closure",
+            title="Synthetic participant-only EventAnchor",
+            interpretation="The participant edge carries private Promise ownership.",
+            participant_refs=[participant_ref],
+            confidence=0.9,
+            metadata={
+                "dimension": "dim:synthetic_ai_self_participant_event",
+                "synthetic_test_only": True,
+            },
+        )
+        store.commit(
+            [event],
+            OperationRequest(
+                operation_name="test.seed_participant_only_ai_self_event",
+                expected_world_revision=store.current_world_revision(),
+                reason="seed synthetic participant-only owner closure",
+                idempotency_key=f"test:participant-owner-event:{object_id}",
+                source_class=SourceClass.AI_COGNITION,
+            ),
+        )
+        return event
+
+    participant_event_b = seed_participant_event_anchor(
+        "evt_synthetic_user2_participant_only",
+        ObjectRef(object_id=promise_b.promise_id, revision=1),
+        learned_at + timedelta(microseconds=4),
+    )
+    participant_event_b_payload = store.get_payload(participant_event_b.object_id)
+    assert ai_self_memory_is_owned_by_user(
+        store,
+        participant_event_b.object_id,
+        ObjectType.EVENT.value,
+        participant_event_b_payload,
+        owner_user_id="user_2",
+    )
+    assert not ai_self_memory_is_owned_by_user(
+        store,
+        participant_event_b.object_id,
+        ObjectType.EVENT.value,
+        participant_event_b_payload,
+        owner_user_id="user_1",
+    )
+    participant_context_b = seed_evidence(
+        "evset_synthetic_user1_foreign_participant_context",
+        "user_1",
+        [ObjectRef(object_id=participant_event_b.object_id, revision=1)],
+        learned_at + timedelta(microseconds=5),
+    )
+    with pytest.raises(ValueError, match="another AI-self user's private memory"):
+        tracker_a.record_promise(
+            description="synthetic_test_only foreign participant context must be rejected",
+            committed_at=event_at + timedelta(seconds=6),
+            context_evidence_refs=[
+                ObjectRef(object_id=participant_context_b.object_id, revision=1)
+            ],
+        )
+
+    participant_event_a = seed_participant_event_anchor(
+        "evt_synthetic_user1_participant_only",
+        ObjectRef(object_id=promise_a.promise_id, revision=1),
+        learned_at + timedelta(microseconds=6),
+    )
+    participant_context_a = seed_evidence(
+        "evset_synthetic_user1_owned_participant_context",
+        "user_1",
+        [ObjectRef(object_id=participant_event_a.object_id, revision=1)],
+        learned_at + timedelta(microseconds=7),
+    )
+    accepted_participant_a = tracker_a.record_promise(
+        description="synthetic_test_only same-owner participant context is accepted",
+        committed_at=event_at + timedelta(seconds=7),
+        context_evidence_refs=[
+            ObjectRef(object_id=participant_context_a.object_id, revision=1)
+        ],
+    )
+    assert accepted_participant_a.status is PromiseStatus.PROMISED
 
 def test_persisted_ai_self_promise_with_foreign_source_closure_is_filtered_after_restart(
     tmp_path,
