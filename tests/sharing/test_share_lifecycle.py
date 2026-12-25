@@ -5,7 +5,7 @@ import pytest
 
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.sharing import ShareGrant, ShareRevocation
-from aios_core.sharing.identity import AuthenticatedPrincipal, BoundShareIdentityResolver
+from aios_core.sharing.identity import (\n    AuthenticatedPrincipal, SyntheticShareSessionVerifier, VerifiedShareIdentityResolver,\n)
 from aios_core.sharing.ledger import ShareLedger
 from aios_core.sharing.service import SharedObservationGrantService
 from aios_core.storage.sqlite_store import SQLiteWorldStore
@@ -25,11 +25,11 @@ def principal(subject: str) -> AuthenticatedPrincipal:
 
 
 def resolver():
-    return BoundShareIdentityResolver({
-        ("synthetic-auth-issuer", f"synthetic-session-{A}"): A,
-        ("synthetic-auth-issuer", f"synthetic-session-{B}"): B,
-        ("synthetic-auth-issuer", f"synthetic-session-{C}"): C,
-    })
+    sessions = {
+        f"synthetic-token-{subject}": principal(subject)
+        for subject in (A, B, C)
+    }
+    return VerifiedShareIdentityResolver(SyntheticShareSessionVerifier(sessions))
 
 
 def grant():
@@ -61,6 +61,10 @@ def test_authenticated_principal_must_match_trusted_session_binding():
         resolver_.resolve_subject(forged)
     with pytest.raises(ValueError):
         resolver_.resolve_subject("synthetic-user-A")
+    with pytest.raises(ValueError):
+        resolver_.authenticate("synthetic-token-not-bound")
+    with pytest.raises(ValueError):
+        VerifiedShareIdentityResolver(None)
 
 
 def test_grant_persists_across_restart_and_is_private(tmp_path):
