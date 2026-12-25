@@ -1405,7 +1405,13 @@ def _commit_loop_budget(
     )
 
 
-def _two_c14_siblings(store, index, *, prefix: str):
+def _two_c14_siblings(
+    store,
+    index,
+    *,
+    prefix: str,
+    first_extra_source_refs: tuple[ObjectRef, ...] = (),
+):
     items = []
     for offset in range(2):
         leaf = _observation(
@@ -1415,10 +1421,11 @@ def _two_c14_siblings(store, index, *, prefix: str):
             dimension=f"dim:{prefix}:{offset}",
             at=NOW + timedelta(seconds=offset),
         )
+        source_refs = (leaf, *first_extra_source_refs) if offset == 0 else (leaf,)
         summary_ref = _summary(
             store,
             f"sum_{prefix}_{offset}",
-            (leaf,),
+            source_refs,
             dimension=f"dim:{prefix}:{offset}",
             at=NOW + timedelta(minutes=10, seconds=offset),
         )
@@ -2828,8 +2835,9 @@ def test_cg001_resumed_c14_uses_first_start_as_model_visible_read_cut(tmp_path):
 def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
     tmp_path,
 ):
-    """Corrective blocker: resumed T1 C14 lineage must not traverse T2 support."""
+    """Synthetic fixture: resumed T1 C14 lineage must exclude later T2 support."""
     store, index = _world(tmp_path)
+    # Synthetic T1 sources are all declared by the Summary and its exact Dependency closure.
     t1_leaf = _observation(
         store,
         "obs_cg001_corrective_t1_leaf",
@@ -2837,35 +2845,19 @@ def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
         dimension="dim:cg001:corrective",
         at=NOW,
     )
-    summary_ref = _summary(
-        store,
-        "sum_cg001_corrective",
-        (t1_leaf,),
-        dimension="dim:cg001:corrective",
-        at=NOW + timedelta(minutes=10),
-    )
     t1_dependency_leaf = _observation(
         store,
         "obs_cg001_corrective_t1_dependency_leaf",
-        value="cg001 corrective T1 dependency-only leaf",
+        value="cg001 corrective synthetic T1 support leaf",
         dimension="dim:cg001:corrective",
-        at=NOW + timedelta(minutes=15),
+        at=NOW + timedelta(minutes=5),
     )
-    t1_dependency = Dependency(
-        object_id="dep_cg001_corrective_t1_support",
-        subject_id="user_1",
-        learned_at=NOW + timedelta(minutes=20),
-        recorded_at=NOW + timedelta(minutes=20),
-        created_by="test:cg001:corrective",
-        dependent_ref=summary_ref,
-        dependency_ref=t1_dependency_leaf,
-        dependency_type="summary_uses_source",
-    )
-    _commit(
+    summary_ref = _summary(
         store,
-        [t1_dependency],
-        source_class=SourceClass.MAINTENANCE,
-        tag="cg001-corrective-t1-dependency",
+        "sum_cg001_corrective",
+        (t1_leaf, t1_dependency_leaf),
+        dimension="dim:cg001:corrective",
+        at=NOW + timedelta(minutes=10),
     )
     scheduled = _schedule(store, index, summary_ref)
     t1 = NOW + timedelta(minutes=30)
@@ -2958,37 +2950,23 @@ def test_cg001_corrective_resumed_c14_lineage_excludes_t2_dependency_and_leaf(
 def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
     tmp_path,
 ):
-    """Bundle members use the same T1-cut lineage reader on resume."""
+    """Synthetic bundle fixture uses the same T1-cut lineage reader on resume."""
     store, index = _world(tmp_path)
+    # Synthetic T1 support is included before Summary creation, preserving exact provenance closure.
+    t1_dependency_leaf = _observation(
+        store,
+        "obs_cg001_corrective_bundle_t1_dependency_leaf",
+        value="cg001 corrective synthetic bundle T1 support leaf",
+        dimension="dim:cg001_corrective_bundle:0",
+        at=NOW + timedelta(minutes=5),
+    )
     siblings = _two_c14_siblings(
         store,
         index,
         prefix="cg001_corrective_bundle",
+        first_extra_source_refs=(t1_dependency_leaf,),
     )
     t1_leaf, target_summary, _scheduled = siblings[0]
-    t1_dependency_leaf = _observation(
-        store,
-        "obs_cg001_corrective_bundle_t1_dependency_leaf",
-        value="cg001 corrective bundle T1 dependency-only leaf",
-        dimension="dim:cg001:corrective:bundle",
-        at=NOW + timedelta(minutes=15),
-    )
-    t1_dependency = Dependency(
-        object_id="dep_cg001_corrective_bundle_t1_support",
-        subject_id="user_1",
-        learned_at=NOW + timedelta(minutes=20),
-        recorded_at=NOW + timedelta(minutes=20),
-        created_by="test:cg001:corrective:bundle",
-        dependent_ref=target_summary,
-        dependency_ref=t1_dependency_leaf,
-        dependency_type="summary_uses_source",
-    )
-    _commit(
-        store,
-        [t1_dependency],
-        source_class=SourceClass.MAINTENANCE,
-        tag="cg001-corrective-bundle-t1-dependency",
-    )
     index.catch_up()
     t1 = NOW + timedelta(minutes=30)
     t2 = t1 + timedelta(minutes=5)
@@ -3026,7 +3004,7 @@ def test_cg001_corrective_resumed_c14_bundle_lineage_excludes_t2_support(
         store,
         "obs_cg001_corrective_bundle_t2_leaf",
         value="cg001 corrective bundle T2-only support leaf",
-        dimension="dim:cg001:corrective:bundle",
+        dimension="dim:cg001_corrective_bundle:0",
         at=t2,
     )
     late_dependency = Dependency(
