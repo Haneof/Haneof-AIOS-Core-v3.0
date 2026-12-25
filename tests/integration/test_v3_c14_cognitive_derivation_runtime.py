@@ -4335,6 +4335,24 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
         current_claim,
     )
 
+    historical_claim_payload = store.get_payload(
+        original.claim_id,
+        revision=1,
+    )
+    # Historical Claim revisions are not ordinary current memory. They are
+    # readable only through the explicit historical-comparison admission path.
+    assert admission.is_admitted(
+        original.claim_id,
+        ObjectType.CLAIM.value,
+        historical_claim_payload,
+    ) is False
+    assert admission.is_admitted(
+        original.claim_id,
+        ObjectType.CLAIM.value,
+        historical_claim_payload,
+        allow_historical_claim_revision=True,
+    ) is True
+
     # The old Claim revision remains replayable at a pre-correction knowledge
     # cut, while the current cut can compare both immutable revisions.
     runtime = FusedTurnRuntime(
@@ -4372,6 +4390,20 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
         item["object_id"] == counter_ref["object_id"] for item in revise_search
     )
 
+
+
+def test_ordinary_retraction_counter_stays_out_of_prompt_and_search(tmp_path):
+    store, index = _world(tmp_path)
+    writer = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
     # A normal retraction without a confirmed garbage-review candidate is an
     # auditable cognition correction, not a command to hide its counter source.
     ordinary_retraction_source = _observation(
