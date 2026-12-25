@@ -5881,12 +5881,24 @@ class FusedTurnRuntime:
                             "object_id": assistant_commit.observation_id, "revision": 1
                         })
                     if action == "add":
-                        persisted.append(self._commit_ai_world_claim(
+                        receipt = self._commit_ai_world_claim(
                             domain=domain, statement=str(fact.get("statement") or ""),
                             evidence_refs=evidence_refs,
                             confidence=float(fact.get("confidence", 0.9)),
                             tags=tuple(fact.get("tags") or ["core_context"]), dedupe=True,
-                        ))
+                        )
+                        claim = receipt.get("claim")
+                        claim_id = (
+                            claim.get("claim_id")
+                            if isinstance(claim, Mapping)
+                            else receipt.get("matched_object_id")
+                        )
+                        persisted.append({
+                            **receipt,
+                            "action": "add",
+                            "claim_id": claim_id,
+                            "matched_object_id": receipt.get("matched_object_id"),
+                        })
                         continue
                     if action in {"keep", "revise", "retract"}:
                         target_ref = fact.get("target_ref")

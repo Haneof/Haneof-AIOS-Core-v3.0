@@ -271,8 +271,12 @@ def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
         )
         assert first.durable_fact_extraction_error is None
         assert len(first.extracted_durable_facts) == 1
-        assert first.extracted_durable_facts[0]["action"] == "add"
-        claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+        first_receipt = first.extracted_durable_facts[0]
+        assert first_receipt["action"] == "add"
+        assert first_receipt["duplicate"] is False
+        claim_id = first_receipt["claim_id"]
+        assert claim_id == first_receipt["claim"]["claim_id"]
+        assert first_receipt["matched_object_id"] is None
         claim_id_box["claim_id"] = claim_id
         first_claim = store.get_payload(claim_id)
         assert first_claim["revision"] == 1
@@ -289,6 +293,10 @@ def test_provider_sse_add_revise_then_next_chat_reads_current_memory(tmp_path):
         assert second.durable_fact_extraction_error is None
         assert len(second.extracted_durable_facts) == 1
         assert second.extracted_durable_facts[0]["action"] == "revise"
+        assert second.extracted_durable_facts[0]["target_ref"] == {
+            "object_id": claim_id, "revision": 1,
+        }
+        assert second.extracted_durable_facts[0]["revision"] == 2
         revised_claim = store.get_payload(claim_id)
         assert revised_claim["revision"] == 2
         assert revised_claim["status"] == "active"
@@ -420,8 +428,12 @@ def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tm
             occurred_at=START,
         )
         assert first.durable_fact_extraction_error is None
-        assert first.extracted_durable_facts[0]["action"] == "add"
-        claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+        first_receipt = first.extracted_durable_facts[0]
+        assert first_receipt["action"] == "add"
+        assert first_receipt["duplicate"] is False
+        claim_id = first_receipt["claim_id"]
+        assert claim_id == first_receipt["claim"]["claim_id"]
+        assert first_receipt["matched_object_id"] is None
         claim_id_box["claim_id"] = claim_id
         assert store.get_payload(claim_id)["revision"] == 1
 
@@ -433,6 +445,10 @@ def test_provider_sse_retract_flows_through_runtime_and_pins_counter_evidence(tm
         )
         assert second.durable_fact_extraction_error is None
         assert second.extracted_durable_facts[0]["action"] == "retract"
+        assert second.extracted_durable_facts[0]["target_ref"] == {
+            "object_id": claim_id, "revision": 1,
+        }
+        assert second.extracted_durable_facts[0]["revision"] == 2
         latest = store.get_payload(claim_id)
         assert latest["revision"] == 2
         assert latest["status"] == STATUS_RETRACTED
@@ -568,8 +584,12 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
             occurred_at=START,
         )
         assert first.durable_fact_extraction_error is None
-        assert first.extracted_durable_facts[0]["action"] == "add"
-        claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+        first_receipt = first.extracted_durable_facts[0]
+        assert first_receipt["action"] == "add"
+        assert first_receipt["duplicate"] is False
+        claim_id = first_receipt["claim_id"]
+        assert claim_id == first_receipt["claim"]["claim_id"]
+        assert first_receipt["matched_object_id"] is None
         claim_id_box["claim_id"] = claim_id
         first_claim = store.get_payload(claim_id)
         assert first_claim["revision"] == 1
@@ -597,6 +617,10 @@ def test_provider_sse_maintains_ai_self_claim_with_two_sided_evidence_and_next_c
         )
         assert second.durable_fact_extraction_error is None
         assert second.extracted_durable_facts[0]["action"] == "revise"
+        assert second.extracted_durable_facts[0]["target_ref"] == {
+            "object_id": claim_id, "revision": 1,
+        }
+        assert second.extracted_durable_facts[0]["revision"] == 2
         revised = store.get_payload(claim_id)
         assert revised["revision"] == 2
         assert revised["subject_id"] == AI_SELF_SUBJECT_ID
@@ -828,8 +852,12 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         )
         assert first.durable_fact_extraction_error is None
         assert len(first.extracted_durable_facts) == 1
-        assert first.extracted_durable_facts[0]["action"] == "add"
-        claim_id = first.extracted_durable_facts[0]["claim"]["claim_id"]
+        first_receipt = first.extracted_durable_facts[0]
+        assert first_receipt["action"] == "add"
+        assert first_receipt["duplicate"] is False
+        claim_id = first_receipt["claim_id"]
+        assert claim_id == first_receipt["claim"]["claim_id"]
+        assert first_receipt["matched_object_id"] is None
         claim_id_box["claim_id"] = claim_id
         claim_v1 = store.get_payload(claim_id)
         assert claim_v1["revision"] == 1
@@ -837,6 +865,12 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         assert claim_v1["subject_id"] == expected_subject
         assert claim_v1["metadata"]["ai_domain"] == domain
         assert claim_v1["metadata"]["dimension"] == expected_dimension
+        if domain == "user_understanding":
+            assert claim_v1["subject_id"] == "user_1"
+            assert claim_v1["metadata"]["dimension"] == "dim:ai_user_understanding"
+        else:
+            assert claim_v1["subject_id"] == AI_SELF_SUBJECT_ID
+            assert claim_v1["metadata"]["dimension"] == "dim:ai_self"
 
         second = runtime.run_turn(
             session_id=f"provider-memory-lifecycle-{domain}-keep",
@@ -885,6 +919,10 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         assert len(third.extracted_durable_facts) == 1
         assert third.extracted_durable_facts[0]["action"] == "revise"
         assert third.extracted_durable_facts[0]["target_ref"] == {
+            "object_id": claim_id, "revision": 1,
+        }
+        assert third.extracted_durable_facts[0]["revision"] == 2
+        assert third.extracted_durable_facts[0]["target_ref"] == {
             "object_id": claim_id,
             "revision": 1,
         }
@@ -915,6 +953,10 @@ def test_provider_sse_add_keep_revise_retract_and_post_restart_excludes_memory(
         assert fourth.durable_fact_extraction_error is None
         assert len(fourth.extracted_durable_facts) == 1
         assert fourth.extracted_durable_facts[0]["action"] == "retract"
+        assert fourth.extracted_durable_facts[0]["target_ref"] == {
+            "object_id": claim_id, "revision": 2,
+        }
+        assert fourth.extracted_durable_facts[0]["revision"] == 3
         claim_v3 = fourth_store.get_payload(claim_id)
         assert claim_v3["revision"] == 3
         assert claim_v3["status"] == STATUS_RETRACTED
@@ -1168,3 +1210,135 @@ def test_periodic_review_anchor_read_only_swallows_missing_objects(
         assert caught.value.code is ErrorCode.STORAGE_FAILURE
     else:
         assert runtime._read_periodic_review_anchors() == []
+
+
+
+def test_provider_sse_add_receipt_shape_and_user_ai_self_owner_isolation(tmp_path):
+    """New and deduplicated ADD share one receipt contract without crossing owners."""
+    user_statement = "用户正在维护 AIOS 的多维记忆主线。"
+    self_statement = "我会在写入记忆前验证来源、清洗和 owner 边界。"
+    add_user = (
+        '{"call":"commit_ai_world_claim","arguments":{'
+        '"domain":"user_understanding",'
+        f'"statement":"{user_statement}",'
+        '"confidence":0.94,"tags":["core_context"]}}'
+    )
+    add_self = (
+        '{"call":"commit_ai_world_claim","arguments":{'
+        '"domain":"self",'
+        f'"statement":"{self_statement}",'
+        '"confidence":0.96,"tags":["core_context"]}}'
+    )
+    responses = [
+        _sse_response("owner-main-001", "grok-owner-local-e2e", "收到，我会依据你表达的信息回应。", 22, 7),
+        _sse_response("owner-t2-user-add-001", "grok-owner-local-e2e", add_user, 30, 11),
+        _sse_response("owner-main-002", "grok-owner-local-e2e", "我会遵循这项自我维护原则。", 23, 8),
+        _sse_response("owner-t2-self-add-002", "grok-owner-local-e2e", add_self, 32, 12),
+        _sse_response("owner-main-003", "grok-owner-local-e2e", "我会继续遵循相同原则。", 24, 8),
+        _sse_response("owner-t2-self-duplicate-003", "grok-owner-local-e2e", add_self, 29, 10),
+    ]
+    requests: list[dict[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            requests.append(json.loads(self.rfile.read(length) or b"{}"))
+            response = responses[len(requests) - 1]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for item in response:
+                self.wfile.write(
+                    b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\\n\\n"
+                )
+            self.wfile.write(b"data: [DONE]\\n\\n")
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        db = tmp_path / "provider-owner-receipts.sqlite"
+        store = SQLiteWorldStore(db)
+        index = WorldSearchIndex(db, store=store)
+        index.rebuild()
+        provider = GrokStreamingProvider(
+            GrokProviderConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                api_key="test-only-local-token",
+                timeout_seconds=3.0,
+            )
+        )
+        runtime = FusedTurnRuntime(
+            store=store,
+            index=index,
+            model_handler=provider.as_model_handler(),
+            durable_fact_extractor=provider.extract_durable_facts,
+        )
+
+        first = runtime.run_turn(
+            session_id="provider-owner-receipts",
+            turn_index=1,
+            user_input="用户正在维护 AIOS 的多维记忆主线。",
+            occurred_at=START,
+        )
+        second = runtime.run_turn(
+            session_id="provider-owner-receipts",
+            turn_index=2,
+            user_input="请把你的来源核验与 owner 边界原则作为 AI-Self 记忆。",
+            occurred_at=START + timedelta(minutes=1),
+        )
+        third = runtime.run_turn(
+            session_id="provider-owner-receipts",
+            turn_index=3,
+            user_input="请继续保持刚才的来源核验与 owner 边界原则。",
+            occurred_at=START + timedelta(minutes=2),
+        )
+
+        assert first.durable_fact_extraction_error is None
+        assert second.durable_fact_extraction_error is None
+        assert third.durable_fact_extraction_error is None
+        user_receipt = first.extracted_durable_facts[0]
+        self_receipt = second.extracted_durable_facts[0]
+        duplicate_receipt = third.extracted_durable_facts[0]
+        assert user_receipt["action"] == self_receipt["action"] == "add"
+        assert user_receipt["duplicate"] is False
+        assert self_receipt["duplicate"] is False
+        assert duplicate_receipt["action"] == "add"
+        assert duplicate_receipt["duplicate"] is True
+        assert set(user_receipt) == set(self_receipt) == set(duplicate_receipt)
+        assert user_receipt["claim_id"] == user_receipt["claim"]["claim_id"]
+        assert self_receipt["claim_id"] == self_receipt["claim"]["claim_id"]
+        assert duplicate_receipt["claim_id"] == self_receipt["claim_id"]
+        assert duplicate_receipt["claim"] is None
+        assert duplicate_receipt["matched_object_id"] == self_receipt["claim_id"]
+        assert user_receipt["matched_object_id"] is None
+        assert self_receipt["matched_object_id"] is None
+
+        user_claim = store.get_payload(user_receipt["claim_id"])
+        self_claim = store.get_payload(self_receipt["claim_id"])
+        assert user_claim["subject_id"] == "user_1"
+        assert user_claim["metadata"]["ai_domain"] == "user_understanding"
+        assert user_claim["metadata"]["dimension"] == "dim:ai_user_understanding"
+        assert self_claim["subject_id"] == AI_SELF_SUBJECT_ID
+        assert self_claim["metadata"]["ai_domain"] == "self"
+        assert self_claim["metadata"]["dimension"] == "dim:ai_self"
+        assert user_claim["object_id"] != self_claim["object_id"]
+
+        user_current = runtime.ai_world.current(
+            domains=[AIWorldDomain.USER_UNDERSTANDING], limit=20
+        )
+        self_current = runtime.ai_world.current(
+            domains=[AIWorldDomain.SELF], limit=20
+        )
+        assert {item.object_id for item in user_current} == {user_claim["object_id"]}
+        assert {item.object_id for item in self_current} == {self_claim["object_id"]}
+        assert all(item.subject_id == "user_1" for item in user_current)
+        assert all(item.subject_id == AI_SELF_SUBJECT_ID for item in self_current)
+        assert len(requests) == 6
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
