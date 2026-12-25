@@ -5748,7 +5748,7 @@ def test_live_rapport_recovery_barrier_isolated_between_users_in_shared_world(
         assert any(item["object_id"] == point_b.object_id for item in projected)
         return ModelDirective(response="synthetic user_2 projection remains owner-isolated")
 
-    runtime_b.model_handler = user_b_model
+    runtime_b.cognitive_runtime.model_handler = user_b_model
     result = runtime_b.run_turn(
         session_id="synthetic-user-2-ai-self-isolation",
         turn_index=1,
