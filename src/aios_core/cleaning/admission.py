@@ -1714,6 +1714,31 @@ class GarbageSourceAdmission:
                 visiting=set(),
                 knowledge_cutoff=cutoff,
             )
+        if (
+            str(object_type) == ObjectType.DIMENSION_CURVE_POINT.value
+            and str(payload.get("subject_id") or "") == AI_SELF_SUBJECT_ID
+            and isinstance(payload.get("metadata"), dict)
+            and payload["metadata"].get("dimension") == "dim:ai_rapport_depth"
+        ):
+            # Rapport points are immutable snapshots: their EvidenceSet pins
+            # historical Promise revisions, while current admission must still
+            # inspect the latest Promise revision for owner/garbage decisions.
+            # The generic walker requires every EvidenceSet member to remain
+            # latest, which incorrectly rejects a valid pre-cancellation point.
+            from aios_core.curves.provenance import LEGACY_AI_SELF_OWNER_ID
+
+            owner_user_id = str(
+                payload["metadata"].get("ai_self_owner_id")
+                or LEGACY_AI_SELF_OWNER_ID
+            ).strip()
+            if not owner_user_id:
+                return False
+            return not self._rapport_curve_point_is_excluded(
+                payload=payload,
+                owner_user_id=owner_user_id,
+                visiting=set(),
+                knowledge_cutoff=cutoff,
+            )
         if any(payload.get(field_name) for field_name in self._PROVENANCE_REFERENCE_FIELDS):
             return not self._referenced_objects_are_excluded(
                 payload=payload,
