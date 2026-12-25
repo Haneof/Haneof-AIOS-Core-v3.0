@@ -149,3 +149,57 @@ def test_world_revision_at_knowledge_cutoff_includes_backfilled_known_revision(t
         second_time - timedelta(microseconds=1)
     ) == backfilled_receipt.world_revision
 
+
+
+def test_private_share_ledger_schema_migrates_and_survives_restart(tmp_path):
+    db = tmp_path / "share-ledger.db"
+    store = SQLiteWorldStore(db)
+    assert store.schema_version() == 2
+    with store._connection() as conn:
+        names = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+    assert {"share_grants", "share_revocations", "share_derivatives", "share_outbox"} <= names
+    reopened = SQLiteWorldStore(db)
+    assert reopened.schema_version() == 2
+    assert reopened.quick_check() == ("ok",)
+
+
+def test_share_ledger_tables_are_not_world_object_revisions(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "share-private.db")
+    with store._connection() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM object_revisions"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM share_grants"
+        ).fetchone()[0] == 0
+
+
+def test_share_ledger_migration_failure_rolls_back_schema_version(tmp_path, monkeypatch):
+    db = tmp_path / "share-migration-rollback.db"
+    store = SQLiteWorldStore(db)
+    with store._connection() as conn:
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute("DROP TABLE share_outbox")
+        conn.commit()
+
+    original = sqlite3.Connection.execute
+
+    def fail_outbox(self, sql, *args, **kwargs):
+        if "CREATE TABLE IF NOT EXISTS share_outbox" in sql:
+            raise sqlite3.OperationalError("synthetic migration failure")
+        return original(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3.Connection, "execute", fail_outbox)
+    with pytest.raises(StoreError):
+        SQLiteWorldStore(db)
+    monkeypatch.setattr(sqlite3.Connection, "execute", original)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='share_outbox'"
+        ).fetchone() is None
