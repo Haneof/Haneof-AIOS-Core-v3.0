@@ -3418,6 +3418,18 @@ def test_summary_claim_evidence_closure_traverses_event_anchor_to_confirmed_garb
         generated_at=DAY + timedelta(hours=10),
     )
 
+    # Direct Summary -> EventAnchor provenance must receive the same recursive
+    # garbage decision as the indirect Summary -> Claim -> EvidenceSet path.
+    direct_event_summary = _commit_read_admission_summary(
+        store,
+        object_id="sum_direct_event_anchor_nested_garbage",
+        subject_id="user_1",
+        dimension="dim:event_anchor_nested_closure",
+        granularity="day",
+        source_refs=(event_ref,),
+        generated_at=DAY + timedelta(hours=10, minutes=1),
+    )
+
     review = GarbageReviewService(store=store, index=index, subject_id="user_1")
     candidate = review.submit_candidate(
         claim_ref=ObjectRef(object_id=garbage_claim.claim_id, revision=1),
@@ -3445,6 +3457,11 @@ def test_summary_claim_evidence_closure_traverses_event_anchor_to_confirmed_garb
         reopened.get_payload(outer_evidence.object_id),
     ) is False
     assert admission.is_admitted(
+        event.object_id,
+        ObjectType.EVENT.value,
+        reopened.get_payload(event.object_id),
+    ) is False
+    assert admission.is_admitted(
         active_claim.object_id,
         ObjectType.CLAIM.value,
         reopened.get_payload(active_claim.object_id),
@@ -3454,6 +3471,15 @@ def test_summary_claim_evidence_closure_traverses_event_anchor_to_confirmed_garb
         forged.object_id,
         ObjectType.SUMMARY.value,
         summary_payload,
+    ) is False
+    direct_summary_payload = reopened.get_payload(
+        direct_event_summary.object_id,
+        revision=direct_event_summary.revision,
+    )
+    assert admission.is_admitted(
+        direct_event_summary.object_id,
+        ObjectType.SUMMARY.value,
+        direct_summary_payload,
     ) is False
 
     reopened_index = WorldSearchIndex(db, store=reopened)
@@ -3490,7 +3516,9 @@ def test_summary_claim_evidence_closure_traverses_event_anchor_to_confirmed_garb
     )
     assert outcome.runtime.response == "synthetic EventAnchor provenance checked"
     assert len(observed) == 1
-    assert forged.object_id not in {item["object_id"] for item in observed[0]}
+    recalled_ids = {item["object_id"] for item in observed[0]}
+    assert forged.object_id not in recalled_ids
+    assert direct_event_summary.object_id not in recalled_ids
 
 def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path):
     db = tmp_path / "ai-self-rapport-summary-owner.sqlite"
