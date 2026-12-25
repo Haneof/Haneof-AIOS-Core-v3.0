@@ -7043,6 +7043,20 @@ def test_synthetic_ordinary_turn_ignores_non_promise_source_learned_after_cutoff
     peer_result = {}
     assemblies = {"count": 0}
     observed = {}
+    recommendation_snapshots = []
+    original_recommend = ProactiveMemoryRecommender.recommend
+
+    def record_recommendation_snapshot(recommender, **kwargs):
+        cutoff_revision = store.world_revision_at_knowledge_cutoff(kwargs["as_of"])
+        bundle = original_recommend(recommender, **kwargs)
+        recommendation_snapshots.append((cutoff_revision, bundle.world_revision))
+        return bundle
+
+    monkeypatch.setattr(
+        ProactiveMemoryRecommender,
+        "recommend",
+        record_recommendation_snapshot,
+    )
 
     def model(snapshot):
         ids = {
@@ -7050,7 +7064,6 @@ def test_synthetic_ordinary_turn_ignores_non_promise_source_learned_after_cutoff
             for item in snapshot.cockpit["memory_cards"]
         }
         observed["ids"] = ids
-        observed["cutoff_revision"] = store.world_revision_at_knowledge_cutoff(cutoff)
         assert peer_result["turn"].user_observation_id not in ids
         return ModelDirective(
             response="synthetic_test_only future-learned source stayed beyond cutoff"
@@ -7100,8 +7113,12 @@ def test_synthetic_ordinary_turn_ignores_non_promise_source_learned_after_cutoff
     # revision visible to this turn. No discard/reassembly is warranted.
     assert assemblies["count"] == 1
     assert peer_result["turn"].user_observation_id not in observed["ids"]
-    assert result.recommendation.world_revision == observed["cutoff_revision"]
-    assert result.recommendation.world_revision == store.world_revision_at_knowledge_cutoff(cutoff)
+    # Compare the bundle with the cutoff revision sampled when that bundle was
+    # selected. The later model handoff may include unrelated in-turn ledger
+    # commits, so a post-handoff global revision is a different snapshot.
+    assert len(recommendation_snapshots) == 1
+    assert recommendation_snapshots[0][0] == recommendation_snapshots[0][1]
+    assert result.recommendation.world_revision == recommendation_snapshots[0][1]
 
 
 
@@ -7119,6 +7136,16 @@ def test_synthetic_ordinary_turn_detects_in_cutoff_write_between_final_revision_
     injected = {"done": False}
     original_assemble = None
     original_cutoff_revision = store.world_revision_at_knowledge_cutoff
+    recommendation_snapshots = []
+    original_recommend = ProactiveMemoryRecommender.recommend
+
+    def record_recommendation_snapshot(recommender, **kwargs):
+        cutoff_revision = original_cutoff_revision(kwargs["as_of"])
+        bundle = original_recommend(recommender, **kwargs)
+        recommendation_snapshots.append(
+            (cutoff_revision, bundle.world_revision, bundle.index_watermark)
+        )
+        return bundle
 
     def model(snapshot):
         cards = snapshot.cockpit["memory_cards"]
@@ -7166,6 +7193,11 @@ def test_synthetic_ordinary_turn_detects_in_cutoff_write_between_final_revision_
         "world_revision_at_knowledge_cutoff",
         inject_after_first_final_cutoff_sample,
     )
+    monkeypatch.setattr(
+        ProactiveMemoryRecommender,
+        "recommend",
+        record_recommendation_snapshot,
+    )
 
     result = runtime.run_turn(
         session_id="synthetic-double-collect-current-session",
@@ -7184,7 +7216,16 @@ def test_synthetic_ordinary_turn_detects_in_cutoff_write_between_final_revision_
         card.object_id == peer_result["turn"].user_observation_id
         for card in result.recommendation.cards
     )
-    assert result.recommendation.world_revision == original_cutoff_revision(cutoff)
+    # The cutoff write must advance the next selection's pinned identity.
+    # Do not compare against the global revision after model execution.
+    assert len(recommendation_snapshots) >= 2
+    assert recommendation_snapshots[0][0] < recommendation_snapshots[-1][0]
+    assert (
+        recommendation_snapshots[-1][0]
+        == recommendation_snapshots[-1][1]
+        == result.recommendation.world_revision
+    )
+    assert recommendation_snapshots[-1][2] >= result.recommendation.world_revision
     assert index.watermark() >= result.recommendation.world_revision
 
 def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_read(
@@ -7194,7 +7235,10 @@ def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_rea
     db = tmp_path / "synthetic-dual-owner-mixed-snapshot.sqlite"
     store = SQLiteWorldStore(db)
     index = WorldSearchIndex(db, store=store)
-    cutoff = NOW + timedelta(days=1)
+    # record_promise records learned_at from the real UTC clock, independently
+    # of its committed_at/event timestamp. Keep the synthetic knowledge cutoff
+    # safely ahead of that write so this test actually exercises an in-cutoff race.
+    cutoff = datetime.now(timezone.utc) + timedelta(hours=1)
     peer = AISelfMindTracker(
         store=store,
         ai_subject_id=AI_SELF_SUBJECT_ID,
@@ -7220,7 +7264,7 @@ def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_rea
                         "synthetic_test_only dual owner snapshot marker written "
                         "between User and AI Self reads"
                     ),
-                    committed_at=cutoff - timedelta(minutes=1),
+                    committed_at=cutoff - timedelta(hours=2),
                 )
         elif kwargs.get("subject") == AI_SELF_SUBJECT_ID:
             ai_self_page_watermarks.append(page.index_watermark)
@@ -7231,9 +7275,10 @@ def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_rea
     original_recommend = ProactiveMemoryRecommender.recommend
 
     def record_recommendation_snapshot(recommender, **kwargs):
+        cutoff_revision = store.world_revision_at_knowledge_cutoff(kwargs["as_of"])
         bundle = original_recommend(recommender, **kwargs)
         recommendation_snapshots.append(
-            (bundle.world_revision, bundle.index_watermark)
+            (cutoff_revision, bundle.world_revision, bundle.index_watermark)
         )
         return bundle
 
@@ -7275,10 +7320,19 @@ def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_rea
     assert user_page_watermarks[0] < ai_self_page_watermarks[0]
     # The retry starts from the advanced projection and rereads both owners.
     assert user_page_watermarks[1] >= ai_self_page_watermarks[0]
-    assert recommendation_snapshots[0][0] < recommendation_snapshots[1][0]
-    assert result.recommendation.world_revision == store.world_revision_at_knowledge_cutoff(
-        cutoff
+    assert recommendation_snapshots[0][0] == recommendation_snapshots[0][1]
+    assert recommendation_snapshots[1][0] == recommendation_snapshots[1][1]
+    assert recommendation_snapshots[0][1] < recommendation_snapshots[1][1]
+    assert (
+        recommendation_snapshots[-1][0]
+        == result.recommendation.world_revision
     )
+    promise_payload = store.get_payload(
+        peer_receipt["promise"].promise_id,
+        revision=peer_receipt["promise"].revision,
+    )
+    promise_learned_at = datetime.fromisoformat(promise_payload["learned_at"])
+    assert promise_learned_at <= cutoff
     assert result.recommendation.index_watermark >= result.recommendation.world_revision
     assert any(
         card.object_id == peer_receipt["promise"].promise_id
