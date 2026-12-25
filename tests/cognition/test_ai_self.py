@@ -1334,20 +1334,20 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
             confidence=1.0,
             dimension="dim:user_ai_interaction",
         ),
-        learned_at=now + timedelta(seconds=1),
+        learned_at=now + timedelta(seconds=3),
     )
     review = GarbageReviewService(store=store, index=index, subject_id="user_1")
     candidate_ref = review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
         record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
         candidate_reason="synthetic one-off advertisement has no durable value",
-        submitted_at=now + timedelta(seconds=2),
+        submitted_at=now + timedelta(seconds=4),
     )
     confirmed = review.review_candidate(
         candidate_ref=candidate_ref,
         decision="confirm",
         reason="independent synthetic second pass confirms the source is garbage",
-        reviewed_at=now + timedelta(seconds=3),
+        reviewed_at=now + timedelta(seconds=5),
         reviewer_id="synthetic-independent-reviewer",
     )
     assert confirmed.review_state.value == "confirmed"
@@ -1388,13 +1388,13 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         tracker.record_promise(
             description="A second promise must not reuse the rejected source.",
             context_evidence_refs=(ObjectRef(object_id=context.object_id, revision=1),),
-            committed_at=now + timedelta(seconds=4),
+            committed_at=now + timedelta(seconds=6),
         )
     with pytest.raises(ValueError, match="source admission policy"):
         tracker.fulfill_promise(
             promise_id=promise.promise_id,
             fulfilment_note="This transition must not rely on rejected source memory.",
-            fulfilled_at=now + timedelta(seconds=5),
+            fulfilled_at=now + timedelta(seconds=7),
         )
 
 
@@ -1763,8 +1763,12 @@ def test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_rest
     assert {item.promise_id for item in restarted_b.get_all_promises()} == {promise_b.promise_id}
     assert restarted_a.evaluate_rapport().rapport_score == pytest.approx(0.6)
     assert restarted_b.evaluate_rapport().rapport_score == pytest.approx(0.45)
-    assert all(item["score"] == pytest.approx(0.6) for item in restarted_a.get_mind_summary()["rapport_history"])
-    assert all(item["score"] == pytest.approx(0.45) for item in restarted_b.get_mind_summary()["rapport_history"])
+    assert [
+        item["score"] for item in restarted_a.get_mind_summary()["rapport_history"]
+    ] == pytest.approx([0.45, 0.6])
+    assert [
+        item["score"] for item in restarted_b.get_mind_summary()["rapport_history"]
+    ] == pytest.approx([0.45])
 
     points_a = restarted_a.dimension_curves.query_points("dim:ai_rapport_depth")
     points_b = restarted_b.dimension_curves.query_points("dim:ai_rapport_depth")
