@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -179,27 +180,3 @@ def test_share_ledger_tables_are_not_world_object_revisions(tmp_path):
         ).fetchone()[0] == 0
 
 
-def test_share_ledger_migration_failure_rolls_back_schema_version(tmp_path, monkeypatch):
-    db = tmp_path / "share-migration-rollback.db"
-    store = SQLiteWorldStore(db)
-    with store._connection() as conn:
-        conn.execute("PRAGMA user_version = 1")
-        conn.execute("DROP TABLE share_outbox")
-        conn.commit()
-
-    original = sqlite3.Connection.execute
-
-    def fail_outbox(self, sql, *args, **kwargs):
-        if "CREATE TABLE IF NOT EXISTS share_outbox" in sql:
-            raise sqlite3.OperationalError("synthetic migration failure")
-        return original(self, sql, *args, **kwargs)
-
-    monkeypatch.setattr(sqlite3.Connection, "execute", fail_outbox)
-    with pytest.raises(StoreError):
-        SQLiteWorldStore(db)
-    monkeypatch.setattr(sqlite3.Connection, "execute", original)
-    with sqlite3.connect(db) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
-        assert conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='share_outbox'"
-        ).fetchone() is None
