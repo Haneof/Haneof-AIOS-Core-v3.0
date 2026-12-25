@@ -29,6 +29,10 @@ _MEMORY_DIRECTIVE_MARKERS = ("记住", "记下", "记一下", "记下来", "reme
 _MEMORY_DIRECTIVE_ANCHOR_LIMIT = 2
 
 
+class RecommendationSnapshotUnavailable(RuntimeError):
+    """The search projection does not cover the requested knowledge cutoff."""
+
+
 class MemoryCard(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -84,11 +88,27 @@ class ProactiveMemoryRecommender:
             )
         )
 
+    @staticmethod
+    def _require_cutoff_coverage(
+        page: Any,
+        cutoff_world_revision: int,
+        *,
+        source: str,
+    ) -> int:
+        watermark = int(page.index_watermark)
+        if watermark < cutoff_world_revision:
+            raise RecommendationSnapshotUnavailable(
+                f"{source} index watermark {watermark} does not cover "
+                f"knowledge cutoff revision {cutoff_world_revision}"
+            )
+        return watermark
+
     def _memory_directive_anchors(
         self,
         *,
         subject_id: str | None,
         as_of: datetime | None,
+        cutoff_world_revision: int,
         limit: int,
         current_utterance: str | None = None,
     ) -> tuple[MemoryCard, ...]:
@@ -114,6 +134,9 @@ class ProactiveMemoryRecommender:
                 object_types=(ObjectType.OBSERVATION.value,),
                 as_of=as_of,
                 limit=40,
+            )
+            self._require_cutoff_coverage(
+                page, cutoff_world_revision, source=f"memory directive anchor {token!r}"
             )
             for hit in page.hits:
                 ref = (hit.object_id, hit.revision)
@@ -191,19 +214,28 @@ class ProactiveMemoryRecommender:
         # Recommendation identity is pinned to the turn's knowledge cut, not
         # the live global revision. Later-learned writes must not rewrite history
         # or force a historical turn to retry against facts it cannot yet know.
-        current_world_revision = int(
+        # Pin one explicit knowledge-cut revision for the entire multi-owner read.
+        # SearchPage.world_revision describes the live World, not this historical
+        # as-of view, and must never be combined across independently read pages.
+        cutoff_world_revision = int(
             self.store.world_revision_at_knowledge_cutoff(as_of)
             if as_of is not None
             else self.store.current_world_revision()
         )
+        initial_index_watermark = int(self.index.watermark())
+        if initial_index_watermark < cutoff_world_revision:
+            raise RecommendationSnapshotUnavailable(
+                "search index watermark does not cover recommendation knowledge cutoff"
+            )
+        observed_index_watermarks = [initial_index_watermark]
 
         explicit_recall = bool(antecedent_fallback or memory_directive_reference)
         if not topic and not explicit_recall:
             return RecommendationBundle(
                 current_topic=None,
                 topic_gate_open=False,
-                world_revision=current_world_revision,
-                index_watermark=self.index.watermark(),
+                world_revision=cutoff_world_revision,
+                index_watermark=initial_index_watermark,
                 cards=(),
                 reason="no_current_topic",
             )
@@ -211,8 +243,8 @@ class ProactiveMemoryRecommender:
             return RecommendationBundle(
                 current_topic=topic or None,
                 topic_gate_open=True,
-                world_revision=current_world_revision,
-                index_watermark=self.index.watermark(),
+                world_revision=cutoff_world_revision,
+                index_watermark=initial_index_watermark,
                 cards=(),
                 reason="current_topic_does_not_need_history",
             )
@@ -233,20 +265,24 @@ class ProactiveMemoryRecommender:
         # Query each authorized World independently. The index applies the
         # subject filter before keyword/vector candidate selection; merging only
         # the bounded result pages prevents cross-subject Top-K starvation.
-        pages = (
-            [
-                self.index.hybrid_recall(
+        pages = []
+        if topic:
+            for query_subject in query_subjects:
+                page = self.index.hybrid_recall(
                     topic,
                     vector_index=self.vector_index,
                     subject=query_subject,
                     as_of=as_of,
                     limit=max(take * 4, take),
                 )
-                for query_subject in query_subjects
-            ]
-            if topic
-            else []
-        )
+                observed_index_watermarks.append(
+                    self._require_cutoff_coverage(
+                        page,
+                        cutoff_world_revision,
+                        source=f"owner {query_subject!r} topic recall",
+                    )
+                )
+                pages.append(page)
         merged_hits = [
             (subject_rank, hit)
             for subject_rank, page in enumerate(pages)
@@ -261,15 +297,6 @@ class ProactiveMemoryRecommender:
                 item[1].revision,
             )
         )
-        page_world_revision = max(
-            (page.world_revision for page in pages),
-            default=current_world_revision,
-        )
-        page_index_watermark = min(
-            (page.index_watermark for page in pages),
-            default=self.index.watermark(),
-        )
-
         cards: list[MemoryCard] = []
         used: set[tuple[str, int]] = set()
         directive_resolved = False
@@ -280,6 +307,7 @@ class ProactiveMemoryRecommender:
             for card in self._memory_directive_anchors(
                 subject_id=subject_id,
                 as_of=as_of,
+                cutoff_world_revision=cutoff_world_revision,
                 limit=_MEMORY_DIRECTIVE_ANCHOR_LIMIT,
                 current_utterance=current_utterance,
             ):
@@ -372,14 +400,24 @@ class ProactiveMemoryRecommender:
                         ObjectType.RELATION.value,
                     ),
                     limit=max(take * 8, 24),
-                ).hits
+                )
                 for query_subject in query_subjects
             ]
+            for query_subject, page in zip(query_subjects, recent_pages):
+                observed_index_watermarks.append(
+                    self._require_cutoff_coverage(
+                        page,
+                        cutoff_world_revision,
+                        source=f"owner {query_subject!r} antecedent recall",
+                    )
+                )
             recent_hits: list[tuple[str | None, Any]] = []
             depth = 0
             while True:
                 added = False
-                for query_subject, page_hits in zip(query_subjects, recent_pages):
+                for query_subject, page_hits in zip(
+                    query_subjects, (page.hits for page in recent_pages)
+                ):
                     if depth < len(page_hits):
                         recent_hits.append((query_subject, page_hits[depth]))
                         added = True
@@ -401,6 +439,13 @@ class ProactiveMemoryRecommender:
                     include_annotations=False,
                     as_of=as_of,
                     limit=16,
+                )
+                observed_index_watermarks.append(
+                    self._require_cutoff_coverage(
+                        rapport_page,
+                        cutoff_world_revision,
+                        source="AI Self Rapport recall",
+                    )
                 )
                 for rapport_hit in rapport_page.hits:
                     identity = (rapport_hit.object_id, rapport_hit.revision)
@@ -535,8 +580,8 @@ class ProactiveMemoryRecommender:
         return RecommendationBundle(
             current_topic=topic,
             topic_gate_open=True,
-            world_revision=page_world_revision,
-            index_watermark=page_index_watermark,
+            world_revision=cutoff_world_revision,
+            index_watermark=min(observed_index_watermarks),
             cards=tuple(cards),
             reason=reason,
         )

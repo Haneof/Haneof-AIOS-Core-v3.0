@@ -7186,3 +7186,105 @@ def test_synthetic_ordinary_turn_detects_in_cutoff_write_between_final_revision_
     )
     assert result.recommendation.world_revision == original_cutoff_revision(cutoff)
     assert index.watermark() >= result.recommendation.world_revision
+
+def test_synthetic_ordinary_turn_reselects_all_owner_pages_after_mixed_owner_read(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-dual-owner-mixed-snapshot.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    cutoff = NOW + timedelta(days=1)
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    topic = "synthetic dual owner snapshot marker"
+    peer_receipt = {}
+    injected = {"done": False}
+    user_page_watermarks = []
+    ai_self_page_watermarks = []
+    recommendation_snapshots = []
+
+    original_hybrid_recall = index.hybrid_recall
+
+    def inject_between_owner_reads(query_text, **kwargs):
+        page = original_hybrid_recall(query_text, **kwargs)
+        if kwargs.get("subject") == "user_1":
+            user_page_watermarks.append(page.index_watermark)
+            if not injected["done"]:
+                injected["done"] = True
+                peer_receipt["promise"] = peer.record_promise(
+                    description=(
+                        "synthetic_test_only dual owner snapshot marker written "
+                        "between User and AI Self reads"
+                    ),
+                    committed_at=cutoff - timedelta(minutes=1),
+                )
+        elif kwargs.get("subject") == AI_SELF_SUBJECT_ID:
+            ai_self_page_watermarks.append(page.index_watermark)
+        return page
+
+    monkeypatch.setattr(index, "hybrid_recall", inject_between_owner_reads)
+
+    original_recommend = ProactiveMemoryRecommender.recommend
+
+    def record_recommendation_snapshot(recommender, **kwargs):
+        bundle = original_recommend(recommender, **kwargs)
+        recommendation_snapshots.append(
+            (bundle.world_revision, bundle.index_watermark)
+        )
+        return bundle
+
+    monkeypatch.setattr(
+        ProactiveMemoryRecommender,
+        "recommend",
+        record_recommendation_snapshot,
+    )
+
+    def model(snapshot):
+        card_ids = {
+            card["object_id"] for card in snapshot.cockpit["memory_cards"]
+        }
+        assert peer_receipt["promise"].promise_id in card_ids
+        return ModelDirective(
+            response="synthetic_test_only both owner pages were reselected consistently"
+        )
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="user_1",
+    )
+    result = runtime.run_turn(
+        session_id="synthetic-dual-owner-mixed-snapshot",
+        turn_index=1,
+        user_input="Recall the synthetic dual owner snapshot marker",
+        current_topic=topic,
+        occurred_at=cutoff,
+    )
+
+    assert injected["done"] is True
+    assert len(recommendation_snapshots) >= 2
+    assert len(user_page_watermarks) >= 2
+    assert len(ai_self_page_watermarks) >= 2
+    # The first recommendation's User page predates the peer write, while its
+    # AI-Self page sees the new indexed Promise. That mixed bundle must be dropped.
+    assert user_page_watermarks[0] < ai_self_page_watermarks[0]
+    # The retry starts from the advanced projection and rereads both owners.
+    assert user_page_watermarks[1] >= ai_self_page_watermarks[0]
+    assert recommendation_snapshots[0][0] < recommendation_snapshots[1][0]
+    assert result.recommendation.world_revision == store.world_revision_at_knowledge_cutoff(
+        cutoff
+    )
+    assert result.recommendation.index_watermark >= result.recommendation.world_revision
+    assert any(
+        card.object_id == peer_receipt["promise"].promise_id
+        for card in result.recommendation.cards
+    )
+    assert result.runtime.response == (
+        "synthetic_test_only both owner pages were reselected consistently"
+    )
+

@@ -82,6 +82,7 @@ from aios_core.query.vector_index import WorldVectorIndex
 from aios_core.recommendation.proactive import (
     ProactiveMemoryRecommender,
     RecommendationBundle,
+    RecommendationSnapshotUnavailable,
 )
 from aios_core.recommendation.topic_state import TopicState, TopicStateService
 from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
@@ -5509,41 +5510,7 @@ class FusedTurnRuntime:
                 )
             ),
         )
-        def _select_stable_recommendation():
-            for _attempt in range(3):
-                # The earlier turn-entry barrier precedes user ingest, index catch-up,
-                # and topic resolution. Peer trackers can advance the owner-local ledger
-                # during that work, so fence the actual recommendation source selection.
-                before_fingerprint = (
-                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
-                )
-                selected = recommender.recommend(
-                    current_topic=topic_state.topic,
-                    subject_id=self.subject_id,
-                    source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
-                    exclude_session_id=session,
-                    limit=effective_recommendation_limit,
-                    history_needed=topic_state.history_may_help,
-                    antecedent_fallback=topic_state.antecedent_recall_needed,
-                    memory_directive_reference=topic_state.memory_directive_reference,
-                    current_utterance=user_input,
-                    as_of=occurred_at,
-                )
-                after_fingerprint = (
-                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
-                )
-                if before_fingerprint == after_fingerprint:
-                    return selected, after_fingerprint
-                # Reconciliation can have written the missing CurvePoint; refresh
-                # its rebuildable projection before discarding this candidate bundle.
-                self._catch_up_memory_index()
-            raise RuntimeError(
-                "AI-self Promise ledger kept changing during ordinary-turn memory recommendation"
-            )
-
-        recommendation, recommendation_snapshot_fingerprint = (
-            _select_stable_recommendation()
-        )
+        recommendation: RecommendationBundle
 
         def _build_continuity_context():
             current_identity = (
@@ -5652,8 +5619,6 @@ class FusedTurnRuntime:
                 card_guard=_prompt_card_guard,
             )
 
-        context = _assemble_prompt_context()
-
         self._active_turn_time = occurred_at
         self._active_meter_time = occurred_at
         self._active_session_id = session
@@ -5662,57 +5627,75 @@ class FusedTurnRuntime:
         extracted_facts: tuple[dict[str, Any], ...] = ()
         extraction_error: str | None = None
         try:
-            # Context assembly can race any durable memory write, not only a
-            # Promise update. The World revision fences Observation/Claim/Summary
-            # revisions and retractions; the index watermark fences projection lag.
-            # The Promise fingerprint remains necessary because a peer tracker may
-            # need to repair its separate owner-local CurvePoint projection.
+            # Pin the same historical revision around every owner read and the
+            # complete context assembly. A peer write can land between User and
+            # AI-Self pages, so any changed cutoff, watermark gap, or Promise/Rapport
+            # fingerprint invalidates the entire bundle and both derived contexts.
             for _attempt in range(3):
-                # Double-collect the knowledge cut around the index watermark.
-                # A peer write can otherwise land after the revision read but
-                # before the projection check, letting a mixed snapshot pass.
                 fingerprint_before = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
-                index_watermark_before = int(self.index.watermark())
                 world_revision_before = int(
                     self.store.world_revision_at_knowledge_cutoff(occurred_at)
                 )
+                index_watermark_before = int(self.index.watermark())
+                if index_watermark_before < world_revision_before:
+                    self._catch_up_memory_index()
+                    continue
+
+                try:
+                    recommendation = recommender.recommend(
+                        current_topic=topic_state.topic,
+                        subject_id=self.subject_id,
+                        source_subject_ids=(self.subject_id, AI_SELF_SUBJECT_ID),
+                        exclude_session_id=session,
+                        limit=effective_recommendation_limit,
+                        history_needed=topic_state.history_may_help,
+                        antecedent_fallback=topic_state.antecedent_recall_needed,
+                        memory_directive_reference=topic_state.memory_directive_reference,
+                        current_utterance=user_input,
+                        as_of=occurred_at,
+                    )
+                except RecommendationSnapshotUnavailable:
+                    self._catch_up_memory_index()
+                    continue
+
+                continuity_context = _build_continuity_context()
+                context = _assemble_prompt_context()
 
                 fingerprint_after = (
                     self.ai_self_tracker.reconcile_pending_rapport_snapshot()
                 )
                 index_watermark_after = int(self.index.watermark())
-                # The second cutoff revision is deliberately the final sample:
-                # writes landing during the final index-watermark read are visible
-                # here and cannot pass behind a stale cutoff revision.
                 world_revision_after = int(
                     self.store.world_revision_at_knowledge_cutoff(occurred_at)
                 )
+                # Re-sample after the index read as well: an in-cutoff write can land
+                # after the preceding cutoff query but before the watermark sample.
+                fingerprint_final = (
+                    self.ai_self_tracker.reconcile_pending_rapport_snapshot()
+                )
+                index_watermark_final = int(self.index.watermark())
+                world_revision_final = int(
+                    self.store.world_revision_at_knowledge_cutoff(occurred_at)
+                )
 
-                # The projection may be ahead because it also contains later-
-                # learned objects. Require only coverage of this turn's cutoff.
-                # Both samples must be stable and the selected page must describe
-                # the same cutoff revision; future knowledge cannot starve history.
                 stable_world_snapshot = (
-                    world_revision_before == world_revision_after
-                    and recommendation.world_revision == world_revision_after
-                    and index_watermark_before >= world_revision_after
-                    and index_watermark_after >= world_revision_after
+                    world_revision_before
+                    == world_revision_after
+                    == world_revision_final
+                    == recommendation.world_revision
+                    and index_watermark_before >= world_revision_final
+                    and index_watermark_after >= world_revision_final
+                    and index_watermark_final >= world_revision_final
+                    and recommendation.index_watermark >= world_revision_final
                 )
                 stable_rapport_snapshot = (
-                    fingerprint_before
-                    == fingerprint_after
-                    == recommendation_snapshot_fingerprint
+                    fingerprint_before == fingerprint_after == fingerprint_final
                 )
                 if stable_rapport_snapshot and stable_world_snapshot:
                     break
                 self._catch_up_memory_index()
-                recommendation, recommendation_snapshot_fingerprint = (
-                    _select_stable_recommendation()
-                )
-                continuity_context = _build_continuity_context()
-                context = _assemble_prompt_context()
             else:
                 raise RuntimeError(
                     "memory source World revision kept changing before ordinary-turn model delivery"
