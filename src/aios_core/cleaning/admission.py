@@ -729,11 +729,10 @@ class GarbageSourceAdmission:
                             excluded = True
                             break
                 else:
-                    expected_source_dimension = (
-                        "dim:ai_self"
-                        if dimension == AI_SELF_MAINTENANCE_DIMENSION
-                        else dimension
-                    )
+                    # Summary candidates are selected on this exact registered axis;
+                    # requiring a different legacy axis here makes valid AI-self
+                    # maintenance summaries impossible to read after they are written.
+                    expected_source_dimension = dimension
                     if (
                         is_cross_dimension_digest
                         or derive_dimension(source, source_type) != expected_source_dimension
