@@ -624,6 +624,26 @@ def test_projection_only_annotation_fallback_does_not_swallow_storage_failures(
     assert second_error.value.code is ErrorCode.STORAGE_FAILURE
     assert calls["count"] == 2
 
+    # A projection-only annotation is not a durable World object; the exact
+    # NOT_FOUND fallback is allowed, while storage failures above remain fatal.
+    def annotation_is_projection_only(object_id, **kwargs):
+        if object_id == annotation_id:
+            raise StoreError(
+                ErrorCode.NOT_FOUND,
+                "synthetic projection-only annotation has no World payload",
+                context={"object_id": object_id},
+            )
+        return original_get_payload(object_id, **kwargs)
+
+    monkeypatch.setattr(store, "get_payload", annotation_is_projection_only)
+    projection = service.project(
+        dimensions=["dim:work"],
+        window_start=DAY,
+        window_end=DAY + timedelta(days=1),
+        object_types=("reinterpretation",),
+    )
+    assert [item.object_id for item in projection.slices[0].items] == [annotation_id]
+
     # The intended NOT_FOUND fallback remains operational on both projection passes.
     def annotation_is_projection_only(object_id, **kwargs):
         if object_id == annotation_id:
