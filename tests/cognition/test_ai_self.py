@@ -1315,18 +1315,6 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         committed_at=now,
     )
     assert promise.status is PromiseStatus.PROMISED
-    cancelled = tracker.cancel_promise(
-        promise_id=promise.promise_id,
-        cancellation_reason="synthetic_test_only cancel before independent garbage audit",
-        cancelled_at=now + timedelta(seconds=1),
-    )
-    assert cancelled.revision == 2
-    cancelled_payload = store.get_payload(promise.promise_id, revision=cancelled.revision)
-    assert tracker.source_admission.is_admitted(
-        promise.promise_id,
-        ObjectType.CLAIM.value,
-        cancelled_payload,
-    ) is True
     assert any(item.promise_id == promise.promise_id for item in tracker.get_all_promises())
 
     historical_cutoff = now + timedelta(milliseconds=2500)
@@ -1412,17 +1400,67 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
 
 
 
-def test_promise_self_lineage_does_not_revive_an_exactly_excluded_revision(tmp_path):
+def test_promise_self_lineage_does_not_revive_excluded_history_or_external_sources(tmp_path):
+    now = datetime.now(timezone.utc)
     store = SQLiteWorldStore(tmp_path / "synthetic-promise-self-lineage-exclusion.sqlite")
+    source = Observation(
+        object_id="obs_synthetic_promise_lineage_external_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic_test_only:promise_lineage_external_source",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only external source for Promise lineage",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_promise_lineage_external_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed a synthetic external source for Promise lineage",
+            idempotency_key="test:promise-lineage-external-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset_synthetic_promise_lineage_external_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic_test_only:promise_lineage_external_source",
+        purpose="Synthetic external provenance for Promise lineage",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="synthetic_test_only.promise_lineage.v1",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_promise_lineage_external_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic pinned external evidence",
+            idempotency_key="test:promise-lineage-external-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
     tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
     promise = tracker.record_promise(
         description="synthetic_test_only Promise lineage exclusion control",
-        committed_at=datetime.now(timezone.utc),
+        context_evidence_refs=(ObjectRef(object_id=evidence.object_id, revision=1),),
+        committed_at=now,
     )
     cancelled = tracker.cancel_promise(
         promise_id=promise.promise_id,
         cancellation_reason="synthetic_test_only lineage exclusion guard",
-        cancelled_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+        cancelled_at=now + timedelta(seconds=1),
     )
     assert cancelled.revision == 2
 
@@ -1434,8 +1472,7 @@ def test_promise_self_lineage_does_not_revive_an_exactly_excluded_revision(tmp_p
         current_payload,
     ) is True
 
-    # Model an exact revision already emitted by the durable garbage/retraction
-    # rebuild. The exclusion check must run before the Promise-lineage exception.
+    # An exclusion of the exact self-history revision cannot be revived.
     admission._excluded = frozenset(
         {*admission._excluded, (promise.promise_id, promise.revision)}
     )
@@ -1447,6 +1484,19 @@ def test_promise_self_lineage_does_not_revive_an_exactly_excluded_revision(tmp_p
         visiting=set(),
         knowledge_cutoff=None,
     ) is True
+
+    # An exclusion of the external leaf must also flow through the pinned
+    # EvidenceSet; the same-object history exception never launders external data.
+    admission._excluded = frozenset(
+        {(source.object_id, source.revision)}
+    )
+    admission._claim_exclusion_cache.clear()
+    admission._evidence_exclusion_cache.clear()
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is False
 
 
 def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(tmp_path):

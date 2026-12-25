@@ -3650,6 +3650,26 @@ def test_ai_self_rapport_dimension_summaries_are_scoped_to_target_user(tmp_path)
     assert store.get_payload(promise_b.promise_id)["revision"] == 1
     index.catch_up()
 
+    point_a_payload = store.get_payload(point_a.object_id, revision=point_a.revision)
+    assert service_a._curve_point_is_admissible(
+        point_a_payload,
+        expected_dimension="dim:ai_rapport_depth",
+    ), "historical Promise/Rapport provenance must remain valid after cancellation"
+    assert service_a._source_is_admitted(
+        point_a.object_id,
+        ObjectType.DIMENSION_CURVE_POINT.value,
+        point_a_payload,
+    ), "historical CurvePoint must remain owner-admitted after cancellation"
+    old_point_hits = index.search_mind(
+        subject="ai_agent_self",
+        dimension="dim:ai_rapport_depth",
+        time_range=(window["window_start"], window["window_end"]),
+        limit=100,
+    ).hits
+    assert any(hit.object_id == point_a.object_id for hit in old_point_hits), (
+        "index must retain the historical CurvePoint after a later Promise revision"
+    )
+
     refreshed_a = service_a.prepare(**window)
     refreshed_a_refs = {(item.object_id, item.revision) for item in refreshed_a.sources}
     assert (point_a.object_id, point_a.revision) in refreshed_a_refs
