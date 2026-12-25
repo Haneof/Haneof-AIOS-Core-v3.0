@@ -1,3 +1,27 @@
+## 2026-12-26 — PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001 SHARED OBSERVATION GRANT / DE-IDENTIFICATION CONTRACT
+
+- **Dispatch status:** OWNER-DIRECTED / EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
+- **Objective:** add a fail-closed, contract-only authorization and structured de-identification boundary for one A-owned pinned Observation shared to exactly one B recipient for `ai_self_calibration`; no persistence or runtime retrieval wiring in this stage.
+- **Exact eight-file scope:**
+  1. `governance/baseline.json` — append this Task ID only; preserve all existing task IDs and `pinned_sha`.
+  2. `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` — this task registration only.
+  3. `src/aios_core/contracts/sharing.py` — strict frozen ShareGrant, ShareRevocation, structured signal and private audit contracts.
+  4. `src/aios_core/sharing/__init__.py` — export only the stage-one public types/functions.
+  5. `src/aios_core/sharing/policy.py` — fail-closed actor/grant/recipient/purpose/time/revocation/source/revision/owner/garbage-admission checks; read-only against WorldStore.
+  6. `src/aios_core/sharing/deidentified_observation.py` — structured enum/bucket-only conversion to a new B-owned Observation; no free text, no A source refs, no private audit in the B object.
+  7. `tests/contracts/test_sharing_contracts.py` — strict-schema, pinned-reference, expiry, non-delegation and immutable-revocation tests.
+  8. `tests/sharing/test_deidentified_observation.py` — synthetic positive P1–P8 and negative N1–N14 authorization, conversion, closure, serialization and canary tests.
+- **Authorization contract:** exactly one grantor A, one recipient B, one pinned Observation revision, one purpose (`ai_self_calibration`), one transform profile (`calibration_signal_v1`); required expiry; `allow_redelegation=false`; UTC-aware time window; no wildcard recipients/purposes.
+- **Revocation:** immutable ShareRevocation contract; any matching revocation presented to the policy denies permanently. Durable grant/revocation ledger and cascade invalidation are explicitly deferred to stage two.
+- **Source closure:** accept only one current, active, pinned, A-owned Observation with no nested source refs and passing existing owner-scoped GarbageSourceAdmission. Reject Claim, EvidenceSet, Summary, Event, foreign/mixed-owner, stale, inactive, mechanical-ingest-failure or confirmed-garbage sources.
+- **Transformation:** accept only strict structured calibration enums/buckets; new random object ID; subject B; revision 1; unknown occurred time; no copied source_refs; no A ID/revision/raw_locator/grant/audit IDs in B-visible fields; metadata fixed allowlist. Original source mapping is represented only in a separate grantor-private audit model.
+- **Privacy boundary:** tests can prove absence of raw source values, identifiers, revisions, locator, refs and canary text from the B-visible serialized Observation. They cannot prove semantic non-inference from the coarse calibration signal; no claim of semantic anonymity or cross-user Calibration safety is made.
+- **Explicit exclusions:** no changes to `cleaning/admission.py`, `ai_world/cognition.py`, `cognition/ai_self.py`, `runtime/turn_runtime.py`, `query/search.py`, `projections/all_dimensions.py`, any `summaries/*`, `.github/workflows/dimension-summary.yml`, or any other workflow; no #423 transfer; no #433 registration/execution; no persistence, index/search/prompt/Summary wiring, main write, merge, new PR, public comment, reviewer request, real user data, real credentials, or paid service.
+- **Required commit trailer:** `Authorized-Task: PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001` on every commit in this task.
+- **Acceptance:** run only the new synthetic contract and transformation tests through naturally scheduled CI; only a SUCCESS job is PASS. Keep #463 Draft and do not change its base.
+
+---
+
 ## 2026-12-26 — PM-AI-SELF-PROMISE-IDEMPOTENT-REPLAY-TEST-001 IDEMPOTENT PROMISE FULFILMENT REPLAY TEST
 
 - **Dispatch status:** OWNER-DIRECTED / REGISTERED ON EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
