@@ -3162,7 +3162,7 @@ def test_c14_t2_confirmed_garbage_still_rejects_summary_and_suppresses_wake(
     assert suppressed.runtime is None
     assert suppressed.delivery_suppressed is True
     assert suppressed.wake is not None
-    assert suppressed.wake.state.value == "suppressed"
+    assert suppressed.wake.state == "suppressed"
     assert callback_calls == []
 
 
