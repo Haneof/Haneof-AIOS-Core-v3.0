@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import threading
+
+import pytest
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
@@ -185,3 +187,81 @@ def test_stream_chat_partial_provider_usage_is_not_reported_as_exact(tmp_path):
     assert record.input_tokens == usage.input_tokens
     assert record.output_tokens == usage.output_tokens
 
+
+
+@pytest.mark.parametrize(
+    ("usage_payload", "expected_usage_source", "expected_cached_tokens"),
+    [
+        pytest.param(None, "estimated", None, id="no-raw-usage"),
+        pytest.param(
+            {"prompt_tokens": 13, "completion_tokens": 7, "total_tokens": 20},
+            "provider_reported",
+            None,
+            id="cache-field-missing",
+        ),
+        pytest.param(
+            {
+                "prompt_tokens": 13,
+                "completion_tokens": 7,
+                "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": -1},
+            },
+            "provider_reported",
+            None,
+            id="cache-field-negative",
+        ),
+        pytest.param(
+            {
+                "prompt_tokens": 13,
+                "completion_tokens": 7,
+                "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": "synthetic_invalid"},
+            },
+            "provider_reported",
+            None,
+            id="cache-field-invalid-type",
+        ),
+        pytest.param(
+            {
+                "prompt_tokens": 13,
+                "completion_tokens": 7,
+                "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 5},
+            },
+            "provider_reported",
+            5,
+            id="cache-field-positive",
+        ),
+    ],
+)
+def test_stream_chat_cached_input_tokens_remain_optional(
+    usage_payload, expected_usage_source, expected_cached_tokens
+):
+    request_id = "synthetic-stream-cached-token-optional-001"
+    model = "synthetic-grok-cached-token-test"
+    lines = [
+        {
+            "id": request_id,
+            "model": model,
+            "choices": [{"delta": {"content": "synthetic_test_only usage response"}}],
+        },
+        {
+            "id": request_id,
+            "model": model,
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+        },
+    ]
+    if usage_payload is not None:
+        lines.append({"id": request_id, "model": model, "usage": usage_payload})
+
+    text, usage, provenance = _run_stream(lines)
+
+    assert text == "synthetic_test_only usage response"
+    assert usage.usage_source == expected_usage_source
+    assert usage.cached_input_tokens == expected_cached_tokens
+    assert usage.input_tokens is not None and usage.input_tokens > 0
+    assert usage.output_tokens is not None and usage.output_tokens > 0
+    assert usage.total_tokens >= usage.input_tokens + usage.output_tokens
+    assert provenance.request_id == request_id
+    assert provenance.model == model
+    assert usage.model == provenance.model

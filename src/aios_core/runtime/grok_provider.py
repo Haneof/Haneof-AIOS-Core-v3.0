@@ -952,7 +952,11 @@ class GrokStreamingProvider:
             input_tokens=prompt_tokens,
             output_tokens=completion_tokens,
             reasoning_tokens=reasoning_tokens,
-            cached_input_tokens=cached_tokens if cached_tokens > 0 else None,
+            cached_input_tokens=(
+                cached_tokens
+                if cached_tokens is not None and cached_tokens > 0
+                else None
+            ),
             provider="grok",
             # ModelDirective requires usage.model to agree with provenance.model;
             # both name the model the server says served the response.
@@ -1177,7 +1181,11 @@ class GrokStreamingProvider:
             input_tokens=prompt_tokens,
             output_tokens=completion_tokens,
             reasoning_tokens=reasoning_tokens,
-            cached_input_tokens=cached_tokens if cached_tokens > 0 else None,
+            cached_input_tokens=(
+                cached_tokens
+                if cached_tokens is not None and cached_tokens > 0
+                else None
+            ),
             provider="grok",
             # ModelDirective requires usage.model to agree with provenance.model;
             # both name the model the server says served the response.

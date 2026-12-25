@@ -69,7 +69,11 @@ def _start_server(lines: list[dict[str, Any]]) -> HTTPServer:
     return server
 
 
-def _run(lines: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None):
+def _run(
+    lines: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    messages: list[dict[str, str]] | None = None,
+):
     server = _start_server(lines)
     port = server.server_address[1]
     _Recorder.payload = None
@@ -82,7 +86,7 @@ def _run(lines: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None)
             )
         )
         completion = provider.stream_chat_with_tools(
-            [{"role": "user", "content": "我叫老王"}],
+            messages if messages is not None else [{"role": "user", "content": "我叫老王"}],
             tools=tools,
         )
         return completion, _Recorder.payload
@@ -279,3 +283,108 @@ def test_partial_native_tool_usage_is_explicitly_estimated() -> None:
     assert completion.usage.reasoning_tokens is None
     assert completion.usage.cached_input_tokens is None
 
+
+
+@pytest.mark.parametrize(
+    ("usage_payload", "expected_usage_source", "expected_cached_tokens"),
+    [
+        pytest.param(None, "estimated", None, id="no-raw-usage"),
+        pytest.param(
+            {"prompt_tokens": 13, "completion_tokens": 7, "total_tokens": 20},
+            "provider_reported",
+            None,
+            id="cache-field-missing",
+        ),
+        pytest.param(
+            {
+                "prompt_tokens": 13,
+                "completion_tokens": 7,
+                "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": -1},
+            },
+            "provider_reported",
+            None,
+            id="cache-field-negative",
+        ),
+        pytest.param(
+            {
+                "prompt_tokens": 13,
+                "completion_tokens": 7,
+                "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": "synthetic_invalid"},
+            },
+            "provider_reported",
+            None,
+            id="cache-field-invalid-type",
+        ),
+        pytest.param(
+            {
+                "prompt_tokens": 13,
+                "completion_tokens": 7,
+                "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 5},
+            },
+            "provider_reported",
+            5,
+            id="cache-field-positive",
+        ),
+    ],
+)
+def test_native_tool_stream_cached_input_tokens_remain_optional(
+    usage_payload, expected_usage_source, expected_cached_tokens
+):
+    request_id = "synthetic-native-tools-cached-token-optional-001"
+    model = "synthetic-native-tools-cached-token-test"
+    statement = "synthetic_test_only durable memory usage-path regression"
+    lines = [
+        _tool_delta(
+            0,
+            name="commit_ai_world_claim",
+            arguments="",
+            call_id="synthetic_call_cached_usage",
+        ),
+        _tool_delta(
+            0,
+            arguments=json.dumps(
+                {"statement": statement, "confidence": 0.8},
+                ensure_ascii=False,
+            ),
+        ),
+        {
+            "id": request_id,
+            "model": model,
+            "choices": [{"finish_reason": "tool_calls", "delta": {}}],
+        },
+    ]
+    if usage_payload is not None:
+        lines.append({"id": request_id, "model": model, "usage": usage_payload})
+
+    completion, request_payload = _run(
+        lines,
+        tools=_TOOLS,
+        messages=[
+            {
+                "role": "user",
+                "content": "synthetic_test_only 请验证记忆写入工具的用量解析。",
+            }
+        ],
+    )
+
+    assert request_payload is not None
+    assert len(completion.tool_calls) == 1
+    call = completion.tool_calls[0]
+    assert call.name == "commit_ai_world_claim"
+    assert call.arguments == {"statement": statement, "confidence": 0.8}
+    assert call.arguments_parse_error is None
+    assert call.call_id == "synthetic_call_cached_usage"
+    assert completion.finish_reason == "tool_calls"
+    assert completion.usage.usage_source == expected_usage_source
+    assert completion.usage.cached_input_tokens == expected_cached_tokens
+    assert completion.usage.input_tokens is not None
+    assert completion.usage.output_tokens is not None
+    assert completion.usage.total_tokens >= (
+        completion.usage.input_tokens + completion.usage.output_tokens
+    )
+    assert completion.provenance.request_id == request_id
+    assert completion.provenance.model == model
+    assert completion.usage.model == completion.provenance.model
