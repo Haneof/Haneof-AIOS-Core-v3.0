@@ -1009,6 +1009,25 @@ class GarbageSourceAdmission:
                     ):
                         excluded = True
                         break
+                else:
+                    # Event and other first-class World containers may carry
+                    # additional pinned provenance. Do not treat them as leaves:
+                    # recursively validate their declared reference closure.
+                    if ref_key in visiting:
+                        excluded = True
+                        break
+                    visiting.add(ref_key)
+                    try:
+                        child_excluded = self._referenced_objects_are_excluded(
+                            payload=source,
+                            visiting=visiting,
+                            knowledge_cutoff=knowledge_cutoff,
+                        )
+                    finally:
+                        visiting.discard(ref_key)
+                    if child_excluded:
+                        excluded = True
+                        break
         finally:
             visiting.discard(key)
 
