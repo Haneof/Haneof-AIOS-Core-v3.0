@@ -351,6 +351,11 @@ class CognitionRevisionService:
             ),
             metadata={
                 "dimension": old_claim.metadata.get("dimension"),
+                **{
+                    key: old_claim.metadata[key]
+                    for key in ("ai_world", "ai_domain")
+                    if key in old_claim.metadata
+                },
                 "revision_mode": request.mode,
                 "target_ref": {
                     "object_id": target.object_id,
@@ -393,6 +398,11 @@ class CognitionRevisionService:
                 ),
                 metadata={
                     "dimension": old_claim.metadata.get("dimension"),
+                    **{
+                        key: old_claim.metadata[key]
+                        for key in ("ai_world", "ai_domain")
+                        if key in old_claim.metadata
+                    },
                     "revision_mode": request.mode,
                     "target_ref": {
                         "object_id": target.object_id,
