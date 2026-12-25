@@ -4322,7 +4322,13 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
         counter_ref["object_id"],
         ObjectType.EVIDENCE_SET.value,
         counter_set,
-    )
+    ) is False
+    assert admission.is_admitted(
+        counter_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        counter_set,
+        allow_counter_only_audit=True,
+    ) is True
     assert admission.is_admitted(
         original.claim_id,
         ObjectType.CLAIM.value,
@@ -4353,6 +4359,18 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
     assert replayed[0]["claim"]["content"] == "User prefers concise answers."
     assert replayed[1]["claim"]["content"] == "User currently prefers more detailed answers."
 
+    # Counter audit EvidenceSets remain outside T2' prompt projection and
+    # ordinary chat search; clean positive support remains visible to T2'.
+    prompt_evidence = runtime._t2_claim_evidence_context(current_claim)
+    assert [item["object_id"] for item in prompt_evidence["support_evidence"]] == [
+        current_preference.object_id
+    ]
+    assert prompt_evidence["counter_evidence"] == []
+    assert prompt_evidence["context_evidence"] == []
+    revise_search = runtime._search_world(str(counter_set["purpose"]))
+    assert not any(
+        item["object_id"] == counter_ref["object_id"] for item in revise_search
+    )
 
     # A normal retraction without a confirmed garbage-review candidate is an
     # auditable cognition correction, not a command to hide its counter source.
@@ -4410,7 +4428,13 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
         retraction_evidence_ref["object_id"],
         ObjectType.EVIDENCE_SET.value,
         retraction_evidence,
-    )
+    ) is False
+    assert admission.is_admitted(
+        retraction_evidence_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        retraction_evidence,
+        allow_counter_only_audit=True,
+    ) is True
     assert admission.is_admitted(
         mistaken_claim.claim_id,
         ObjectType.CLAIM.value,
@@ -4420,6 +4444,20 @@ def test_normal_counter_evidence_and_historical_claim_replay_remain_admitted(tmp
         mistaken_claim.claim_id,
         ObjectType.CLAIM.value,
         retracted_claim,
+    )
+    retract_runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    retract_runtime._active_turn_time = NOW + timedelta(minutes=8)
+    retract_prompt = retract_runtime._t2_claim_evidence_context(retracted_claim)
+    assert retract_prompt["counter_evidence"] == []
+    assert retract_prompt["context_evidence"] == []
+    retract_search = retract_runtime._search_world(str(retraction_evidence["purpose"]))
+    assert not any(
+        item["object_id"] == retraction_evidence_ref["object_id"]
+        for item in retract_search
     )
 
 
@@ -4494,6 +4532,30 @@ def test_confirmed_garbage_can_remain_explicit_counter_evidence_without_resurfac
         ),
         learned_at=NOW + timedelta(minutes=6),
     )
+    counter_supported_payload = store.get_payload(counter_supported.claim_id, revision=1)
+    counter_evidence_ref = counter_supported_payload["counter_evidence_set_refs"][-1]
+    counter_evidence_set = store.get_payload(
+        counter_evidence_ref["object_id"],
+        revision=counter_evidence_ref["revision"],
+    )
+    admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
+    # Explicit audit access is narrow: default memory admission remains closed.
+    assert admission.is_admitted(
+        counter_evidence_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        counter_evidence_set,
+    ) is False
+    assert admission.is_admitted(
+        counter_evidence_ref["object_id"],
+        ObjectType.EVIDENCE_SET.value,
+        counter_evidence_set,
+        allow_counter_only_audit=True,
+    ) is True
+
     runtime = FusedTurnRuntime(
         store=store,
         index=index,
@@ -4511,6 +4573,24 @@ def test_confirmed_garbage_can_remain_explicit_counter_evidence_without_resurfac
     assert compared[0]["counter_evidence_sets"][0]["counter_refs"] == [
         {"object_id": garbage_source.object_id, "revision": garbage_source.revision}
     ]
+    # T2' prompt projection and ordinary chat search cannot promote either the
+    # counter-only audit set or the confirmed-garbage Observation to memory.
+    prompt_evidence = runtime._t2_claim_evidence_context(counter_supported_payload)
+    assert [item["object_id"] for item in prompt_evidence["support_evidence"]] == [
+        clean_source.object_id
+    ]
+    assert prompt_evidence["counter_evidence"] == []
+    assert prompt_evidence["context_evidence"] == []
+    search_results = runtime._search_world(
+        "Synthetic expired advertisement later confirmed as garbage"
+    )
+    assert not any(
+        item["object_id"] in {garbage_source.object_id, garbage_claim.claim_id}
+        for item in search_results
+    )
+    assert not any(
+        item["object_id"] == counter_evidence_ref["object_id"] for item in search_results
+    )
     with pytest.raises(ValueError, match="source admission policy"):
         runtime._inspect_world_object(
             garbage_source.object_id,
@@ -4556,12 +4636,75 @@ def test_confirmed_garbage_can_remain_explicit_counter_evidence_without_resurfac
         ObjectType.CLAIM.value,
         revised_payload,
     )
+    # The new revision is learned at NOW+9; the old NOW+7 cutoff cannot see it.
+    runtime._active_turn_time = NOW + timedelta(minutes=10)
     revised_compare = runtime._compare_claims(
         [{"object_id": revision_claim.claim_id, "revision": 2}]
     )
     assert revised_compare[0]["counter_evidence_sets"][-1]["counter_refs"] == [
         {"object_id": garbage_source.object_id, "revision": garbage_source.revision}
     ]
+
+    # Synthetic adversarial controls: writer-shaped counter/member mirrors do
+    # not neutralize an exact pin explicitly declared as positive support/context.
+    overlap_time = NOW + timedelta(minutes=11)
+    overlap_world_revision = int(store.current_world_revision())
+    support_overlap = EvidenceSet(
+        object_id="evs_c14_garbage_counter_support_overlap",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(overlap_time),
+        learned_at=overlap_time,
+        recorded_at=overlap_time,
+        created_by="cognition_writeback:counter_evidence",
+        metadata={
+            "writeback_kind": "cognition_counter_evidence",
+            "dimension": "dim:test",
+        },
+        purpose="Synthetic support_refs overlap with confirmed garbage counter pin.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=overlap_time,
+            world_revision=overlap_world_revision,
+        ),
+        member_refs=[garbage_source],
+        support_refs=[garbage_source],
+        counter_refs=[garbage_source],
+        selection_method="synthetic.counter.audit.support-overlap.v1",
+    )
+    context_overlap = EvidenceSet(
+        object_id="evs_c14_garbage_counter_context_overlap",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(overlap_time),
+        learned_at=overlap_time,
+        recorded_at=overlap_time,
+        created_by="cognition_writeback:counter_evidence",
+        metadata={
+            "writeback_kind": "cognition_counter_evidence",
+            "dimension": "dim:test",
+        },
+        purpose="Synthetic context_refs overlap with confirmed garbage counter pin.",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=overlap_time,
+            world_revision=overlap_world_revision,
+        ),
+        member_refs=[garbage_source],
+        context_refs=[garbage_source],
+        counter_refs=[garbage_source],
+        selection_method="synthetic.counter.audit.context-overlap.v1",
+    )
+    _commit(
+        store,
+        [support_overlap, context_overlap],
+        source_class=SourceClass.USER,
+        tag="counter-audit-explicit-positive-overlap-negative-controls",
+    )
+    for overlap in (support_overlap, context_overlap):
+        overlap_payload = store.get_payload(overlap.object_id, revision=1)
+        assert admission.is_admitted(
+            overlap.object_id,
+            ObjectType.EVIDENCE_SET.value,
+            overlap_payload,
+            allow_counter_only_audit=True,
+        ) is False
 
     # A confirmed garbage source can never be promoted into positive support.
     with pytest.raises(ValueError, match="positive evidence rejected by source admission policy"):
