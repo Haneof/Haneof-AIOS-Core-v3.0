@@ -519,14 +519,15 @@ class AISelfMindTracker:
             f"{item.promise_id}:{item.revision}:{item.status.value}"
             for item in promises
         )
+        knowledge_world_revision = self.store.world_revision_at_knowledge_cutoff(cutoff)
         owner_part = "" if self.user_subject_id == "user_1" else f"{self.user_subject_id}|"
         evidence_digest = hashlib.sha256(
             (
-                f"{self.ai_subject_id}|{owner_part}{point_time.isoformat()}|{evidence_material}"
+                f"{self.ai_subject_id}|{owner_part}{point_time.isoformat()}|"
+                f"{cutoff.isoformat()}|{knowledge_world_revision}|{evidence_material}"
             ).encode("utf-8")
         ).hexdigest()[:24]
         evidence_id = f"evset:ai_rapport:{evidence_digest}"
-        knowledge_world_revision = self.store.world_revision_at_knowledge_cutoff(cutoff)
         expected_world_revision = self.store.current_world_revision()
         evidence = EvidenceSet(
             object_id=evidence_id,
