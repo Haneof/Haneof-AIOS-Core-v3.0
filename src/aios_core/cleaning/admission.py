@@ -729,13 +729,18 @@ class GarbageSourceAdmission:
                             excluded = True
                             break
                 else:
-                    # Summary candidates are selected on this exact registered axis;
-                    # requiring a different legacy axis here makes valid AI-self
-                    # maintenance summaries impossible to read after they are written.
-                    expected_source_dimension = dimension
+                    # Maintenance summaries may legitimately aggregate both the
+                    # dedicated maintenance axis and legacy AI-self source records.
+                    # Keep this compatibility narrow; all other dimensions remain exact.
+                    source_dimension = derive_dimension(source, source_type)
+                    allowed_source_dimensions = (
+                        {dimension, "dim:ai_self"}
+                        if dimension == AI_SELF_MAINTENANCE_DIMENSION
+                        else {dimension}
+                    )
                     if (
                         is_cross_dimension_digest
-                        or derive_dimension(source, source_type) != expected_source_dimension
+                        or source_dimension not in allowed_source_dimensions
                     ):
                         excluded = True
                         break
