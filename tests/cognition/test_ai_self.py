@@ -1317,11 +1317,14 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
     assert promise.status is PromiseStatus.PROMISED
     assert any(item.promise_id == promise.promise_id for item in tracker.get_all_promises())
 
-    historical_cutoff = now + timedelta(milliseconds=2500)
-    historical_mind = tracker.get_mind_summary(as_of=historical_cutoff)
+    # record_promise stamps learned_at from the wall clock. Capture the
+    # historical cut after that first write, then timestamp the review lifecycle
+    # at execution time so the later write is unambiguously after the audit.
+    historical_mind = tracker.get_mind_summary()
     assert historical_mind["rapport_history"], (
         "the AI-self rapport point must exist before the independent garbage audit"
     )
+    historical_cutoff = datetime.now(timezone.utc)
 
     claim = CognitionWritebackService(
         store=store,
@@ -1335,20 +1338,20 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
             dimension="dim:user_ai_interaction",
             metadata={"synthetic_test_only": True},
         ),
-        learned_at=now + timedelta(seconds=3),
+        learned_at=datetime.now(timezone.utc),
     )
     review = GarbageReviewService(store=store, index=index, subject_id="user_1")
     candidate_ref = review.submit_candidate(
         claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
         record_refs=(ObjectRef(object_id=source.object_id, revision=1),),
         candidate_reason="synthetic one-off advertisement has no durable value",
-        submitted_at=now + timedelta(seconds=4),
+        submitted_at=datetime.now(timezone.utc),
     )
     confirmed = review.review_candidate(
         candidate_ref=candidate_ref,
         decision="confirm",
         reason="independent synthetic second pass confirms the source is garbage",
-        reviewed_at=now + timedelta(seconds=5),
+        reviewed_at=datetime.now(timezone.utc),
         reviewer_id="synthetic-independent-reviewer",
     )
     assert confirmed.review_state.value == "confirmed"
@@ -1426,13 +1429,13 @@ def test_promise_ledger_uses_current_garbage_admission_for_reads_and_writes(tmp_
         tracker.record_promise(
             description="A second promise must not reuse the rejected source.",
             context_evidence_refs=(ObjectRef(object_id=context.object_id, revision=1),),
-            committed_at=now + timedelta(seconds=6),
+            committed_at=datetime.now(timezone.utc),
         )
     with pytest.raises(ValueError, match="source admission policy"):
         tracker.fulfill_promise(
             promise_id=promise.promise_id,
             fulfilment_note="This transition must not rely on rejected source memory.",
-            fulfilled_at=now + timedelta(seconds=7),
+            fulfilled_at=datetime.now(timezone.utc),
         )
 
 
