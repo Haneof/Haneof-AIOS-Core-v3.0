@@ -4476,7 +4476,7 @@ def test_ordinary_retraction_counter_stays_out_of_prompt_and_search(tmp_path):
         mistaken_claim.claim_id,
         ObjectType.CLAIM.value,
         retracted_claim,
-    )
+    ) is False
     retract_runtime = FusedTurnRuntime(
         store=store,
         index=index,
