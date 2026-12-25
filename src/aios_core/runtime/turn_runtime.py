@@ -77,7 +77,7 @@ from aios_core.policy import (
     CognitivePolicyUpdateRequest,
 )
 from aios_core.projections.all_dimensions import AllDimensionsProjectionService
-from aios_core.query.search import WorldSearchIndex, derive_dimension
+from aios_core.query.search import PromptCardCheck, WorldSearchIndex, derive_dimension
 from aios_core.query.vector_index import WorldVectorIndex
 from aios_core.recommendation.proactive import (
     ProactiveMemoryRecommender,
