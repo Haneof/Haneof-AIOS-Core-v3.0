@@ -62,6 +62,14 @@ class SharedObservationGrantService:
             raise ValueError("private audit does not match the persisted grant")
         if audit.derivative_object_id != derivative.object_id:
             raise ValueError("private audit does not match derivative")
+        if audit.actor_subject_id != actor:
+            raise ValueError("private audit actor does not match authenticated principal")
+        if audit.grantor_subject_id != grant.grantor_subject_id:
+            raise ValueError("private audit grantor does not match grant")
+        if audit.recipient_subject_id != grant.recipient_subject_id:
+            raise ValueError("private audit recipient does not match grant")
+        if audit.source_ref != grant.source_ref:
+            raise ValueError("private audit source does not match pinned grant source")
         if self._ledger.get_revocation(grant.grant_id, grant.grant_revision) is not None:
             raise ValueError("grant is revoked; refusing derivative registration")
         self._ledger.record_derivative(
