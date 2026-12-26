@@ -22,7 +22,7 @@ from aios_core.contracts.models import (
 )
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
-from aios_core.contracts.time import as_utc
+from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
 from aios_core.query.search import WorldSearchIndex
 from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
 from aios_core.storage.idempotency import canonical_json_dumps
@@ -34,8 +34,11 @@ def _stable_id(prefix: str, *parts: object) -> str:
     return f"{prefix}_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
 
 
+_CONFIRMATION_SELECTION_METHOD = "validated_second_pass_confirmation_v1"
+
+
 class GarbageRetractionService:
-    """Retract cognition only after a confirmed, evidence-pinned review."""
+    """Only a durable, pinned second-pass confirmation may authorize Claim retraction."""
 
     def __init__(
         self,
@@ -45,41 +48,319 @@ class GarbageRetractionService:
         subject_id: str = "user_1",
         evidence_subject_ids: Sequence[str] | None = None,
     ) -> None:
+        if not isinstance(subject_id, str) or not subject_id.strip():
+            raise ValueError("subject_id must not be blank")
+        self.store = store
+        self.index = index
+        self.subject_id = subject_id.strip()
+        allowed = tuple(dict.fromkeys((self.subject_id, *(evidence_subject_ids or ()))))
+        self.evidence_subject_ids = frozenset(
+            str(item).strip() for item in allowed if str(item).strip()
+        )
+        if not self.evidence_subject_ids:
+            raise ValueError("evidence_subject_ids must contain at least one subject")
         self._revision = CognitionRevisionService(
             store=store,
             index=index,
-            subject_id=subject_id,
-            evidence_subject_ids=evidence_subject_ids,
+            subject_id=self.subject_id,
+            evidence_subject_ids=tuple(self.evidence_subject_ids),
         )
+
+    @staticmethod
+    def _pinned_ref(ref: ObjectRef, label: str) -> dict[str, Any]:
+        if ref.revision is None or ref.revision < 1:
+            raise ValueError(f"{label} must pin an exact revision")
+        return {"object_id": ref.object_id, "revision": int(ref.revision)}
+
+    @staticmethod
+    def _expected_reason(candidate: GarbageReviewCandidate) -> str:
+        return (
+            f"garbage review candidate {candidate.object_id}: "
+            f"{candidate.review_reason}"
+        )
+
+    def _confirmation_marker(
+        self,
+        candidate_ref: ObjectRef,
+        candidate: GarbageReviewCandidate,
+    ) -> dict[str, Any]:
+        assert candidate.reviewed_at is not None
+        return {
+            "schema_version": 1,
+            "decision": "confirm",
+            "candidate_ref": self._pinned_ref(candidate_ref, "candidate_ref"),
+            "claim_ref": self._pinned_ref(candidate.target_claim_ref, "claim_ref"),
+            "record_refs": [
+                self._pinned_ref(ref, "record_ref") for ref in candidate.record_refs
+            ],
+            "candidate_reason": candidate.candidate_reason,
+            "reason": candidate.review_reason,
+            "reviewer_id": candidate.reviewer_id,
+            "reviewed_at": as_utc(candidate.reviewed_at, "candidate.reviewed_at").isoformat(),
+        }
+
+    def _validate_source_refs(self, refs: Sequence[ObjectRef]) -> None:
+        if not refs:
+            raise ValueError("confirmation requires at least one pinned Observation")
+        seen: set[tuple[str, int]] = set()
+        for ref in refs:
+            self._pinned_ref(ref, "record_ref")
+            key = (ref.object_id, int(ref.revision))
+            if key in seen:
+                raise ValueError("confirmation record_refs must be unique")
+            seen.add(key)
+            raw = self.store.get_payload(ref.object_id, revision=ref.revision)
+            observation = Observation.model_validate(raw)
+            latest = self.store.get_payload(ref.object_id)
+            if observation.subject_id not in self.evidence_subject_ids:
+                raise ValueError("record_ref crosses the configured evidence subject scope")
+            if int(latest.get("revision") or 0) != int(ref.revision):
+                raise ValueError("record_ref must pin the current Observation revision")
+            if observation.status != "active":
+                raise ValueError("confirmation source Observation must be active")
+
+    def record_confirmation(self, *, candidate_ref: ObjectRef) -> ObjectRef:
+        """Persist the exact CONFIRMING candidate and its pinned source/Claim lineage."""
+        self._pinned_ref(candidate_ref, "candidate_ref")
+        review = GarbageReviewService(
+            store=self.store,
+            index=self.index,
+            subject_id=self.subject_id,
+            evidence_subject_ids=tuple(self.evidence_subject_ids),
+        )
+        candidate = review.get_candidate(candidate_ref)
+        if candidate.review_state is not GarbageReviewState.CONFIRMING:
+            raise ValueError("only a durable CONFIRMING candidate can produce confirmation evidence")
+        latest_candidate = self.store.get_payload(candidate.object_id)
+        if int(latest_candidate.get("revision") or 0) != int(candidate_ref.revision):
+            raise ValueError("confirmation candidate must pin its current revision")
+
+        claim_payload = self.store.get_payload(
+            candidate.target_claim_ref.object_id,
+            revision=candidate.target_claim_ref.revision,
+        )
+        latest_claim = self.store.get_payload(candidate.target_claim_ref.object_id)
+        if claim_payload.get("object_type") != ObjectType.CLAIM.value:
+            raise ValueError("candidate target must reference a Claim")
+        if str(claim_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("candidate Claim crosses the configured subject scope")
+        expected_reason = self._expected_reason(candidate)
+        latest_claim_revision = int(latest_claim.get("revision") or 0)
+        target_revision = int(candidate.target_claim_ref.revision or 0)
+        if latest_claim_revision == target_revision:
+            if latest_claim.get("status") != "active":
+                raise ValueError("candidate target Claim is not active")
+        elif latest_claim_revision == target_revision + 1:
+            metadata = latest_claim.get("metadata") or {}
+            if (
+                latest_claim.get("status") != "retracted"
+                or metadata.get("revision_mode") != "retract"
+                or metadata.get("revision_reason") != expected_reason
+                or metadata.get("supersedes_revision") != target_revision
+            ):
+                raise ValueError("candidate Claim advanced for a different reason")
+        else:
+            raise ValueError("candidate Claim advanced unexpectedly")
+        self._validate_source_refs(candidate.record_refs)
+
+        marker = self._confirmation_marker(candidate_ref, candidate)
+        evidence_id = _stable_id("evs_cleaning_confirm", self.subject_id, marker)
+        existing_payload = None
+        try:
+            existing_payload = self.store.get_payload(evidence_id)
+        except StoreError as exc:
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+        if existing_payload is not None:
+            existing = EvidenceSet.model_validate(existing_payload)
+            if (
+                existing.subject_id != self.subject_id
+                or existing.selection_method != _CONFIRMATION_SELECTION_METHOD
+                or existing.metadata.get("cleaning_confirmation") != marker
+                or int(existing_payload.get("revision") or 0) != 1
+            ):
+                raise ValueError("confirmation identity exists with different or advanced content")
+            return ObjectRef(object_id=evidence_id, revision=1)
+
+        confirmed_at = as_utc(candidate.reviewed_at, "candidate.reviewed_at")
+        world_revision = int(self.store.current_world_revision())
+        confirmation_ref = ObjectRef(object_id=evidence_id, revision=1)
+        evidence = EvidenceSet(
+            object_id=evidence_id,
+            subject_id=self.subject_id,
+            occurred=TemporalExtent.point(confirmed_at),
+            learned_at=confirmed_at,
+            recorded_at=confirmed_at,
+            created_by="cleaning.second_pass_confirmation",
+            purpose=f"second-pass confirmation for candidate {candidate.object_id}",
+            knowledge_window=KnowledgeWindow(
+                knowledge_cutoff=confirmed_at,
+                world_revision=world_revision,
+            ),
+            member_refs=list(candidate.record_refs),
+            context_refs=[candidate_ref, candidate.target_claim_ref],
+            selection_method=_CONFIRMATION_SELECTION_METHOD,
+            metadata={"cleaning_confirmation": marker},
+        )
+        dependencies = [
+            Dependency(
+                object_id=_stable_id(
+                    "dep_cleaning_confirm",
+                    evidence_id,
+                    ref.object_id,
+                    ref.revision,
+                ),
+                subject_id=self.subject_id,
+                occurred=TemporalExtent.point(confirmed_at),
+                learned_at=confirmed_at,
+                recorded_at=confirmed_at,
+                created_by="cleaning.second_pass_confirmation:dependency",
+                dependent_ref=confirmation_ref,
+                dependency_ref=ref,
+                dependency_type="evidence_set_contains_source",
+            )
+            for ref in candidate.record_refs
+        ]
+        operation_key = _stable_id("cleaning_confirmation", self.subject_id, marker)
+        operation = OperationRequest(
+            operation_id=f"op_{operation_key}",
+            operation_name="cleaning.record_second_pass_confirmation",
+            arguments={
+                "candidate_ref": marker["candidate_ref"],
+                "claim_ref": marker["claim_ref"],
+                "record_refs": marker["record_refs"],
+                "confirmation_ref": confirmation_ref.model_dump(mode="json"),
+            },
+            expected_world_revision=world_revision,
+            reason="persist validated second-pass confirmation bound to exact World revisions",
+            idempotency_key=f"cleaning-second-pass-confirmation:{operation_key}",
+            source_class=SourceClass.AI_COGNITION,
+        )
+        self.store.commit([evidence, *dependencies], operation)
+        return confirmation_ref
+
+    def _load_confirmation(
+        self,
+        *,
+        confirmation_ref: ObjectRef,
+        claim_ref: ObjectRef,
+        record_refs: Sequence[ObjectRef],
+    ) -> tuple[GarbageReviewCandidate, str]:
+        self._pinned_ref(confirmation_ref, "confirmation_ref")
+        self._pinned_ref(claim_ref, "claim_ref")
+        payload = self.store.get_payload(
+            confirmation_ref.object_id,
+            revision=confirmation_ref.revision,
+        )
+        if payload.get("object_type") != ObjectType.EVIDENCE_SET.value:
+            raise ValueError("confirmation_ref must reference an EvidenceSet")
+        if str(payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError("confirmation EvidenceSet crosses the configured subject scope")
+        if str(payload.get("status") or "active") != "active" or bool(payload.get("stale")):
+            raise ValueError("confirmation EvidenceSet must be active and current")
+        latest_confirmation = self.store.get_payload(confirmation_ref.object_id)
+        if int(latest_confirmation.get("revision") or 0) != int(confirmation_ref.revision):
+            raise ValueError("confirmation_ref must pin the current EvidenceSet revision")
+        evidence = EvidenceSet.model_validate(payload)
+        if evidence.selection_method != _CONFIRMATION_SELECTION_METHOD:
+            raise ValueError("EvidenceSet is not a validated second-pass confirmation")
+        marker = evidence.metadata.get("cleaning_confirmation")
+        if not isinstance(marker, dict) or marker.get("schema_version") != 1:
+            raise ValueError("confirmation EvidenceSet metadata is missing or unsupported")
+
+        candidate_ref = ObjectRef.model_validate(marker.get("candidate_ref"))
+        review = GarbageReviewService(
+            store=self.store,
+            index=self.index,
+            subject_id=self.subject_id,
+            evidence_subject_ids=tuple(self.evidence_subject_ids),
+        )
+        candidate = review.get_candidate(candidate_ref)
+        expected_marker = self._confirmation_marker(candidate_ref, candidate)
+        if marker != expected_marker:
+            raise ValueError("persisted confirmation does not match its pinned candidate revision")
+        if candidate.review_state is not GarbageReviewState.CONFIRMING:
+            raise ValueError("confirmation must pin the candidate's CONFIRMING revision")
+        if candidate.target_claim_ref != claim_ref:
+            raise ValueError("confirmation does not bind this exact Claim revision")
+        if list(candidate.record_refs) != list(record_refs):
+            raise ValueError("confirmation does not bind this exact Observation revision set")
+        expected_members = [
+            ref.model_dump(mode="json") for ref in candidate.record_refs
+        ]
+        actual_members = [
+            ref.model_dump(mode="json") for ref in evidence.member_refs
+        ]
+        if actual_members != expected_members:
+            raise ValueError("confirmation EvidenceSet members do not match candidate records")
+        expected_context = [
+            candidate_ref.model_dump(mode="json"),
+            candidate.target_claim_ref.model_dump(mode="json"),
+        ]
+        actual_context = [
+            ref.model_dump(mode="json") for ref in evidence.context_refs
+        ]
+        if actual_context != expected_context:
+            raise ValueError("confirmation EvidenceSet context does not match candidate and Claim")
+
+        latest_candidate = self.store.get_payload(candidate.object_id)
+        candidate_latest_revision = int(latest_candidate.get("revision") or 0)
+        if candidate_latest_revision == int(candidate_ref.revision):
+            if latest_candidate.get("review_state") != GarbageReviewState.CONFIRMING.value:
+                raise ValueError("candidate is no longer awaiting confirmation replay")
+        elif candidate_latest_revision == int(candidate_ref.revision) + 1:
+            latest_retraction = latest_candidate.get("retraction_claim_ref") or {}
+            if (
+                latest_candidate.get("review_state") != GarbageReviewState.CONFIRMED.value
+                or latest_retraction.get("object_id") != claim_ref.object_id
+                or int(latest_retraction.get("revision") or 0) != int(claim_ref.revision or 0) + 1
+            ):
+                raise ValueError("candidate advanced after confirmation for a different reason")
+        else:
+            raise ValueError("candidate revision advanced unexpectedly after confirmation")
+
+        self._validate_source_refs(candidate.record_refs)
+        latest_claim = self.store.get_payload(claim_ref.object_id)
+        target_revision = int(claim_ref.revision or 0)
+        latest_claim_revision = int(latest_claim.get("revision") or 0)
+        expected_reason = self._expected_reason(candidate)
+        if latest_claim_revision == target_revision:
+            if latest_claim.get("status") != "active":
+                raise ValueError("confirmed Claim target is not active")
+        elif latest_claim_revision == target_revision + 1:
+            metadata = latest_claim.get("metadata") or {}
+            if (
+                latest_claim.get("status") != "retracted"
+                or metadata.get("revision_mode") != "retract"
+                or metadata.get("revision_reason") != expected_reason
+                or metadata.get("supersedes_revision") != target_revision
+            ):
+                raise ValueError("Claim target advanced after confirmation for a different reason")
+        else:
+            raise ValueError("Claim target revision advanced unexpectedly")
+        return candidate, expected_reason
 
     def retract(
         self,
         *,
         claim_ref: ObjectRef,
-        record_ref: ObjectRef | None = None,
-        record_refs: Sequence[ObjectRef] | None = None,
-        reason: str,
+        record_refs: Sequence[ObjectRef],
+        confirmation_ref: ObjectRef,
         changed_at: datetime,
     ) -> Any:
-        """Retract the Claim with one or more exact source revisions as counter-evidence."""
-        if record_ref is not None and record_refs is not None:
-            raise ValueError("provide record_ref or record_refs, not both")
-        if record_refs is not None:
-            pinned_records = tuple(record_refs)
-        elif record_ref is not None:
-            pinned_records = (record_ref,)
-        else:
-            pinned_records = ()
-        if not pinned_records or any(ref.revision is None for ref in pinned_records):
-            raise ValueError("retraction requires pinned source record references")
+        """Retract only when a pinned confirmation binds this candidate, Claim, and source set."""
+        _candidate, reason = self._load_confirmation(
+            confirmation_ref=confirmation_ref,
+            claim_ref=claim_ref,
+            record_refs=record_refs,
+        )
         request = ClaimRevisionRequest(
             target_ref=claim_ref,
             mode="retract",
             reason=reason,
-            evidence_refs=pinned_records,
+            evidence_refs=(confirmation_ref,),
         )
         return self._revision.apply(request, changed_at=changed_at)
-
 
 class GarbageReviewService:
     """Durable two-pass semantic review; deliberately contains no keyword classifier.
@@ -549,15 +830,22 @@ class GarbageReviewService:
         else:
             raise ValueError("candidate target Claim advanced unexpectedly; refusing retraction")
 
-        receipt = GarbageRetractionService(
+        retraction = GarbageRetractionService(
             store=self.store,
             index=self.index,
             subject_id=self.subject_id,
             evidence_subject_ids=tuple(self.evidence_subject_ids),
-        ).retract(
+        )
+        confirmation_ref = retraction.record_confirmation(
+            candidate_ref=ObjectRef(
+                object_id=current.object_id,
+                revision=current.revision,
+            )
+        )
+        receipt = retraction.retract(
             claim_ref=current.target_claim_ref,
             record_refs=current.record_refs,
-            reason=expected_reason,
+            confirmation_ref=confirmation_ref,
             changed_at=current.reviewed_at,
         )
         reviewed_at = as_utc(current.reviewed_at, "reviewed_at")
