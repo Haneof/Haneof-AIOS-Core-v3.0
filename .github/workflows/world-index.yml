@@ -8,6 +8,7 @@ on:
       - "src/aios_core/storage/**"
       - "src/aios_core/contracts/**"
       - "tests/integration/test_m0_prime_store_delta_and_search.py"
+      - "tests/unit/test_vector_index_projection.py"
       - ".github/workflows/world-index.yml"
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - "src/aios_core/storage/**"
       - "src/aios_core/contracts/**"
       - "tests/integration/test_m0_prime_store_delta_and_search.py"
+      - "tests/unit/test_vector_index_projection.py"
 
 jobs:
   test:
@@ -29,3 +31,4 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
       - run: pytest tests/integration/test_m0_prime_store_delta_and_search.py
+      - run: pytest tests/unit/test_vector_index_projection.py
