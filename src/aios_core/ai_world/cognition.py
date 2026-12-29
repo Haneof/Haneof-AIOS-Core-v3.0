@@ -274,25 +274,24 @@ class AIWorldCognitionService:
             if not s_id:
                 continue
             counter_set_ids.append(f"{s_id}@{s_rev}")
-            try:
-                ev_payload = self.store.get_payload(s_id, revision=s_rev)
-                raw_refs = (
-                    ev_payload.get("counter_refs")
-                    or ev_payload.get("member_refs")
-                    or []
-                )
-                for c_ref in raw_refs:
-                    if isinstance(c_ref, dict):
-                        c_id = str(c_ref.get("object_id") or "")
-                        c_rev = int(c_ref.get("revision") or 1)
-                    else:
-                        c_id = str(getattr(c_ref, "object_id", ""))
-                        c_rev = int(getattr(c_ref, "revision", 1) or 1)
-                    if c_id and (c_id, c_rev) not in seen_refs:
-                        seen_refs.add((c_id, c_rev))
-                        counter_refs_collected.append(
-                            {"object_id": c_id, "revision": c_rev}
-                        )
+            ev_payload = self.store.get_payload(s_id, revision=s_rev)
+            raw_refs = (
+                ev_payload.get("counter_refs")
+                or ev_payload.get("member_refs")
+                or []
+            )
+            for c_ref in raw_refs:
+                if isinstance(c_ref, dict):
+                    c_id = str(c_ref.get("object_id") or "")
+                    c_rev = int(c_ref.get("revision") or 1)
+                else:
+                    c_id = str(getattr(c_ref, "object_id", ""))
+                    c_rev = int(getattr(c_ref, "revision", 1) or 1)
+                if c_id and (c_id, c_rev) not in seen_refs:
+                    seen_refs.add((c_id, c_rev))
+                    counter_refs_collected.append(
+                        {"object_id": c_id, "revision": c_rev}
+                    )
         counter_evidence_summary = {
             "count": len(counter_refs_collected),
             "counter_evidence_set_refs": counter_set_ids,
