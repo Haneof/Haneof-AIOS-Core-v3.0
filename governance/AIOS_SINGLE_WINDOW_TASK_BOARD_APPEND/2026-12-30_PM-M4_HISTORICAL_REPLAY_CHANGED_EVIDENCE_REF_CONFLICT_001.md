@@ -1,0 +1,15 @@
+# PM-M4-HISTORICAL-REPLAY-CHANGED-EVIDENCE-REF-CONFLICT-001
+
+- Date: 2026-12-30
+- Workstream: M4 — exact historical Dimension lifecycle operation replay
+- Status: REGISTERED / synthetic test-only request-identity regression
+- Related PR: #463
+- Constitutional basis: lifecycle operations are durable, revisioned state changes. Exact historical replay returns the original receipt without effects; changing an identity-bearing part of the request must fail closed rather than impersonate the previously committed operation.
+- Observed coverage gap: the adjacent M4 regressions now cover a changed reason and a changed `changed_at` on a historical transition. The operation identity also includes the complete `DimensionTransitionRequest`, including the exact pinned `evidence_refs`; no test directly challenges a historical replay by changing only the evidence reference while preserving dimension revision, target lifecycle, reason and timestamp.
+- Required regression: create synthetic Candidate@1; commit Candidate → Trial@2 using R1 and clean evidence A; commit Trial → Active@3 using R2; discard and reopen SQLite, rebuild the Index, reconstruct Registry. Attempt R1 replay with only `evidence_refs` changed from evidence A@1 to distinct valid owner-local evidence B@1, keeping all other R1 fields and `changed_at` identical. Require `ErrorCode.IDEMPOTENCY_CONFLICT`. Assert no World revision, DimensionDefinition revision/lifecycle/history, EvidenceSet, Dependency, Derivation or object count changes. Then exact-replay original R1 and R2 and require their original receipts with no writes.
+- Fixture policy: synthetic owner, dimension key, Observation IDs/values, reasons and UTC timestamps only; temporary SQLite and local Index rebuild. Both evidence Observations must exist before the replay challenge and be owner-local/admitted. No real user data, credentials, provider/model/network calls or paid services.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_lifecycle_evidence_identity_after_advancement.py`; new `.github/workflows/p11-m4-dimension-lifecycle-evidence-identity-after-advancement.yml`. No production edits and no modifications to existing tests/workflows.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test and workflow; Python 3.12; runs only the standalone pytest file. Exact-head terminal SUCCESS is required; queued, skipped, in_progress, cancelled, absent or failure remains NOT VERIFIED.
+- Semantic exclusions: no Merge/Split Dependency graph semantics, Promise lineage, EventAnchor participant semantics, historical cognition cutoff, production lifecycle meaning changes, M5 publication lease policy, runner allocation or governance-drift changes.
+- Guardrails: no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, baseline or `pinned_sha` edits, `secret_allowlist` edits, credentials, secrets or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-HISTORICAL-REPLAY-CHANGED-EVIDENCE-REF-CONFLICT-001`.
