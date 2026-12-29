@@ -9,7 +9,9 @@ vertical slice stays green.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
@@ -80,7 +82,11 @@ from aios_core.review import (
     ReviewSchedulePolicy,
     ReviewWakeReceipt,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+from aios_core.security.sensitive_input import (
+    contains_credential_material,
+    reject_credential_material,
+)
 from aios_core.summaries import (
     CognitiveDerivationScheduler,
     DimensionSummaryInput,
@@ -91,7 +97,7 @@ from aios_core.summaries import (
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc, canonical_utc_iso
-from aios_core.contracts.enums import AttentionClass, ObjectType, PolicyClass, UserReaction, WakeSource
+from aios_core.contracts.enums import AttentionClass, ErrorCode, ObjectType, PolicyClass, UserReaction, WakeSource
 from aios_core.wake import (
     AttentionRouter,
     AttentionSchedulingPolicy,
@@ -305,6 +311,27 @@ class FusedTurnRuntime:
         )
         self.round_summary_handler = round_summary_handler
         self.durable_fact_extractor = durable_fact_extractor
+        self._durable_extractor_accepts_current_claims = False
+        self._durable_extractor_accepts_recent_evidence = False
+        if durable_fact_extractor is not None:
+            try:
+                parameters = tuple(
+                    inspect.signature(durable_fact_extractor).parameters.values()
+                )
+                accepts_kwargs = any(
+                    item.kind is inspect.Parameter.VAR_KEYWORD
+                    for item in parameters
+                )
+                parameter_names = {item.name for item in parameters}
+                self._durable_extractor_accepts_current_claims = (
+                    "current_claims" in parameter_names or accepts_kwargs
+                )
+                self._durable_extractor_accepts_recent_evidence = (
+                    "recent_evidence" in parameter_names or accepts_kwargs
+                )
+            except (TypeError, ValueError):
+                self._durable_extractor_accepts_current_claims = False
+                self._durable_extractor_accepts_recent_evidence = False
         self.recent_turn_limit = int(recent_turn_limit)
         self.summary_chunk_turns = int(summary_chunk_turns)
         self.max_round_summaries_per_turn = int(max_round_summaries_per_turn)
@@ -3807,6 +3834,9 @@ class FusedTurnRuntime:
             raise ValueError("turn_index must be a positive integer")
         if not isinstance(user_input, str):
             raise ValueError("user_input must be text")
+        # Reject high-confidence credential material before turn claims, World
+        # ingestion, memory retrieval, prompt assembly, or provider dispatch.
+        reject_credential_material(user_input)
         occurred_iso = canonical_utc_iso(occurred_at, "occurred_at")
         _, _, assistant_id = self.ingestor._turn_identity(session, turn_index)
         return session, occurred_iso, assistant_id
@@ -3976,6 +4006,8 @@ class FusedTurnRuntime:
             raise ValueError("turn_index must be a positive integer")
         if not isinstance(user_input, str):
             raise ValueError("user_input must be text")
+        # Fail closed before durable claims, memory retrieval, prompt assembly, or provider dispatch.
+        reject_credential_material(user_input)
         occurred_iso = canonical_utc_iso(occurred_at, "occurred_at")
         _, _, assistant_id = self.ingestor._turn_identity(session, turn_index)
         execution_id = self.turn_executions.execution_id_for(
@@ -4243,30 +4275,209 @@ class FusedTurnRuntime:
                 response_now = runtime_result.response or ""
                 if response_now.strip():
                     try:
+                        cutoff_store = self._cutoff_store(occurred_at)
+                        current_claims: list[dict[str, Any]] = []
+                        # Only Claims already selected by the topic-gated recommender
+                        # may enter the extraction prompt; never preload a user profile.
+                        for card in recommendation.cards:
+                            if card.object_type != ObjectType.CLAIM.value:
+                                continue
+                            try:
+                                payload = cutoff_store.get_payload(
+                                    card.object_id,
+                                    revision=card.revision,
+                                )
+                            except StoreError as exc:
+                                    if exc.code is not ErrorCode.NOT_FOUND:
+                                        raise
+                                    continue
+                            metadata = payload.get("metadata")
+                            if (
+                                not isinstance(metadata, Mapping)
+                                or payload.get("subject_id") != self.subject_id
+                                or int(payload.get("revision") or 0) != card.revision
+                                or str(payload.get("status") or "active") != "active"
+                                or metadata.get("ai_world") is not True
+                                or metadata.get("ai_domain")
+                                != AIWorldDomain.USER_UNDERSTANDING.value
+                            ):
+                                continue
+                            statement = str(payload.get("content") or "")
+                            if not statement or contains_credential_material(statement):
+                                continue
+                            current_claims.append(
+                                {
+                                    "object_id": card.object_id,
+                                    "revision": card.revision,
+                                    "domain": AIWorldDomain.USER_UNDERSTANDING.value,
+                                    "statement": statement,
+                                    "confidence": payload.get("confidence"),
+                                    "scope_key": metadata.get("scope_key"),
+                                }
+                            )
+                            if len(current_claims) >= 20:
+                                break
+                        extractor_kwargs: dict[str, Any] = {}
+                        if self._durable_extractor_accepts_current_claims:
+                            extractor_kwargs["current_claims"] = current_claims
+                        if self._durable_extractor_accepts_recent_evidence:
+                            recent_evidence: list[dict[str, Any]] = []
+                            for card in recommendation.cards:
+                                if card.object_type != ObjectType.OBSERVATION.value:
+                                    continue
+                                try:
+                                    payload = cutoff_store.get_payload(
+                                        card.object_id,
+                                        revision=card.revision,
+                                    )
+                                except StoreError as exc:
+                                        if exc.code is not ErrorCode.NOT_FOUND:
+                                            raise
+                                        continue
+                                metadata = payload.get("metadata")
+                                if not isinstance(metadata, Mapping):
+                                    continue
+                                if (
+                                    payload.get("subject_id") != self.subject_id
+                                    or metadata.get("role") != "user"
+                                ):
+                                    continue
+                                value = str(payload.get("value") or "")
+                                if not value or contains_credential_material(value):
+                                    continue
+                                occurred = payload.get("occurred")
+                                occurred_at_value = (
+                                    occurred.get("start")
+                                    if isinstance(occurred, Mapping)
+                                    else None
+                                )
+                                recent_evidence.append(
+                                    {
+                                        "object_id": card.object_id,
+                                        "revision": card.revision,
+                                        "occurred_at": occurred_at_value,
+                                        "value": value,
+                                    }
+                                )
+                                if len(recent_evidence) >= 20:
+                                    break
+                            extractor_kwargs["recent_evidence"] = recent_evidence
                         raw_facts = self.durable_fact_extractor(
-                            user_input, response_now
+                            user_input,
+                            response_now,
+                            **extractor_kwargs,
                         )
-                        persisted: list[dict[str, Any]] = []
+                        current_by_ref = {
+                            (item["object_id"], item["revision"]): item
+                            for item in current_claims
+                        }
+                        seen_targets: set[tuple[str, int]] = set()
+                        # Validate the entire batch before any write. In particular,
+                        # an extractor cannot revise an arbitrary Claim or stale revision.
                         for fact in raw_facts:
                             if not isinstance(fact, Mapping):
+                                raise ValueError("T2' action must be a mapping")
+                            domain = str(fact.get("domain") or "").strip()
+                            if domain not in {
+                                AIWorldDomain.USER_UNDERSTANDING.value,
+                                AIWorldDomain.RELATIONSHIP.value,
+                                AIWorldDomain.SELF.value,
+                            }:
+                                raise ValueError("T2' action has an unsupported memory domain")
+                            action = str(fact.get("action") or "add").strip().lower()
+                            if action == "add":
+                                if not str(fact.get("statement") or "").strip():
+                                    raise ValueError("T2' add action requires a non-blank statement")
+                                try:
+                                    confidence = float(fact.get("confidence", 0.9))
+                                except (TypeError, ValueError) as exc:
+                                    raise ValueError("T2' add confidence must be numeric") from exc
+                                if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                                    raise ValueError("T2' add confidence must be between 0 and 1")
+                                tags = fact.get("tags") or ["core_context"]
+                                if (
+                                    not isinstance(tags, Sequence)
+                                    or isinstance(tags, (str, bytes))
+                                    or any(not isinstance(tag, str) or not tag.strip() for tag in tags)
+                                ):
+                                    raise ValueError("T2' add tags must be a sequence of non-blank strings")
                                 continue
-                            self._commit_ai_world_claim(
-                                domain=str(fact.get("domain", "")),
-                                statement=str(fact.get("statement", "")),
-                                evidence_refs=[
-                                    {
-                                        "object_id": user_commit.observation_id,
-                                        "revision": 1,
-                                    }
-                                ],
-                                confidence=float(fact.get("confidence", 0.9)),
-                                tags=tuple(fact.get("tags") or ["core_context"]),
-                                # The pass re-reads every turn, so it can re-derive
-                                # a fact the anchor already holds. Dedup belongs
-                                # here, not on the capability path.
-                                dedupe=True,
-                            )
-                            persisted.append(dict(fact))
+                            if action != "revise":
+                                raise ValueError(f"unsupported T2' action {action!r}")
+                            if domain != AIWorldDomain.USER_UNDERSTANDING.value:
+                                raise ValueError("T2' revise action only supports user-understanding Claims")
+                            target_ref = fact.get("target_ref")
+                            if not isinstance(target_ref, Mapping):
+                                raise ValueError("T2' revise action lacks exact target_ref")
+                            target_id = str(target_ref.get("object_id") or "")
+                            target_revision = target_ref.get("revision")
+                            if (
+                                not target_id
+                                or not isinstance(target_revision, int)
+                                or isinstance(target_revision, bool)
+                                or target_revision < 1
+                            ):
+                                raise ValueError("T2' target_ref is invalid")
+                            target_key = (target_id, target_revision)
+                            if target_key in seen_targets:
+                                raise ValueError("T2' emitted multiple actions for one Claim revision")
+                            seen_targets.add(target_key)
+                            candidate = current_by_ref.get(target_key)
+                            if candidate is None:
+                                raise ValueError("T2' target is not a supplied current user Claim")
+                            latest = self.store.get_payload(target_id)
+                            metadata = latest.get("metadata")
+                            if (
+                                int(latest.get("revision") or 0) != target_revision
+                                or not isinstance(metadata, Mapping)
+                                or metadata.get("ai_world") is not True
+                                or metadata.get("ai_domain") != domain
+                                or latest.get("subject_id") != self.subject_id
+                            ):
+                                raise ValueError("T2' target revision/owner/domain changed before write")
+                            if not str(fact.get("reason") or "").strip():
+                                raise ValueError("T2' revise action requires a reason")
+                            if not str(fact.get("replacement_statement") or "").strip():
+                                raise ValueError("T2' revise action requires replacement_statement")
+                            if fact.get("confidence") is not None:
+                                try:
+                                    confidence = float(fact["confidence"])
+                                except (TypeError, ValueError) as exc:
+                                    raise ValueError("T2' revise confidence must be numeric") from exc
+                                if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                                    raise ValueError("T2' revise confidence must be between 0 and 1")
+                        persisted: list[dict[str, Any]] = []
+                        evidence_refs = [
+                            {
+                                "object_id": user_commit.observation_id,
+                                "revision": 1,
+                            }
+                        ]
+                        for fact in raw_facts:
+                            action = str(fact.get("action") or "add").strip().lower()
+                            if action == "add":
+                                receipt = self._commit_ai_world_claim(
+                                    domain=str(fact.get("domain") or ""),
+                                    statement=str(fact.get("statement") or ""),
+                                    evidence_refs=evidence_refs,
+                                    confidence=float(fact.get("confidence", 0.9)),
+                                    tags=tuple(fact.get("tags") or ["core_context"]),
+                                    dedupe=True,
+                                )
+                                persisted.append({**dict(fact), "receipt": receipt})
+                            else:
+                                receipt = self._revise_claim(
+                                    target_ref=fact["target_ref"],
+                                    reason=str(fact["reason"]),
+                                    evidence_refs=evidence_refs,
+                                    replacement_content=str(fact["replacement_statement"]),
+                                    confidence=(
+                                        float(fact["confidence"])
+                                        if fact.get("confidence") is not None
+                                        else None
+                                    ),
+                                )
+                                persisted.append({**dict(fact), "receipt": receipt})
                         extracted_facts = tuple(persisted)
                     except Exception as exc:  # noqa: BLE001
                         extraction_error = f"{type(exc).__name__}: {exc}"

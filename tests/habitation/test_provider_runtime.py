@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import io
 import json
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -14,6 +16,9 @@ from .io import run_artifact_json
 from .provider_runtime import (
     ProviderConfig,
     ProviderProtocolError,
+    ProviderTransportError,
+    safe_provider_failure_message,
+    urllib_json_transport,
     ProviderRoundSummaryHandler,
     ProviderResidentHandler,
     ProviderClient,
@@ -593,3 +598,348 @@ def test_gemini_legacy_usage_metadata_remains_readable() -> None:
     assert directive.usage.input_tokens == 8
     assert directive.usage.output_tokens == 2
     assert directive.usage.total_tokens == 10
+
+
+
+def test_http_error_body_never_enters_exception_or_provider_provenance(monkeypatch):
+    from . import provider_runtime
+
+    marker = "SYNTHETIC_PROVIDER_BODY_MUST_NOT_PERSIST"
+    error = HTTPError(
+        "https://provider.invalid/test",
+        401,
+        "unauthorized",
+        hdrs=None,
+        fp=io.BytesIO(marker.encode("utf-8")),
+    )
+
+    def fail_request(_request, timeout):
+        raise error
+
+    monkeypatch.setattr(provider_runtime.urllib_request, "urlopen", fail_request)
+    with pytest.raises(ProviderTransportError) as caught:
+        urllib_json_transport(
+            "https://provider.invalid/test",
+            {"Authorization": "Bearer synthetic-only"},
+            {"input": "synthetic"},
+            1.0,
+        )
+
+    assert caught.value.status_code == 401
+    assert str(caught.value) == "provider HTTP error"
+    assert marker not in str(caught.value)
+
+
+def test_url_transport_reason_is_not_retained(monkeypatch):
+    from . import provider_runtime
+
+    marker = "SYNTHETIC_URL_REASON_MUST_NOT_PERSIST"
+
+    def fail_request(_request, timeout):
+        raise URLError(marker)
+
+    monkeypatch.setattr(provider_runtime.urllib_request, "urlopen", fail_request)
+    with pytest.raises(ProviderTransportError) as caught:
+        urllib_json_transport(
+            "https://provider.invalid/test", {}, {"input": "synthetic"}, 1.0
+        )
+
+    assert str(caught.value) == "provider transport error"
+    assert marker not in str(caught.value)
+
+
+def test_provider_client_redacts_arbitrary_transport_exception_from_provenance():
+    marker = "SYNTHETIC_TRANSPORT_SECRET_MARKER"
+    client = ProviderClient(
+        ProviderConfig(provider="openai", model="offline-test"),
+        transport=FakeTransport([RuntimeError(marker)]),
+        api_key="synthetic-only-key",
+    )
+
+    with pytest.raises(ProviderTransportError) as caught:
+        client.request({"input": "synthetic"}, purpose="resident")
+
+    provenance = json.dumps(client.provenance_snapshot())
+    assert marker not in str(caught.value)
+    assert marker not in provenance
+    assert "provider operation failed; diagnostic details omitted" in provenance
+    assert client.provenance_snapshot()["requests"][0]["error_type"] == "RuntimeError"
+
+
+def test_safe_provider_failure_message_never_echoes_exception_text():
+    marker = "SYNTHETIC_EXCEPTION_BODY_MARKER"
+    assert safe_provider_failure_message(RuntimeError(marker)) == (
+        "provider operation failed; diagnostic details omitted"
+    )
+    assert marker not in safe_provider_failure_message(RuntimeError(marker))
+
+
+
+def test_provider_run_failure_artifact_contains_only_sanitized_diagnostics(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from . import run_provider_benchmark
+
+    marker = "SYNTHETIC_FAILURE_FILE_SECRET_MARKER"
+
+    class FakeHandler:
+        def provenance_snapshot(self):
+            return {
+                "artifact_schema": "aios.p16.provider-provenance.v1",
+                "requests": [{"error_message": marker}],
+            }
+
+    class FailingRunner:
+        def run(self, **_kwargs):
+            raise RuntimeError(marker)
+
+    scenario = SimpleNamespace(
+        subject_id="synthetic-subject",
+        scenario_id="synthetic-scenario",
+        scenario_version="1",
+    )
+    loaded = SimpleNamespace(
+        scenario=scenario,
+        manifest=SimpleNamespace(resident_stream="resident/synthetic.jsonl"),
+    )
+    monkeypatch.setattr(run_provider_benchmark, "load_resident_fixture", lambda *_a: loaded)
+    monkeypatch.setattr(run_provider_benchmark, "make_provider_handlers", lambda _c: (FakeHandler(), object()))
+    monkeypatch.setattr(run_provider_benchmark, "CurrentCoreHabitationTarget", lambda **_kw: object())
+    monkeypatch.setattr(run_provider_benchmark, "HabitationRunner", FailingRunner)
+    monkeypatch.setattr(run_provider_benchmark, "scenario_public_fingerprint", lambda _s: "sha256:synthetic")
+
+    args = Namespace(
+        output_dir=str(tmp_path / "provider-run"),
+        fixture_root="unused",
+        manifest="synthetic.manifest.json",
+        provider="openai",
+        model="offline-synthetic-model",
+        endpoint=None,
+        api_key_env="SYNTHETIC_KEY_ENV",
+        api_version=None,
+        max_output_tokens=64,
+        timeout_seconds=1.0,
+        temperature=None,
+    )
+
+    with pytest.raises(RuntimeError, match=marker):
+        run_provider_benchmark.run(args)
+
+    failure = (tmp_path / "provider-run" / "failure.json").read_text(encoding="utf-8")
+    assert marker not in failure
+    assert "provider operation failed; diagnostic details omitted" in failure
+    assert "api_key" not in failure.lower()
+
+
+def test_provider_evaluator_failure_artifact_contains_only_sanitized_diagnostics(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from . import run_provider_evaluator
+
+    marker = "SYNTHETIC_EVALUATOR_FAILURE_MARKER"
+
+    class FakeClient:
+        def __init__(self, config):
+            self.config = config
+
+    class FakeEvaluator:
+        def __init__(self, client, *, evaluator_id):
+            self.client = client
+            self.evaluator_id = evaluator_id
+            self.provenance = object()
+
+        def provider_provenance_snapshot(self):
+            return {
+                "artifact_schema": "aios.p16.provider-provenance.v1",
+                "requests": [{"error_message": marker}],
+            }
+
+    scenario = SimpleNamespace(
+        scenario_id="synthetic-scenario",
+        scenario_version="1",
+    )
+    loaded_fixture = SimpleNamespace(scenario=scenario)
+    loaded_run = SimpleNamespace(
+        scenario_id="synthetic-scenario",
+        scenario_version="1",
+        scenario_public_fingerprint="sha256:synthetic",
+        model_id="offline-resident",
+        run=object(),
+    )
+    monkeypatch.setattr(run_provider_evaluator, "load_fixture_bundle", lambda *_a: loaded_fixture)
+    monkeypatch.setattr(run_provider_evaluator, "load_run_artifact", lambda *_a: loaded_run)
+    monkeypatch.setattr(run_provider_evaluator, "scenario_public_fingerprint", lambda _s: "sha256:synthetic")
+    monkeypatch.setattr(run_provider_evaluator, "ProviderClient", FakeClient)
+    monkeypatch.setattr(run_provider_evaluator, "ProviderOracleEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        run_provider_evaluator,
+        "evaluate_with_oracle",
+        lambda **_kw: (_ for _ in ()).throw(RuntimeError(marker)),
+    )
+
+    args = Namespace(
+        output_dir=str(tmp_path / "provider-eval"),
+        fixture_root="unused",
+        manifest="synthetic.manifest.json",
+        run_artifact="synthetic-run.json",
+        provider="openai",
+        model="offline-evaluator",
+        evaluator_id="offline-evaluator-id",
+        endpoint=None,
+        api_key_env="SYNTHETIC_KEY_ENV",
+        api_version=None,
+        max_output_tokens=64,
+        timeout_seconds=1.0,
+        temperature=None,
+    )
+
+    with pytest.raises(RuntimeError, match=marker):
+        run_provider_evaluator.run(args)
+
+    failure = (tmp_path / "provider-eval" / "evaluation_failure.json").read_text(encoding="utf-8")
+    assert marker not in failure
+    assert "provider operation failed; diagnostic details omitted" in failure
+    assert "api_key" not in failure.lower()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://synthetic-user:synthetic-password@provider.invalid/v1?api_key=SYNTHETIC_QUERY_SECRET&tenant=synthetic-tenant#SYNTHETIC_FRAGMENT_SECRET",
+        "https://provider.invalid/v1?access_token=SYNTHETIC_ACCESS_TOKEN&region=synthetic-region",
+        "https://provider.invalid/v1?x-api-key=SYNTHETIC_X_API_KEY&x-goog-api-key=SYNTHETIC_GOOG_KEY&auth-token=SYNTHETIC_AUTH_TOKEN&x-amz-signature=SYNTHETIC_SIGNATURE&tenant=synthetic-tenant",
+    ],
+)
+def test_provider_public_config_and_fingerprint_redact_endpoint_credentials(endpoint):
+    config = ProviderConfig(
+        provider="openai",
+        model="offline-endpoint-redaction",
+        endpoint=endpoint,
+    )
+    encoded = json.dumps(config.public_config(), sort_keys=True)
+    fingerprint = config.config_fingerprint
+
+    for marker in (
+        "synthetic-user",
+        "synthetic-password",
+        "SYNTHETIC_QUERY_SECRET",
+        "SYNTHETIC_ACCESS_TOKEN",
+        "SYNTHETIC_FRAGMENT_SECRET",
+        "SYNTHETIC_X_API_KEY",
+        "SYNTHETIC_GOOG_KEY",
+        "SYNTHETIC_AUTH_TOKEN",
+        "SYNTHETIC_SIGNATURE",
+    ):
+        assert marker not in encoded
+        assert marker not in fingerprint
+
+    assert config.public_config()["endpoint"].startswith("https://provider.invalid/v1?")
+    assert ("tenant=synthetic-tenant" in config.public_config()["endpoint"] or "region=synthetic-region" in config.public_config()["endpoint"])
+    assert "REDACTED" in config.public_config()["endpoint"]
+
+
+
+def test_provider_config_fingerprint_ignores_endpoint_credentials_and_fragments():
+    first = ProviderConfig(
+        provider="openai",
+        model="offline-fingerprint",
+        endpoint=(
+            "https://first-user:first-password@provider.invalid/v1"
+            "?api_key=FIRST_SYNTHETIC_KEY&tenant=stable-tenant#FIRST_FRAGMENT"
+        ),
+    )
+    second = ProviderConfig(
+        provider="openai",
+        model="offline-fingerprint",
+        endpoint=(
+            "https://second-user:second-password@provider.invalid/v1"
+            "?api_key=SECOND_SYNTHETIC_KEY&tenant=stable-tenant#SECOND_FRAGMENT"
+        ),
+    )
+
+    assert first.public_config()["endpoint"] == second.public_config()["endpoint"]
+    assert first.config_fingerprint == second.config_fingerprint
+
+
+def test_provider_endpoint_redacts_unknown_vendor_auth_parameter_aliases():
+    config = ProviderConfig(
+        provider="openai",
+        model="offline-vendor-alias",
+        endpoint=(
+            "https://provider.invalid/v1?"
+            "subscription-key=SYNTHETIC_SUBSCRIPTION_KEY&"
+            "x-auth-token=SYNTHETIC_X_AUTH_TOKEN&"
+            "jwt=SYNTHETIC_JWT&region=synthetic-region"
+        ),
+    )
+    public = json.dumps(config.public_config(), sort_keys=True)
+
+    for marker in (
+        "SYNTHETIC_SUBSCRIPTION_KEY",
+        "SYNTHETIC_X_AUTH_TOKEN",
+        "SYNTHETIC_JWT",
+    ):
+        assert marker not in public
+    assert "region=synthetic-region" in public
+
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "marker"),
+    [
+        ("https://" + "sk-" + "A" * 20 + ".provider.invalid/v1", "sk-" + "A" * 20),
+        ("https://provider.invalid/v1?x=" + "nvapi-" + "B" * 20, "nvapi-" + "B" * 20),
+        ("https://provider.invalid/v1?" + "AKIA" + "A" * 16 + "=safe", "AKIA" + "A" * 16),
+        ("https://provider.invalid/v1?path=/opt/runner/private/provider.key", "/opt/runner/private/provider.key"),
+        ("https://provider.invalid/v1?api_key_" + "AKIA" + "A" * 16 + "=safe", "AKIA" + "A" * 16),
+    ],
+)
+def test_provider_public_config_redacts_opaque_endpoint_components(endpoint, marker):
+    config = ProviderConfig(
+        provider="openai",
+        model="offline-opaque-endpoint-redaction",
+        endpoint=endpoint,
+    )
+    public = json.dumps(config.public_config(), sort_keys=True)
+    fingerprint = config.config_fingerprint
+
+    assert marker not in public
+    assert marker not in fingerprint
+    assert config.public_config()["endpoint"] == "redacted-endpoint"
+
+
+def test_provider_usage_provenance_keeps_only_known_integer_counters():
+    marker = "SYNTHETIC_USAGE_METADATA_MUST_NOT_PERSIST"
+    client = ProviderClient(
+        ProviderConfig(provider="openai", model="offline-usage-whitelist"),
+        transport=FakeTransport([
+            {
+                "id": "synthetic-usage-response",
+                "usage": {
+                    "input_tokens": 17,
+                    "output_tokens": 5,
+                    "total_tokens": 22,
+                    "provider_note": marker,
+                    "api_key": "SYNTHETIC_USAGE_API_KEY",
+                    "nested": {"debug": marker},
+                    "negative_tokens": -1,
+                    "boolean_tokens": True,
+                },
+            }
+        ]),
+        api_key="synthetic-client-key",
+    )
+
+    client.request({"input": "synthetic"}, purpose="resident")
+    provenance = client.provenance_snapshot()
+    encoded = json.dumps(provenance, sort_keys=True)
+    usage = provenance["requests"][0]["usage"]
+
+    assert usage == {
+        "input_tokens": 17,
+        "output_tokens": 5,
+        "total_tokens": 22,
+    }
+    assert marker not in encoded
+    assert "SYNTHETIC_USAGE_API_KEY" not in encoded
+    assert "synthetic-client-key" not in encoded

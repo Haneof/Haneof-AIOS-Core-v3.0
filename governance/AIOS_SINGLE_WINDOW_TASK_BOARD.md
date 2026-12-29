@@ -1,3 +1,34 @@
+## 2026-12-29 — PM-P16-SECRET-ALLOWLIST-EXCEPTION-RESTORE-001 RESTORE PRE-EXISTING OWNER-AUTHORIZED EXCEPTION
+
+- **Status:** REGISTERED / SECURITY POLICY RESTORATION / #465 STACK ONLY.
+- **Observed drift:** #465 head `74c726aaa4a5b3f7c9df4657c33cc07600f56d92` has `governance/baseline.json:secret_allowlist = []`; its declared `main` base `d26283554acdccccb4b72efef2cb1651dc27c5c4` retains the pre-existing single owner-authorized exception for `src/aios_core/runtime/resilient_handler.py` / `nvidia_nim_key`.
+- **Required change:** restore exactly the original existing allowlist record from the current main baseline. Do not add any new exception, do not alter the original record's note/authorization metadata, and do not modify any other baseline value.
+- **Exact scope:** `governance/baseline.json` (only restore the exact `secret_allowlist` array) and `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` (this registration).
+- **Required evidence:** post-write parse and exact structural equality of the restored `secret_allowlist` array to main; confirm all other baseline keys/values are unchanged from the pre-restore #465 file; confirm `pinned_sha` unchanged and array length remains one.
+- **Dependency:** #465 remains a stacked Draft PR based on #449's exact credential-isolation candidate. This task restores a pre-existing owner-authorized governance exception only; it does not integrate, merge, or approve #449/#465.
+- **Explicit exclusions:** no source/test/workflow edits, no new allowlist entries, no deletion or rewrite of other baseline entries, no `pinned_sha` change, no main write, no base change, no PR merge, no public comment/reviewer request, no real credentials or paid service.
+- **Required trailer:** `Authorized-Task: PM-P16-SECRET-ALLOWLIST-EXCEPTION-RESTORE-001`.
+
+---
+
+## 2026-12-29 — P16 Natural-Life Fact Extraction Coverage
+
+- **Task:** `PM-P16-NATURAL-LIFE-FACT-COVERAGE-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/p16-natural-life-fact-coverage-001`, based on exact credential-isolation candidate `868140d9d2633f1e0192e3e7b6dfe84fbc4c0fa7`; dependent on PR #449 integration. No main or pin change.
+- **Gap:** the built-in T2' extractor is wired through `GrokStreamingProvider.as_model_handler()` and `HeadlessCore.start()`, but its prompt only targets identity, long-running work, standing preferences, working agreements and promises. P16's natural-life fixture also requires object-location capture, repeated-habit calibration, and explicit relocation/correction of an existing current Claim. The extractor currently emits add-only records and receives no current-claim references.
+- **Scope:** extend the extractor contract to receive bounded current user-understanding Claims and topic-relevant prior USER observations from the existing theme-gated recommender; support safe add and exact-target revise actions; explicitly capture object locations and recurring routines/habits; distinguish repeated evidence from one-off consumption/activity; preserve historical revisions and source evidence by letting the existing T2' runtime bind evidence and apply P9 revisions. Never allow model-invented target refs.
+- **Out of scope:** temporary reminders/task creation and expiry (must use existing task/time semantics, not permanent Claims); dictated credential enrollment; new memory database/index; secret-bearing test fixtures; live provider calls.
+- **Security:** this branch is based on PR #449's credential-ingress guards. No extraction prompt may receive credential-like content; use synthetic fixtures only. Do not weaken evidence policy, subject ownership, exact revision checks, or credential isolation.
+- **Acceptance:** unit tests for add, exact-target revise, unsupported/stale target rejection at runtime, object-location facts, repeated-vs-one-off calibration instructions, and no-fact silence; exact-head CI plus P16 natural-life fixture evidence. Independent review and #449 integration remain required; no merge or pin change.
+- **Protected commit trailer:** `Authorized-Task: PM-P16-NATURAL-LIFE-FACT-COVERAGE-001`.
+
+## 2026-12-22 — P16 World Backup / CredentialVault Exclusion Regression
+
+- **Task:** `PM-P16-WORLD-BACKUP-VAULT-EXCLUSION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/p16-credential-vault-authority`, based on the branch's existing P16 security candidate (no main or pin change).
+- **Gap:** `CredentialVault` has no backup/export/import/restore API, while Headless `backup_world` and `restore_world` operate on one SQLite World file. The architectural contract says ordinary World backups exclude credential-vault data by default. Dedicated integration coverage for colocated World/Vault paths and target-collision refusal was missing.
+- **Scope:** add synthetic-only integration tests proving (1) a World online backup excludes Vault tables, metadata and protected ciphertext; (2) a backup destination that already names the Vault DB is rejected without modifying it; (3) restore into an existing Vault DB is rejected without modifying it; and (4) a normal restore to a new World path preserves World revision while leaving the Vault untouched and separate.
+- **Security:** no real credentials, no model/provider calls, no paid services, no new Vault export/import APIs. Test protector is explicitly synthetic and reversible, not production cryptography. The tests prove file-boundary isolation only; they do not claim platform parity, authorized export, or independent P16 acceptance.
+- **Acceptance:** exact-head targeted test and full Python 3.12 CI; independent review remains required. `pinned_sha` unchanged and `secret_allowlist=[]` unchanged.
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
