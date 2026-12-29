@@ -6273,6 +6273,80 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
     ) is False
 
 
+def test_scheduler_rechecks_world_revision_after_unchanged_comparison_race(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    calls = {"count": 0}
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"synthetic refreshed summary with {len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+    first = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert len(first.commits) == 1
+    original_commit = first.commits[0]
+    original_payload = store.get_payload(original_commit.object_id, revision=original_commit.revision)
+    original_source_ids = {item["object_id"] for item in original_payload["source_refs"]}
+
+    original_unchanged = scheduler._unchanged
+
+    def compare_then_append(prepared):
+        unchanged = original_unchanged(prepared)
+        if calls["count"] == 0:
+            calls["count"] += 1
+            late = Observation(
+                object_id="obs_summary_unchanged_world_race_late",
+                subject_id="user_1",
+                occurred=TemporalExtent.point(DAY + timedelta(hours=20)),
+                learned_at=DAY + timedelta(days=2, minutes=1),
+                recorded_at=DAY + timedelta(days=2, minutes=1),
+                created_by="synthetic-summary-unchanged-world-race",
+                source_kind="test_external",
+                modality="text",
+                value="synthetic late source committed during unchanged comparison",
+                metadata={"dimension": INTERACTION_DIMENSION},
+            )
+            store.commit(
+                [late],
+                OperationRequest(
+                    operation_name="test.summary_scheduler.unchanged_world_race",
+                    expected_world_revision=store.current_world_revision(),
+                    reason="inject an admissible same-window source during unchanged comparison",
+                    idempotency_key="summary-scheduler-unchanged-world-race",
+                    source_class=SourceClass.USER,
+                ),
+            )
+            index.catch_up()
+        return unchanged
+
+    scheduler._unchanged = compare_then_append
+    second = scheduler.run_due(
+        now=DAY + timedelta(days=2, minutes=5),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+
+    assert calls["count"] == 1
+    assert second.failed == ()
+    assert len(second.commits) == 1
+    assert second.skipped_unchanged == ()
+    rebuilt = store.get_payload(second.commits[0].object_id, revision=second.commits[0].revision)
+    assert second.commits[0].object_id == original_commit.object_id
+    assert second.commits[0].revision == original_commit.revision + 2
+    assert rebuilt["summary_status"] == "current"
+    source_ids = {item["object_id"] for item in rebuilt["source_refs"]}
+    assert "obs_summary_unchanged_world_race_late" in source_ids
+    assert source_ids == original_source_ids | {"obs_summary_unchanged_world_race_late"}
+
+
 def test_summary_publication_lease_rejects_owner_snapshot_reconciliation(tmp_path):
     store, index, _ = _seed(tmp_path)
     reconciled = {"count": 0}

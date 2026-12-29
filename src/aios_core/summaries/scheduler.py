@@ -598,6 +598,7 @@ class MultiScaleSummaryScheduler:
         A changed token forces a fresh source selection before the skip decision.
         """
         for _attempt in range(3):
+            prepared_world_revision = int(prepared.source_world_revision)
             if not self._unchanged(prepared):
                 return False, prepared, source_snapshot_fingerprint
             current_fingerprint = (
@@ -605,13 +606,19 @@ class MultiScaleSummaryScheduler:
                 if self.source_snapshot_guard is not None
                 else source_snapshot_fingerprint
             )
-            if current_fingerprint == source_snapshot_fingerprint:
+            current_world_revision = int(self.store.current_world_revision())
+            if (
+                current_fingerprint == source_snapshot_fingerprint
+                and current_world_revision == prepared_world_revision
+            ):
                 return True, prepared, source_snapshot_fingerprint
+            # The current Summary comparison raced a World write. Re-select
+            # sources and compare again; never skip using a stale prepared view.
             prepared, source_snapshot_fingerprint = (
                 self._prepare_with_snapshot_guard(service, **prepare_kwargs)
             )
         raise RuntimeError(
-            "AI-self Promise ledger kept changing during unchanged Summary check"
+            "World or AI-self Promise ledger kept changing during unchanged Summary check"
         )
 
     def run_due(
