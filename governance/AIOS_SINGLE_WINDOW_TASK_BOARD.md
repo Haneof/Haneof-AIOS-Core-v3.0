@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-M4-EVENT-PARTICIPANT-OWNER-BOUNDARY-AND-NO-OVERWRITE-001 EVENT PARTICIPANT OWNER BOUNDARY AND NO OVERWRITE
+
+- **Status:** REGISTERED / M4 DIMENSION WRITES + EVENT PROVENANCE / SYNTHETIC TEST-ONLY.
+- **Observed coverage gap:** `test_event_transition_preserves_exact_participant_refs_without_promoting_new_evidence` proves the positive preservation case. It does not directly prove that an event formed for `user_1` rejects a `user_2` participant ref before any World write, nor that a transition request attempting to supply a replacement `participant_refs` field is rejected instead of silently changing the immutable participant set.
+- **Required regression:** seed owner-local and foreign-subject synthetic observations plus owner-local evidence. (1) Attempt to form a `user_1` EventAnchor with the foreign participant and require a subject-scope rejection with no World revision advance. (2) Form a valid event with owner-local participants, then attempt to construct a transition request carrying replacement `participant_refs`; require request validation to reject the extra field, leave the World revision unchanged, and preserve the original pinned participant refs in revision 1.
+- **Fixture policy:** synthetic subjects, event descriptions, participant values, evidence refs and timestamps only; no model/provider/network calls, credentials, real user data or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/integration/test_v3_event_dimension.py` only. No production, workflow, or baseline changes.
+- **Required trailer:** `Authorized-Task: PM-M4-EVENT-PARTICIPANT-OWNER-BOUNDARY-AND-NO-OVERWRITE-001` on every commit.
+- **Explicit exclusions:** no `governance/baseline.json`, existing baseline rows, `pinned_sha` or `secret_allowlist` edits; no `all_dimensions.py` edits; no other production/test/workflow modules; no main/base writes, PR metadata changes, public comments, reviewers, merge, or force push.
+- **Acceptance:** the focused named synthetic regression must execute and an exact-head CI run that executes `tests/integration/test_v3_event_dimension.py` must report SUCCESS. Queued/skipped/in-progress/no-run remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M1-REALITY-WITHDRAWAL-CROSS-SUBJECT-REPLAY-ISOLATION-001 USER-SUBJECT WITHDRAWAL REPLAY ISOLATION AFTER SQLITE RESTART
 
 - **Status:** REGRESSION COMMITTED / CI NOT VERIFIED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
