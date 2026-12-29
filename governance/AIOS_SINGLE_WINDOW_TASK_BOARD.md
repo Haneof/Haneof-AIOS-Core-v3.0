@@ -2757,3 +2757,15 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** the focused unit test file must run successfully in the exact PR head CI; GitHub must report the matching workflow/check conclusion as SUCCESS. A missing, skipped, queued or in-progress run is NOT VERIFIED.
 - **Governance boundary:** do not change `governance/baseline.json`, `pinned_sha`, `secret_allowlist`, PR base/draft state, or any restricted Search/turn/Summary/integration path. Keep #463 Open/Draft and unmerged.
 - **Evidence sequencing note:** the initial focused test and workflow trigger wiring were committed immediately before this task-board registration under the explicit 2026-12-29 owner authorization. This registration governs any subsequent changes and acceptance work; it does not retroactively change that commit order.
+
+ 
+## 2026-12-29 — PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001
+
+- **Status:** REGISTERED / M5 MULTI-DIMENSIONAL MEMORY / SYNTHETIC-ONLY.
+- **Objective:** prove the single-dimension Summary publication lease is invalidated when the live owner-scoped snapshot guard commits a World update between Summary preparation and publication.
+- **Boundary:** the Summary source window can remain unchanged while a Promise/Rapport or other owner-local projection advances the World revision. The prepared Summary must not publish against the pre-reconciliation lease.
+- **Authorized paths:** `tests/integration/test_v3_dimension_summary.py` for the focused synthetic regression. Production Summary implementation remains unchanged unless this regression demonstrates a defect and the smallest correction is justified.
+- **Test contract:** prepare a synthetic one-dimension Summary; configure `source_snapshot_guard` to commit a synthetic observation outside the Summary time window; invoke commit; require a fail-closed World revision/CAS rejection and assert no Summary object or Summary dependency edges were published. All fixture data must be synthetic.
+- **Acceptance:** exact-head `dimension-summary` workflow SUCCESS, plus independent confirmation of the test's exact-head execution. No skipped/queued/in-progress result counts as PASS.
+- **Restrictions:** no baseline or pinned SHA changes, no secret_allowlist edits, no real credentials/data, no paid services, no public comment/reviewer request, no merge. Keep #463 Open/Draft.
+- **Deferred:** if the guard's intended transactional semantics conflict with Constitution A/B or its bytes-level authority, record the conflict and request owner adjudication rather than guessing.
