@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001 FULFILLED PROMISE LINEAGE ADMISSION AFTER RESTART
+
+- **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC-ONLY.
+- **Gap:** the existing fulfilment self-lineage admission regression validates the current Promise revision before reopening SQLite. Cancellation has a restart regression, but fulfilment lacks a symmetric durable-restart check that preserves the exact prior Promise revision as self-lineage without reviving excluded history or external source evidence.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, and `tests/cognition/test_ai_self.py` only. No production changes.
+- **Required regression:** create a synthetic user-owned Observation and pinned EvidenceSet, record and fulfil an AI-self Promise, reopen the same SQLite World, and require the fulfilled revision to remain admitted with its exact prior Promise revision and EvidenceSet refs. Then independently exclude the prior Promise revision and the original external Observation revision; each exclusion must reject the fulfilled revision after restart.
+- **Fixture policy:** synthetic IDs, labels, timestamps and content only; no model/provider/network calls, credentials, real user data or paid service.
+- **Required trailer:** `Authorized-Task: PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001`.
+- **Explicit exclusions:** no production `ai_self.py` / `admission.py`; no other test files; no workflow or search changes; no main/base/`pinned_sha` changes; no `secret_allowlist` edits; no merge, PR metadata changes, public comments or reviewer requests.
+- **Acceptance:** focused named regression and exact-head M7/AI-Self workflow SUCCESS. A committed assertion without an actual test run, or queued/skipped/in-progress/no-run CI, remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001 FIXTURE-ONLY DIFF GUARD SCOPE ISOLATION
 
 - **Status:** REGISTERED / CI GUARD ROOT-CAUSE FIX / SYNTHETIC-ONLY.
