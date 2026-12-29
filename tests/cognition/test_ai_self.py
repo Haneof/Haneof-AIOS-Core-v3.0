@@ -3985,3 +3985,109 @@ def test_fulfilled_promise_self_lineage_admission_survives_restart(tmp_path):
         ObjectType.CLAIM.value,
         current_payload,
     ) is False
+
+
+def test_cancelled_promise_self_lineage_admission_survives_restart(tmp_path):
+    now = datetime.now(timezone.utc)
+    db = tmp_path / "synthetic-cancelled-promise-lineage-restart.sqlite"
+    store = SQLiteWorldStore(db)
+    source = Observation(
+        object_id="obs_synthetic_cancelled_promise_restart_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic_test_only:cancelled_promise_restart",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only external source for cancelled Promise restart",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_cancelled_promise_restart_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic external source for cancelled Promise restart",
+            idempotency_key="test:cancelled-promise-restart-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset_synthetic_cancelled_promise_restart",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic_test_only:cancelled_promise_restart",
+        purpose="Synthetic external provenance for cancelled Promise restart",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="synthetic_test_only.cancelled_promise_restart.v1",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_cancelled_promise_restart_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist synthetic pinned external evidence",
+            idempotency_key="test:cancelled-promise-restart-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    promise = tracker.record_promise(
+        description="synthetic_test_only cancelled Promise lineage after restart",
+        context_evidence_refs=(ObjectRef(object_id=evidence.object_id, revision=1),),
+        committed_at=now,
+    )
+    cancelled = tracker.cancel_promise(
+        promise_id=promise.promise_id,
+        cancellation_reason="synthetic_test_only cancelled with pinned evidence after restart",
+        cancelled_at=now + timedelta(seconds=2),
+    )
+    assert cancelled.revision == 2
+
+    # Reopen the durable World and rebuild AI-Self admission from persisted history.
+    reopened_store = SQLiteWorldStore(db)
+    restarted = AISelfMindTracker(store=reopened_store, user_subject_id="user_1")
+    current_payload = reopened_store.get_payload(promise.promise_id)
+    admission = restarted.source_admission
+    assert current_payload["revision"] == 2
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is True
+    assert {
+        (item["object_id"], item["revision"])
+        for item in current_payload["source_refs"]
+    } >= {
+        (promise.promise_id, 1),
+        (evidence.object_id, 1),
+    }
+
+    # The restart path must not let cancelled self-lineage revive excluded history.
+    admission._excluded = frozenset(
+        {*admission._excluded, (promise.promise_id, promise.revision)}
+    )
+    admission._claim_exclusion_cache.clear()
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is False
+
+    # Nor may the persisted EvidenceSet closure launder an excluded external source.
+    admission._excluded = frozenset({(source.object_id, source.revision)})
+    admission._claim_exclusion_cache.clear()
+    admission._evidence_exclusion_cache.clear()
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is False
