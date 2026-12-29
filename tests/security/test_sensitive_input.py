@@ -571,8 +571,8 @@ def test_reality_numeric_series_rejects_sensitive_identity_without_audit(tmp_pat
 def test_sensitive_input_import_does_not_require_credential_vault():
     """The ingress guard is importable even when the optional vault module is absent."""
     code = (
-        "from aios_core.security.sensitive_input import contains_credential_material\\n"
-        "assert contains_credential_material('password: synthetic-password-0042')\\n"
+        "from aios_core.security.sensitive_input import contains_credential_material\n"
+        "assert contains_credential_material('password: synthetic-password-0042')\n"
     )
     project_root = Path(__file__).resolve().parents[2]
     result = subprocess.run(

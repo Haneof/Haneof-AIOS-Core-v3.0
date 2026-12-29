@@ -106,8 +106,6 @@ class ConversationIngestor:
         session_id = session_id.strip()
         if turn_index < 1:
             raise ValueError("turn_index must be >= 1")
-        reject_credential_material(user_text)
-        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -408,6 +406,8 @@ class ConversationIngestor:
     ) -> ConversationCommit:
         _require_nonblank_message(user_text, "user_text")
         _require_nonblank_message(assistant_text, "assistant_text")
+        reject_credential_material(user_text)
+        reject_credential_material(assistant_text)
         if not session_id.strip():
             raise ValueError("session_id must not be blank")
         session_id = session_id.strip()
