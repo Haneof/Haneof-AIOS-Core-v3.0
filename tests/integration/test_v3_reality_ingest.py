@@ -2473,3 +2473,83 @@ def test_synthetic_supersession_exact_replay_returns_original_world_receipt_afte
         )
     assert restarted_store.current_world_revision() == revision_after_peer
 
+
+
+
+def test_synthetic_valid_media_descriptor_exact_replay_after_sqlite_restart_preserves_original_receipt(
+    tmp_path,
+):
+    db = tmp_path / "synthetic_test_only_media_descriptor_restart_replay.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    camera = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.camera.descriptor_restart.v1",
+        source_kind="synthetic_test_only_camera_descriptor",
+        dimension="dim:synthetic_test_only_camera_descriptor",
+        source_class=SourceClass.SENSOR,
+        default_modality="image_caption",
+    )
+    descriptor = MediaDescriptorRecord(
+        external_record_id="synthetic_test_only_media_descriptor_restart_1",
+        external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW,
+        descriptor="synthetic_test_only a blue cup beside a closed notebook",
+        descriptor_kind="image_caption",
+        source_locator="synthetic://media/descriptor/restart-1",
+        provenance={"fixture": "synthetic_test_only"},
+        object_facts=("synthetic_test_only blue cup", "synthetic_test_only closed notebook"),
+    )
+
+    first = service.ingest_media_descriptor(camera, descriptor)
+    first_payload = store.get_payload(first.observation_id)
+    assert first_payload["metadata"]["provenance"]["raw_media_retained"] is False
+    assert "raw_bytes" not in first_payload
+    original_world_revision = first.world_revision
+
+    peer = service.ingest_record(
+        SourceAdapterSpec(
+            adapter_id="synthetic_test_only.peer.v1",
+            source_kind="synthetic_test_only_peer",
+            dimension="dim:synthetic_test_only_peer",
+            source_class=SourceClass.USER,
+            default_modality="text",
+        ),
+        RealityRecord(
+            external_record_id="synthetic_test_only_media_descriptor_peer",
+            occurred_at=NOW,
+            received_at=NOW + timedelta(minutes=1),
+            value="synthetic_test_only peer advances World after descriptor",
+            provenance={"fixture": "synthetic_test_only"},
+        ),
+    )
+    advanced_world_revision = store.current_world_revision()
+    assert advanced_world_revision > original_world_revision
+
+    restarted_store = SQLiteWorldStore(db)
+    restarted_index = WorldSearchIndex(db, store=restarted_store)
+    restarted_index.rebuild()
+    restarted = RealityIngestService(store=restarted_store, index=restarted_index)
+    replay = restarted.ingest_media_descriptor(camera, descriptor)
+
+    assert replay.observation_id == first.observation_id
+    assert replay.world_revision == original_world_revision
+    assert replay.reused_existing is True
+    assert restarted_store.current_world_revision() == advanced_world_revision
+    replayed_payload = restarted_store.get_payload(first.observation_id)
+    assert replayed_payload["value"] == first_payload["value"]
+    assert replayed_payload["raw_locator"] == first_payload["raw_locator"]
+    assert replayed_payload["metadata"]["provenance"]["raw_media_retained"] is False
+    assert replayed_payload["metadata"]["object_facts_count"] == 2
+    assert peer.observation_id != replay.observation_id
+
+    with pytest.raises(SourceIdentityConflict, match="identity conflict"):
+        restarted.ingest_media_descriptor(
+            camera,
+            descriptor.model_copy(
+                update={"descriptor": "synthetic_test_only changed descriptor under same identity"}
+            ),
+        )
+    assert restarted_store.current_world_revision() == advanced_world_revision
