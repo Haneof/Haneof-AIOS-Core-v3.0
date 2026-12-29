@@ -6322,6 +6322,65 @@ def test_summary_publication_lease_rejects_owner_snapshot_reconciliation(tmp_pat
     assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
     assert store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1") == []
 
+
+def test_summary_publication_lease_rejects_write_after_source_validation_before_commit(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    service = DimensionSummaryService(store=store, index=index)
+    prepared = _summary_window(service)
+    original_refs = {(item.object_id, item.revision) for item in prepared.sources}
+    original_validate = service._validate_sources
+    concurrent_writes = {"count": 0}
+
+    def validate_then_concurrent_write(prepared_input):
+        original_validate(prepared_input)
+        concurrent_writes["count"] += 1
+        # Simulate another owner-local writer winning the race after the
+        # Summary's source validation but before its atomic World commit.
+        outside_window = Observation(
+            object_id="obs_summary_lease_race_after_validation",
+            subject_id="user_1",
+            occurred=TemporalExtent.point(DAY - timedelta(days=1)),
+            learned_at=DAY - timedelta(days=1),
+            recorded_at=DAY - timedelta(days=1),
+            created_by="synthetic-summary-publication-lease-race-test",
+            source_kind="test_external",
+            modality="text",
+            value="synthetic concurrent owner-local write after source validation",
+            metadata={"dimension": INTERACTION_DIMENSION},
+        )
+        store.commit(
+            [outside_window],
+            OperationRequest(
+                operation_name="test.summary_publication_lease.concurrent_write",
+                expected_world_revision=store.current_world_revision(),
+                reason="advance synthetic World revision after Summary source validation",
+                idempotency_key="summary-publication-lease-concurrent-write",
+                source_class=SourceClass.MAINTENANCE,
+            ),
+        )
+
+    service._validate_sources = validate_then_concurrent_write
+
+    with pytest.raises(StoreError):
+        service.commit(
+            prepared,
+            content="synthetic Summary must not publish across a concurrent World write",
+            generated_at=DAY + timedelta(days=1),
+        )
+
+    assert concurrent_writes["count"] == 1
+    assert {
+        (item.object_id, item.revision)
+        for item in DimensionSummaryService(store=store, index=index).prepare(
+            dimension=INTERACTION_DIMENSION,
+            granularity="day",
+            window_start=DAY,
+            window_end=WINDOW_END,
+        ).sources
+    } == original_refs
+    assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+    assert store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1") == []
+
 def test_summary_publication_lease_guard_failure_never_publishes_partial_summary(tmp_path):
     store, index, _ = _seed(tmp_path)
     reconciled = {"count": 0}
