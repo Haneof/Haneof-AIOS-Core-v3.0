@@ -178,9 +178,20 @@ def test_prompt_guard_rejects_invalidated_facts_and_honors_historical_cutoff(tmp
         expected_subject_id="user_1",
         as_of=NOW,
     )
+    # The annotation projection is canonical revision 1; arbitrary positive
+    # revisions must not bypass the exact-reference guard.
+    wrong_annotation_revision = index.check_prompt_card(
+        "ann_prompt_guard_invalidated",
+        2,
+        "reinterpretation",
+        expected_subject_id="user_1",
+    )
 
     assert invalidated == PromptCardCheck(ok=False, reason="invalidated")
     assert historical == PromptCardCheck(ok=True, reason="ok")
+    assert wrong_annotation_revision == PromptCardCheck(
+        ok=False, reason="superseded_revision"
+    )
 
 
 def test_context_controller_fails_closed_per_card_without_losing_other_context(tmp_path):
