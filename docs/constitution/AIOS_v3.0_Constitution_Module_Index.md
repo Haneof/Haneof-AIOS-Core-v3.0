@@ -1,5 +1,9 @@
 # AIOS v3.0 Constitution Module Index
 
+> 本文件是带编号的模块对照目录，不是第二个官方导航入口。
+> 官方模块导航入口为 `AIOS_v3.0_Constitution_Structure_Index.md`；
+> 本文件的模块集合和顺序必须与该入口保持一致，不得独立定义模块职责。
+
 ## 模块化原则
 
 AIOS v3.0 宪法采用机制拆分方式。
@@ -51,16 +55,14 @@ AIOS v3.0 宪法采用机制拆分方式。
 12_Entity_System
 - 实体系统
 
-13_Evidence_System
-- 证据系统
+13_Evidence_Revision_System
+- 证据、Claim 修正与依赖传播机制
+- 规范文件：`AIOS_v3.0_Evidence_Revision_Constitution.md`
 
-14_Revision_System
-- 修正系统
-
-15_Goal_Task_System
+14_Goal_Task_System
 - 目标与任务系统
 
-16_Action_System
+15_Action_System
 - AI行动系统
 
 ## 当前整理原则
