@@ -1,0 +1,11 @@
+{
+  "scenario_id": "natural-life-longitudinal-14d-v1",
+  "scenario_version": "1",
+  "seed": 20261221,
+  "subject_id": "synthetic-user-004",
+  "resident_stream": "resident/natural_life_longitudinal_14d_v1.jsonl",
+  "evaluator_oracle": "oracle/natural_life_longitudinal_14d_v1.json",
+  "purpose": "Fourteen-day dense cross-session synthetic life stream covering location revision, weekday routines, short-lived reminders, social coordination, project dependencies, recurring noise, and direct retrieval probes.",
+  "rule": "All events are synthetic and resident-visible. Oracle and event annotations are evaluator-only and physically separate. The fixture is a data-density acceptance input; no provider call or paid model run is started by fixture registration.",
+  "end_at": "2026-11-14T22:00:00+00:00"
+}

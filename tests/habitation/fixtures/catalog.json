@@ -66,6 +66,18 @@
         "confidence_calibration",
         "provenance"
       ]
+    },
+    {
+      "scenario_id": "natural-life-longitudinal-14d-v1",
+      "manifest": "natural_life_longitudinal_14d_v1.manifest.json",
+      "focus": [
+        "fourteen_day_cross_session_continuity",
+        "home_object_location_revision",
+        "habit_vs_one_off_calibration",
+        "time_bounded_reminder_completion",
+        "social_and_project_event_linkage",
+        "noise_resilience_and_provenance"
+      ]
     }
   ]
 }
