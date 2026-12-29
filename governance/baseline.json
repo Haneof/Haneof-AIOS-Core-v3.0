@@ -50,7 +50,8 @@
     "PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001",
     "PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001",
     "PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001",
-    "PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001"
+    "PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001",
+    "PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -143,6 +144,11 @@
     ],
     "PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001": [
       "tests/integration/test_v3_dimension_summary.py"
+    ],
+    "PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tests/cognition/test_ai_self.py"
     ]
   }
 }
