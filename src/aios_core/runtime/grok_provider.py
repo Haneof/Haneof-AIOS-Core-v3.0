@@ -1211,7 +1211,7 @@ class GrokStreamingProvider:
             "Evidence calibration is mandatory: one-off food/drink trials, a "
             "single activity, casual curiosity, weather, small talk, and one-time "
             "questions are not stable habits or preferences. A recurring habit "
-            "An explicit user generalization such as usually/every weekday/generally may support a low-confidence routine Claim even from one statement; label limited evidence and do not overstate certainty. A strong stable habit needs multiple distinct, consistent observations in the supplied topic-relevant evidence. Never infer a habit or preference from a one-off event. Use timestamps to avoid counting the same event twice.\n"
+            "An explicit user generalization such as usually/every weekday/generally may support a low-confidence routine Claim even from one statement; label limited evidence and do not overstate certainty. For one uncorroborated generalization, use modest confidence (about 0.55-0.70); multiple distinct, consistent observations may justify stronger confidence (about 0.80-0.95). Never infer a habit or preference from a one-off event. Use timestamps to avoid counting the same event twice.\n"
             "If the user explicitly corrects or relocates something covered by a "
             "supplied current Claim, emit a revise action targeting that exact "
             "object_id and revision. Never invent or alter a target reference. "
