@@ -94,6 +94,8 @@
 - **Explicit exclusions:** do not copy or merge #449 wholesale; do not add Credential Vault/DPAPI/CLI/provider changes; do not alter `secret_allowlist`, `pinned_sha`, any existing baseline entry, or the baseline protected-path policy; no main write, rebase/force-push, merge, PR state/base change, public comment, reviewer request, real credential/data, or paid service.
 - **Acceptance:** exact-head relevant Actions jobs must execute and report SUCCESS; skipped/queued/in-progress is NOT VERIFIED. Keep #463 Open/Draft and unmerged.
 
+- **2026-12-29 exact-head CI failure / narrow integration correction:** 12 workflow jobs failed during pytest collection or module import with the same `ModuleNotFoundError: aios_core.security.credential_vault`. The import chain enters `security/__init__.py` while loading `security.sensitive_input`; the #463 branch intentionally does not include the separately tracked Credential Vault implementation. Keep the existing task's explicit exclusion of Vault/DPAPI/CLI/provider implementation. Change only the in-scope package initializer to lazy-load Vault exports when explicitly requested, and add an isolated subprocess regression proving the ingress guard imports without `credential_vault.py`.
+
 ---
 ## 2026-12-26 — PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001 SHARED OBSERVATION GRANT / DE-IDENTIFICATION CONTRACT
 
