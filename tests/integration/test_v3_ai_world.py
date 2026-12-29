@@ -145,6 +145,59 @@ def test_cognitive_boundary_can_preserve_unknown_and_hypothesis(tmp_path):
     assert payload["metadata"]["ai_domain"] == "cognitive_boundary"
 
 
+def test_user_understanding_preserves_evidence_backed_unknown_hypothesis_in_core_context(tmp_path):
+    store, index, facts = _seed(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+
+    unresolved_question = "是否希望系统在任务完成后主动提醒？"
+    hypothesis = service.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="目前只能假设用户可能希望任务完成后收到主动提醒，尚无足够反馈确认。",
+            evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+            confidence=0.35,
+            knowledge_state=KnowledgeState.UNKNOWN,
+            claim_type=ClaimType.HYPOTHESIS,
+            scope_key="notification.proactive_completion",
+            tags=("core_context",),
+            unknown_items=(unresolved_question,),
+        ),
+        learned_at=NOW,
+    )
+
+    payload = store.get_payload(hypothesis.claim.claim_id, revision=1)
+    assert payload["subject_id"] == "user_1"
+    assert payload["knowledge_state"] == KnowledgeState.UNKNOWN.value
+    assert payload["claim_type"] == ClaimType.HYPOTHESIS.value
+    assert payload["confidence"] == pytest.approx(0.35)
+    assert payload["evidence_refs"] == [
+        {"object_id": facts[0].object_id, "revision": 1}
+    ]
+    assert payload["unknown_items"] == [unresolved_question]
+    assert payload["metadata"]["ai_domain"] == AIWorldDomain.USER_UNDERSTANDING.value
+
+    current = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="notification.proactive_completion",
+    )
+    assert len(current) == 1
+    assert current[0].object_id == hypothesis.claim.claim_id
+    assert current[0].revision == 1
+    assert current[0].knowledge_state is KnowledgeState.UNKNOWN
+    assert current[0].claim_type is ClaimType.HYPOTHESIS
+    assert current[0].confidence == pytest.approx(0.35)
+    assert current[0].unknown_items == (unresolved_question,)
+
+    core_context = service.core_context(per_domain=5)
+    assert len(core_context[AIWorldDomain.USER_UNDERSTANDING.value]) == 1
+    projected = core_context[AIWorldDomain.USER_UNDERSTANDING.value][0]
+    assert projected["object_id"] == hypothesis.claim.claim_id
+    assert projected["knowledge_state"] == KnowledgeState.UNKNOWN.value
+    assert projected["claim_type"] == ClaimType.HYPOTHESIS.value
+    assert projected["unknown_items"] == [unresolved_question]
+    assert projected["confidence"] == pytest.approx(0.35)
+
+
 def test_calibration_can_record_real_correction_evidence(tmp_path):
     store, index, facts = _seed(tmp_path)
     service = AIWorldCognitionService(store=store, index=index)
