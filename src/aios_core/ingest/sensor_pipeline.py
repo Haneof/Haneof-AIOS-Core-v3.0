@@ -53,6 +53,16 @@ def _canonical_source_time(value: datetime, field_name: str) -> str:
     return as_utc(value, field_name).isoformat().replace("+00:00", "Z")
 
 
+def _strict_finite_sensor_value(value: object, sensor_name: str) -> float:
+    """Accept only finite real numeric samples; never coerce bools or strings."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{sensor_name} samples must contain finite numeric values")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{sensor_name} samples must contain finite numeric values")
+    return numeric
+
+
 @dataclass(frozen=True, slots=True)
 class SensorIngestSummary:
     """Audit summary for a wearable sensor stream ingestion batch."""
@@ -365,9 +375,7 @@ class WearableSensorPipeline:
                     raise ValueError("IMU relative timestamps must be finite and non-negative")
                 if previous_offset is not None and float(offset) <= previous_offset:
                     raise ValueError("IMU samples must be strictly ordered by timestamp")
-                value = float(raw_value)
-                if not math.isfinite(value):
-                    raise ValueError("IMU samples must contain finite numeric values")
+                value = _strict_finite_sensor_value(raw_value, "IMU")
                 normalized_samples.append(
                     (batch_start + timedelta(microseconds=int(offset)), value)
                 )
@@ -383,9 +391,7 @@ class WearableSensorPipeline:
                 at = as_utc(raw_at, "IMU timestamp")
                 if previous_at is not None and at <= previous_at:
                     raise ValueError("IMU samples must be strictly ordered by timestamp")
-                value = float(raw_value)
-                if not math.isfinite(value):
-                    raise ValueError("IMU samples must contain finite numeric values")
+                value = _strict_finite_sensor_value(raw_value, "IMU")
                 normalized_samples.append((at, value))
                 previous_at = at
             dt_samples = normalized_samples
@@ -513,9 +519,7 @@ class WearableSensorPipeline:
             at = as_utc(raw_at, "PPG timestamp")
             if previous_at is not None and at <= previous_at:
                 raise ValueError("PPG samples must be strictly ordered by timestamp")
-            value = float(raw_value)
-            if not math.isfinite(value):
-                raise ValueError("PPG samples must contain finite numeric values")
+            value = _strict_finite_sensor_value(raw_value, "PPG")
             normalized_samples.append((at, value))
             previous_at = at
         result = self._hr_compressor.compress(normalized_samples)
