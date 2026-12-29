@@ -583,3 +583,47 @@ def test_sensitive_input_import_does_not_require_credential_vault():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "field_name, field_value",
+    [
+        ("descriptor", "password: synthetic-password-0042"),
+        ("object_facts", ["password: synthetic-password-0042"]),
+        ("provenance", {"nested": {"api_key": "nvapi-synthetic0123456789abcdef"}}),
+        (
+            "source_locator",
+            "https://example.invalid/media?api_key=nvapi-synthetic0123456789abcdef",
+        ),
+    ],
+)
+def test_reality_media_descriptor_mapping_rejects_credentials_without_failure_audit(
+    tmp_path, field_name, field_value
+):
+    db_path = tmp_path / "world.sqlite"
+    store = SQLiteWorldStore(db_path)
+    index = WorldSearchIndex(db_path, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    spec = SourceAdapterSpec(
+        adapter_id="manual.media.v1",
+        source_kind="media",
+        dimension="dim:camera_visual",
+        source_class=SourceClass.USER,
+        default_modality="image",
+    )
+    payload = {
+        "external_record_id": "synthetic-media-record",
+        "occurred_at": NOW,
+        "descriptor": "A synthetic desk scene with ordinary objects.",
+        "descriptor_kind": "image_caption",
+        "source_locator": "media://synthetic/record",
+    }
+    payload[field_name] = field_value
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        service.ingest_media_descriptor(spec, payload)
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
