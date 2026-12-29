@@ -812,3 +812,43 @@ def test_wearable_audio_event_replays_across_pipeline_restart(tmp_path):
     assert persisted["metadata"]["source_identity_replay_safe"] is True
     assert persisted["metadata"]["source_event_id"] == "cross-restart-audio-007"
     assert len(store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1")) == 1
+
+
+@pytest.mark.parametrize("invalid_value", [True, False, "72.5"])
+@pytest.mark.parametrize("sensor", ["imu", "ppg"])
+def test_wearable_sensor_strict_numeric_guard_rejects_before_compression(
+    tmp_path, invalid_value, sensor
+):
+    """Malformed sample types must fail before compression or durable World writes."""
+    store = SQLiteWorldStore(tmp_path / "strict-numeric-sensor.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="synthetic_m2_numeric_owner")
+    started_at = datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc)
+    compressor_calls = []
+
+    def record_compression(samples):
+        compressor_calls.append(tuple(samples))
+
+    if sensor == "imu":
+        pipeline._imu_compressor.compress = record_compression
+        samples = [(0, 1), (20_000, invalid_value)]
+        ingest = lambda: pipeline.ingest_imu_stream(
+            samples,
+            started_at=started_at,
+        )
+    else:
+        pipeline._hr_compressor.compress = record_compression
+        samples = [
+            (started_at, 70),
+            (started_at + timedelta(seconds=1), invalid_value),
+        ]
+        ingest = lambda: pipeline.ingest_ppg_stream(samples)
+
+    with pytest.raises(ValueError, match="finite numeric values"):
+        ingest()
+
+    assert compressor_calls == []
+    assert store.current_world_revision() == 0
+    assert store.list_payloads(
+        object_type=ObjectType.OBSERVATION,
+        subject_id="synthetic_m2_numeric_owner",
+    ) == []
