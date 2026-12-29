@@ -228,6 +228,131 @@ def test_confirmed_candidate_retracts_only_claim_and_excludes_exact_source_revis
     assert store.get_payload(claim_ref.object_id)["revision"] == 2
 
 
+
+def test_confirming_candidate_recovers_after_sqlite_restart_without_reviewer_replay(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    db = tmp_path / "synthetic_test_only_world.sqlite"
+    store, _index, service, claim_ref, record_ref = _scenario(
+        tmp_path, synthetic_test_only=True
+    )
+    candidate_ref = _submit(
+        service, claim_ref, record_ref, synthetic_test_only=True
+    )
+    original_retraction_service = cleaning_pipeline.GarbageRetractionService
+
+    class CrashAfterDurableRetraction:
+        def __init__(self, **kwargs):
+            self.inner = original_retraction_service(**kwargs)
+
+        def retract(self, **kwargs):
+            self.inner.retract(**kwargs)
+            raise RuntimeError(
+                "synthetic_test_only process lost after durable Claim retraction"
+            )
+
+    monkeypatch.setattr(
+        cleaning_pipeline,
+        "GarbageRetractionService",
+        CrashAfterDurableRetraction,
+    )
+    reviewer_calls = []
+
+    def reviewer(_payload):
+        reviewer_calls.append("called")
+        return {
+            "decision": "confirm",
+            "reason": "synthetic_test_only independent review confirms this exact transient source",
+        }
+
+    with pytest.raises(RuntimeError, match="synthetic_test_only process lost"):
+        service.review_candidate_with_model(
+            candidate_ref=candidate_ref,
+            reviewer=reviewer,
+            reviewed_at=NOW + timedelta(minutes=3),
+            reviewer_id="synthetic_test_only_reviewer",
+        )
+
+    confirming = store.get_payload(candidate_ref.object_id)
+    retracted = store.get_payload(claim_ref.object_id)
+    assert confirming["review_state"] == GarbageReviewState.CONFIRMING.value
+    assert int(confirming["revision"]) == 2
+    assert int(retracted["revision"]) == 2
+    assert retracted["status"] == "retracted"
+    assert reviewer_calls == ["called"]
+
+    # Discard every original service/index/store object and recover only from
+    # the durable SQLite database, as a fresh process would.
+    del service
+    del store
+    monkeypatch.setattr(
+        cleaning_pipeline,
+        "GarbageRetractionService",
+        original_retraction_service,
+    )
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    recovered_service = GarbageReviewService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_1",
+    )
+
+    recovered = recovered_service.review_candidate_with_model(
+        candidate_ref=candidate_ref,
+        reviewer=reviewer,
+        reviewed_at=NOW + timedelta(minutes=4),
+        reviewer_id="synthetic_test_only_reviewer",
+    )
+
+    assert recovered.review_state is GarbageReviewState.CONFIRMED
+    assert recovered.revision == 3
+    assert recovered.retraction_claim_ref == ObjectRef(
+        object_id=claim_ref.object_id,
+        revision=2,
+    )
+    # The persisted CONFIRMING intent is sufficient to resume locally: the
+    # semantic reviewer is not called again after restart.
+    assert reviewer_calls == ["called"]
+    # Retry must reuse the one durable Claim retraction, never create revision 3.
+    assert reopened_store.get_payload(claim_ref.object_id)["revision"] == 2
+    assert reopened_store.get_payload(claim_ref.object_id, revision=1)["status"] == "active"
+    assert reopened_store.get_payload(claim_ref.object_id, revision=2)["status"] == "retracted"
+
+    # Source facts are never physically deleted: only the exact confirmed
+    # Observation revision is denied to downstream memory admission.
+    original_observation = reopened_store.get_payload(
+        record_ref.object_id,
+        revision=record_ref.revision,
+    )
+    assert original_observation["status"] == "active"
+    assert original_observation["value"].startswith("synthetic_test_only")
+    admission = GarbageSourceAdmission(
+        store=reopened_store,
+        subject_ids=("user_1",),
+    )
+    assert not admission.is_admitted(
+        record_ref.object_id,
+        ObjectType.OBSERVATION.value,
+        original_observation,
+    )
+    unrelated = next(
+        payload
+        for payload in reopened_store.list_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+        if payload["object_id"] != record_ref.object_id
+    )
+    assert admission.is_admitted(
+        unrelated["object_id"],
+        ObjectType.OBSERVATION.value,
+        unrelated,
+    )
+
+
 def test_candidate_requires_claim_support_evidence_and_reviewer_output_is_validated(tmp_path):
     store, _index, service, claim_ref, record_ref = _scenario(tmp_path)
     # The assistant Observation exists in the World but is not evidence for this Claim.
