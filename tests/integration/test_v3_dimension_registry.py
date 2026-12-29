@@ -660,3 +660,59 @@ def test_dimension_proposal_duplicate_key_check_uses_proposal_knowledge_cutoff(t
     assert receipt.lifecycle == DimensionLifecycle.CANDIDATE.value
     assert service.find_by_key(key) is not None
     assert service.find_by_key(key, knowledge_cutoff=NOW) is not None
+
+
+def test_synthetic_dimension_proposal_rejects_world_revision_advance_before_commit(tmp_path):
+    from aios_core.contracts.enums import ErrorCode, ObjectType
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index, evidence = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    world_revision_before = store.current_world_revision()
+    original_validate = service._validate_refs_exist
+    peer_at = NOW + timedelta(seconds=10)
+    peer = Observation(
+        object_id="obs_dimension_proposal_world_cas_peer_write",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(peer_at),
+        learned_at=peer_at,
+        recorded_at=peer_at,
+        created_by="synthetic_dimension_proposal_world_cas",
+        source_kind="synthetic",
+        modality="text",
+        value="synthetic_test_only peer write races dimension proposal commit",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+
+    def validate_then_commit_peer(refs, *, known_at):
+        original_validate(refs, known_at=known_at)
+        store.commit(
+            [peer],
+            OperationRequest(
+                operation_name="test.dimension_registry.peer_write_during_proposal",
+                expected_world_revision=store.current_world_revision(),
+                reason="synthetic peer write after proposal validation and before proposal commit",
+                idempotency_key="test:dimension-registry:proposal-world-cas-peer",
+                source_class=SourceClass.USER,
+            ),
+        )
+
+    service._validate_refs_exist = validate_then_commit_peer
+
+    with pytest.raises(StoreError) as rejected:
+        service.propose(_request(evidence), proposed_at=NOW)
+
+    assert rejected.value.code is ErrorCode.VERSION_CONFLICT
+    assert store.current_world_revision() == world_revision_before + 1
+    assert store.get_payload(peer.object_id)["value"] == peer.value
+
+    # The peer commit is durable, but the rejected proposal graph is atomic:
+    # no EvidenceSet, definition, derivation or dependency may be left behind.
+    for object_type in (
+        ObjectType.EVIDENCE_SET,
+        ObjectType.DIMENSION_DEFINITION,
+        ObjectType.DIMENSION_DERIVATION,
+        ObjectType.DEPENDENCY,
+    ):
+        assert store.list_payloads(object_type=object_type) == []
+
