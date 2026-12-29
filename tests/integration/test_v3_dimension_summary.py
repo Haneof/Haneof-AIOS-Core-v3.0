@@ -503,6 +503,76 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         candidate_ref,
         ObjectRef(object_id=claim.claim_id, revision=1),
     ]
+
+    # Historical knowledge cuts before the independent second pass must not
+    # observe the future retraction; the later cut must exclude the exact leaf.
+    before_confirmation = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    assert before_confirmation.is_admitted(
+        noise.object_id,
+        ObjectType.OBSERVATION.value,
+        store.get_payload(noise.object_id, revision=1),
+        knowledge_cutoff=DAY + timedelta(days=1, hours=1, minutes=30),
+    )
+    after_confirmation = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
+    assert not after_confirmation.is_admitted(
+        noise.object_id,
+        ObjectType.OBSERVATION.value,
+        store.get_payload(noise.object_id, revision=1),
+        knowledge_cutoff=DAY + timedelta(days=1, hours=3),
+    )
+
+    # Adversarially alter the pinned confirmation payload in the admission read
+    # path. Extra members and a changed context/marker must fail closed.
+    original_read = before_confirmation._read_payload_for_admission
+
+    def reject_extra_member(object_id, *, revision=None, knowledge_cutoff=None):
+        payload = original_read(
+            object_id, revision=revision, knowledge_cutoff=knowledge_cutoff
+        )
+        if object_id == confirmed.confirmation_ref.object_id and payload is not None:
+            payload = dict(payload)
+            payload["member_refs"] = list(payload.get("member_refs") or []) + [
+                ObjectRef(object_id="obs_foreign_extra_member", revision=1).model_dump(mode="json")
+            ]
+        return payload
+
+    before_confirmation._read_payload_for_admission = reject_extra_member
+    with pytest.raises(ValueError, match="second-pass confirmation"):
+        before_confirmation._rebuild(
+            store.current_world_revision(),
+            None,
+        )
+
+    def reject_changed_context(object_id, *, revision=None, knowledge_cutoff=None):
+        payload = original_read(
+            object_id, revision=revision, knowledge_cutoff=knowledge_cutoff
+        )
+        if object_id == confirmed.confirmation_ref.object_id and payload is not None:
+            payload = dict(payload)
+            payload["context_refs"] = []
+        return payload
+
+    before_confirmation._read_payload_for_admission = reject_changed_context
+    with pytest.raises(ValueError, match="second-pass confirmation"):
+        before_confirmation._rebuild(store.current_world_revision(), None)
+
+    # Missing durable second-pass dependency must not be inferred from payload.
+    original_dependencies = before_confirmation._dependencies
+
+    def missing_confirmation_dependency(**kwargs):
+        result = original_dependencies(**kwargs)
+        if (
+            kwargs.get("dependency_type") == "evidence_set_contains_source"
+            and kwargs.get("dependent_ref") == confirmed.confirmation_ref
+        ):
+            return []
+        return result
+
+    before_confirmation._read_payload_for_admission = original_read
+    before_confirmation._dependencies = missing_confirmation_dependency
+    with pytest.raises(ValueError, match="second-pass source dependencies"):
+        before_confirmation._rebuild(store.current_world_revision(), None)
+
     index.catch_up()
 
     # The automatic first-turn recommendation path must revalidate already-built
