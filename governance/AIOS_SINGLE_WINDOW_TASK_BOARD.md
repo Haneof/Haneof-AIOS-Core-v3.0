@@ -1,3 +1,15 @@
+## 2026-12-29 — PM-M3-GARBAGE-CONFIRMING-RESTART-RECOVERY-001 TWO-PASS GARBAGE CONFIRMATION RECOVERY AFTER SQLITE RESTART
+
+- **Status:** REGISTERED / M3 DATA CLEANING + M2 SOURCE ADMISSION / SYNTHETIC TEST-ONLY.
+- **Observed coverage gap:** `test_confirming_candidate_recovers_after_claim_retraction_before_final_receipt` and `test_synthetic_two_pass_garbage_confirmation_is_reflected_in_projection` inject an interruption after durable Claim retraction, but both resume using the original live service/store objects. They do not close/reopen SQLite or reconstruct the index/service before resuming the persisted CONFIRMING intent.
+- **Required regression:** create a synthetic owner-local Observation + Claim + two-pass garbage candidate; inject a crash after the durable Claim retraction and before the final CONFIRMED candidate receipt; close/discard original objects; reopen the same SQLite database and rebuild the keyword index; construct a fresh GarbageReviewService; resume the existing CONFIRMING candidate. Require the reviewer/model callback is not called again, the candidate becomes CONFIRMED at the next revision, the Claim remains at the one durable retraction revision (no duplicate retraction), the original Observation remains durably active, and owner-scoped GarbageSourceAdmission excludes only that exact reviewed Observation revision after confirmation.
+- **Fixture policy:** synthetic IDs, values, reasons, reviewer callback, timestamps and SQLite database only; no provider/network/model calls, credentials, real user data or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/integration/test_v3_garbage_review.py` only. No production changes or workflow edits. Existing `.github/workflows/dimension-summary.yml` already includes this test path in `pull_request.paths` and runs the file.
+- **Required trailer:** `Authorized-Task: ${taskId}`.
+- **Guardrails:** no baseline or existing baseline-row edits, no `pinned_sha` or `secret_allowlist` changes, no other modules/workflows, no main/base writes, force push, merge, PR metadata changes, public comments or reviewer requests.
+- **Acceptance:** focused restart-recovery regression and exact-head `dimension-summary` workflow must execute and report SUCCESS. Queued/skipped/in-progress/no-run remains NOT VERIFIED.
+
+---
 ## 2026-12-29 — PM-M1-AI-SELF-WITHDRAWAL-EXACT-REPLAY-AFTER-RESTART-001 AI-SELF WITHDRAWAL EXACT REPLAY AFTER SQLITE RESTART
 
 - **Status:** TEST COMMITTED / CI NOT VERIFIED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
