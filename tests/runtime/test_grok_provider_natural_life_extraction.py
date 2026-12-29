@@ -145,3 +145,33 @@ def test_extractor_silence_creates_no_claim(monkeypatch):
     provider, _captured = _provider(monkeypatch, "<AIOS_SILENCE>")
 
     assert provider.extract_durable_facts("我偶尔喝了一次燕麦奶。", "好的。") == []
+
+
+def test_extractor_uses_topic_relevant_observations_for_habit_calibration(monkeypatch):
+    provider, captured = _provider(monkeypatch, "<AIOS_SILENCE>")
+
+    provider.extract_durable_facts(
+        "我工作日早上通常会喝无糖豆浆。",
+        "好的。",
+        recent_evidence=[
+            {
+                "object_id": "observation-1",
+                "revision": 1,
+                "occurred_at": "2026-01-06T07:40:00+00:00",
+                "value": "我工作日早上通常会喝一杯无糖豆浆。",
+            },
+            {
+                "object_id": "observation-secret",
+                "revision": 1,
+                "occurred_at": "2026-01-07T07:40:00+00:00",
+                "value": "password is synthetic-secret-value-12345",
+            },
+        ],
+    )
+
+    prompt = captured["messages"][1]["content"]
+    assert "observation-1" in prompt
+    assert "无糖豆浆" in prompt
+    assert "observation-secret" not in prompt
+    assert "synthetic-secret-value-12345" not in prompt
+    assert "at least two distinct, consistent user observations" in captured["messages"][0]["content"]
