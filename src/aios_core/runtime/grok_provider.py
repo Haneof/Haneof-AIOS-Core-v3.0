@@ -1211,7 +1211,7 @@ class GrokStreamingProvider:
             "Evidence calibration is mandatory: one-off food/drink trials, a "
             "single activity, casual curiosity, weather, small talk, and one-time "
             "questions are not stable habits or preferences. A recurring habit "
-            "requires repeated explicit evidence; do not infer it from one event.\n"
+            "requires at least two distinct, consistent user observations in the supplied topic-relevant evidence; do not infer it from one event. Use timestamps to avoid counting the same event twice.\n"
             "If the user explicitly corrects or relocates something covered by a "
             "supplied current Claim, emit a revise action targeting that exact "
             "object_id and revision. Never invent or alter a target reference. "
@@ -1235,6 +1235,8 @@ class GrokStreamingProvider:
         user_content = (
             "CURRENT USER-UNDERSTANDING CLAIMS (JSON data; may be empty):\n"
             + json.dumps(safe_claims, ensure_ascii=False, separators=(",", ":"))
+            + "\n\nTOPIC-RELEVANT PRIOR USER OBSERVATIONS (JSON data; may be empty):\n"
+            + json.dumps(safe_evidence, ensure_ascii=False, separators=(",", ":"))
             + "\n\nUSER MESSAGE (data):\n"
             + user_input
             + "\n\nASSISTANT REPLY (data):\n"
