@@ -2270,4 +2270,123 @@ def test_synthetic_ai_self_withdrawal_exact_replay_is_owner_scoped(tmp_path):
         )
     assert reopened_store.current_world_revision() == revision_before_restart_replays
 
+def test_numeric_series_exact_replay_after_sqlite_restart_preserves_original_world_revision(tmp_path):
+    db_path = tmp_path / "numeric-series-exact-replay-restart.sqlite"
+    store, index, service = _world(tmp_path)
+    sensor = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.sensor.numeric.restart.v1",
+        source_kind="synthetic_test_only_numeric_restart",
+        dimension="dim:synthetic_test_only_numeric_restart",
+        source_class=SourceClass.SENSOR,
+        default_modality="numeric",
+    )
+    samples = [
+        NumericSample(
+            external_record_id="synthetic_test_only_sample_1",
+            occurred_at=NOW,
+            value=70.0,
+            source_locator="sensor://synthetic/numeric-restart/1",
+        ),
+        NumericSample(
+            external_record_id="synthetic_test_only_sample_2",
+            occurred_at=NOW + timedelta(seconds=30),
+            value=72.0,
+            source_locator="sensor://synthetic/numeric-restart/2",
+        ),
+        NumericSample(
+            external_record_id="synthetic_test_only_sample_3",
+            occurred_at=NOW + timedelta(seconds=60),
+            value=95.0,
+            source_locator="sensor://synthetic/numeric-restart/3",
+        ),
+    ]
+    policy = MechanicalSeriesPolicy(
+        tolerance=3.0,
+        change_threshold=10.0,
+        max_gap_seconds=90.0,
+    )
+    received_at = NOW + timedelta(minutes=2)
+    first = service.ingest_numeric_series(
+        sensor,
+        series_id="synthetic_test_only_numeric_series_restart",
+        samples=samples,
+        policy=policy,
+        unit="synthetic_unit",
+        received_at=received_at,
+    )
+    original_world_revision = first.world_revision
+    derived_ids = (
+        *first.segment_observation_ids,
+        *first.change_observation_ids,
+    )
+    assert derived_ids
+    assert first.reused_existing_count == 0
+
+    # Advance the World after the sensor batch so a replay that merely returns
+    # current_world_revision cannot accidentally satisfy the receipt contract.
+    peer_spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.peer_sensor.v1",
+        source_kind="synthetic_test_only_peer_sensor",
+        dimension="dim:synthetic_test_only_peer_sensor",
+        source_class=SourceClass.SENSOR,
+        default_modality="numeric",
+    )
+    service.ingest_record(
+        peer_spec,
+        RealityRecord(
+            external_record_id="synthetic_test_only_peer_record",
+            occurred_at=NOW + timedelta(minutes=3),
+            received_at=NOW + timedelta(minutes=3),
+            value=88.0,
+        ),
+    )
+    advanced_world_revision = store.current_world_revision()
+    assert advanced_world_revision > original_world_revision
+
+    # Discard all original objects, reopen the same durable SQLite World, and
+    # rebuild its derived search index before retrying the exact immutable batch.
+    del service
+    del index
+    del store
+    reopened_store = SQLiteWorldStore(db_path)
+    reopened_index = WorldSearchIndex(db_path, store=reopened_store)
+    reopened_index.rebuild()
+    restarted_service = RealityIngestService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_1",
+    )
+    replay = restarted_service.ingest_numeric_series(
+        sensor,
+        series_id="synthetic_test_only_numeric_series_restart",
+        samples=samples,
+        policy=policy,
+        unit="synthetic_unit",
+        received_at=received_at,
+    )
+
+    assert replay.segment_observation_ids == first.segment_observation_ids
+    assert replay.change_observation_ids == first.change_observation_ids
+    assert replay.input_sample_count == first.input_sample_count
+    assert replay.reused_existing_count == len(derived_ids)
+    assert replay.world_revision == original_world_revision
+    assert reopened_store.current_world_revision() == advanced_world_revision
+
+    # Changed sensor content under the same series identity remains fail-closed,
+    # even after restart, and must not advance the World.
+    mutated_samples = [
+        samples[0],
+        samples[1].model_copy(update={"value": 73.0}),
+        samples[2],
+    ]
+    with pytest.raises(ValueError, match="numeric series identity conflict"):
+        restarted_service.ingest_numeric_series(
+            sensor,
+            series_id="synthetic_test_only_numeric_series_restart",
+            samples=mutated_samples,
+            policy=policy,
+            unit="synthetic_unit",
+            received_at=received_at,
+        )
+    assert reopened_store.current_world_revision() == advanced_world_revision
 
