@@ -1,3 +1,17 @@
+## 2026-12-29 — PM-M5-STALE-SUMMARY-RESTART-RECALL-GUARD-001 STALE SUMMARY RECALL GUARD ACROSS RESTART
+
+- **Status:** REGISTERED / M5 SUMMARY RECOVERY + M6 CHAT-TIME RECALL / SYNTHETIC-ONLY.
+- **Gap:** existing restart coverage proves that a late backfill is rebuilt and the new CURRENT weekly Summary becomes searchable after recovery. It does not directly assert the failure window: after a Summary has been marked STALE and generation fails, a process restart and search-index rebuild must not surface that stale revision before the scheduler successfully publishes a replacement.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, and `tests/integration/test_v3_dimension_summary.py` only. No production implementation or workflow changes.
+- **Required regression:** create a synthetic CURRENT day Summary; add a late owner-local source; run a synthetic generator that fails, causing the latest Summary revision to become STALE; reopen SQLite and rebuild the search index; prove search_mind does not return the stale Summary; then run a recovery scheduler and prove only the new CURRENT revision is returned with the late source pinned.
+- **Assertions:** failed generation writes no CURRENT replacement; stale revision stays durably STALE through restart; the recovery publishes the same Summary object at the next revision; the returned search hit is exactly that current revision and not any stale revision.
+- **Fixture policy:** synthetic observations, labels, timestamps, store and handler only; no provider/network/model calls, credentials, real user data or paid service.
+- **Required trailer:** `Authorized-Task: PM-M5-STALE-SUMMARY-RESTART-RECALL-GUARD-001`.
+- **Explicit exclusions:** no production Search/Summary changes; no other tests or workflows; no main/base/`pinned_sha` changes; no `secret_allowlist` edits; no merge, PR metadata changes, public comments or reviewer requests.
+- **Acceptance:** focused named regression and exact-head relevant Actions SUCCESS. Test source presence, skipped/queued/in-progress/no-run remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001 FULFILLED PROMISE LINEAGE ADMISSION AFTER RESTART
 
 - **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC-ONLY.
