@@ -414,6 +414,34 @@ def test_wearable_numeric_samples_reject_nonfinite_and_out_of_order_inputs(tmp_p
     assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
 
 
+@pytest.mark.parametrize("invalid_value", [True, False, "72.5"])
+@pytest.mark.parametrize("sensor", ["imu", "ppg"])
+def test_wearable_sensor_samples_reject_bool_and_numeric_string_before_world_write(
+    tmp_path, invalid_value, sensor
+):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    pipeline = WearableSensorPipeline(store, subject_id="user_1")
+    started_at = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+    before = store.current_world_revision()
+
+    with pytest.raises(ValueError, match="finite numeric values"):
+        if sensor == "imu":
+            pipeline.ingest_imu_stream(
+                [(0, 1), (20_000, invalid_value)],
+                started_at=started_at,
+            )
+        else:
+            pipeline.ingest_ppg_stream(
+                [
+                    (started_at, 70),
+                    (started_at + timedelta(seconds=1), invalid_value),
+                ]
+            )
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads(object_type=ObjectType.OBSERVATION, subject_id="user_1") == []
+
+
 def test_wearable_camera_quality_and_audio_features_fail_closed_after_media_discard(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     pipeline = WearableSensorPipeline(store, subject_id="user_1")
