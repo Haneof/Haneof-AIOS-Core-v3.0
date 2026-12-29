@@ -18,6 +18,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+from aios_core.security.sensitive_input import reject_credential_material
 
 INTERACTION_DIMENSION = "dim:user_ai_interaction"
 
@@ -99,11 +100,14 @@ class ConversationIngestor:
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
         _require_nonblank_message(user_text, "user_text")
+        reject_credential_material(user_text)
         if not session_id.strip():
             raise ValueError("session_id must not be blank")
         session_id = session_id.strip()
         if turn_index < 1:
             raise ValueError("turn_index must be >= 1")
+        reject_credential_material(user_text)
+        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -169,6 +173,7 @@ class ConversationIngestor:
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
         _require_nonblank_message(assistant_text, "assistant_text")
+        reject_credential_material(assistant_text)
         if not session_id.strip():
             raise ValueError("session_id must not be blank")
         session_id = session_id.strip()
@@ -309,6 +314,7 @@ class ConversationIngestor:
         _require_nonblank_message(assistant_text, "assistant_text")
         if origin_wake_ref.revision is None:
             raise ValueError("origin_wake_ref must pin an exact Wake revision")
+        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:

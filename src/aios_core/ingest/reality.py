@@ -32,6 +32,7 @@ from aios_core.query.search import WorldSearchIndex
 from aios_core.revision.propagation import plan_invalidation
 from aios_core.storage.idempotency import canonical_json_dumps, canonical_json_value
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+from aios_core.security.sensitive_input import reject_credential_material_in_value
 
 
 AUDIT_DIMENSION = "dim:system_ingest_audit"
@@ -425,6 +426,7 @@ class RealityRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "RealityRecord":
+        reject_credential_material_in_value(self.model_dump(mode="python"))
         if not self.external_record_id:
             raise ValueError("external_record_id must not be blank")
         if self.modality is not None and not self.modality:
@@ -1372,6 +1374,7 @@ class RealityIngestService:
         *,
         failure_time: datetime | None = None,
     ) -> IngestReceipt | IngestFailureReceipt:
+        reject_credential_material_in_value(payload)
         try:
             record = RealityRecord.model_validate(dict(payload))
         except ValidationError as exc:
