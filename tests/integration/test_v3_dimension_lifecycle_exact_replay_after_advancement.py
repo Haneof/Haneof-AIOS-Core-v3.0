@@ -29,7 +29,7 @@ def _counts(store):
 
 
 def test_historical_transition_exact_replay_after_later_advancement_is_write_free(tmp_path):
-    db = tmp_path / "historical-lifecycle-exact-replay-after-advancement.sqlite"
+    db = tmp_path / "world.db"
     store, index, evidence = _seed(tmp_path)
     service = DimensionRegistryService(store=store, index=index)
     proposal = _request(evidence).model_copy(
