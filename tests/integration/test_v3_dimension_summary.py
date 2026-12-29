@@ -6290,7 +6290,7 @@ def test_summary_publication_lease_rejects_owner_snapshot_reconciliation(tmp_pat
                 expected_world_revision=store.current_world_revision(),
                 reason="advance synthetic owner-local snapshot before Summary publication",
                 idempotency_key="summary-snapshot-guard-reconcile",
-                source_class=SourceClass.MAINTENANCE,
+                source_class=SourceClass.USER,
             ),
         )
 
@@ -6355,7 +6355,7 @@ def test_summary_publication_lease_rejects_write_after_source_validation_before_
                 expected_world_revision=store.current_world_revision(),
                 reason="advance synthetic World revision after Summary source validation",
                 idempotency_key="summary-publication-lease-concurrent-write",
-                source_class=SourceClass.MAINTENANCE,
+                source_class=SourceClass.USER,
             ),
         )
 
@@ -6406,7 +6406,7 @@ def test_summary_publication_lease_guard_failure_never_publishes_partial_summary
                 expected_world_revision=store.current_world_revision(),
                 reason="advance synthetic owner-local snapshot before raising from Summary guard",
                 idempotency_key="summary-snapshot-guard-reconcile-then-fail",
-                source_class=SourceClass.MAINTENANCE,
+                source_class=SourceClass.USER,
             ),
         )
         raise RuntimeError("synthetic owner snapshot reconciliation failed")

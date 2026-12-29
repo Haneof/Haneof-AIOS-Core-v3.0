@@ -181,7 +181,7 @@ class GarbageSourceAdmission:
         *,
         subject_id: str,
         knowledge_cutoff: datetime | None,
-    ) -> dict[tuple[str, int], frozenset[tuple[str, int]]]:
+    ) -> dict[tuple[str, int], tuple[frozenset[tuple[str, int]], ObjectRef, GarbageReviewCandidate]]:
         """Return exact retraction revisions backed by a complete CONFIRMED audit."""
         rows = self.store.iter_latest_payloads(
             object_type=ObjectType.DEPENDENCY,
@@ -356,7 +356,7 @@ class GarbageSourceAdmission:
             previous = confirmed.get(key)
             if previous is not None and previous != frozenset(candidate_records):
                 raise ValueError("conflicting confirmed garbage records for one Claim revision")
-            confirmed[key] = frozenset(candidate_records)
+            confirmed[key] = (frozenset(candidate_records), candidate_ref, candidate)
 
         return confirmed
 
@@ -393,11 +393,12 @@ class GarbageSourceAdmission:
                 # A normal user correction also retracts a Claim using counter
                 # evidence. Only a separate, durable CONFIRMED garbage-review audit
                 # authorizes excluding those exact source revisions.
-                confirmed_records = confirmed_garbage.get(
+                confirmation = confirmed_garbage.get(
                     (claim_ref.object_id, claim_ref.revision)
                 )
-                if confirmed_records is None:
+                if confirmation is None:
                     continue
+                confirmed_records, candidate_ref, candidate = confirmation
 
                 raw_claim = self._read_payload_for_admission(
                     claim_ref.object_id,
