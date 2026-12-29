@@ -1,3 +1,15 @@
+## 2026-12-29 — PM-ACTIONS-OBSOLETE-QUEUED-RUN-CANCELLATION-001 CANCEL ONLY SUPERSEDED PR-HEAD QUEUED RUNS
+
+- **Status:** REGISTERED / ACTION BLOCKED BY CONNECTOR CAPABILITY / NO RUNS CANCELLED.
+- **Intent:** relieve PR-branch Actions backlog by cancelling only queued `pull_request` workflow runs on `pm-memory-semantic-recall-mainline-001` whose head SHA has been superseded by the current PR head. Never cancel any run whose head equals the current PR head, any run on `main`, any push run, or any running/completed/failed/cancelled run.
+- **Registration-time evidence:** current head `b7ba5473675cd8b718ef3f7eeff842fb27d0ec25`; branch-scoped queued-run query reports 667 queued runs total, first page 100; among that page, 65 are queued pull_request runs with another historical head, and 35 belong to current head. The exact current-head CI set has 35 queued runs.
+- **Authority/tool boundary:** the connected GitHub action inventory exposes read operations for workflow runs/jobs and rerun operations, but no cancel-workflow-run / cancel-workflow-job action. Its `fetch` action is GET-only and explicitly does not support mutation. Therefore no cancellation attempt will be made through an unsupported endpoint; no current-head or main run is touched.
+- **Required future action:** when a supported Actions cancellation operation is available, re-fetch the current PR head and branch-scoped queued runs, construct the allowlist from queued pull_request runs on this branch where `head_sha != current_head`, independently verify each candidate's branch/event/status/head, and cancel only those allowlisted run IDs. Do not cancel by broad branch filter.
+- **No source/test changes:** this task records the operational blocker and exact safety boundary. Continue other constitutional memory work without waiting for cancellation support.
+- **Guardrails:** no paid service, no real credentials, no `secret_allowlist`, baseline or `pinned_sha` changes, no main write, PR merge/state/base change, public comments, reviewer requests, or force push.
+
+---
+
 ## 2026-12-29 — PM-PR463-DESCRIPTION-CURRENT-SECURITY-AND-CI-EVIDENCE-001 REFRESH PR DESCRIPTION FROM VERIFIED CURRENT BRANCH EVIDENCE
 
 - **Status:** REGISTERED / #463 MEMORY-MAINLINE / METADATA-ONLY.
