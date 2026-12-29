@@ -241,6 +241,36 @@ def test_extractor_receives_current_claims_and_revises_exact_location(tmp_path: 
     )
     assert first.extracted_durable_facts[0]["action"] == "add"
 
+    from aios_core.contracts.enums import ObjectType
+    from aios_core.recommendation.proactive import MemoryCard, RecommendationBundle
+    from aios_core.runtime import turn_runtime as turn_runtime_module
+
+    original_id = runtime.ai_world.current(limit=20)[0].object_id
+
+    def fake_recommend(self, **kwargs):
+        return RecommendationBundle(
+            current_topic="备用钥匙位置",
+            topic_gate_open=True,
+            world_revision=runtime.store.current_world_revision(),
+            index_watermark=runtime.index.watermark(),
+            cards=(
+                MemoryCard(
+                    object_id=original_id,
+                    revision=1,
+                    object_type=ObjectType.CLAIM.value,
+                    dimension="dim:ai_user_understanding",
+                    excerpt="备用钥匙目前放在玄关最上层抽屉里。",
+                    retrieval_score=5,
+                ),
+            ),
+            reason="test_current_location_claim",
+        )
+
+    monkeypatch.setattr(
+        turn_runtime_module.ProactiveMemoryRecommender,
+        "recommend",
+        fake_recommend,
+    )
     second = runtime.run_turn(
         session_id="s_location",
         turn_index=2,
