@@ -1,0 +1,22 @@
+# PM-M4-STALE-DIMENSION-REVISION-CANNOT-FORK-LIFECYCLE-001
+
+- Date: 2026-12-30
+- Workstream: M4 — Dimension lifecycle optimistic concurrency and stale-client isolation
+- Status: REGISTERED / stale DimensionDefinition revision must not fork current lifecycle after restart
+- Related PR: #463
+- Constitutional basis: AIOS v3.0 Dimension Registration Constitution §§VI–VII define lifecycle as a durable revisioned state machine and require historical revisions to remain preserved. A transition request is pinned to an exact DimensionDefinition revision; it must not overwrite or fork the current state if another Registry instance has already advanced that dimension.
+- Verified implementation contract: `DimensionRegistryService.transition()` first loads the requested pinned revision and checks durable exact-operation replay, then fetches the current DimensionDefinition revision and raises `ValueError("only the current DimensionDefinition revision may transition")` when the request ref is stale. The existing peer-world CAS test covers a concurrent unrelated World write between evidence validation and commit, but does not cover two independent Registry clients reading the same DimensionDefinition revision, one advancing it, and the other later submitting a different lifecycle transition from its now-stale ref after process restart.
+- Required regression: seed one synthetic Observation and propose one synthetic Candidate. Construct two independent Registry/Index service instances (simulating separate clients) and capture the same Candidate revision-1 ObjectRef in both. Client A successfully transitions revision 1 Candidate -> Trial revision 2. Destroy and reconstruct SQLiteWorldStore, WorldSearchIndex, and client B; submit a different transition (Candidate revision 1 -> Rejected) using B's stale pinned ref. The operation must be rejected by the current-revision guard without changing World revision or writing any EvidenceSet, DimensionDefinition revision, Derivation, or Dependency. Reopen once more and verify the current Trial revision and immutable history remain intact.
+- Required assertions:
+  - Both clients initially hold the same exact revision-1 Candidate ref; client A alone commits revision 2 Trial.
+  - After restart, client B's distinct request from stale revision 1 is rejected with the precise current-revision guard error, not replayed as success.
+  - The rejected stale request does not advance World revision, create a transition EvidenceSet, create a revision 3, append lifecycle_history, or add/alter Dependency rows.
+  - Current Definition remains revision 2 / Trial; historical revision 1 remains Candidate.
+  - Current lookup and rebuilt Index expose the single current revision 2 only; no stale candidate can fork a parallel history.
+  - A fresh service can still make a valid next transition from the current revision 2 after the stale attempt, proving the stale attempt did not poison the durable idempotency identity or the dimension state.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_stale_revision_transition_restart.py`; new `.github/workflows/p11-m4-dimension-stale-revision-transition-restart.yml`. No production edits and no modifications to existing tests or workflows.
+- Fixture policy: synthetic owner, dimension key, Observation IDs/values and reasons only; deterministic UTC; temporary SQLite; local Index rebuild; no real user data, provider/model/network calls, credentials, secrets, or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test or workflow; Python 3.12; runs only the named pytest file. Acceptance requires terminal SUCCESS on the exact PR head; queued, skipped, cancelled, absent, or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no new lifecycle transitions/meanings; no Promise lineage, EventAnchor participant semantics, historical cognition cutoff, M5 publication lease/replay, Merge/Split Dependency graph semantics, runner allocation, or governance-drift changes.
+- Guardrails: no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, baseline/pinned_sha changes, `secret_allowlist` changes, credentials, secrets, or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-STALE-DIMENSION-REVISION-CANNOT-FORK-LIFECYCLE-001`.
