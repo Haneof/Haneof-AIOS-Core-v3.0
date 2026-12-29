@@ -1129,6 +1129,7 @@ class GrokStreamingProvider:
         *,
         model: str | None = None,
         current_claims: Sequence[Mapping[str, Any]] = (),
+        recent_evidence: Sequence[Mapping[str, Any]] = (),
     ) -> list[dict[str, Any]]:
         """Extract ordinary-life facts and exact corrections (T2').
 
@@ -1169,6 +1170,35 @@ class GrokStreamingProvider:
                 }
             )
             if len(safe_claims) >= 80:
+                break
+
+        safe_evidence: list[dict[str, Any]] = []
+        for evidence in recent_evidence:
+            if not isinstance(evidence, Mapping):
+                continue
+            object_id = evidence.get("object_id")
+            revision = evidence.get("revision")
+            value = evidence.get("value")
+            if (
+                not isinstance(object_id, str)
+                or not object_id.strip()
+                or not isinstance(revision, int)
+                or isinstance(revision, bool)
+                or revision < 1
+                or not isinstance(value, str)
+                or not value.strip()
+                or contains_credential_material(value)
+            ):
+                continue
+            safe_evidence.append(
+                {
+                    "object_id": object_id,
+                    "revision": revision,
+                    "occurred_at": evidence.get("occurred_at"),
+                    "value": value,
+                }
+            )
+            if len(safe_evidence) >= 20:
                 break
 
         system = (
