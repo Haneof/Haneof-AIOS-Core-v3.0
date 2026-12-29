@@ -7789,3 +7789,94 @@ def test_synthetic_counter_evidence_stays_audit_only_and_historical_claims_compa
             evidence_prompt_card(positive_set),
             as_of=NOW,
         ).ok is False
+
+
+def test_synthetic_concurrent_completion_recovery_converges_on_durable_assistant_output(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    db = tmp_path / "synthetic-completion-recovery-race.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    model_calls = []
+
+    def model(_snapshot):
+        model_calls.append("called")
+        return ModelDirective(response="synthetic_test_only model must not be called")
+
+    runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)
+    session_id = "synthetic-completion-race-session"
+    turn_index = 1
+    user_input = "synthetic_test_only recover durable assistant completion"
+    occurred_at = NOW
+    occurred_iso = occurred_at.isoformat().replace("+00:00", "Z")
+    _, _, assistant_id = runtime.ingestor._turn_identity(session_id, turn_index)
+
+    runtime.turn_executions.claim(
+        subject_id=runtime.subject_id,
+        session_id=session_id,
+        turn_index=turn_index,
+        user_input=user_input,
+        occurred_at=occurred_iso,
+        assistant_id=assistant_id,
+    )
+    before = runtime.inspect_turn_execution(
+        session_id=session_id,
+        turn_index=turn_index,
+        user_input=user_input,
+        occurred_at=occurred_at,
+    )
+    assert before.state == "started"
+    assert before.assistant_ref is None
+
+    committed = runtime.ingestor.commit_turn(
+        session_id=session_id,
+        turn_index=turn_index,
+        user_text=user_input,
+        assistant_text="synthetic_test_only durable assistant receipt",
+        occurred_at=occurred_at,
+    )
+    interrupted = runtime.inspect_turn_execution(
+        session_id=session_id,
+        turn_index=turn_index,
+        user_input=user_input,
+        occurred_at=occurred_at,
+    )
+    assert interrupted.state == "started"
+    assert interrupted.assistant_ref is not None
+    assert interrupted.assistant_ref.object_id == committed.assistant_observation_id
+
+    def recover():
+        return runtime.recover_turn_completion(
+            session_id=session_id,
+            turn_index=turn_index,
+            user_input=user_input,
+            occurred_at=occurred_at,
+            evidence="synthetic_test_only concurrent durable assistant completion recovery",
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _index: recover(), range(2)))
+
+    assert all(result.state == "completed" for result in results)
+    assert all(
+        result.assistant_ref == interrupted.assistant_ref
+        for result in results
+    )
+    final = runtime.inspect_turn_execution(
+        session_id=session_id,
+        turn_index=turn_index,
+        user_input=user_input,
+        occurred_at=occurred_at,
+    )
+    assert final.state == "completed"
+    assert final.assistant_ref == interrupted.assistant_ref
+    assert model_calls == []
+    assistant_rows = [
+        payload
+        for payload in store.list_payloads()
+        if payload.get("object_type") == ObjectType.OBSERVATION.value
+        and payload.get("object_id") == committed.assistant_observation_id
+    ]
+    assert len(assistant_rows) == 1
+
