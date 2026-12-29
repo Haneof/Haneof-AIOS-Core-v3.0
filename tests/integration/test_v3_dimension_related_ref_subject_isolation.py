@@ -82,6 +82,27 @@ def test_dimension_transition_rejects_cross_subject_related_dimension_atomically
         _proposal(evidence_a, "dim:synthetic_related_owner_a"),
         proposed_at=NOW,
     )
+    # MERGED is legal only from an active dimension; advance A through the
+    # real state machine so the negative case reaches the related-owner guard.
+    trial_a = service_a.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=target_a.dimension_id, revision=1),
+            new_lifecycle=DimensionLifecycle.TRIAL,
+            reason="Synthetic test: enter trial before merge attempt.",
+            evidence_refs=(ObjectRef(object_id=evidence_a.object_id, revision=1),),
+        ),
+        changed_at=NOW + timedelta(seconds=1),
+    )
+    active_a = service_a.transition(
+        DimensionTransitionRequest(
+            dimension_ref=ObjectRef(object_id=target_a.dimension_id, revision=trial_a.new_revision),
+            new_lifecycle=DimensionLifecycle.ACTIVE,
+            reason="Synthetic test: activate before merge attempt.",
+            evidence_refs=(ObjectRef(object_id=evidence_a.object_id, revision=1),),
+        ),
+        changed_at=NOW + timedelta(seconds=2),
+    )
+    assert active_a.new_lifecycle == DimensionLifecycle.ACTIVE.value
     related_b = service_b.propose(
         _proposal(evidence_b, "dim:synthetic_related_owner_b"),
         proposed_at=NOW,
@@ -101,7 +122,7 @@ def test_dimension_transition_rejects_cross_subject_related_dimension_atomically
             DimensionTransitionRequest(
                 dimension_ref=ObjectRef(
                     object_id=target_a.dimension_id,
-                    revision=1,
+                    revision=active_a.new_revision,
                 ),
                 new_lifecycle=DimensionLifecycle.MERGED,
                 reason="Synthetic merge attempt must not attach another owner's dimension.",
@@ -114,7 +135,8 @@ def test_dimension_transition_rejects_cross_subject_related_dimension_atomically
         )
 
     assert store.current_world_revision() == before_world_revision
-    assert store.get_payload(target_a.dimension_id)["revision"] == 1
+    assert store.get_payload(target_a.dimension_id)["revision"] == active_a.new_revision
+    assert store.get_payload(target_a.dimension_id)["lifecycle"] == DimensionLifecycle.ACTIVE.value
     assert store.get_payload(related_b.dimension_id)["revision"] == 1
     assert store.get_payload(target_a.dimension_id)["metadata"].get("lifecycle_history", []) == []
     assert {
