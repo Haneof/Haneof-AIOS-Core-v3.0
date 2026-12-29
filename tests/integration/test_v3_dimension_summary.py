@@ -6163,3 +6163,63 @@ def test_synthetic_scheduler_isolates_two_ai_self_owners_during_nested_stale_rec
         latest_week_user_1,
         as_of=read_cutoff,
     ) is False
+
+
+def test_summary_publication_lease_rejects_owner_snapshot_reconciliation(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    reconciled = {"count": 0}
+
+    def reconcile_owner_snapshot():
+        reconciled["count"] += 1
+        # Synthetic owner-local state advances the World revision but lies
+        # outside the Summary's selected day. The source set itself is stable.
+        outside_window = Observation(
+            object_id="obs_summary_guard_reconciliation_outside_window",
+            subject_id="user_1",
+            occurred=TemporalExtent.point(DAY - timedelta(days=1)),
+            learned_at=DAY - timedelta(days=1),
+            recorded_at=DAY - timedelta(days=1),
+            created_by="synthetic-summary-publication-lease-test",
+            source_kind="test_external",
+            modality="text",
+            value="synthetic owner snapshot reconciliation",
+            metadata={"dimension": INTERACTION_DIMENSION},
+        )
+        store.commit(
+            [outside_window],
+            OperationRequest(
+                operation_name="test.summary_snapshot_guard.reconcile",
+                expected_world_revision=store.current_world_revision(),
+                reason="advance synthetic owner-local snapshot before Summary publication",
+                idempotency_key="summary-snapshot-guard-reconcile",
+                source_class=SourceClass.MAINTENANCE,
+            ),
+        )
+
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        source_snapshot_guard=reconcile_owner_snapshot,
+    )
+    prepared = _summary_window(service)
+    original_refs = {(item.object_id, item.revision) for item in prepared.sources}
+
+    with pytest.raises(StoreError):
+        service.commit(
+            prepared,
+            content="synthetic Summary must not publish across owner snapshot reconciliation",
+            generated_at=DAY + timedelta(days=1),
+        )
+
+    assert reconciled["count"] == 1
+    assert {
+        (item.object_id, item.revision)
+        for item in service.prepare(
+            dimension=INTERACTION_DIMENSION,
+            granularity="day",
+            window_start=DAY,
+            window_end=WINDOW_END,
+        ).sources
+    } == original_refs
+    assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+    assert store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1") == []
