@@ -69,14 +69,9 @@ class DimensionCurveTracker:
 
     def _validate_dimension_ref(self, ref: ObjectRef) -> dict:
         """Validate referenced dimension exists and adheres to Constitution Ch.7 Art.23."""
-        if ref.revision is None or ref.revision < 1:
-            raise ValueError("dimension_ref requires pinned ObjectRef revision >= 1")
-        payload = self.store.get_payload(ref.object_id, revision=ref.revision)
-        if str(payload.get("subject_id") or "") != self.subject_id:
-            raise ValueError(f"{ref.object_id} crosses runtime subject scope")
-
+        payload = self._load_pinned_subject_ref(ref, label="dimension_ref")
         obj_type = str(payload.get("object_type") or "")
-        # Constitution Chapter 7 Article 23: strictly forbid raw sensor data as derivative basis
+        # Preserve the constitution-specific rejection for raw measurements.
         if obj_type in {
             ObjectType.OBSERVATION.value,
             "observation",
@@ -85,6 +80,33 @@ class DimensionCurveTracker:
         }:
             raise ValueError(
                 "Constitution Ch.7 Art.23 violation: derivatives strictly forbidden on raw sensor layer"
+            )
+        if obj_type != ObjectType.DIMENSION_DEFINITION.value:
+            raise ValueError("dimension_ref must reference a DimensionDefinition")
+        return payload
+
+    def _load_pinned_subject_ref(self, ref: ObjectRef, *, label: str) -> dict:
+        """Load one exact revision and enforce the runtime's subject boundary."""
+        if ref.revision is None or ref.revision < 1:
+            raise ValueError(f"{label} requires pinned ObjectRef revision >= 1")
+        payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+        if str(payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError(f"{label} crosses runtime subject scope")
+        return payload
+
+    def _validate_typed_ref(
+        self,
+        ref: ObjectRef,
+        *,
+        label: str,
+        expected_type: ObjectType,
+    ) -> dict:
+        """Require an exact, pinned, same-subject reference of the declared type."""
+        payload = self._load_pinned_subject_ref(ref, label=label)
+        actual_type = str(payload.get("object_type") or "")
+        if actual_type != expected_type.value:
+            raise ValueError(
+                f"{label} must reference {expected_type.value}; got {actual_type or 'UNKNOWN'}"
             )
         return payload
 
@@ -119,6 +141,25 @@ class DimensionCurveTracker:
         points.sort(key=lambda p: p.point_time, reverse=not ascending)
         return points[:limit]
 
+    def _query_latest_points(
+        self,
+        dimension_id: str,
+        *,
+        limit: int = 500,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[DimensionCurvePoint]:
+        """Return the newest bounded points in chronological order for internal analysis."""
+        points = self.query_points(
+            dimension_id,
+            start_time=start_time,
+            end_time=end_time,
+            ascending=False,
+            limit=limit,
+        )
+        points.reverse()
+        return points
+
     def record_point(
         self,
         *,
@@ -140,17 +181,24 @@ class DimensionCurveTracker:
         dim_payload = self._validate_dimension_ref(dimension_ref)
 
         if source_summary_ref is not None:
-            if source_summary_ref.revision is None or source_summary_ref.revision < 1:
-                raise ValueError("source_summary_ref requires pinned revision")
-            self.store.get_payload(source_summary_ref.object_id, revision=source_summary_ref.revision)
+            self._validate_typed_ref(
+                source_summary_ref,
+                label="source_summary_ref",
+                expected_type=ObjectType.SUMMARY,
+            )
 
         if source_evidence_set_ref is not None:
-            if source_evidence_set_ref.revision is None or source_evidence_set_ref.revision < 1:
-                raise ValueError("source_evidence_set_ref requires pinned revision")
-            self.store.get_payload(source_evidence_set_ref.object_id, revision=source_evidence_set_ref.revision)
+            self._validate_typed_ref(
+                source_evidence_set_ref,
+                label="source_evidence_set_ref",
+                expected_type=ObjectType.EVIDENCE_SET,
+            )
 
-        # Historical points for calculating derivatives
-        existing_points = self.query_points(dimension_ref.object_id, ascending=True)
+        # Derivatives and anomaly checks must see the newest bounded prior history.
+        existing_points = self._query_latest_points(
+            dimension_ref.object_id,
+            end_time=pt,
+        )
 
         prev_point: DimensionCurvePoint | None = None
         for p in reversed(existing_points):
@@ -261,7 +309,7 @@ class DimensionCurveTracker:
         curvature_threshold: float = 0.3,
     ) -> list[InflectionEvent]:
         """Detect trajectory inflection points (peaks, troughs, rapid acceleration flips)."""
-        points = self.query_points(dimension_id, ascending=True)
+        points = self._query_latest_points(dimension_id)
         if len(points) < min_points:
             return []
 
@@ -336,7 +384,7 @@ class DimensionCurveTracker:
         velocity_threshold: float = -0.2,
     ) -> dict:
         """Evaluate cognitive health and energetic exhaustion (Burnout) risk."""
-        points = self.query_points(dimension_id, ascending=True)
+        points = self._query_latest_points(dimension_id)
         if len(points) < consecutive_declines:
             return {
                 "burnout_detected": False,
