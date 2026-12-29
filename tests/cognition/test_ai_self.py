@@ -2010,6 +2010,92 @@ def test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_rest
     assert all(item.metadata.get("ai_self_owner_id") == "user_1" for item in points_a)
     assert all(item.metadata.get("ai_self_owner_id") == "user_2" for item in points_b)
 
+    # Persist one terminal transition per owner, then reconstruct both trackers.
+    # Exact replay remains available to the owner and is never a cross-owner capability.
+    fulfilled_description = "synthetic_test_only fulfilled Promise is owner-private after restart"
+    cancelled_description = "synthetic_test_only cancelled Promise is owner-private after restart"
+    fulfilled_note = "synthetic_test_only user_1 fulfilment note"
+    cancellation_reason = "synthetic_test_only user_2 cancellation reason"
+    fulfilled_at = event_at + timedelta(minutes=3)
+    cancelled_at = event_at + timedelta(minutes=4)
+    fulfilled_owner_a = restarted_a.record_promise(
+        description=fulfilled_description,
+        committed_at=fulfilled_at - timedelta(minutes=1),
+    )
+    cancelled_owner_b = restarted_b.record_promise(
+        description=cancelled_description,
+        committed_at=cancelled_at - timedelta(minutes=1),
+    )
+    fulfilled_receipt = restarted_a.fulfill_promise(
+        promise_id=fulfilled_owner_a.promise_id,
+        fulfilment_note=fulfilled_note,
+        fulfilled_at=fulfilled_at,
+    )
+    cancelled_receipt = restarted_b.cancel_promise(
+        promise_id=cancelled_owner_b.promise_id,
+        cancellation_reason=cancellation_reason,
+        cancelled_at=cancelled_at,
+    )
+    assert fulfilled_receipt.revision == 2
+    assert cancelled_receipt.revision == 2
+
+    final_a = AISelfMindTracker(
+        store=SQLiteWorldStore(store.db_path),
+        user_subject_id="user_1",
+    )
+    final_b = AISelfMindTracker(
+        store=SQLiteWorldStore(store.db_path),
+        user_subject_id="user_2",
+    )
+    world_revision_before_replays = final_a.store.current_world_revision()
+
+    owner_a_replay = final_a.fulfill_promise(
+        promise_id=fulfilled_owner_a.promise_id,
+        fulfilment_note=fulfilled_note,
+        fulfilled_at=fulfilled_at,
+    )
+    owner_b_replay = final_b.cancel_promise(
+        promise_id=cancelled_owner_b.promise_id,
+        cancellation_reason=cancellation_reason,
+        cancelled_at=cancelled_at,
+    )
+    assert owner_a_replay.revision == fulfilled_receipt.revision
+    assert owner_a_replay.status is PromiseStatus.FULFILLED
+    assert owner_b_replay.revision == cancelled_receipt.revision
+    assert owner_b_replay.status is PromiseStatus.CANCELLED
+
+    # A reconstructed foreign tracker cannot use an exact replay or start
+    # either lifecycle transition against the other owner's Promise.
+    with pytest.raises(ValueError):
+        final_b.fulfill_promise(
+            promise_id=fulfilled_owner_a.promise_id,
+            fulfilment_note=fulfilled_note,
+            fulfilled_at=fulfilled_at,
+        )
+    with pytest.raises(ValueError):
+        final_b.cancel_promise(
+            promise_id=fulfilled_owner_a.promise_id,
+            cancellation_reason="synthetic_test_only foreign cancellation",
+            cancelled_at=cancelled_at,
+        )
+    with pytest.raises(ValueError):
+        final_a.cancel_promise(
+            promise_id=cancelled_owner_b.promise_id,
+            cancellation_reason=cancellation_reason,
+            cancelled_at=cancelled_at,
+        )
+    with pytest.raises(ValueError):
+        final_a.fulfill_promise(
+            promise_id=cancelled_owner_b.promise_id,
+            fulfilment_note="synthetic_test_only foreign fulfilment",
+            fulfilled_at=fulfilled_at,
+        )
+
+    assert final_a.store.current_world_revision() == world_revision_before_replays
+    assert final_a.store.get_payload(fulfilled_owner_a.promise_id)["revision"] == 2
+    assert final_b.store.get_payload(cancelled_owner_b.promise_id)["revision"] == 2
+    assert final_a.store.get_payload(fulfilled_owner_a.promise_id)["metadata"]["promise_status"] == PromiseStatus.FULFILLED.value
+    assert final_b.store.get_payload(cancelled_owner_b.promise_id)["metadata"]["promise_status"] == PromiseStatus.CANCELLED.value
 
 def test_legacy_unowned_ai_self_promise_is_visible_only_to_user_1(tmp_path):
     store = SQLiteWorldStore(tmp_path / "legacy-ai-self-promise.sqlite")
