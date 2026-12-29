@@ -904,6 +904,10 @@ class WorldSearchIndex:
         if annotation is not None:
             if object_type != "reinterpretation":
                 return PromptCardCheck(ok=False, reason="type_mismatch")
+            # Annotation rows are projection-only and are always indexed at revision 1.
+            # Enforce that canonical revision just as strictly as a World object revision.
+            if revision != 1:
+                return PromptCardCheck(ok=False, reason="superseded_revision")
             created_at = annotation["created_at"]
             if cutoff is not None:
                 if not isinstance(created_at, str) or not created_at.strip():
