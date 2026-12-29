@@ -48,7 +48,8 @@
     "PM-AI-SELF-SHARED-OBSERVATION-GAP-CLOSURE-001",
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001",
     "PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001",
-    "PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001"
+    "PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001",
+    "PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -129,6 +130,14 @@
       "governance/baseline.json",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "tests/cognition/test_ai_self.py"
+    ],
+    "PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tools/governance/check_fixture_diff_scope.py",
+      "tests/unit/test_fixture_diff_scope.py",
+      ".github/workflows/c15-rcc-fixture.yml",
+      ".github/workflows/c14-semantic-repair-fixture.yml"
     ]
   }
 }

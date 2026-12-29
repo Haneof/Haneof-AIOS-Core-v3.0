@@ -1,3 +1,23 @@
+## 2026-12-29 — PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001 FIXTURE-ONLY DIFF GUARD SCOPE ISOLATION
+
+- **Status:** REGISTERED / CI GUARD ROOT-CAUSE FIX / SYNTHETIC-ONLY.
+- **Observed root cause:** C14/C15 fixture workflows are triggered by the shared task-board/checkpoint paths, but their final "zero Core diff" assertions run unconditionally. A non-fixture feature PR that legitimately edits `src/aios_core/**` is therefore rejected by a sealed-fixture-only invariant. Exact historical job logs for #465 head `c9213bd52a7a12aa5cbd382ae8d69a212dd290b4` show C14/C15 Python/mechanical steps succeed and the final unconditional Core-diff assertion fails.
+- **Required behavior:** apply each fixture-only diff invariant only when the PR actually changes that workflow's own fixture path. For C15, a changed `reviews/internal_habitation/c15-rcc/v1/**` file activates the "no src/aios_core/**" rule. For C14, a changed `reviews/internal_habitation/c14-resident/semantic-repair-v1/**` file activates both "no src/aios_core/**" and "no frozen c14-resident/v2/**" rules. Non-fixture PRs may change Core and governance/taskboard files without being rejected by these fixture-only invariants.
+- **Fail-closed behavior:** if changed-path input is missing/empty, guard evaluation fails with a distinct nonzero code; if a fixture path is changed together with any protected path, fail. Do not weaken the invariant for actual fixture PRs.
+- **Exact scope:**
+  - `governance/baseline.json`
+  - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`
+  - `tools/governance/check_fixture_diff_scope.py`
+  - `tests/unit/test_fixture_diff_scope.py`
+  - `.github/workflows/c15-rcc-fixture.yml`
+  - `.github/workflows/c14-semantic-repair-fixture.yml`
+- **Tests:** synthetic path-list tests for non-fixture Core changes (skip), valid C15/C14 fixture-only changes (pass), C15 fixture+Core (fail), C14 fixture+Core (fail), C14 fixture+frozen-v2 (fail), and empty input (fail-closed).
+- **Explicit exclusions:** no change to fixture files, fixture hashes, C14/C15 historical evidence, Core production code, task meanings/status, any other workflow, PR base/draft/status, main, pinned_sha, existing baseline entries, or secret_allowlist. Do not modify #465 or #449. No real credentials/data, paid service, public comments, reviewers, merge, or force push.
+- **Required trailer:** `Authorized-Task: PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001`.
+- **Acceptance:** exact-head C14/C15 jobs must execute and report SUCCESS on both a non-fixture Core PR and the actual relevant fixture validation path. Queued/skipped/no-run is NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001 PROMISE FULFILMENT SELF-LINEAGE ADMISSION
 
 - **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC-ONLY.
