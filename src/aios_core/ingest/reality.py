@@ -2193,48 +2193,51 @@ class RealityIngestService:
             reused += 1
 
         world_revision = int(self.store.current_world_revision())
-        if new_objects:
-            batch_digest = _digest_payload(
-                {
-                    "subject_id": self.subject_id,
-                    "adapter": adapter_identity,
-                    "series_id": series_id,
-                    "unit": unit,
-                    "policy": policy_payload,
-                    "samples": [sample_identity(item) for item in ordered],
-                }
-            )
-            operation_id = _stable_id(
-                "op_numeric_series",
-                self.subject_id,
-                spec.adapter_id,
-                series_id,
-            )
-            result = self.store.commit(
-                new_objects,
-                OperationRequest(
-                    operation_id=operation_id,
-                    operation_name="ingest.reality.numeric_series",
-                    arguments={
-                        "subject_id": self.subject_id,
-                        "adapter_id": spec.adapter_id,
-                        "series_id": series_id,
-                        "batch_digest": batch_digest,
-                        "input_sample_count": len(ordered),
-                        "segment_count": len(segment_ids),
-                        "change_count": len(change_ids),
-                    },
-                    expected_world_revision=self._expected_revision_for_retry(
-                        operation_id
-                    ),
-                    reason=(
-                        "mechanically compress numeric source stream without "
-                        "semantic interpretation"
-                    ),
-                    idempotency_key=f"numeric-series:{operation_id}",
-                    source_class=spec.source_class,
-                ),
-            )
+        batch_digest = _digest_payload(
+            {
+                "subject_id": self.subject_id,
+                "adapter": adapter_identity,
+                "series_id": series_id,
+                "unit": unit,
+                "policy": policy_payload,
+                "samples": [sample_identity(item) for item in ordered],
+            }
+        )
+        operation_id = _stable_id(
+            "op_numeric_series",
+            self.subject_id,
+            spec.adapter_id,
+            series_id,
+        )
+        operation = OperationRequest(
+            operation_id=operation_id,
+            operation_name="ingest.reality.numeric_series",
+            arguments={
+                "subject_id": self.subject_id,
+                "adapter_id": spec.adapter_id,
+                "series_id": series_id,
+                "batch_digest": batch_digest,
+                "input_sample_count": len(ordered),
+                "segment_count": len(segment_ids),
+                "change_count": len(change_ids),
+            },
+            expected_world_revision=self._expected_revision_for_retry(
+                operation_id
+            ),
+            reason=(
+                "mechanically compress numeric source stream without "
+                "semantic interpretation"
+            ),
+            idempotency_key=f"numeric-series:{operation_id}",
+            source_class=spec.source_class,
+        )
+        replay = self.store.replay_exact_operation(operation)
+        if replay is not None:
+            # Restore the original durable operation receipt even when every
+            # deterministic output object already exists after SQLite restart.
+            world_revision = replay.world_revision
+        elif new_objects:
+            result = self.store.commit(new_objects, operation)
             world_revision = result.world_revision
 
         self._catch_up()
