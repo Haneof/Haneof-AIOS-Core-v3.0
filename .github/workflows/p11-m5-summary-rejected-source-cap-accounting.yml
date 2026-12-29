@@ -1,0 +1,31 @@
+name: p11-m5-summary-rejected-source-cap-accounting
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_REJECTED_SOURCE_DOES_NOT_CONSUME_SUMMARY_CAP_001.md"
+      - "tests/integration/test_v3_summary_rejected_source_cap_accounting.py"
+      - ".github/workflows/p11-m5-summary-rejected-source-cap-accounting.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_REJECTED_SOURCE_DOES_NOT_CONSUME_SUMMARY_CAP_001.md"
+      - "tests/integration/test_v3_summary_rejected_source_cap_accounting.py"
+      - ".github/workflows/p11-m5-summary-rejected-source-cap-accounting.yml"
+
+jobs:
+  summary-rejected-source-cap-accounting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify rejected candidates do not consume Summary source cap
+        run: pytest -q tests/integration/test_v3_summary_rejected_source_cap_accounting.py
