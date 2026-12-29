@@ -296,3 +296,72 @@ def test_extractor_cannot_revise_an_unsupplied_claim(tmp_path: Path) -> None:
         "ValueError: T2' target is not a supplied current user Claim"
     )
     assert runtime.ai_world.current(limit=20) == ()
+
+
+def test_extractor_receives_topic_relevant_prior_user_observations(tmp_path: Path, monkeypatch) -> None:
+    from aios_core.contracts.enums import ObjectType
+    from aios_core.ingest.conversation import INTERACTION_DIMENSION
+    from aios_core.recommendation.proactive import MemoryCard, RecommendationBundle
+    from aios_core.runtime import turn_runtime as turn_runtime_module
+
+    seen: dict = {}
+
+    def extractor(
+        user_input: str,
+        assistant_text: str,
+        *,
+        current_claims=(),
+        recent_evidence=(),
+    ):
+        seen["recent_evidence"] = list(recent_evidence)
+        return []
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    first_time = datetime(2026, 10, 26, 7, 0, tzinfo=timezone.utc)
+    first = runtime.run_turn(
+        session_id="s_habit_a",
+        turn_index=1,
+        user_input="我工作日早上通常会喝一杯无糖豆浆。",
+        occurred_at=first_time,
+    )
+    user_observation_id = first.conversation_commit.user_observation_id
+
+    def fake_recommend(self, **kwargs):
+        return RecommendationBundle(
+            current_topic="工作日早上的饮品习惯",
+            topic_gate_open=True,
+            world_revision=runtime.store.current_world_revision(),
+            index_watermark=runtime.index.watermark(),
+            cards=(
+                MemoryCard(
+                    object_id=user_observation_id,
+                    revision=1,
+                    object_type=ObjectType.OBSERVATION.value,
+                    dimension=INTERACTION_DIMENSION,
+                    excerpt="我工作日早上通常会喝一杯无糖豆浆。",
+                    retrieval_score=5,
+                ),
+            ),
+            reason="test_topic_relevant_observation",
+        )
+
+    monkeypatch.setattr(
+        turn_runtime_module.ProactiveMemoryRecommender,
+        "recommend",
+        fake_recommend,
+    )
+    runtime.run_turn(
+        session_id="s_habit_b",
+        turn_index=1,
+        user_input="今天早上还是喝了无糖豆浆。",
+        occurred_at=first_time.replace(day=27),
+    )
+
+    assert seen["recent_evidence"] == [
+        {
+            "object_id": user_observation_id,
+            "revision": 1,
+            "occurred_at": first_time.isoformat(),
+            "value": "我工作日早上通常会喝一杯无糖豆浆。",
+        }
+    ]
