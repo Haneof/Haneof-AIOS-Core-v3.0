@@ -2840,3 +2840,5 @@ Canonical scope:
 `governance/C14_RES_B_CONVERSATION_INGEST_PREFLIGHT_2026-09-21.md`
 
 No Core change and no Resident-B semantics are allowed in that preflight.
+
+<!-- temporary checkpoint-only workflow trigger probe; no implementation or evidence change -->
