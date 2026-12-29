@@ -1,0 +1,16 @@
+# PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-001
+
+- Date: 2026-12-30
+- Workstream: M5 — per-dimension Summary retrieval precision and index-rebuild correctness
+- Status: REGISTERED / exact-hit search regression
+- Related PR: #463
+- Constitutional basis: `docs/constitution/AIOS_v3.0_Dimension_Summary_Constitution.md` §§I, III, V, VI require dimension-specific time summaries, pinned source provenance and separation of single-dimension summaries from cross-dimension projection. `docs/constitution/AIOS_v3.0_All_Dimensions_World_Projection_Constitution.md` §II requires each dimension to form its own Summary before multi-dimension observation.
+- Verified test-quality gap: the immediately preceding new M5 test `test_v3_summary_multi_dimension_isolation_restart.py` currently ends its index check with `len(index3.recall_candidates(...).hits) >= 0`, which is tautological and proves neither a hit nor correct dimension/revision retrieval. This task closes that verification gap with exact, dimension-distinguishing queries. It does not edit or replace the prior file.
+- Required regression: seed two synthetic same-owner Observations on two separate dimensions, publish their independent annual Summary objects, close/reopen SQLite and rebuild WorldSearchIndex. Each summary handler result must contain distinct search terms associated with only its own dimension. Search separately for each term set using the Summary object type filter.
+- Required assertions: each query must return the expected Summary object_id at its exact current revision; the payload must have the expected dimension and owner; the other dimension's Summary object_id must be absent from that query's results. Both Summary payloads must remain CURRENT and cite only their own dimension's exact Observation revision. A no-change fresh-process scheduler retry must not create new Summary revisions. Assert nonempty actual hits; no non-negative-count placeholder assertions.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_summary_multi_dimension_search_precision.py`; new `.github/workflows/p11-m5-multi-dimension-summary-search-precision.yml`. No production edits and no edits to the prior M5 isolation test. Any production defect found requires a separate narrow registration before implementation.
+- Fixture policy: synthetic owner, dimensions, Observations and Summary content only; fixed UTC window; temporary SQLite; local index rebuild; no real user data, network/provider/model calls, credentials or paid services.
+- Acceptance: dedicated workflow executes this named test on exact PR head and reaches terminal SUCCESS. Queued, skipped, cancelled, absent or in-progress remains NOT VERIFIED. Presence of source or workflow file is not execution evidence.
+- Semantic exclusions: no publication lease/replay/idempotency policy, Promise lineage, EventAnchor participant semantics, historical cognition cutoff, cross-dimension causal semantics, or ALL_DIMENSIONS registration/parent semantics.
+- Guardrails: do not edit `governance/baseline.json`, existing baseline rows, `pinned_sha`, or `secret_allowlist`; no main/base writes, force push, PR metadata/body edits, public comments, reviewer requests, merge, credentials or paid services.
+- Required trailer on test/workflow commits: `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-001`.
