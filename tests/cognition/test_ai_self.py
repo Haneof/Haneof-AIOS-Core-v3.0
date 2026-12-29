@@ -1628,6 +1628,111 @@ def test_promise_self_lineage_does_not_revive_excluded_history_or_external_sourc
     ) is False
 
 
+
+
+def test_fulfilled_promise_self_lineage_does_not_revive_excluded_history_or_sources(tmp_path):
+    now = datetime.now(timezone.utc)
+    store = SQLiteWorldStore(tmp_path / "synthetic-fulfilled-promise-lineage.sqlite")
+    source = Observation(
+        object_id="obs_synthetic_fulfilled_promise_external_source",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic_test_only:fulfilled_promise_lineage",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only external source for fulfilled Promise lineage",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [source],
+        OperationRequest(
+            operation_name="test.seed_fulfilled_promise_lineage_source",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic external source for fulfilled Promise lineage",
+            idempotency_key="test:fulfilled-promise-lineage-source",
+            source_class=SourceClass.USER,
+        ),
+    )
+    evidence = EvidenceSet(
+        object_id="evset_synthetic_fulfilled_promise_lineage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(now),
+        learned_at=now,
+        recorded_at=now,
+        created_by="synthetic_test_only:fulfilled_promise_lineage",
+        purpose="Synthetic external provenance for fulfilled Promise lineage",
+        knowledge_window=KnowledgeWindow(
+            knowledge_cutoff=now,
+            world_revision=store.current_world_revision(),
+        ),
+        member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
+        selection_method="synthetic_test_only.fulfilled_promise_lineage.v1",
+        metadata={"synthetic_test_only": True},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed_fulfilled_promise_lineage_evidence",
+            expected_world_revision=store.current_world_revision(),
+            reason="persist synthetic pinned external evidence",
+            idempotency_key="test:fulfilled-promise-lineage-evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    promise = tracker.record_promise(
+        description="synthetic_test_only fulfilled Promise lineage admission control",
+        context_evidence_refs=(ObjectRef(object_id=evidence.object_id, revision=1),),
+        committed_at=now,
+    )
+    fulfilled = tracker.fulfill_promise(
+        promise_id=promise.promise_id,
+        fulfilment_note="synthetic_test_only fulfilled with pinned evidence",
+        fulfilled_at=now + timedelta(seconds=2),
+    )
+    assert fulfilled.revision == 2
+
+    current_payload = store.get_payload(promise.promise_id)
+    admission = tracker.source_admission
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is True
+
+    # The fulfilled revision must pin the exact prior Promise revision.
+    assert {
+        (ref.object_id, ref.revision) for ref in current_payload["source_refs"]
+    } >= {
+        (promise.promise_id, 1),
+        (evidence.object_id, 1),
+    }
+
+    # The same-object history exception cannot revive a garbage-excluded prior
+    # Promise revision.
+    admission._excluded = frozenset(
+        {*admission._excluded, (promise.promise_id, promise.revision)}
+    )
+    admission._claim_exclusion_cache.clear()
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is False
+
+    # Nor may self-lineage launder an excluded external Observation through
+    # the pinned EvidenceSet.
+    admission._excluded = frozenset({(source.object_id, source.revision)})
+    admission._claim_exclusion_cache.clear()
+    admission._evidence_exclusion_cache.clear()
+    assert admission.is_admitted(
+        promise.promise_id,
+        ObjectType.CLAIM.value,
+        current_payload,
+    ) is False
+
 def test_pinned_promise_context_admission_uses_its_historical_knowledge_cutoff(tmp_path):
     db = tmp_path / "ai-self-context-asof.sqlite"
     store = SQLiteWorldStore(db)
