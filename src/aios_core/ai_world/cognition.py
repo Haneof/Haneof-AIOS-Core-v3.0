@@ -293,9 +293,6 @@ class AIWorldCognitionService:
                         counter_refs_collected.append(
                             {"object_id": c_id, "revision": c_rev}
                         )
-            except Exception:
-                pass
-
         counter_evidence_summary = {
             "count": len(counter_refs_collected),
             "counter_evidence_set_refs": counter_set_ids,
