@@ -32,7 +32,8 @@
     "PM-P16-RATE-LIMITER-ISOLATION-TEST-DETERMINISM-001",
     "PM-SECURITY-ENV-ONLY-PROVIDER-CREDENTIALS-001",
     "PM-P16-PROVIDER-ERROR-ARTIFACT-REDACTION-001",
-    "PM-P16-WORLD-BACKUP-VAULT-EXCLUSION-001"
+    "PM-P16-WORLD-BACKUP-VAULT-EXCLUSION-001",
+    "PM-P16-NATURAL-LIFE-FACT-COVERAGE-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -56,6 +57,7 @@
   "secret_allowlist": [],
   "require_trailer": true,
   "notes": [
+    "2026-12-29 PM registers PM-P16-NATURAL-LIFE-FACT-COVERAGE-001 on a dependent branch based on the exact P16 credential-isolation candidate. Scope: extend the built-in T2' provider extractor for object locations, repeated habits/routines, and explicit exact-target Claim revision using bounded current Claims. Reminder/task expiry and dictated credential enrollment remain separate gaps. No pin change; independent review and PR #449 integration required.",
     "pinned_sha 是 PM 裁决过的唯一可信实现基线。",
     "推进新窗口时必须由 PM 更新 task_id 与 pinned_sha。",
     "allowed_paths 内变更无需 trailer（治理/文档类）。",
