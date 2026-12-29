@@ -470,17 +470,97 @@ class GarbageSourceAdmission:
                     for ref in evidence.member_refs
                     if ref.revision is not None
                 }
-                if (
-                    declared_refs != declared_member_refs
-                    or declared_refs != set(confirmed_records)
-                    or evidence.support_refs
-                ):
+                if declared_refs != declared_member_refs or evidence.support_refs:
                     raise ValueError(
                         "confirmed garbage counter evidence differs from the reviewed source refs"
                     )
                 if durable_refs != declared_refs:
                     raise ValueError(
                         "durable garbage source evidence dependencies are incomplete"
+                    )
+
+                # Retraction evidence pins the second-pass confirmation EvidenceSet,
+                # not the original Observations directly. Resolve that explicit
+                # two-hop chain and compare its members with the reviewed candidate.
+                resolved_records: set[tuple[str, int]] = set()
+                for confirmation_id, confirmation_revision in declared_refs:
+                    confirmation_payload = self._read_payload_for_admission(
+                        confirmation_id,
+                        revision=confirmation_revision,
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                    if confirmation_payload is None:
+                        raise ValueError(
+                            "confirmed garbage second-pass confirmation is missing"
+                        )
+                    try:
+                        confirmation = EvidenceSet.model_validate(confirmation_payload)
+                    except Exception as exc:
+                        raise ValueError(
+                            "confirmed garbage second-pass confirmation is invalid"
+                        ) from exc
+                    marker = confirmation.metadata.get("cleaning_confirmation")
+                    expected_candidate = {
+                        "object_id": candidate_ref.object_id,
+                        "revision": candidate_ref.revision,
+                    }
+                    expected_claim = {
+                        "object_id": candidate.target_claim_ref.object_id,
+                        "revision": candidate.target_claim_ref.revision,
+                    }
+                    expected_records = [
+                        {"object_id": ref.object_id, "revision": ref.revision}
+                        for ref in candidate.record_refs
+                    ]
+                    if (
+                        confirmation.subject_id != subject_id
+                        or confirmation.selection_method != "validated_second_pass_confirmation_v1"
+                        or not isinstance(marker, dict)
+                        or marker.get("schema_version") != 1
+                        or marker.get("decision") != "confirm"
+                        or marker.get("candidate_ref") != expected_candidate
+                        or marker.get("claim_ref") != expected_claim
+                        or marker.get("record_refs") != expected_records
+                        or confirmation.context_refs != [
+                            ObjectRef.model_validate(expected_candidate),
+                            ObjectRef.model_validate(expected_claim),
+                        ]
+                        or [
+                            (ref.object_id, ref.revision)
+                            for ref in confirmation.member_refs
+                        ] != sorted(
+                            (ref.object_id, ref.revision)
+                            for ref in candidate.record_refs
+                        )
+                    ):
+                        raise ValueError(
+                            "confirmed garbage second-pass confirmation does not match reviewed source refs"
+                        )
+                    confirmation_edges = self._dependencies(
+                        subject_id=subject_id,
+                        dependency_type="evidence_set_contains_source",
+                        dependent_ref=ObjectRef(
+                            object_id=confirmation_id,
+                            revision=confirmation_revision,
+                        ),
+                        knowledge_cutoff=knowledge_cutoff,
+                    )
+                    confirmation_durable_refs = {
+                        (edge.dependency_ref.object_id, edge.dependency_ref.revision)
+                        for edge in confirmation_edges
+                    }
+                    if confirmation_durable_refs != {
+                        (ref.object_id, ref.revision)
+                        for ref in confirmation.member_refs
+                    }:
+                        raise ValueError(
+                            "confirmed garbage second-pass source dependencies are incomplete"
+                        )
+                    resolved_records.update(confirmation_durable_refs)
+
+                if resolved_records != set(confirmed_records):
+                    raise ValueError(
+                        "confirmed garbage counter evidence differs from the reviewed source refs"
                     )
                 # Garbage is an owner-scoped cognition decision. When an AI-Self
                 # Claim cites User dialogue as evidence, retracting that AI-Self Claim
