@@ -1873,9 +1873,28 @@ def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revisio
         ObjectType.OBSERVATION.value,
         store.get_payload(first.observation_id),
     )
+    retry_world_revision = store.current_world_revision()
+    replayed_withdrawal = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_withdrawal_1",
+        external_revision="1",
+        withdrawn_at=NOW + timedelta(minutes=3),
+        reason="synthetic_test_only adapter source was withdrawn upstream",
+    )
+    assert replayed_withdrawal.idempotent_replay is True
+    assert replayed_withdrawal.world_revision == result.world_revision
+    assert store.current_world_revision() == retry_world_revision
+    with pytest.raises(ValueError, match="exactly one active current revision"):
+        service.withdraw_record(
+            spec,
+            external_record_id="synthetic_test_only_withdrawal_1",
+            external_revision="1",
+            withdrawn_at=NOW + timedelta(minutes=4),
+            reason="synthetic_test_only changed withdrawal request must not rewrite history",
+        )
+    assert store.get_payload(first.observation_id)["metadata"]["source_lifecycle"]["changed_at"] == (NOW + timedelta(minutes=3)).isoformat()
     notifications = []
     service.observation_listener = notifications.append
-    retry_world_revision = store.current_world_revision()
     replayed_withdrawn_source = service.ingest_record(spec, original_record)
     assert replayed_withdrawn_source.reused_existing is True
     assert replayed_withdrawn_source.observation_id == first.observation_id

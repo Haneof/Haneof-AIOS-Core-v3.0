@@ -966,11 +966,25 @@ class RealityIngestService:
                 ),
                 "reason": cleaned_reason,
             },
-            expected_world_revision=int(self.store.current_world_revision()),
+            expected_world_revision=self._expected_revision_for_retry(operation_id),
             reason=f"retire exact Reality source revision via {transition}",
             idempotency_key=f"reality-lifecycle:{operation_id}",
             source_class=spec.source_class,
         )
+        replay = self.store.replay_exact_operation(operation)
+        if replay is not None:
+            if (
+                not replay.idempotent_replay
+                or len(replay.object_refs) != len(objects)
+                or tuple(ref for ref, _revision in replay.object_refs)
+                != tuple(obj.object_id for obj in objects)
+            ):
+                raise SourceIdentityConflict(
+                    "exact source lifecycle retry did not replay its committed object set"
+                )
+            self._catch_up()
+            return replay, invalidation
+
         result = self.store.commit(objects, operation)
         self._catch_up()
         if replacement is not None:
