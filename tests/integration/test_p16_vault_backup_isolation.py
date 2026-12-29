@@ -5,7 +5,7 @@ import sqlite3
 from pathlib import Path
 
 from aios_core.headless.core import HeadlessConfig
-from aios_core.headless.recovery import backup_world, restore_world
+from aios_core.headless.recovery import backup_world, rebuild_index, restore_world
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 
@@ -125,6 +125,32 @@ def test_restore_never_deletes_existing_files_at_legacy_stage_or_sidecar_paths(t
     assert restored["status"] == "restore_completed"
     assert target.exists()
     assert restored["world_revision"] == SQLiteWorldStore(target).current_world_revision()
+    _assert_unrelated_vault_files_unchanged(
+        legacy_stage, expected_hash, wal, shm, expected_wal, expected_shm
+    )
+
+
+
+def test_rebuild_index_never_deletes_files_at_legacy_stage_or_sidecar_paths(tmp_path):
+    world = tmp_path / "user-data" / "world.sqlite"
+    config = HeadlessConfig(
+        world_path=world,
+        index_path=tmp_path / "indexes" / "search.sqlite",
+    )
+    world.parent.mkdir(parents=True, exist_ok=True)
+    SQLiteWorldStore(world)
+
+    config.index_path.parent.mkdir(parents=True, exist_ok=True)
+    # Before unique staging allocation, rebuild_index used index_path + ".rebuild.tmp".
+    legacy_stage = Path(str(config.index_path) + ".rebuild.tmp")
+    expected_hash = _create_synthetic_vault_file(legacy_stage)
+    wal, shm, expected_wal, expected_shm = _write_sidecar_sentinels(legacy_stage)
+
+    receipt = rebuild_index(config)
+
+    assert receipt["status"] == "index_rebuilt"
+    assert config.index_path.exists()
+    assert receipt["index_watermark"] == SQLiteWorldStore(world).current_world_revision()
     _assert_unrelated_vault_files_unchanged(
         legacy_stage, expected_hash, wal, shm, expected_wal, expected_shm
     )
