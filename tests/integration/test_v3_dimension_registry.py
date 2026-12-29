@@ -716,3 +716,116 @@ def test_synthetic_dimension_proposal_rejects_world_revision_advance_before_comm
     ):
         assert store.list_payloads(object_type=object_type) == []
 
+def test_synthetic_dimension_transition_rejects_peer_world_advance_atomically(tmp_path):
+    from aios_core.contracts.enums import ErrorCode, ObjectType
+    from aios_core.storage.sqlite_store import StoreError
+
+    store, index, evidence = _seed(tmp_path)
+    service = DimensionRegistryService(store=store, index=index)
+    target = service.propose(
+        _request(evidence).model_copy(
+            update={"dimension_key": "dim:synthetic_transition_world_cas"}
+        ),
+        proposed_at=NOW,
+    )
+    clean_ref = _seed_clean_observation(
+        store,
+        object_id="obs_synthetic_transition_world_cas_clean_evidence",
+    )
+    revision_before = int(store.current_world_revision())
+    definitions_before = {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION
+        )
+    }
+    evidence_sets_before = {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.EVIDENCE_SET
+        )
+    }
+    dependencies_before = {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.DEPENDENCY
+        )
+    }
+
+    peer_at = NOW + timedelta(minutes=15)
+    peer = Observation(
+        object_id="obs_synthetic_transition_world_cas_peer_write",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(peer_at),
+        learned_at=peer_at,
+        recorded_at=peer_at,
+        created_by="synthetic_test_only_dimension_transition_world_cas",
+        source_kind="synthetic_test_only",
+        modality="text",
+        value="synthetic_test_only peer write races dimension transition commit",
+        metadata={"dimension": "dim:synthetic_test_only_transition_world_cas"},
+    )
+    original_validate = service._validate_refs_exist
+    peer_written = False
+
+    def validate_then_commit_peer(refs, *, known_at):
+        nonlocal peer_written
+        original_validate(refs, known_at=known_at)
+        if not peer_written:
+            peer_written = True
+            store.commit(
+                [peer],
+                OperationRequest(
+                    operation_name="test.dimension_registry.peer_write_during_transition",
+                    expected_world_revision=int(store.current_world_revision()),
+                    reason="synthetic peer write after transition evidence validation",
+                    idempotency_key="test:dimension-registry:transition-world-cas-peer",
+                    source_class=SourceClass.USER,
+                ),
+            )
+
+    service._validate_refs_exist = validate_then_commit_peer
+    with pytest.raises(StoreError) as rejected:
+        service.transition(
+            DimensionTransitionRequest(
+                dimension_ref=ObjectRef(
+                    object_id=target.dimension_id,
+                    revision=1,
+                ),
+                new_lifecycle=DimensionLifecycle.TRIAL,
+                reason="synthetic_test_only transition CAS race",
+                evidence_refs=(clean_ref,),
+            ),
+            changed_at=NOW + timedelta(minutes=20),
+        )
+
+    assert peer_written is True
+    assert rejected.value.code is ErrorCode.VERSION_CONFLICT
+    assert store.current_world_revision() == revision_before + 1
+    assert store.get_payload(peer.object_id)["value"] == peer.value
+
+    # The peer commit is durable, but no part of the lifecycle transition graph
+    # may have been published when the captured World revision lost its CAS.
+    assert {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION
+        )
+    } == definitions_before
+    assert {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.EVIDENCE_SET
+        )
+    } == evidence_sets_before
+    assert {
+        item["object_id"]
+        for item in store.list_payloads(
+            object_type=ObjectType.DEPENDENCY
+        )
+    } == dependencies_before
+
+    unchanged_target = store.get_payload(target.dimension_id)
+    assert unchanged_target["revision"] == 1
+    assert unchanged_target["lifecycle"] == DimensionLifecycle.CANDIDATE.value
+
