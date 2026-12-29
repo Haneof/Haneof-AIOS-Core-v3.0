@@ -2745,3 +2745,15 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - Constraints: no main/base/pinned_sha changes, no merge, no CI trigger/cancel/rerun, no real credentials or personal data, no paid services, no #423 code reuse, and no #433 registration/execution.
 - Verification: exact-head CI must be terminal SUCCESS before any test group is called PASS; queued/in-progress is NOT RUN / NOT VERIFIED. Draft only; independent review required.
 - Commit trailer: Authorized-Task: PM-AI-SELF-SHARED-OBSERVATION-GAP-CLOSURE-001
+
+
+## 2026-12-29 — PM-MEMORY-VECTOR-SIDECAR-ACCEPTANCE-001
+
+- **Status:** REGISTERED / SYNTHETIC-ONLY / MEMORY-MAINLINE.
+- **Objective:** establish deterministic regression evidence for the rebuildable semantic vector sidecar used by M1/M6, without crossing into the separately governed keyword Search, turn wiring, Summary or integration surfaces.
+- **Contract under test:** the vector index is derived/rebuildable rather than authoritative World state; subject filtering occurs before Top-K truncation; only the latest object revision remains eligible; tombstones remove prior vectors; a changed embedding model requires rebuild rather than silently reusing incompatible vectors.
+- **Authorized implementation/test paths for this task:** `tests/unit/test_vector_index_projection.py`; `.github/workflows/world-index.yml`. Production changes outside these two paths require a new scope check before editing.
+- **Fixture policy:** synthetic World rows, synthetic subject IDs, deterministic in-memory embeddings; no network model downloads, provider credentials, real user data or paid services.
+- **Acceptance:** the focused unit test file must run successfully in the exact PR head CI; GitHub must report the matching workflow/check conclusion as SUCCESS. A missing, skipped, queued or in-progress run is NOT VERIFIED.
+- **Governance boundary:** do not change `governance/baseline.json`, `pinned_sha`, `secret_allowlist`, PR base/draft state, or any restricted Search/turn/Summary/integration path. Keep #463 Open/Draft and unmerged.
+- **Evidence sequencing note:** the initial focused test and workflow trigger wiring were committed immediately before this task-board registration under the explicit 2026-12-29 owner authorization. This registration governs any subsequent changes and acceptance work; it does not retroactively change that commit order.
