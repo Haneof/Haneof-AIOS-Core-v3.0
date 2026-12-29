@@ -12,9 +12,12 @@ import hashlib
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from typing import Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from aios_core.storage.idempotency import canonical_json_dumps
+
+if TYPE_CHECKING:  # pragma: no cover - optional dependency guard only
+    from aios_core.query.vector_index import WorldVectorIndex
 
 from .turn_execution import TurnExecutionStore
 
@@ -273,6 +276,8 @@ class FusedTurnRuntime:
         store: SQLiteWorldStore,
         index: WorldSearchIndex,
         model_handler: ModelHandler,
+        vector_index: "WorldVectorIndex | None" = None,
+        diffusion_enabled: bool = False,
         subject_id: str = "user_1",
         context_controller: ContextController | None = None,
         recommendation_limit: int = 5,
@@ -295,6 +300,20 @@ class FusedTurnRuntime:
             raise ValueError("max_round_summaries_per_turn must be >= 0")
         self.store = store
         self.index = index
+        # Step-1 hybrid recall (optimisation plan §5 step 1). None keeps the
+        # keyword-only path exactly as before; a provided index is only
+        # used on live turns whose knowledge cutoff is current (see
+        # run_turn) — historical views stay keyword-only.
+        self.vector_index = vector_index
+        # Step-2/3 diffusion enrichment (optimisation plan §5 steps 2–3).
+        # Off unless enabled: the traverser is a current-view projection
+        # built from the live store, so it is only used on live turns
+        # (same condition as the vector index). The traverser itself is
+        # built lazily and rebuilt whenever the world revision moves;
+        # see _get_diffusion_traverser.
+        self.diffusion_enabled = bool(diffusion_enabled)
+        self._diffusion_traverser: Any | None = None
+        self._diffusion_traverser_revision: int | None = None
         self.subject_id = subject_id.strip()
         self.ingestor = ConversationIngestor(store, subject_id=self.subject_id)
         self.turn_executions = TurnExecutionStore(store.db_path)
@@ -1802,6 +1821,55 @@ class FusedTurnRuntime:
         if effective is None:
             return self.store
         return _KnowledgeCutoffStoreView(self.store, effective)
+
+    @property
+    def diffusion_traverser(self) -> Any | None:
+        """The cached diffusion traverser, if one has been built (None
+        otherwise). Read-only: this never triggers a build, so status
+        reporting cannot pay the build cost."""
+        return self._diffusion_traverser
+
+    def _get_diffusion_traverser(self) -> Any | None:
+        """Step-2/3 traverser, cached and rebuilt on world-revision change.
+
+        The traverser is a rebuildable derived index (built only from
+        the store's public read surface), so a stale one is simply
+        rebuilt — never repaired in place. Any build failure degrades
+        to no diffusion (None): a turn must never fail because the
+        enrichment index is down. A failed build is retried on the
+        next live turn.
+        """
+        if not self.diffusion_enabled:
+            return None
+        try:
+            current = int(self.store.current_world_revision())
+        except Exception:
+            _LOGGER.warning(
+                "diffusion traverser unavailable: world revision unreadable",
+                exc_info=True,
+            )
+            return None
+        if (
+            self._diffusion_traverser is not None
+            and self._diffusion_traverser_revision == current
+        ):
+            return self._diffusion_traverser
+        try:
+            from aios_core.query.hyperlink_traverser import (
+                EntityHyperlinkGraphTraverser,
+            )
+
+            traverser = EntityHyperlinkGraphTraverser()
+            traverser.build_from_store(self.store)
+        except Exception:
+            _LOGGER.warning(
+                "diffusion traverser build failed; continuing without diffusion",
+                exc_info=True,
+            )
+            return None
+        self._diffusion_traverser = traverser
+        self._diffusion_traverser_revision = current
+        return traverser
 
     def _ai_world_reader(
         self,
@@ -4124,6 +4192,39 @@ class FusedTurnRuntime:
         except (TypeError, ValueError):
             effective_recommendation_limit = self.recommender.default_limit
 
+        # Step-1 hybrid recall and Step-2/3 diffusion are current-view
+        # projections: either may only run when the turn's knowledge
+        # cutoff hides nothing (no revision learned after occurred_at).
+        # A live turn satisfies this — the world only holds revisions
+        # learned at or before the turn — while a replayed historical
+        # turn does not, and stays keyword-only, exactly as before. The
+        # check is exact (indexed learned_at lookup); any failure fails
+        # closed to keyword-only / no diffusion. The memory directive
+        # anchors stay keyword-only by construction (that path never
+        # takes a vector index), and payload reads still go through the
+        # cutoff store view below. Either live projection being active
+        # also lifts the recommendation's as_of to None (the live view);
+        # with neither active the turn keeps the occurred_at cutoff.
+        live_view = False
+        if self.vector_index is not None or self.diffusion_enabled:
+            try:
+                live_view = not self.store.has_revisions_learned_after(
+                    occurred_at
+                )
+            except Exception:
+                live_view = False
+        use_vector_index = (
+            self.vector_index
+            if (self.vector_index is not None and live_view)
+            else None
+        )
+        traverser = self._get_diffusion_traverser() if live_view else None
+        effective_as_of = (
+            None
+            if (use_vector_index is not None or traverser is not None)
+            else occurred_at
+        )
+
         recommendation = ProactiveMemoryRecommender(
             index=self.index,
             store=self._cutoff_store(occurred_at),
@@ -4137,7 +4238,9 @@ class FusedTurnRuntime:
             antecedent_fallback=topic_state.antecedent_recall_needed,
             memory_directive_reference=topic_state.memory_directive_reference,
             current_utterance=user_input,
-            as_of=occurred_at,
+            as_of=effective_as_of,
+            vector_index=use_vector_index,
+            traverser=traverser,
         )
 
         continuity_context = (
@@ -4209,6 +4312,24 @@ class FusedTurnRuntime:
             ),
         }
 
+        # Step-3 prompt guard: re-verify every recommended card against
+        # the store at assembly time (same view as the recommendation:
+        # live turns check the current view, historical turns the
+        # occurred_at cutoff). Cards that went stale between recall and
+        # assembly — or arrived via diffusion, which never passed
+        # recall's filter — are refused here instead of reaching the
+        # model. The guard is built unconditionally: with no cards it
+        # never runs, and a guard failure fails open per-card inside
+        # assemble(), so this closure cannot fail the turn.
+        def _prompt_card_guard(card: Any) -> Any:
+            return self.index.check_prompt_card(
+                card.object_id,
+                card.revision,
+                card.object_type,
+                as_of=effective_as_of,
+                seed_object_id=card.diffusion_seed_id,
+            )
+
         context = self.context_controller.assemble(
             user_input=user_input,
             current_topic=topic_state.topic,
@@ -4220,6 +4341,7 @@ class FusedTurnRuntime:
             task_context=current_task_context,
             capability_catalog=self._cockpit_capability_catalog(),
             token_budget=token_budget,
+            card_guard=_prompt_card_guard,
         )
 
         self._active_turn_time = occurred_at
@@ -4376,6 +4498,9 @@ class FusedTurnRuntime:
         *,
         now: datetime,
         step0: Step0GateInput | None = None,
+        step0_provider: (
+            Callable[[Wake], Step0GateInput | None] | None
+        ) = None,
         token_budget: int | None = None,
     ) -> WakeDispatchRunResult | None:
         """Advance mechanical timers and dispatch one eligible Resident Wake.
@@ -4383,6 +4508,12 @@ class FusedTurnRuntime:
         This is the runtime-facing attention scheduler entrypoint. It expires stale
         watches, materializes due Task Wakes, then chooses exactly one pending Wake.
         REVIEW_QUEUE and conversation turns are intentionally excluded.
+
+        ``step0_provider`` (optional) returns a per-Wake Step-0 gate; it is
+        consulted only for the Wake actually being dispatched, and only
+        when it returns a gate does it replace ``step0``.  Callers use it
+        to scope user rules (e.g. proactive-contact quiet hours) to one
+        Wake kind without changing the gate for every other Wake.
         """
 
         self.attention_watches.expire_due(now=now)
@@ -4404,6 +4535,7 @@ class FusedTurnRuntime:
             ),
             now=now,
             step0=step0,
+            step0_provider=step0_provider,
             token_budget=token_budget,
         )
 
@@ -4414,6 +4546,9 @@ class FusedTurnRuntime:
         wake_ref: ObjectRef | Mapping[str, Any],
         now: datetime,
         step0: Step0GateInput | None = None,
+        step0_provider: (
+            Callable[[Wake], Step0GateInput | None] | None
+        ) = None,
         token_budget: int | None = None,
     ) -> WakeDispatchRunResult:
         """Dispatch one durable non-conversation Wake through the resident runtime.
@@ -4573,7 +4708,10 @@ class FusedTurnRuntime:
             now=now,
             max_model_rounds=self.cognitive_runtime.max_tool_rounds + 1,
         )
-        effective_step0 = step0 or Step0GateInput()
+        provided_step0 = (
+            step0_provider(wake) if step0_provider is not None else None
+        )
+        effective_step0 = provided_step0 or step0 or Step0GateInput()
         if budget_decision.applies:
             effective_step0 = effective_step0.model_copy(
                 update={

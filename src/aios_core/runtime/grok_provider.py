@@ -530,7 +530,18 @@ def _render_conversation_summaries(
 
 
 def _render_memory_cards(cards: Any, *, max_chars: int = _MAX_CARD_CHARS) -> str:
-    """Render proactively recommended world objects for the system prompt."""
+    """Render proactively recommended world objects for the system prompt.
+
+    Extractive only (optimisation plan §5 step 3): every line is a
+    verbatim excerpt of one stored fact, pinned to that fact's id
+    (``[fact:<object_id>]``) so the model — and any audit — can trace
+    it back with ``inspect_world_object`` instead of trusting prose.
+    Nothing here is summarised or reworded by a model; a line without
+    a resolvable id is not rendered with an anchor (no id is ever
+    invented). Diffused cards additionally carry their provenance
+    compactly (seed, hops, activation score); the full auditable path
+    stays on the card in the bundle.
+    """
     if not isinstance(cards, (list, tuple)) or not cards:
         return ""
     lines: list[str] = []
@@ -542,7 +553,21 @@ def _render_memory_cards(cards: Any, *, max_chars: int = _MAX_CARD_CHARS) -> str
             continue
         obj_type = card.get("object_type", "object")
         dimension = card.get("dimension", "")
-        lines.append(f"- [{obj_type}/{dimension}] {excerpt[:400]}")
+        line = f"- [{obj_type}/{dimension}] {excerpt[:400]}"
+        object_id = str(card.get("object_id") or "").strip()
+        if object_id:
+            line += f" [fact:{object_id}]"
+        diffusion_score = card.get("diffusion_score")
+        seed_id = str(card.get("diffusion_seed_id") or "").strip()
+        if diffusion_score is not None and seed_id:
+            path = card.get("diffusion_path") or ()
+            hops = len(path) if isinstance(path, (list, tuple)) else 0
+            try:
+                score = float(diffusion_score)
+            except (TypeError, ValueError):
+                score = 0.0
+            line += f" [via {seed_id} · {hops} hops · score {score:.2f}]"
+        lines.append(line)
     text = "\n".join(lines)
     return text[-max_chars:] if len(text) > max_chars else text
 
@@ -587,6 +612,14 @@ def _render_dropped_sections(
         if count <= 0:
             continue
         key = str(raw_key)
+        if key == "memory_cards_rejected":
+            # Step-3 prompt-guard refusals are deliberate, not cuts: the
+            # card was expired / superseded / contradicted, and the
+            # model must NOT try to recover it. Render nothing for this
+            # key — the refusal is recorded in the bundle's
+            # guard_rejections for audit, never offered back as a
+            # recoverable section.
+            continue
         label, routes = _DROPPED_SECTION_ROUTES.get(key, (key, ()))
         # Only name a capability that is actually registered this turn; otherwise
         # the model would call a route that returns CAPABILITY_NOT_FOUND.

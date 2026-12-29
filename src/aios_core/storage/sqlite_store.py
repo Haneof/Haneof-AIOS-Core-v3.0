@@ -664,6 +664,23 @@ class SQLiteWorldStore:
             ).fetchone()
             return _parse_world_revision_row(row)
 
+    def has_revisions_learned_after(self, cutoff: datetime) -> bool:
+        """Read-only: True when any revision was learned after ``cutoff``.
+
+        Wiring helper for the Step-1 vector index (optimisation plan §5
+        step 1): the vector index is a current-view projection, so the
+        hybrid path is only safe when the turn's knowledge cutoff hides
+        nothing. This is the exact check (indexed ``learned_at`` lookup).
+        It changes no storage, writeback or revision behaviour.
+        """
+        cutoff_canonical = _normalize_query_cutoff(cutoff, "knowledge_cutoff")
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM object_revisions WHERE learned_at>? LIMIT 1",
+                (cutoff_canonical,),
+            ).fetchone()
+        return row is not None
+
     def _get_idempotent_result(
         self,
         conn: sqlite3.Connection,

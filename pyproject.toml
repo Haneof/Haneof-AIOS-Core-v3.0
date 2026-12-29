@@ -27,6 +27,14 @@ dev = [
   # collect the suite, which is how the full-suite CI jobs went red.
   "jsonschema>=4,<5",
 ]
+# Step 1 hybrid recall: local semantic vector index. Optional on purpose —
+# the keyword path works without it, and the vector provider is imported
+# lazily. fastembed serves ONNX embeddings locally (no API key, no network
+# after the first model download); numpy is the only other runtime need.
+vector = [
+  "fastembed>=0.9,<1",
+  "numpy>=1.26,<2",
+]
 
 [project.scripts]
 aios-core-headless = "aios_core.headless.cli:main"

@@ -34,7 +34,14 @@ from aios_core.runtime.grok_provider import (
 # Fields that carry no meaning for the model and must stay out of the prompt: they are
 # budget arithmetic for the controller, not context. Anything else in the cockpit is
 # either rendered or is a bug.
-BOOKKEEPING_FIELDS = frozenset({"token_budget", "estimated_tokens", "truncated"})
+# "guard_rejections" (step-3 prompt guard) joins them: it is an audit record of
+# cards the guard refused (expired / superseded / contradicted). A refused card
+# must never be offered back to the model as something to recover, so the field
+# stays out of the prompt by design; the refusal count is visible to the audit
+# trail through dropped_sections["memory_cards_rejected"].
+BOOKKEEPING_FIELDS = frozenset(
+    {"token_budget", "estimated_tokens", "truncated", "guard_rejections"}
+)
 
 # One unique sentinel per field that must reach the model. The value is injected into
 # the field's natural position so the renderer sees a realistic shape.

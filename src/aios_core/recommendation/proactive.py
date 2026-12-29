@@ -7,13 +7,29 @@ truth and never injects history when the current conversation has no valid topic
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aios_core.contracts.enums import ErrorCode, ObjectType
 from aios_core.ingest.conversation import INTERACTION_DIMENSION
-from aios_core.query.search import WorldSearchIndex
+from aios_core.query.search import WorldSearchIndex, diffusion_seeds_from_hits
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+
+if TYPE_CHECKING:  # pragma: no cover - optional dependency guard only
+    from ..query.hyperlink_traverser import EntityHyperlinkGraphTraverser
+    from ..query.vector_index import WorldVectorIndex
+
+# Step-2 diffusion enrichment (optimisation plan §5 steps 2–3): how many
+# recall seeds diffusion may start from, and how many diffused memories a
+# single recommendation may add. Enrichment only fills slots the direct
+# recall left free — it never displaces a direct recall hit.
+_DIFFUSION_SEED_LIMIT = 5
+_DIFFUSION_MAX_RESULTS = 20
+# Excerpt length for diffused cards: same cap the search index applies to
+# its own excerpts (search._EXCERPT_LIMIT), so a diffused card's text is
+# the same verbatim slice recall would have produced.
+_DIFFUSION_EXCERPT_LIMIT = 200
 
 # Index lookup tokens for a memory *act*. Each must be a single discriminative token
 # after CJK bi-gram tokenization — "记一下" would decompose into "记一/一下" and pull
@@ -34,6 +50,16 @@ class MemoryCard(BaseModel):
     excerpt: str
     retrieval_score: int = Field(ge=0)
     match_reason: str = "current_topic_index_overlap"
+    # Step-2 diffusion provenance (step 3 wiring): only set on cards that
+    # arrived by activation diffusion. ``diffusion_score`` is the
+    # activation score in (0, 1]; ``diffusion_seed_id`` is the recall seed
+    # the path started from; ``diffusion_path`` is the full auditable
+    # path, one human-readable step per hop
+    # ("<from> -<edge_kind>-> <to>"). Seed/recall cards leave all three
+    # at their defaults, so existing construction is unchanged.
+    diffusion_score: float | None = None
+    diffusion_seed_id: str | None = None
+    diffusion_path: tuple[str, ...] = ()
 
 
 class RecommendationBundle(BaseModel):
@@ -162,6 +188,8 @@ class ProactiveMemoryRecommender:
         memory_directive_reference: bool = False,
         current_utterance: str | None = None,
         as_of: datetime | None = None,
+        vector_index: "WorldVectorIndex | None" = None,
+        traverser: "EntityHyperlinkGraphTraverser | None" = None,
     ) -> RecommendationBundle:
         topic = (current_topic or "").strip()
         current_world_revision = int(self.store.current_world_revision())
@@ -187,12 +215,23 @@ class ProactiveMemoryRecommender:
 
 
         take = self.default_limit if limit is None else max(1, int(limit))
-        page = self.index.recall_candidates(
-            topic,
-            subject=subject_id,
-            as_of=as_of,
-            limit=max(take * 4, take),
-        )
+        if vector_index is not None and as_of is None:
+            # Step 1 hybrid recall: keyword + semantic vector, RRF-fused.
+            # Historical views stay keyword-only (the vector view is
+            # current-only); hybrid_recall itself enforces the same rule.
+            page = self.index.hybrid_recall(
+                topic,
+                vector_index=vector_index,
+                subject=subject_id,
+                limit=max(take * 4, take),
+            )
+        else:
+            page = self.index.recall_candidates(
+                topic,
+                subject=subject_id,
+                as_of=as_of,
+                limit=max(take * 4, take),
+            )
 
         cards: list[MemoryCard] = []
         used: set[tuple[str, int]] = set()
@@ -253,6 +292,10 @@ class ProactiveMemoryRecommender:
                     # independent proactive user/world memory candidate.
                     continue
 
+            match_reason = {
+                "vector": "vector_semantic_match",
+                "hybrid": "hybrid_keyword_vector",
+            }.get(hit.retrieval_source, "current_topic_index_overlap")
             cards.append(
                 MemoryCard(
                     object_id=hit.object_id,
@@ -261,11 +304,98 @@ class ProactiveMemoryRecommender:
                     dimension=hit.dimension,
                     excerpt=hit.excerpt,
                     retrieval_score=hit.score,
+                    match_reason=match_reason,
                 )
             )
             used.add(ref)
             if len(cards) >= take:
                 break
+
+        diffusion_added = 0
+        if traverser is not None and as_of is None and len(cards) < take:
+            # Step 2/3: diffusion enrichment over the hybrid-recall seeds.
+            # Live views only — the traverser is a current-view projection
+            # like the vector index, so historical views stay exactly as
+            # before. Diffusion fills only slots the direct recall left
+            # free; it never displaces a direct recall hit. Any diffusion
+            # failure (stale traverser, empty graph, unexpected error)
+            # degrades to pure hybrid recall: enrichment must never fail
+            # the turn. Diffused cards get the same payload checks as
+            # recall cards (session exclusion, assistant-dialogue
+            # exclusion); the prompt guard re-verifies them again at
+            # assembly time because they never passed recall's filter.
+            try:
+                seeds = diffusion_seeds_from_hits(
+                    page.hits, traverser, _DIFFUSION_SEED_LIMIT
+                )
+                diffused = traverser.diffuse(
+                    seeds, max_results=_DIFFUSION_MAX_RESULTS
+                )
+            except Exception:
+                diffused = None
+            if diffused is not None:
+                used_ids = {oid for (oid, _rev) in used}
+                for mem in diffused.memories:
+                    if len(cards) >= take:
+                        break
+                    if mem.observation_id in used_ids:
+                        continue
+                    try:
+                        payload = self.store.get_payload(mem.observation_id)
+                    except StoreError as exc:
+                        if exc.code is not ErrorCode.NOT_FOUND:
+                            raise
+                        continue
+                    revision = payload.get("revision")
+                    if not isinstance(revision, int) or revision < 1:
+                        continue
+                    metadata = payload.get("metadata")
+                    if not isinstance(metadata, dict):
+                        metadata = {}
+                    if (
+                        exclude_session_id is not None
+                        and metadata.get("session_id") == exclude_session_id
+                    ):
+                        continue
+                    dimension = str(metadata.get("dimension") or "")
+                    source_kind = str(
+                        payload.get("source_kind") or ""
+                    ).strip().casefold()
+                    is_dialogue = (
+                        dimension == INTERACTION_DIMENSION
+                        or source_kind
+                        in {"conversation", "user_ai_interaction"}
+                    )
+                    if is_dialogue and str(metadata.get("role") or "") == "assistant":
+                        # Raw assistant dialogue is not an independent
+                        # proactive memory candidate (same rule as recall).
+                        continue
+                    excerpt = str(payload.get("value") or "").strip()
+                    if not excerpt:
+                        excerpt = (mem.content or "").strip()
+                    if not excerpt:
+                        continue
+                    cards.append(
+                        MemoryCard(
+                            object_id=mem.observation_id,
+                            revision=revision,
+                            object_type=ObjectType.OBSERVATION.value,
+                            dimension=dimension or "dim_unclassified",
+                            excerpt=excerpt[:_DIFFUSION_EXCERPT_LIMIT],
+                            retrieval_score=int(mem.score * 1_000_000),
+                            match_reason="diffusion_related_memory",
+                            diffusion_score=float(mem.score),
+                            diffusion_seed_id=mem.seed_object_id,
+                            diffusion_path=tuple(
+                                f"{step.from_node_id} -{step.edge_kind}-> "
+                                f"{step.to_node_id}"
+                                for step in mem.path
+                            ),
+                        )
+                    )
+                    used.add((mem.observation_id, revision))
+                    used_ids.add(mem.observation_id)
+                    diffusion_added += 1
 
         antecedent_added = False
         if antecedent_fallback and len(cards) < take:
@@ -382,6 +512,9 @@ class ProactiveMemoryRecommender:
             )
         else:
             reason = "topic_matched_history" if cards else "topic_has_no_matching_history"
+
+        if diffusion_added:
+            reason += "_with_diffusion"
 
         return RecommendationBundle(
             current_topic=topic,
