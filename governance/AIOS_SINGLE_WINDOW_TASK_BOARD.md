@@ -1,3 +1,17 @@
+## 2026-12-29 — PM-M2-RUNTIME-CONTEXT-CREDENTIAL-BLOCK-BEFORE-CLAIM-001 BLOCK CREDENTIALS IN CALLER-SUPPLIED TURN CONTEXT BEFORE CLAIM OR INFERENCE
+
+- **Status:** REGISTERED / M2 INPUT VALIDATION + M6 CHAT-TIME RUNTIME / SYNTHETIC-ONLY.
+- **Observed gap:** `FusedTurnRuntime.run_turn` rejects credential-like `user_input` before claiming the turn, but caller-supplied `ai_identity`, `task_context`, and explicit `current_topic` are not recursively checked at the same pre-claim boundary before they are incorporated into the model snapshot/context. The shared `reject_credential_material_in_value` guard already exists and is used at the SQLite commit boundary.
+- **Required behavior:** recursively reject credential-like content in each of those optional caller-supplied context values before turn execution is claimed, user input is committed, or the model handler is invoked. Rejection must not echo matched values. Ordinary non-secret context must remain accepted.
+- **Required regression:** parameterize synthetic nested credential cases for `ai_identity`, `task_context`, and explicit `current_topic`; for each, require `SensitiveInputBlocked`, zero model calls, unchanged World revision, and a `not_started` turn-execution inspection. Include at least one negative case for ordinary safe structured context.
+- **Fixture policy:** synthetic values/field names only; no real credentials, user data, provider/network calls or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `src/aios_core/runtime/turn_runtime.py`, and `tests/security/test_sensitive_input.py` only. No baseline or workflow changes.
+- **Required trailer:** `Authorized-Task: PM-M2-RUNTIME-CONTEXT-CREDENTIAL-BLOCK-BEFORE-CLAIM-001` on each commit.
+- **Explicit exclusions:** no `governance/baseline.json`, existing baseline rows, `pinned_sha` or `secret_allowlist` edits; no Credential Vault/DPAPI/CLI/provider; no main/base writes, PR metadata changes, comments, reviewer requests, merge or force push.
+- **Acceptance:** focused `tests/security/test_sensitive_input.py` run and relevant exact-head runtime/P10/P11 CI SUCCESS. Queued, skipped, in-progress, or no-run remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M7-PROMISE-OWNER-TRANSITION-REPLAY-AFTER-RESTART-001 OWNER-SCOPED PROMISE TRANSITIONS AND EXACT REPLAY AFTER RESTART
 
 - **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC REGRESSION.
