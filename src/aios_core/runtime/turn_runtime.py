@@ -9,6 +9,7 @@ vertical slice stays green.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -81,7 +82,10 @@ from aios_core.review import (
     ReviewWakeReceipt,
 )
 from aios_core.storage.sqlite_store import SQLiteWorldStore
-from aios_core.security.sensitive_input import reject_credential_material
+from aios_core.security.sensitive_input import (
+    contains_credential_material,
+    reject_credential_material,
+)
 from aios_core.summaries import (
     CognitiveDerivationScheduler,
     DimensionSummaryInput,
@@ -306,6 +310,17 @@ class FusedTurnRuntime:
         )
         self.round_summary_handler = round_summary_handler
         self.durable_fact_extractor = durable_fact_extractor
+        self._durable_extractor_accepts_current_claims = False
+        if durable_fact_extractor is not None:
+            try:
+                parameters = inspect.signature(durable_fact_extractor).parameters.values()
+                self._durable_extractor_accepts_current_claims = any(
+                    item.name == "current_claims"
+                    or item.kind is inspect.Parameter.VAR_KEYWORD
+                    for item in parameters
+                )
+            except (TypeError, ValueError):
+                self._durable_extractor_accepts_current_claims = False
         self.recent_turn_limit = int(recent_turn_limit)
         self.summary_chunk_turns = int(summary_chunk_turns)
         self.max_round_summaries_per_turn = int(max_round_summaries_per_turn)
@@ -4249,30 +4264,116 @@ class FusedTurnRuntime:
                 response_now = runtime_result.response or ""
                 if response_now.strip():
                     try:
-                        raw_facts = self.durable_fact_extractor(
-                            user_input, response_now
-                        )
-                        persisted: list[dict[str, Any]] = []
+                        current_claims = [
+                            {
+                                "object_id": item.object_id,
+                                "revision": item.revision,
+                                "domain": item.domain.value,
+                                "statement": item.statement,
+                                "confidence": item.confidence,
+                                "scope_key": item.scope_key,
+                            }
+                            for item in self.ai_world.current(
+                                domains=(AIWorldDomain.USER_UNDERSTANDING,),
+                                limit=80,
+                            )
+                            if not contains_credential_material(item.statement)
+                        ]
+                        if self._durable_extractor_accepts_current_claims:
+                            raw_facts = self.durable_fact_extractor(
+                                user_input,
+                                response_now,
+                                current_claims=current_claims,
+                            )
+                        else:
+                            raw_facts = self.durable_fact_extractor(
+                                user_input, response_now
+                            )
+                        current_by_ref = {
+                            (item["object_id"], item["revision"]): item
+                            for item in current_claims
+                        }
+                        seen_targets: set[tuple[str, int]] = set()
+                        # Validate the entire batch before any write. In particular,
+                        # an extractor cannot revise an arbitrary Claim or stale revision.
                         for fact in raw_facts:
                             if not isinstance(fact, Mapping):
+                                raise ValueError("T2' action must be a mapping")
+                            domain = str(fact.get("domain") or "").strip()
+                            if domain != AIWorldDomain.USER_UNDERSTANDING.value:
+                                raise ValueError("T2' action has an unsupported memory domain")
+                            action = str(fact.get("action") or "add").strip().lower()
+                            if action == "add":
+                                if not str(fact.get("statement") or "").strip():
+                                    raise ValueError("T2' add action requires a non-blank statement")
                                 continue
-                            self._commit_ai_world_claim(
-                                domain=str(fact.get("domain", "")),
-                                statement=str(fact.get("statement", "")),
-                                evidence_refs=[
-                                    {
-                                        "object_id": user_commit.observation_id,
-                                        "revision": 1,
-                                    }
-                                ],
-                                confidence=float(fact.get("confidence", 0.9)),
-                                tags=tuple(fact.get("tags") or ["core_context"]),
-                                # The pass re-reads every turn, so it can re-derive
-                                # a fact the anchor already holds. Dedup belongs
-                                # here, not on the capability path.
-                                dedupe=True,
-                            )
-                            persisted.append(dict(fact))
+                            if action != "revise":
+                                raise ValueError(f"unsupported T2' action {action!r}")
+                            target_ref = fact.get("target_ref")
+                            if not isinstance(target_ref, Mapping):
+                                raise ValueError("T2' revise action lacks exact target_ref")
+                            target_id = str(target_ref.get("object_id") or "")
+                            target_revision = target_ref.get("revision")
+                            if (
+                                not target_id
+                                or not isinstance(target_revision, int)
+                                or isinstance(target_revision, bool)
+                                or target_revision < 1
+                            ):
+                                raise ValueError("T2' target_ref is invalid")
+                            target_key = (target_id, target_revision)
+                            if target_key in seen_targets:
+                                raise ValueError("T2' emitted multiple actions for one Claim revision")
+                            seen_targets.add(target_key)
+                            candidate = current_by_ref.get(target_key)
+                            if candidate is None:
+                                raise ValueError("T2' target is not a supplied current user Claim")
+                            latest = self.store.get_payload(target_id)
+                            metadata = latest.get("metadata")
+                            if (
+                                int(latest.get("revision") or 0) != target_revision
+                                or not isinstance(metadata, Mapping)
+                                or metadata.get("ai_world") is not True
+                                or metadata.get("ai_domain") != domain
+                                or latest.get("subject_id") != self.subject_id
+                            ):
+                                raise ValueError("T2' target revision/owner/domain changed before write")
+                            if not str(fact.get("reason") or "").strip():
+                                raise ValueError("T2' revise action requires a reason")
+                            if not str(fact.get("replacement_statement") or "").strip():
+                                raise ValueError("T2' revise action requires replacement_statement")
+                        persisted: list[dict[str, Any]] = []
+                        evidence_refs = [
+                            {
+                                "object_id": user_commit.observation_id,
+                                "revision": 1,
+                            }
+                        ]
+                        for fact in raw_facts:
+                            action = str(fact.get("action") or "add").strip().lower()
+                            if action == "add":
+                                receipt = self._commit_ai_world_claim(
+                                    domain=str(fact.get("domain") or ""),
+                                    statement=str(fact.get("statement") or ""),
+                                    evidence_refs=evidence_refs,
+                                    confidence=float(fact.get("confidence", 0.9)),
+                                    tags=tuple(fact.get("tags") or ["core_context"]),
+                                    dedupe=True,
+                                )
+                                persisted.append({**dict(fact), "receipt": receipt})
+                            else:
+                                receipt = self._revise_claim(
+                                    target_ref=fact["target_ref"],
+                                    reason=str(fact["reason"]),
+                                    evidence_refs=evidence_refs,
+                                    replacement_content=str(fact["replacement_statement"]),
+                                    confidence=(
+                                        float(fact["confidence"])
+                                        if fact.get("confidence") is not None
+                                        else None
+                                    ),
+                                )
+                                persisted.append({**dict(fact), "receipt": receipt})
                         extracted_facts = tuple(persisted)
                     except Exception as exc:  # noqa: BLE001
                         extraction_error = f"{type(exc).__name__}: {exc}"
