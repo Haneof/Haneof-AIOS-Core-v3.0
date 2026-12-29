@@ -8,11 +8,12 @@ empty.
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aios_core.context.budget_policy import resolve_context_budget_policy
+from aios_core.query.search import PromptCardCheck
 from aios_core.recommendation.proactive import MemoryCard, RecommendationBundle
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,8 @@ class ModelContextBundle(BaseModel):
     # truncation is invisible: `truncated` never reaches the prompt, so the model
     # experiences silent amnesia it cannot explain.
     dropped_sections: Mapping[str, int] = Field(default_factory=dict)
+    # Audit-only refusals. Object excerpts are omitted so rejected content cannot leak.
+    guard_rejections: tuple[Mapping[str, Any], ...] = ()
 
     def as_cockpit(self) -> dict[str, Any]:
         return self.model_dump(mode="python")
@@ -84,6 +87,7 @@ class ContextController:
         task_context: Mapping[str, Any] | None = None,
         capability_catalog: Sequence[Mapping[str, Any]] = (),
         token_budget: int | None = None,
+        card_guard: Callable[[MemoryCard], PromptCardCheck] | None = None,
     ) -> ModelContextBundle:
         if not user_input.strip():
             raise ValueError("user_input must be non-blank")
@@ -139,7 +143,31 @@ class ContextController:
         selected_summaries.reverse()
 
         selected_cards: list[MemoryCard] = []
+        guard_rejections: list[Mapping[str, Any]] = []
         for card in recommendation.cards:
+            if card_guard is not None:
+                try:
+                    check = card_guard(card)
+                    if not isinstance(check, PromptCardCheck):
+                        check = PromptCardCheck(ok=False, reason="guard_error:invalid_result")
+                except Exception as exc:  # noqa: BLE001 - fail closed per card
+                    reason = f"guard_error:{type(exc).__name__}"
+                    _LOGGER.warning(
+                        "prompt-guard failed for %s; refusing only this card (%s)",
+                        card.object_id,
+                        reason,
+                        exc_info=True,
+                    )
+                    check = PromptCardCheck(ok=False, reason=reason)
+                if not check.ok:
+                    guard_rejections.append(
+                        {
+                            "object_id": card.object_id,
+                            "revision": card.revision,
+                            "reason": check.reason,
+                        }
+                    )
+                    continue
             cost = estimate_tokens(card.model_dump(mode="python"))
             if used + cost > budget:
                 truncated = True
@@ -162,4 +190,5 @@ class ContextController:
             estimated_tokens=used,
             truncated=truncated,
             dropped_sections=dict(dropped),
+            guard_rejections=tuple(guard_rejections),
         )
