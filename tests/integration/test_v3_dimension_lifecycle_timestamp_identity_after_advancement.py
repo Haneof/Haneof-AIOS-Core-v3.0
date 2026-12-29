@@ -2,12 +2,11 @@
 
 from datetime import timedelta
 
-from aios_core.contracts.enums import DimensionLifecycle, ObjectType
+from aios_core.contracts.enums import DimensionLifecycle, ErrorCode, ObjectType
 from aios_core.contracts.refs import ObjectRef
 from aios_core.dimensions import DimensionRegistryService, DimensionTransitionRequest
 from aios_core.query.search import WorldSearchIndex
-from aios_core.storage.sqlite_store import SQLiteWorldStore
-from aios_core.contracts.errors import ErrorCode, StoreError
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 from tests.integration.test_v3_dimension_registry import (
     NOW,
