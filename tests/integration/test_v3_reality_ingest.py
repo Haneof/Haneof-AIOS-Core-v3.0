@@ -2589,11 +2589,13 @@ def test_synthetic_media_descriptor_empty_object_fact_is_redacted_and_idempotent
     assert audit["metadata"]["mechanical_ingest_failure"] is True
     assert audit["metadata"]["dimension"] == AUDIT_DIMENSION
     errors = audit["value"]["field_errors"]
-    assert any(
-        item["location"].startswith("object_facts")
-        and item["type"] == "value_error"
-        for item in errors
-    )
+    field_errors = [
+        item for item in errors
+        if item["location"].startswith("object_facts")
+    ]
+    assert field_errors
+    assert all(item["type"] == "value_error" for item in field_errors)
+    assert any("[1]" in item["location"] for item in field_errors)
     serialized_audit = str(audit)
     assert "synthetic_test_only visible red mug" not in serialized_audit
     assert "synthetic_test_only visible red mug on a wooden desk" not in serialized_audit
