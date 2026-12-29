@@ -681,6 +681,10 @@ class DimensionRegistryService:
                 raise
             if related.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
                 raise ValueError("related_dimension_refs must point to dimensions")
+            if str(related.get("subject_id") or "") != self.subject_id:
+                raise ValueError(
+                    "related dimension reference crosses the runtime subject scope"
+                )
             if not self._is_admitted(
                 related_ref.object_id,
                 related,
