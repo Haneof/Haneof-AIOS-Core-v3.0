@@ -198,6 +198,74 @@ def test_user_understanding_preserves_evidence_backed_unknown_hypothesis_in_core
     assert projected["confidence"] == pytest.approx(0.35)
 
 
+def test_user_understanding_revision_preserves_counter_evidence_and_history(tmp_path):
+    store, index, facts = _seed(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+    first = service.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="用户当前可能更偏好异步协作，但仍有相反反馈需要核对。",
+            evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+            counter_evidence_refs=(ObjectRef(object_id=facts[1].object_id, revision=1),),
+            confidence=0.62,
+            scope_key="collaboration.response_mode",
+        ),
+        learned_at=NOW,
+    )
+
+    first_payload = store.get_payload(first.claim.claim_id, revision=1)
+    first_counter_sets = first_payload["counter_evidence_set_refs"]
+    assert len(first_counter_sets) == 1
+    first_counter = first_counter_sets[0]
+    assert first_counter["object_id"]
+    first_view = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="collaboration.response_mode",
+    )
+    assert len(first_view) == 1
+    assert first_view[0].revision == 1
+    assert first_view[0].counter_evidence_summary["count"] == 1
+    assert first_view[0].counter_evidence_summary["counter_refs"] == [
+        {"object_id": facts[1].object_id, "revision": 1}
+    ]
+
+    service.revise(
+        target_ref=ObjectRef(object_id=first.claim.claim_id, revision=1),
+        evidence_refs=(ObjectRef(object_id=facts[1].object_id, revision=1),),
+        counter_evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+        replacement_statement="新反馈表明用户当前更需要明确的主动回应。",
+        reason="新的用户反馈修正了此前对响应方式的理解。",
+        changed_at=NOW + timedelta(seconds=1),
+        confidence=0.88,
+    )
+
+    assert store.get_payload(first.claim.claim_id, revision=1) == first_payload
+    latest_payload = store.get_payload(first.claim.claim_id)
+    assert latest_payload["revision"] == 2
+    assert latest_payload["status"] == "active"
+    assert latest_payload["evidence_refs"] == [
+        {"object_id": facts[1].object_id, "revision": 1}
+    ]
+    latest_counter_sets = latest_payload["counter_evidence_set_refs"]
+    assert len(latest_counter_sets) == 1
+    latest_view = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="collaboration.response_mode",
+    )
+    assert len(latest_view) == 1
+    assert latest_view[0].object_id == first.claim.claim_id
+    assert latest_view[0].revision == 2
+    assert latest_view[0].counter_evidence_summary["count"] == 1
+    assert latest_view[0].counter_evidence_summary["counter_refs"] == [
+        {"object_id": facts[0].object_id, "revision": 1}
+    ]
+
+    old_view = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="collaboration.response_mode",
+    )
+    assert all(item.revision == 2 for item in old_view)
+
 def test_calibration_can_record_real_correction_evidence(tmp_path):
     store, index, facts = _seed(tmp_path)
     service = AIWorldCognitionService(store=store, index=index)
