@@ -1,0 +1,33 @@
+name: p11-reality-record-restart-exact-replay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_reality_record_restart_exact_replay.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_REALITY_RECORD_RESTART_EXACT_REPLAY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_REALITY_RECORD_RESTART_EXACT_REPLAY_CI_001.md"
+      - ".github/workflows/p11-reality-record-restart-exact-replay.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_reality_record_restart_exact_replay.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_REALITY_RECORD_RESTART_EXACT_REPLAY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_REALITY_RECORD_RESTART_EXACT_REPLAY_CI_001.md"
+      - ".github/workflows/p11-reality-record-restart-exact-replay.yml"
+
+jobs:
+  reality-record-restart-exact-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M1 ordinary RealityRecord restart replay regression
+        run: pytest -q tests/integration/test_v3_reality_record_restart_exact_replay.py
