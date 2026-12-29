@@ -7935,7 +7935,7 @@ def test_synthetic_index_catchup_no_progress_fails_closed_before_model_call(tmp_
     assert store.get_payload(assistant_id) is None
     # The current user input is durably admitted before projection recovery;
     # fail-closed recall must not erase that valid input.
-    user_id, _, _ = runtime.ingestor._turn_identity(
+    _, user_id, _ = runtime.ingestor._turn_identity(
         "synthetic-index-catchup-current", 1
     )
     assert store.get_payload(user_id) is not None
