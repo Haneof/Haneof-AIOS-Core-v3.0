@@ -116,6 +116,7 @@ class AIWorldClaimView(BaseModel):
     tags: tuple[str, ...] = ()
     valid_time: TemporalExtent = Field(default_factory=TemporalExtent.unknown_time)
     unknown_items: tuple[str, ...] = ()
+    evidence_refs: tuple[ObjectRef, ...] = ()
     counter_evidence_summary: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -259,6 +260,15 @@ class AIWorldCognitionService:
         )
         raw_unknown = payload.get("unknown_items")
         unknown_items = tuple(str(x) for x in (raw_unknown or ()))
+        raw_evidence_refs = payload.get("evidence_refs")
+        if not isinstance(raw_evidence_refs, list) or not raw_evidence_refs:
+            raise ValueError("AI-world Claim is missing positive evidence refs")
+        evidence_refs = tuple(
+            ObjectRef.model_validate(item)
+            for item in raw_evidence_refs
+        )
+        if any(ref.revision is None for ref in evidence_refs):
+            raise ValueError("AI-world Claim positive evidence refs must be pinned")
 
         counter_set_refs = payload.get("counter_evidence_set_refs") or []
         counter_refs_collected: list[dict[str, Any]] = []
@@ -317,6 +327,7 @@ class AIWorldCognitionService:
             tags=tags,
             valid_time=valid_time,
             unknown_items=unknown_items,
+            evidence_refs=evidence_refs,
             counter_evidence_summary=counter_evidence_summary,
         )
 
