@@ -1,3 +1,21 @@
+## 2026-12-29 — Extend P16 staging collision hardening to index rebuild
+
+- **Finding:** after backup/restore were moved to unique staging, `rebuild_index()` still used deterministic `<index>.rebuild.tmp` and called `_unlink_sqlite_family` before opening it. A Vault or unrelated user file at that name, or its `-wal` / `-shm` siblings, could still be deleted.
+- **Scope extension:** same registered task `PM-P16-RECOVERY-STAGING-PATH-COLLISION-001`; keep source/test scope limited to `src/aios_core/headless/recovery.py` and `tests/integration/test_p16_vault_backup_isolation.py`. Use unique exclusive same-directory staging for index rebuild too, retaining atomic index replacement and the existing watermark/quick-check contract.
+- **Regression:** place a synthetic Vault and sentinel sidecars at the legacy index-rebuild staging name, rebuild the index, and assert the Vault bytes, metadata, ciphertext, and sidecars remain unchanged.
+- **Boundaries:** synthetic-only; no provider calls, real credentials, sealed evidence changes, merge, or `pinned_sha` advancement. Exact-head CI and independent review remain required.
+
+## 2026-12-22 — P16 Recovery Staging Path Collision Hardening
+
+- **Task:** `PM-P16-RECOVERY-STAGING-PATH-COLLISION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on authorized implementation branch `pm/p16-recovery-staging-path-collision-001-authorized`, rooted at `main@ef37feddc82494fea0c735068b1318c294024761`. The unsuffixed branch `pm/p16-recovery-staging-path-collision-001` is superseded: its original protected source/test commits lack the required `Authorized-Task` trailer and must not be used as the PR head or as a continuation base.
+- **Finding:** at #449 exact head, World backup uses deterministic `<destination>.tmp` and restore uses `<target>.restore.tmp`; both call `_unlink_sqlite_family`, which unconditionally deletes that path and its `-wal` / `-shm` siblings. An unrelated CredentialVault or other user file at one of these names can be destroyed. Direct destination collision checks do not cover internal staging collisions.
+- **Authorized exact scope:** `src/aios_core/headless/recovery.py`, `tests/integration/test_p16_vault_backup_isolation.py`, this task board, and `governance/baseline.json`. Every commit touching protected source/tests must carry `Authorized-Task: PM-P16-RECOVERY-STAGING-PATH-COLLISION-001`.
+- **Implementation requirement:** allocate exclusive, unique same-directory staging files; cleanup may remove only the exact file/sidecars owned by the current operation. Preserve atomic no-overwrite publication, SQLite online backup, writer lease, fsync/checkpoint and refuse-existing-target semantics. Never pre-delete deterministic staging paths.
+- **Tests:** synthetic Vault at the former backup staging name; synthetic Vault at the former restore staging name; sentinel `-wal` and `-shm` files at old derived names; retain existing direct collision and normal backup/restore isolation cases. Assert hashes, metadata, and protected ciphertext remain unchanged.
+- **Boundaries:** synthetic-only secrets, no real credentials/provider/paid services, no changes to sealed Resident evidence, no Vault export/import APIs, no merge or `pinned_sha` change. Independent acceptance required; P16 remains OPEN.
+
+---
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
