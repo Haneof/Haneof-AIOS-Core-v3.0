@@ -55,7 +55,15 @@
     "docs/",
     "src/"
   ],
-  "secret_allowlist": [],
+  "secret_allowlist": [
+    {
+      "file": "src/aios_core/runtime/resilient_handler.py",
+      "pattern": "nvidia_nim_key",
+      "note": "OWNER-AUTHORIZED 例外：owner 明确要求把 NVIDIA NIM key 写死进代码（允许密钥提交仓库）。登记为显式例外而非扫描盲区，其余未授权凭证仍会被拦截。",
+      "authorized_by": "owner",
+      "authorized_at": "2026-10-26"
+    }
+  ],
   "require_trailer": true,
   "notes": [
     "2026-12-29 PM registers PM-P16-NATURAL-LIFE-FACT-COVERAGE-001 on a dependent branch based on the exact P16 credential-isolation candidate. Scope: extend built-in T2' extraction for object locations and repeated habits/routines, using bounded current Claims plus topic-relevant prior USER observations from the existing theme-gated recommender, with exact-target Claim revision. Reminder/task expiry and dictated credential enrollment remain separate gaps. No pin change; independent review and PR #449 integration required.",
