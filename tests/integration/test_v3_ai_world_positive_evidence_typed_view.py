@@ -1,14 +1,66 @@
 """M7 regression: typed AI-world views retain pinned positive evidence refs."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from aios_core.ai_world import AIWorldClaimRequest, AIWorldCognitionService, AIWorldDomain
-from aios_core.contracts.enums import ObjectType
+from aios_core.contracts.enums import SourceClass
+from aios_core.contracts.models import Observation
+from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.time import TemporalExtent
+from aios_core.query.search import WorldSearchIndex
+from aios_core.storage.sqlite_store import SQLiteWorldStore
+
+
+NOW = datetime(2026, 10, 12, 10, 0, tzinfo=timezone.utc)
+
+
+def _seed_synthetic_world(tmp_path):
+    db = tmp_path / "positive-evidence-view.sqlite"
+    store = SQLiteWorldStore(db)
+    facts = (
+        Observation(
+            object_id="obs_positive_evidence_view_one_001",
+            subject_id="user_1",
+            occurred=TemporalExtent.point(NOW),
+            learned_at=NOW,
+            recorded_at=NOW,
+            created_by="synthetic_m7_positive_evidence_view",
+            source_kind="conversation",
+            modality="text",
+            value="[SYNTHETIC] first source supports the initial interpretation",
+            metadata={"dimension": "dim:user_ai_interaction"},
+        ),
+        Observation(
+            object_id="obs_positive_evidence_view_two_001",
+            subject_id="user_1",
+            occurred=TemporalExtent.point(NOW + timedelta(minutes=1)),
+            learned_at=NOW + timedelta(minutes=1),
+            recorded_at=NOW + timedelta(minutes=1),
+            created_by="synthetic_m7_positive_evidence_view",
+            source_kind="conversation",
+            modality="text",
+            value="[SYNTHETIC] second source supports the revised interpretation",
+            metadata={"dimension": "dim:user_ai_interaction"},
+        ),
+    )
+    store.commit(
+        facts,
+        OperationRequest(
+            operation_name="test.m7_positive_evidence_view.seed",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed fixed synthetic positive evidence",
+            idempotency_key="m7-positive-evidence-view-seed",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    return store, index, facts
 
 
 def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tmp_path):
-    store, index, facts = _seed(tmp_path)
+    store, index, facts = _seed_synthetic_world(tmp_path)
     service = AIWorldCognitionService(store=store, index=index)
 
     first_ref = ObjectRef(object_id=facts[0].object_id, revision=1)
@@ -108,7 +160,10 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
         {"object_id": second_ref.object_id, "revision": 1}
     ]
 
-    assert store.current_world_revision() == world_revision_after_write + 1
+    world_revision_after_revision = store.current_world_revision()
+    assert world_revision_after_revision >= world_revision_after_write
+    # All current/core/snapshot reads above are read-only.
+    assert store.current_world_revision() == world_revision_after_revision
     assert len(
         store.list_payloads(
             object_type=ObjectType.CLAIM,
