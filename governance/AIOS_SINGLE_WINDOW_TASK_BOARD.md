@@ -1,3 +1,10 @@
+## 2026-12-29 — Prompt annotation canonical revision guard
+
+- **Task:** `PM-PROMPT-CARD-ANNOTATION-REVISION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/memory-prompt-card-guard-step3-20261222`.
+- **Gap:** projection-only reinterpretation annotations are written into the search projection at revision `1`, but the prompt-time guard previously accepted any positive integer revision for an annotation ID. A card could therefore claim revision `2` and still be admitted, violating exact-reference validation.
+- **Scope:** reject annotation cards unless their supplied revision is exactly `1`; add a focused regression using an existing projected annotation ID with revision `2`.
+- **Boundaries:** do not change target visibility/tombstone or `is_invalidating` policy in this increment; those require explicit semantics and tests. No provider calls, secrets, merge, or `pinned_sha` advancement. Independent review and exact-head CI required.
+
 ## 2026-12-03 — FASTEMBED OFFLINE GUARD FIX SUBMITTED / FINAL-HEAD CI RUNNING
 
 - **Task:** `PM-PR417-FASTEMBED-OFFLINE-GUARDS-001` is registered in `governance/baseline.json` on main (24 task IDs). Implementation is in Draft PR [#430](https://github.com/Haneof/Haneof-AIOS-Core-v3.0/pull/430), targeting PR #417's feature branch.
