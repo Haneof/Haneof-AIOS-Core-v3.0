@@ -1,3 +1,13 @@
+## 2026-12-29 — P16 Natural-Life Fact Extraction Coverage
+
+- **Task:** `PM-P16-NATURAL-LIFE-FACT-COVERAGE-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/p16-natural-life-fact-coverage-001`, based on exact credential-isolation candidate `868140d9d2633f1e0192e3e7b6dfe84fbc4c0fa7`; dependent on PR #449 integration. No main or pin change.
+- **Gap:** the built-in T2' extractor is wired through `GrokStreamingProvider.as_model_handler()` and `HeadlessCore.start()`, but its prompt only targets identity, long-running work, standing preferences, working agreements and promises. P16's natural-life fixture also requires object-location capture, repeated-habit calibration, and explicit relocation/correction of an existing current Claim. The extractor currently emits add-only records and receives no current-claim references.
+- **Scope:** extend the extractor contract to receive bounded current user-understanding Claims; support safe add and exact-target revise actions; explicitly capture object locations and recurring routines/habits; distinguish repeated evidence from one-off consumption/activity; preserve historical revisions and source evidence by letting the existing T2' runtime bind evidence and apply P9 revisions. Never allow model-invented target refs.
+- **Out of scope:** temporary reminders/task creation and expiry (must use existing task/time semantics, not permanent Claims); dictated credential enrollment; new memory database/index; secret-bearing test fixtures; live provider calls.
+- **Security:** this branch is based on PR #449's credential-ingress guards. No extraction prompt may receive credential-like content; use synthetic fixtures only. Do not weaken evidence policy, subject ownership, exact revision checks, or credential isolation.
+- **Acceptance:** unit tests for add, exact-target revise, unsupported/stale target rejection at runtime, object-location facts, repeated-vs-one-off calibration instructions, and no-fact silence; exact-head CI plus P16 natural-life fixture evidence. Independent review and #449 integration remain required; no merge or pin change.
+- **Protected commit trailer:** `Authorized-Task: PM-P16-NATURAL-LIFE-FACT-COVERAGE-001`.
+
 ## 2026-12-22 — P16 World Backup / CredentialVault Exclusion Regression
 
 - **Task:** `PM-P16-WORLD-BACKUP-VAULT-EXCLUSION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/p16-credential-vault-authority`, based on the branch's existing P16 security candidate (no main or pin change).
