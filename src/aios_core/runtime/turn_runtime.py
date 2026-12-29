@@ -4275,27 +4275,51 @@ class FusedTurnRuntime:
                 response_now = runtime_result.response or ""
                 if response_now.strip():
                     try:
-                        current_claims = [
-                            {
-                                "object_id": item.object_id,
-                                "revision": item.revision,
-                                "domain": item.domain.value,
-                                "statement": item.statement,
-                                "confidence": item.confidence,
-                                "scope_key": item.scope_key,
-                            }
-                            for item in self.ai_world.current(
-                                domains=(AIWorldDomain.USER_UNDERSTANDING,),
-                                limit=80,
+                        cutoff_store = self._cutoff_store(occurred_at)
+                        current_claims: list[dict[str, Any]] = []
+                        # Only Claims already selected by the topic-gated recommender
+                        # may enter the extraction prompt; never preload a user profile.
+                        for card in recommendation.cards:
+                            if card.object_type != ObjectType.CLAIM.value:
+                                continue
+                            try:
+                                payload = cutoff_store.get_payload(
+                                    card.object_id,
+                                    revision=card.revision,
+                                )
+                            except Exception:
+                                continue
+                            metadata = payload.get("metadata")
+                            if (
+                                not isinstance(metadata, Mapping)
+                                or payload.get("subject_id") != self.subject_id
+                                or int(payload.get("revision") or 0) != card.revision
+                                or str(payload.get("status") or "active") != "active"
+                                or metadata.get("ai_world") is not True
+                                or metadata.get("ai_domain")
+                                != AIWorldDomain.USER_UNDERSTANDING.value
+                            ):
+                                continue
+                            statement = str(payload.get("content") or "")
+                            if not statement or contains_credential_material(statement):
+                                continue
+                            current_claims.append(
+                                {
+                                    "object_id": card.object_id,
+                                    "revision": card.revision,
+                                    "domain": AIWorldDomain.USER_UNDERSTANDING.value,
+                                    "statement": statement,
+                                    "confidence": payload.get("confidence"),
+                                    "scope_key": metadata.get("scope_key"),
+                                }
                             )
-                            if not contains_credential_material(item.statement)
-                        ]
+                            if len(current_claims) >= 20:
+                                break
                         extractor_kwargs: dict[str, Any] = {}
                         if self._durable_extractor_accepts_current_claims:
                             extractor_kwargs["current_claims"] = current_claims
                         if self._durable_extractor_accepts_recent_evidence:
                             recent_evidence: list[dict[str, Any]] = []
-                            cutoff_store = self._cutoff_store(occurred_at)
                             for card in recommendation.cards:
                                 if card.object_type != ObjectType.OBSERVATION.value:
                                     continue
