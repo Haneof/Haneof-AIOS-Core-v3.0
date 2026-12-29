@@ -46,7 +46,8 @@
     "PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001",
     "PM-AI-SELF-SHARED-OBSERVATION-GRANT-LIFECYCLE-002",
     "PM-AI-SELF-SHARED-OBSERVATION-GAP-CLOSURE-001",
-    "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001"
+    "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001",
+    "PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -118,6 +119,10 @@
       "src/aios_core/storage/sqlite_store.py",
       "tests/security/test_sensitive_input.py",
       ".github/workflows/dimension-summary.yml"
+    ],
+    "PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001": [
+      "src/aios_core/cleaning/admission.py",
+      "tests/integration/test_v3_dimension_summary.py"
     ]
   }
 }
