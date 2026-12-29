@@ -1841,6 +1841,7 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
 
 def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revision(tmp_path):
     store, index, service = _world(tmp_path)
+    database_path = store.db_path
     spec = SourceAdapterSpec(
         adapter_id="synthetic_test_only.withdrawal.v1",
         source_kind="synthetic_test_only_withdrawal",
@@ -1856,50 +1857,93 @@ def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revisio
         provenance={"fixture": "synthetic_test_only"},
     )
     first = service.ingest_record(spec, original_record)
+    withdrawn_at = NOW + timedelta(minutes=3)
+    withdrawal_reason = "synthetic_test_only adapter source was withdrawn upstream"
     result = service.withdraw_record(
         spec,
         external_record_id="synthetic_test_only_withdrawal_1",
         external_revision="1",
-        withdrawn_at=NOW + timedelta(minutes=3),
-        reason="synthetic_test_only adapter source was withdrawn upstream",
+        withdrawn_at=withdrawn_at,
+        reason=withdrawal_reason,
     )
     assert result.world_revision > first.world_revision
     assert store.get_payload(first.observation_id, revision=1)["status"] == "active"
     assert store.get_payload(first.observation_id)["status"] == "retracted"
     assert store.get_payload(first.observation_id)["metadata"]["source_lifecycle"]["action"] == "withdrawn"
-    admission = GarbageSourceAdmission(store=store, subject_ids=("user_1",))
-    assert not admission.is_admitted(
-        first.observation_id,
-        ObjectType.OBSERVATION.value,
-        store.get_payload(first.observation_id),
+
+    # Simulate process restart: discard the original Store/Service objects and
+    # reconstruct them against the same durable SQLite database.
+    restarted_store = SQLiteWorldStore(database_path)
+    restarted_index = WorldSearchIndex(database_path, store=restarted_store)
+    restarted_index.rebuild()
+    restarted_service = RealityIngestService(
+        store=restarted_store,
+        index=restarted_index,
     )
-    retry_world_revision = store.current_world_revision()
-    replayed_withdrawal = service.withdraw_record(
+    retry_world_revision = restarted_store.current_world_revision()
+    notifications = []
+    restarted_service.observation_listener = notifications.append
+
+    replayed_withdrawal = restarted_service.withdraw_record(
         spec,
         external_record_id="synthetic_test_only_withdrawal_1",
         external_revision="1",
-        withdrawn_at=NOW + timedelta(minutes=3),
-        reason="synthetic_test_only adapter source was withdrawn upstream",
+        withdrawn_at=withdrawn_at,
+        reason=withdrawal_reason,
     )
     assert replayed_withdrawal.idempotent_replay is True
+    assert replayed_withdrawal.operation_id == result.operation_id
     assert replayed_withdrawal.world_revision == result.world_revision
-    assert store.current_world_revision() == retry_world_revision
+    assert restarted_store.current_world_revision() == retry_world_revision
+    assert notifications == []
+
+    # Change only the reason: a different request must not be accepted as
+    # the exact replay or rewrite the previously committed lifecycle event.
     with pytest.raises(ValueError, match="exactly one active current revision"):
-        service.withdraw_record(
+        restarted_service.withdraw_record(
             spec,
             external_record_id="synthetic_test_only_withdrawal_1",
             external_revision="1",
-            withdrawn_at=NOW + timedelta(minutes=4),
-            reason="synthetic_test_only changed withdrawal request must not rewrite history",
+            withdrawn_at=withdrawn_at,
+            reason="synthetic_test_only changed reason only",
         )
-    assert store.get_payload(first.observation_id)["metadata"]["source_lifecycle"]["changed_at"] == (NOW + timedelta(minutes=3)).isoformat()
-    notifications = []
-    service.observation_listener = notifications.append
-    replayed_withdrawn_source = service.ingest_record(spec, original_record)
+    assert restarted_store.current_world_revision() == retry_world_revision
+
+    # Change only the timestamp: this must be rejected independently too.
+    with pytest.raises(ValueError, match="exactly one active current revision"):
+        restarted_service.withdraw_record(
+            spec,
+            external_record_id="synthetic_test_only_withdrawal_1",
+            external_revision="1",
+            withdrawn_at=withdrawn_at + timedelta(minutes=1),
+            reason=withdrawal_reason,
+        )
+    assert restarted_store.current_world_revision() == retry_world_revision
+
+    historical = restarted_store.get_payload(first.observation_id, revision=1)
+    current = restarted_store.get_payload(first.observation_id)
+    assert historical["status"] == "active"
+    assert current["status"] == "retracted"
+    lifecycle = current["metadata"]["source_lifecycle"]
+    assert lifecycle["action"] == "withdrawn"
+    assert lifecycle["changed_at"] == withdrawn_at.isoformat()
+    assert lifecycle["reason"] == withdrawal_reason
+
+    admission = GarbageSourceAdmission(
+        store=restarted_store,
+        subject_ids=("user_1",),
+    )
+    assert not admission.is_admitted(
+        first.observation_id,
+        ObjectType.OBSERVATION.value,
+        current,
+    )
+
+    replayed_withdrawn_source = restarted_service.ingest_record(spec, original_record)
     assert replayed_withdrawn_source.reused_existing is True
     assert replayed_withdrawn_source.observation_id == first.observation_id
     assert notifications == []
-    assert store.current_world_revision() == retry_world_revision
+    assert restarted_store.current_world_revision() == retry_world_revision
 
 
 def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
