@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from aios_core.ai_world import AIWorldClaimRequest, AIWorldCognitionService, AIWorldDomain
-from aios_core.contracts.enums import SourceClass
+from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -120,6 +120,7 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
         confidence=0.88,
     )
     assert revised.revision == 2
+    world_revision_after_revision = store.current_world_revision()
 
     # Historical Claim@1 keeps its original pinned source.
     assert store.get_payload(claim_id, revision=1) == revision_one
@@ -160,7 +161,6 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
         {"object_id": second_ref.object_id, "revision": 1}
     ]
 
-    world_revision_after_revision = store.current_world_revision()
     assert world_revision_after_revision >= world_revision_after_write
     # All current/core/snapshot reads above are read-only.
     assert store.current_world_revision() == world_revision_after_revision
@@ -171,6 +171,3 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
         )
     ) == 1
 
-
-# Reuse the established synthetic P10 seed, keeping this test independent.
-from tests.integration.test_v3_ai_world import NOW, _seed
