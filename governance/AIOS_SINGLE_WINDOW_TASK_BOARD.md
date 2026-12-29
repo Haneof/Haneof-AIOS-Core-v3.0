@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-P11-DIMENSION-PROPOSAL-WORLD-CAS-REJECTION-001 DIMENSION PROPOSAL FAIL-CLOSED WORLD REVISION CAS
+
+- **Status:** REGISTERED / M4 DIMENSION WRITES / SYNTHETIC TEST-ONLY.
+- **Gap:** `DimensionRegistryService.propose` captures `expected_world_revision` before duplicate-key and evidence validation, then relies on the WorldStore transaction CAS. Existing tests cover historical knowledge cutoffs and exact replay, but do not directly exercise a peer World write after evidence validation and before the proposal commit.
+- **Required regression:** seed synthetic owner-local evidence and a proposal; wrap the evidence-validation boundary to commit a separate synthetic peer Observation after successful validation; require the proposal to fail with `VERSION_CONFLICT`; prove only the peer Observation is persisted and no EvidenceSet, DimensionDefinition, DimensionDerivation or Dependency from the rejected proposal is left behind.
+- **Fixture policy:** synthetic IDs, labels, timestamps and payloads only; no model/provider/network calls, credentials, real user data or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/integration/test_v3_dimension_registry.py` only. No production or workflow changes; p11 already covers this test path.
+- **Required trailer:** `Authorized-Task: PM-P11-DIMENSION-PROPOSAL-WORLD-CAS-REJECTION-001`.
+- **Explicit exclusions:** no edits to `governance/baseline.json`, existing baseline entries, `pinned_sha` or `secret_allowlist`; no production `dimensions/registry.py` or `storage/sqlite_store.py` edits; no main/base writes, PR metadata changes, public comments, reviewer requests, merge or force push.
+- **Acceptance:** the named synthetic regression executes in p11 and exact-head p11 reports SUCCESS. Source presence or queued/skipped/in-progress/no-run CI remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-RUNTIME-TURN-COMPLETION-RECONCILIATION-RACE-001 DURABLE ASSISTANT OUTPUT COMPLETION RECONCILIATION RACE
 
 - **Status:** REGISTERED / M6 CHAT-TIME RUNTIME LIFECYCLE / SYNTHETIC TEST-ONLY.
