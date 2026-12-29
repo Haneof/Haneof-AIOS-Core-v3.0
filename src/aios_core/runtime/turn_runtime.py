@@ -4350,7 +4350,11 @@ class FusedTurnRuntime:
                             if not isinstance(fact, Mapping):
                                 raise ValueError("T2' action must be a mapping")
                             domain = str(fact.get("domain") or "").strip()
-                            if domain != AIWorldDomain.USER_UNDERSTANDING.value:
+                            if domain not in {
+                                AIWorldDomain.USER_UNDERSTANDING.value,
+                                AIWorldDomain.RELATIONSHIP.value,
+                                AIWorldDomain.SELF.value,
+                            }:
                                 raise ValueError("T2' action has an unsupported memory domain")
                             action = str(fact.get("action") or "add").strip().lower()
                             if action == "add":
@@ -4372,6 +4376,8 @@ class FusedTurnRuntime:
                                 continue
                             if action != "revise":
                                 raise ValueError(f"unsupported T2' action {action!r}")
+                            if domain != AIWorldDomain.USER_UNDERSTANDING.value:
+                                raise ValueError("T2' revise action only supports user-understanding Claims")
                             target_ref = fact.get("target_ref")
                             if not isinstance(target_ref, Mapping):
                                 raise ValueError("T2' revise action lacks exact target_ref")
