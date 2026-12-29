@@ -153,6 +153,112 @@ def test_runtime_blocks_credentials_before_turn_claim_or_model_dispatch(tmp_path
     assert status.state == "not_started"
 
 
+@pytest.mark.parametrize(
+    ("context_kwargs", "synthetic_value"),
+    [
+        pytest.param(
+            {"ai_identity": {"nested": {"api_key": "synthetic-api-key-value-0042"}}},
+            "synthetic-api-key-value-0042",
+            id="nested-ai-identity",
+        ),
+        pytest.param(
+            {"task_context": {"nested": {"message": "password: synthetic-password-0042"}}},
+            "synthetic-password-0042",
+            id="nested-task-context",
+        ),
+        pytest.param(
+            {"current_topic": "password: synthetic-password-0042"},
+            "synthetic-password-0042",
+            id="explicit-current-topic",
+        ),
+    ],
+)
+def test_runtime_blocks_credentials_in_caller_context_before_turn_claim_or_model_dispatch(
+    tmp_path,
+    context_kwargs,
+    synthetic_value,
+):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    index = WorldSearchIndex(tmp_path / "index.sqlite", store=store)
+    index.rebuild()
+    model_calls = []
+
+    def model(snapshot):
+        model_calls.append(snapshot.user_input)
+        return ModelDirective(response="must not run")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="synthetic-user",
+    )
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked) as captured:
+        runtime.run_turn(
+            session_id="structured-credential-session",
+            turn_index=1,
+            user_input="ordinary synthetic user input",
+            occurred_at=NOW,
+            **context_kwargs,
+        )
+
+    assert synthetic_value not in str(captured.value)
+    assert model_calls == []
+    assert store.current_world_revision() == before
+    status = runtime.turn_executions.inspect(
+        subject_id="synthetic-user",
+        session_id="structured-credential-session",
+        turn_index=1,
+        user_input="ordinary synthetic user input",
+        occurred_at=NOW.isoformat(),
+        assistant_id=runtime.ingestor._turn_identity(
+            "structured-credential-session",
+            1,
+        )[2],
+    )
+    assert status.state == "not_started"
+
+
+def test_runtime_allows_ordinary_caller_context_through_inference(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "world.sqlite")
+    index = WorldSearchIndex(tmp_path / "index.sqlite", store=store)
+    index.rebuild()
+    model_calls = []
+
+    def model(snapshot):
+        model_calls.append(snapshot)
+        return ModelDirective(response="synthetic context accepted")
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=model,
+        subject_id="synthetic-user",
+    )
+    result = runtime.run_turn(
+        session_id="ordinary-context-session",
+        turn_index=1,
+        user_input="ordinary synthetic user input",
+        current_topic="ordinary synthetic topic",
+        ai_identity={
+            "display_name": "Synthetic Assistant",
+            "credential_state": "not_configured",
+        },
+        task_context={
+            "project": "AIOS",
+            "retry_count": 1,
+            "safe_note": "ordinary synthetic context",
+        },
+        occurred_at=NOW,
+    )
+
+    assert len(model_calls) == 1
+    assert result.runtime.termination_reason == "responded"
+    assert result.runtime.response == "synthetic context accepted"
+
+
 def test_atomic_conversation_commit_rejects_credentials_in_either_message(tmp_path):
     store = SQLiteWorldStore(tmp_path / "world.sqlite")
     ingestor = ConversationIngestor(store)

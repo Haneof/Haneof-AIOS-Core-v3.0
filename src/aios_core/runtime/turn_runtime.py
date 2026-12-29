@@ -94,7 +94,10 @@ from aios_core.review import (
     ReviewWakeReceipt,
 )
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
-from aios_core.security.sensitive_input import reject_credential_material
+from aios_core.security.sensitive_input import (
+    reject_credential_material,
+    reject_credential_material_in_value,
+)
 from aios_core.summaries import (
     CognitiveDerivationScheduler,
     DimensionSummaryInput,
@@ -5160,6 +5163,14 @@ class FusedTurnRuntime:
         if not isinstance(user_input, str):
             raise ValueError("user_input must be text")
         reject_credential_material(user_input)
+        # Caller-supplied context is part of the inference boundary too. Inspect it
+        # before claiming the turn or persisting the current user observation.
+        if ai_identity is not None:
+            reject_credential_material_in_value(ai_identity)
+        if task_context is not None:
+            reject_credential_material_in_value(task_context)
+        if current_topic is not _AUTO_TOPIC and current_topic is not None:
+            reject_credential_material_in_value(current_topic)
         occurred_iso = canonical_utc_iso(occurred_at, "occurred_at")
         _, _, assistant_id = self.ingestor._turn_identity(session, turn_index)
         return session, occurred_iso, assistant_id
