@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-M6-INDEX-CATCHUP-FAIL-CLOSED-BEFORE-CHAT-001 FAIL CLOSED WHEN MEMORY INDEX CATCH-UP MAKES NO PROGRESS
+
+- **Status:** REGISTERED / M6 CHAT-TIME RECALL / SYNTHETIC TEST-ONLY.
+- **Gap:** `FusedTurnRuntime.run_turn` commits the current user turn and calls `_catch_up_memory_index` before prompt/recall model inference. Existing coverage proves repeated partial catch-up can drain a lagging index, but does not directly prove that a catch-up pass returning zero while durable World lag remains causes a fail-closed abort before the model handler is invoked.
+- **Required regression:** create a synthetic durable World/index lag; inject a catch-up function that reports zero applied rows while lag remains; call `run_turn`; require the exact no-progress RuntimeError, zero model calls, no assistant Observation, and retained durable World lag. Keep the user's input/turn admission behavior unchanged; do not roll back valid user input merely because projection recovery failed.
+- **Fixture policy:** synthetic IDs, text and timestamps only; deterministic local handler only; no provider/network calls, credentials, real user data or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/integration/test_v3_fused_turn_runtime.py` only. No production/workflow/baseline changes; existing fused-turn and p11 workflows include this test path.
+- **Required trailer:** `Authorized-Task: PM-M6-INDEX-CATCHUP-FAIL-CLOSED-BEFORE-CHAT-001`.
+- **Explicit exclusions:** no `turn_runtime.py`, `turn_execution.py`, `all_dimensions.py` or `baseline.json` edits; no changes to existing baseline entries, `pinned_sha` or `secret_allowlist`; no main/base writes, PR metadata changes, public comments, reviewer requests, merge or force push.
+- **Acceptance:** named regression executes and exact-head fused-turn-runtime/p11 job reports SUCCESS. Source presence or queued/skipped/in-progress/no-run CI remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-P11-DIMENSION-PROPOSAL-WORLD-CAS-REJECTION-001 DIMENSION PROPOSAL FAIL-CLOSED WORLD REVISION CAS
 
 - **Status:** REGISTERED / M4 DIMENSION WRITES / SYNTHETIC TEST-ONLY.
