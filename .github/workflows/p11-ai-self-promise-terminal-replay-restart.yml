@@ -1,0 +1,33 @@
+name: p11-ai-self-promise-terminal-replay-restart
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_CI_001.md"
+      - ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_CI_001.md"
+      - ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"
+
+jobs:
+  promise-terminal-replay-restart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M7 exact Promise terminal replay after restart regression
+        run: pytest -q tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py
