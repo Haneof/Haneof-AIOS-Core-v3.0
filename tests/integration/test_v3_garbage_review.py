@@ -285,6 +285,7 @@ def test_confirming_candidate_recovers_after_sqlite_restart_without_reviewer_rep
     # Discard every original service/index/store object and recover only from
     # the durable SQLite database, as a fresh process would.
     del service
+    del _index
     del store
     monkeypatch.setattr(
         cleaning_pipeline,
