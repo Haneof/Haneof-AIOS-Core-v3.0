@@ -1,0 +1,33 @@
+name: m6-vector-legacy-subject-backfill
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/aios_core/query/vector_index.py"
+      - "tests/unit/test_vector_index_legacy_subject_backfill.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_LEGACY_SUBJECT_BACKFILL_001.md"
+      - ".github/workflows/m6-vector-legacy-subject-backfill.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/aios_core/query/vector_index.py"
+      - "tests/unit/test_vector_index_legacy_subject_backfill.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_LEGACY_SUBJECT_BACKFILL_001.md"
+      - ".github/workflows/m6-vector-legacy-subject-backfill.yml"
+
+jobs:
+  legacy-subject-backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M6 legacy subject-backfill regression
+        run: pytest -q tests/unit/test_vector_index_legacy_subject_backfill.py
