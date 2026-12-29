@@ -1,3 +1,17 @@
+## 2026-12-29 — PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001 PROMISE FULFILMENT SELF-LINEAGE ADMISSION
+
+- **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC-ONLY.
+- **Gap:** Promise cancellation has a synthetic admission regression proving that a transition's exact prior Promise revision is historical self-lineage, while its original external EvidenceSet/Observation remains independently subject to GarbageSourceAdmission. The fulfilment transition path needs the same explicit symmetric regression.
+- **Exact scope:** `tests/cognition/test_ai_self.py` only, plus this task-board entry and an additive task_id/task_scopes registration in `governance/baseline.json`. No production source changes unless a later task is separately registered.
+- **Required regression:** create a synthetic user-owned Observation and pinned EvidenceSet; record an AI-self Promise; fulfil it; require current revision to be admitted and prove it pins the exact prior Promise revision plus original EvidenceSet; then independently exclude the prior Promise revision and, separately, the external Observation revision. The prior-revision exception must not revive either excluded object or bypass external EvidenceSet closure.
+- **Assertions:** with no exclusions, fulfilled revision is admitted; excluding (Promise ID, revision 1) rejects revision 2; excluding the original external Observation revision also rejects revision 2 through the pinned EvidenceSet. Do not weaken the existing cancellation test or any negative assertion.
+- **Fixture policy:** synthetic IDs, labels, times and content only; no provider/network/model calls, credentials, real user data or paid service.
+- **Required trailer:** `Authorized-Task: PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001`.
+- **Explicit exclusions:** no production `ai_self.py` / `admission.py`; no other test files; no Search, Summary, workflow, #423/#433 work; no main/base/pinned_sha changes; no secret_allowlist edits; no merge, PR metadata changes, public comments or reviewer requests.
+- **Acceptance:** focused exact named test and exact-head M7/AI-Self workflow SUCCESS. A code-only assertion or queued/skipped/in-progress/no-run result is NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001 CREDENTIAL-INGRESS GUARD INTEGRATION
 
 - **Status:** REGISTERED / #463 MEMORY-MAINLINE / SYNTHETIC-ONLY.
