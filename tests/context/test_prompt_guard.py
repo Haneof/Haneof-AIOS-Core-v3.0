@@ -180,6 +180,12 @@ def test_prompt_guard_rejects_invalidated_facts_and_honors_historical_cutoff(tmp
     )
     # The annotation projection is canonical revision 1; arbitrary positive
     # revisions must not bypass the exact-reference guard.
+    canonical_annotation_revision = index.check_prompt_card(
+        "ann_prompt_guard_invalidated",
+        1,
+        "reinterpretation",
+        expected_subject_id="user_1",
+    )
     wrong_annotation_revision = index.check_prompt_card(
         "ann_prompt_guard_invalidated",
         2,
@@ -189,6 +195,7 @@ def test_prompt_guard_rejects_invalidated_facts_and_honors_historical_cutoff(tmp
 
     assert invalidated == PromptCardCheck(ok=False, reason="invalidated")
     assert historical == PromptCardCheck(ok=True, reason="ok")
+    assert canonical_annotation_revision == PromptCardCheck(ok=True, reason="ok")
     assert wrong_annotation_revision == PromptCardCheck(
         ok=False, reason="superseded_revision"
     )
