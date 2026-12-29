@@ -1,0 +1,23 @@
+# PM-M4-HISTORICAL-LIFECYCLE-OPERATION-REPLAY-AFTER-LATER-ADVANCEMENT-001
+
+- Date: 2026-12-30
+- Workstream: M4 — exact lifecycle operation replay after subsequent state advancement
+- Status: REGISTERED / historical exact replay after a later lifecycle transition and process restart
+- Related PR: #463
+- Constitutional basis: Dimension lifecycle transitions are durable, revisioned operations; historical DimensionDefinition revisions remain immutable and exact operation replay must return the original durable result without reapplying effects.
+- Existing coverage review: `test_dimension_transition_exact_replay_recovers_after_sqlite_restart` replays one transition after restarting, while that transition is still the latest Definition revision. It does not advance the same dimension through a second distinct lifecycle transition before replaying the first operation from its old pinned revision.
+- Required regression: create synthetic Candidate revision 1; commit Candidate -> Trial (revision 2) with request R1 and fixed changed_at; commit Trial -> Active (revision 3) with distinct request R2; reconstruct Store/Index/Registry; replay R1 byte-for-byte (same pinned ref, target, reason, evidence refs and changed_at) from historical revision 1. The Registry must return the exact original R1 receipt and perform no writes; current state must remain Active revision 3. Then replay R2 and prove it too remains exact and write-free.
+- Required assertions:
+  - First R1 commit is Candidate@1 -> Trial@2; second R2 commit is Trial@2 -> Active@3.
+  - Historical exact replay of R1 after R2 returns a receipt equal to the original R1 receipt, including original new revision, EvidenceSet id and world revision.
+  - Replaying R1 does not change World revision, object counts, Definition history, EvidenceSet count, Dependency count, Derivation count, or Index current revision.
+  - Current DimensionDefinition remains Active revision 3; historical revisions 1 and 2 remain Candidate and Trial, respectively.
+  - Historical exact replay of R2 after the R1 replay also returns the original R2 receipt and is write-free.
+  - A changed replay request using R1's historical ref but a different reason or changed_at is rejected as an idempotency conflict and does not mutate any object or World revision.
+  - A fresh Registry can still make the next legal transition from the current revision 3, proving historical replay did not poison the current lifecycle chain.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py`; new `.github/workflows/p11-m4-dimension-lifecycle-exact-replay-after-advancement.yml`. No production edits and no modifications to existing tests or workflows.
+- Fixture policy: synthetic owner, dimension key, Observation IDs/values, reasons and fixed UTC timestamps only; temporary SQLite and local Index rebuild; no real user data, providers, model/network calls, credentials, secrets or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, test and workflow; Python 3.12; runs only the standalone test. Acceptance requires terminal SUCCESS on the exact PR head; queued, skipped, cancelled, absent or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no Promise lineage, EventAnchor participant semantics, historical cognition cutoff, Merge/Split Dependency graph semantics, M5 publication lease/replay policy, runner allocation, or changes to lifecycle transition meanings.
+- Guardrails: no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, baseline/pinned_sha changes, `secret_allowlist` changes, real credentials/secrets or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-HISTORICAL-LIFECYCLE-OPERATION-REPLAY-AFTER-LATER-ADVANCEMENT-001`.
