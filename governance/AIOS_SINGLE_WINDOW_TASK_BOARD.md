@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-M7-CANCELLED-PROMISE-LINEAGE-RESTART-ADMISSION-001 CANCELLED PROMISE LINEAGE ADMISSION AFTER RESTART
+
+- **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC-ONLY.
+- **Gap:** current coverage separately checks cancellation self-lineage exclusion in-process and cancellation/Rapport replay after restart. It does not prove together that a cancelled Promise revision remains admitted after SQLite restart through its exact prior Promise revision and pinned EvidenceSet, while still rejecting exclusion of either the prior Promise revision or the original external source.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, and `tests/cognition/test_ai_self.py` only. No production changes.
+- **Required regression:** seed one synthetic user-owned Observation and pinned EvidenceSet; record and cancel an AI-self Promise; reopen SQLite and rebuild the tracker; require the cancelled revision to be admitted with exact prior Promise revision and EvidenceSet refs; separately exclude the prior Promise revision and the original external Observation and require rejection in both cases.
+- **Fixture policy:** synthetic IDs, labels, timestamps and content only; no model/provider/network calls, credentials, real user data or paid service.
+- **Required trailer:** `Authorized-Task: PM-M7-CANCELLED-PROMISE-LINEAGE-RESTART-ADMISSION-001`.
+- **Explicit exclusions:** no production `ai_self.py` / `admission.py`; no other test files; no workflow or search changes; no main/base/`pinned_sha` changes; no `secret_allowlist` edits; no merge, PR metadata changes, public comments or reviewer requests.
+- **Acceptance:** focused named regression and exact-head M7/AI-Self workflow SUCCESS. A committed assertion without an actual test run, or queued/skipped/in-progress/no-run CI, remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M5-STALE-SUMMARY-RESTART-RECALL-GUARD-001 STALE SUMMARY RECALL GUARD ACROSS RESTART
 
 - **Status:** REGISTERED / M5 SUMMARY RECOVERY + M6 CHAT-TIME RECALL / SYNTHETIC-ONLY.
