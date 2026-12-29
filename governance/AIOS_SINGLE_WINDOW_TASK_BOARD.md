@@ -1,3 +1,17 @@
+## 2026-12-29 — PM-M1-REALITY-WITHDRAWAL-EXACT-REPLAY-IDEMPOTENCY-001 IDEMPOTENT EXACT REALITY SOURCE WITHDRAWAL REPLAY
+
+- **Status:** REGISTERED / M1 SOURCE INTERFACE + M2 INGEST LIFECYCLE / SYNTHETIC REGRESSION + MINIMAL IMPLEMENTATION.
+- **Observed gap:** `RealityIngestService._commit_source_lifecycle_change` derives a deterministic lifecycle operation/idempotency key but does not call `replay_exact_operation` or restore the original expected World revision. After a withdrawal commits, the latest source revision is `retracted`; retrying the same withdrawal currently fails active-source validation instead of returning the original durable result. The class already has `_expected_revision_for_retry()`, used by record/failure ingestion.
+- **Required behavior:** an identical withdrawal (same adapter, subject/owner, external id/revision, normalized withdrawn_at and reason) must replay the original lifecycle commit without adding World revisions or duplicate invalidations; a changed timestamp/reason must remain rejected and must not rewrite the prior lifecycle record.
+- **Required tests:** (1) withdraw synthetic source once, repeat exact call, require same operation/world revision and no additional World writes; (2) repeat using a different reason or time, require rejection and preserve original retracted revision/lifecycle event; (3) ensure the original historical revision remains readable and current source remains excluded from ordinary admission.
+- **Fixture policy:** synthetic-only source IDs, values, adapter, owner, reasons and timestamps; no credentials, provider/network calls, real data or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `src/aios_core/ingest/reality.py`, `tests/integration/test_v3_reality_ingest.py`. Existing p13 workflow already covers both implementation and test files. No baseline or workflow changes.
+- **Required trailer:** `Authorized-Task: PM-M1-REALITY-WITHDRAWAL-EXACT-REPLAY-IDEMPOTENCY-001`.
+- **Exclusions:** no `governance/baseline.json`, existing baseline rows, `pinned_sha` or `secret_allowlist` edits; no other production/test modules, main/base writes, PR metadata changes, comments, reviewers, merge or force push.
+- **Acceptance:** focused reality-ingest tests and exact-head p13 workflow report SUCCESS. Source presence or queued/skipped/in-progress/no-run CI remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M6-INDEX-CATCHUP-FAIL-CLOSED-BEFORE-CHAT-001 FAIL CLOSED WHEN MEMORY INDEX CATCH-UP MAKES NO PROGRESS
 
 - **Status:** REGISTERED / M6 CHAT-TIME RECALL / SYNTHETIC TEST-ONLY.
