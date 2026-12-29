@@ -2907,3 +2907,33 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **2026-12-29 exact-head triage (head `6d83943b`):** current memory/AI-world workflows execute tests but fail with `NameError: candidate_ref is not defined` in `_rebuild`. The two-hop confirmation verifier uses the exact candidate object validated by `_confirmed_garbage_records`, but that helper currently returns only its record-ref projection. Preserve the full validated candidate ref/model alongside its record set so the second-hop marker/context/member/dependency checks remain fail-closed; do not remove or weaken the two-hop validation.
 
 - **2026-12-29 exact-head triage (head `6d83943b`):** three publication-lease regressions failed before exercising the lease because their synthetic outside-window Observation commits declared `SourceClass.MAINTENANCE` without the mandatory `maintenance_class`. These fixtures represent user-owned external observations, so use `SourceClass.USER` for those fixture commits; do not alter the production lease semantics or infer a decision on deferred idempotent replay.
+
+## 2026-12-29 — PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001 exact-head two-hop exclusion correction
+
+- **CI evidence:** exact-head #463 `ee455550c47a9afe66999366517c7a8ea25a425e`, failures in P14, fused-turn, cognition-revision, and headless jobs advanced past marker validation. The original Observation remained retrievable after confirmation.
+- **Root cause:** admission successfully resolves the confirmation EvidenceSet durable members into `resolved_records`, but the final `_excluded` population incorrectly iterates the first-hop retraction EvidenceSet refs (`declared_refs`). That excludes the confirmation EvidenceSet instead of the exact reviewed Observation revision(s).
+- **Required correction:** after verifying the two-hop marker, subject, target Claim, and durable dependencies, populate `_excluded` from the validated `resolved_records`; read each exact original source revision and add it only when its owner matches this admission subject. Do not weaken any fail-closed closure checks.
+- **Regression:** valid confirmation excludes original Observation from search/summary/chat while preserving historical pre-confirmation cutoff; foreign-owner sources remain independently visible; extra member/altered marker/missing dependency remain rejected.
+- **Scope:** existing task exact scope only: `src/aios_core/cleaning/admission.py` and `tests/integration/test_v3_dimension_summary.py`.
+
+## 2026-12-29 — PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001 exact-head assertion correction
+
+- **CI evidence:** exact-head `ee455550...` AI-Self test reports the fulfilled-Promise lineage negative assertion failing before evaluating exclusions because SQLite `get_payload()` returns `source_refs` as dictionaries; the test attempted attribute access.
+- **Required correction:** assert the exact (object_id, revision) pins using the persisted dictionary keys; retain independent rejection assertions for excluded prior Promise revision and excluded external Observation.
+- **Scope:** existing task exact scope only: `tests/cognition/test_ai_self.py`. No production source change.
+
+## 2026-12-29 — PM-M7-PROMISE-CONTEXT-REJECTION-DIAGNOSTIC-001 promise context rejection diagnostic contract
+
+- **Status:** REGISTERED / M7 / SYNTHETIC TEST-ONLY.
+- **CI evidence:** exact-head `ee455550...` stale context case is rejected by `GarbageSourceAdmission` and surfaces the public boundary error `context evidence rejected by source admission policy`, while the test expected the lower-level internal phrase `is stale`.
+- **Required correction:** assert the public rejection boundary without weakening rejection; keep separate unpinned, stale, foreign-owner, and future-known-time negative cases.
+- **Scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `tests/cognition/test_ai_self.py` only; no production `ai_self.py` semantics.
+- **Acceptance:** named AI-Self context regression executes and asserts all four classes are rejected.
+
+## 2026-12-29 — PM-METERING-TOKEN-TOTAL-COVERAGE-FIXTURE-001 metering restart fixture totals
+
+- **Status:** REGISTERED / USAGE-PROVENANCE / SYNTHETIC TEST-ONLY.
+- **CI evidence:** exact-head `ee455550...` reports `ModelUsage(total_tokens=32, input_tokens=23, output_tokens=9, reasoning_tokens=4)` rejected by the existing invariant that total tokens must cover input + output + reasoning (36).
+- **Required correction:** correct only the synthetic fixture total_tokens to 36; leave ModelUsage validation and cached-token semantics unchanged.
+- **Scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `tests/runtime/test_metering_ledger.py` only.
+- **Acceptance:** metering restart persistence test and exact-head relevant CI succeed.
