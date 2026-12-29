@@ -1,3 +1,17 @@
+## 2026-12-29 — PM-PR463-DESCRIPTION-CURRENT-SECURITY-AND-CI-EVIDENCE-001 REFRESH PR DESCRIPTION FROM VERIFIED CURRENT BRANCH EVIDENCE
+
+- **Status:** REGISTERED / #463 MEMORY-MAINLINE / METADATA-ONLY.
+- **Observed stale metadata:** PR body still claims the latest head is `2c4bbcc...` and says `turn_runtime.py`, `ingest/conversation.py`, `ingest/reality.py`, and `storage/sqlite_store.py` lack credential-ingress guards. These statements are false for the current branch snapshot: `turn_runtime.py` calls the text guard for `user_input` and recursively checks caller `ai_identity`, `task_context`, and explicit `current_topic` before turn claim; `conversation.py`, `reality.py`, and `sqlite_store.py` also contain existing ingress/storage guard calls.
+- **Required action:** update only PR #463 description to identify current head `4dfd92ea2de508c7d7ec7218acea9c3359275ba4` and its current security-boundary behavior, remove the obsolete missing-guard claim, and state that exact-head CI is queued / NOT VERIFIED. Preserve scope, constraints, historical notes that remain valid, and Draft/HOLD posture.
+- **Ancestry precondition:** main `d26283554acdccccb4b72efef2cb1651dc27c5c4` is already the exact PR base and the current branch comparison reports ahead / 0 behind with merge-base equal to main. No merge commit is required while this is true; re-check before further branch writes.
+- **CI evidence precondition:** exact-head query on `4dfd92e` returns 35 pull_request workflow runs, all queued. Do not call any run PASS until it completes successfully. A previous zero-run report is inconsistent with this exact query and must remain documented as a historical discrepancy.
+- **Hash discrepancy:** alleged `bfff8ee35d3d8b24c9c6bbbf9f5ab4d5d7daf34e` currently returns Git commit API 404 and exact-head workflow query 0; do not infer or invent its intended SHA.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and PR #463 description metadata only. No source/test/workflow/baseline change under this task.
+- **Required trailer:** `Authorized-Task: PM-PR463-DESCRIPTION-CURRENT-SECURITY-AND-CI-EVIDENCE-001` on the task-board registration commit.
+- **Guardrails:** no main write, no merge, no public comment, no unfamiliar reviewers, no PR ready-state change, no baseline edits, no `pinned_sha` or `secret_allowlist` mutation.
+
+---
+
 ## 2026-12-29 — PM-M2-RUNTIME-CONTEXT-CREDENTIAL-BLOCK-BEFORE-CLAIM-001 BLOCK CREDENTIALS IN CALLER-SUPPLIED TURN CONTEXT BEFORE CLAIM OR INFERENCE
 
 - **Status:** REGISTERED / M2 INPUT VALIDATION + M6 CHAT-TIME RUNTIME / SYNTHETIC-ONLY.
