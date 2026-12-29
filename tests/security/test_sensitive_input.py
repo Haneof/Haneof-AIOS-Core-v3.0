@@ -303,6 +303,8 @@ def test_storage_boundary_rejects_secret_even_for_direct_world_commit(tmp_path):
         b"password: synthetic-password-bytes-0042",
         bytearray(b"Authorization: Bearer synthetic-token-bytes-0042"),
         memoryview(b"api_key: synthetic-api-key-bytes-0042"),
+        ("-" * 5 + "BEGIN " + "DSA PRIVATE KEY" + "-" * 5).encode("ascii"),
+        bytearray(("-" * 5 + "BEGIN " + "ENCRYPTED PRIVATE KEY" + "-" * 5).encode("ascii")),
     ],
 )
 def test_storage_boundary_rejects_credentials_inside_bytes_like_values(
