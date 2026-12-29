@@ -197,3 +197,102 @@ def test_no_extractor_is_backward_compatible(tmp_path: Path) -> None:
     )
     assert result.extracted_durable_facts == ()
     assert result.durable_fact_extraction_error is None
+
+
+def test_extractor_receives_current_claims_and_revises_exact_location(tmp_path: Path) -> None:
+    seen: dict = {}
+
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        if "备用钥匙" in user_input and "玄关" in user_input:
+            return [
+                {
+                    "action": "add",
+                    "domain": "user_understanding",
+                    "statement": "备用钥匙目前放在玄关最上层抽屉里。",
+                    "confidence": 0.9,
+                    "tags": ["core_context"],
+                }
+            ]
+        if "挪位置" in user_input:
+            seen["current_claims"] = list(current_claims)
+            target = current_claims[0]
+            return [
+                {
+                    "action": "revise",
+                    "domain": "user_understanding",
+                    "target_ref": {
+                        "object_id": target["object_id"],
+                        "revision": target["revision"],
+                    },
+                    "replacement_statement": "备用钥匙目前放在书房桌上的蓝色铁盒里。",
+                    "confidence": 0.98,
+                    "reason": "用户明确说明已经挪动备用钥匙并给出新位置。",
+                }
+            ]
+        return []
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    first_time = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+    first = runtime.run_turn(
+        session_id="s_location",
+        turn_index=1,
+        user_input="备用钥匙我放在玄关最上层抽屉里。",
+        occurred_at=first_time,
+    )
+    assert first.extracted_durable_facts[0]["action"] == "add"
+
+    second = runtime.run_turn(
+        session_id="s_location",
+        turn_index=2,
+        user_input="备用钥匙我已经挪位置了，现在放在书房桌上的蓝色铁盒里。",
+        occurred_at=first_time.replace(day=27),
+    )
+
+    assert seen["current_claims"]
+    original = seen["current_claims"][0]
+    assert original["statement"] == "备用钥匙目前放在玄关最上层抽屉里。"
+    assert second.extracted_durable_facts[0]["action"] == "revise"
+
+    from aios_core.ai_world import AIWorldDomain
+
+    current = runtime.ai_world.current(
+        domains=(AIWorldDomain.USER_UNDERSTANDING,),
+        limit=20,
+    )
+    revised = next(item for item in current if item.object_id == original["object_id"])
+    assert revised.revision == original["revision"] + 1
+    assert revised.statement == "备用钥匙目前放在书房桌上的蓝色铁盒里。"
+    historical = runtime.store.get_payload(
+        original["object_id"],
+        revision=original["revision"],
+    )
+    assert historical["content"] == "备用钥匙目前放在玄关最上层抽屉里。"
+
+
+def test_extractor_cannot_revise_an_unsupplied_claim(tmp_path: Path) -> None:
+    def extractor(user_input: str, assistant_text: str, *, current_claims=()):
+        return [
+            {
+                "action": "revise",
+                "domain": "user_understanding",
+                "target_ref": {"object_id": "invented-claim-id", "revision": 1},
+                "replacement_statement": "未经证实的新位置。",
+                "confidence": 0.9,
+                "reason": "测试模型不得伪造目标引用。",
+            }
+        ]
+
+    runtime = _make_runtime(tmp_path, extractor=extractor)
+    result = runtime.run_turn(
+        session_id="s_stale_target",
+        turn_index=1,
+        user_input="备用钥匙我已经换了位置。",
+        occurred_at=datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.runtime.response == "好的，我记住了。"
+    assert result.extracted_durable_facts == ()
+    assert result.durable_fact_extraction_error == (
+        "ValueError: T2' target is not a supplied current user Claim"
+    )
+    assert runtime.ai_world.current(limit=20) == ()
