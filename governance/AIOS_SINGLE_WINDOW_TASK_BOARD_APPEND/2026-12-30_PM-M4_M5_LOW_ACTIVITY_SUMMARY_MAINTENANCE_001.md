@@ -1,0 +1,15 @@
+# PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001
+
+- Date: 2026-12-30
+- Workstream: M4 dimension lifecycle ↔ M5 multi-scale Summary scheduling
+- Status: REGISTERED / synthetic end-to-end lifecycle-to-summary maintenance regression
+- Related PR: #463
+- Verified coverage gap: `tests/integration/test_v3_dimension_summary.py::test_summary_scheduler_respects_dynamic_dimension_lifecycle_on_default_and_explicit_paths` proves Candidate is not scheduled, Trial is scheduled, and Dormant is excluded. The separate low-activity lifecycle test proves the DimensionDefinition can return from LOW_ACTIVITY to ACTIVE. Neither test proves that the M5 scheduler continues to maintain a dimension while its lifecycle is LOW_ACTIVITY and resumes the next due window after reactivation.
+- Implementation contract inspected: `MultiScaleSummaryScheduler._dimension_owners()` and `active_dimensions()` include `low_activity` among operational lifecycles. This task pins that existing behavior without introducing inactivity thresholds, cadence policy, or a new semantic interpretation.
+- Required regression: seed one synthetic owner and dynamic dimension in temporary SQLite; propose Candidate; transition Candidate → Trial → Active → LOW_ACTIVITY; assert the dimension remains discoverable to the scheduler and a CURRENT day Summary is generated for the first closed source window. Add a second synthetic observation in the next day; transition LOW_ACTIVITY → ACTIVE with pinned evidence; assert the next closed day window generates a second CURRENT Summary whose source closure contains the second Observation, while the first Summary/revision remains preserved.
+- Assertions: owner isolation, exact dimension/lifecycle, per-window summary time, CURRENT status, exact leaf source revision, no cross-window source leakage, two distinct summary windows, and no failed scheduler jobs.
+- Exact scope: this registration; new `tests/integration/test_v3_dimension_low_activity_summary_maintenance.py`; new `.github/workflows/p11-m4-m5-low-activity-summary-maintenance.yml`. No production edits unless the regression exposes a concrete defect; any production change requires an additional narrow scope registration first.
+- Fixture policy: synthetic Observation and owner only; deterministic UTC; temporary SQLite; no external APIs, model/provider calls, credentials, real user data or paid services.
+- Acceptance: the dedicated workflow must execute the named test at the exact PR head and report terminal SUCCESS. Queued, skipped, cancelled, absent or in-progress remains NOT VERIFIED. Source presence is not execution evidence.
+- Guardrails: no Promise/EventAnchor semantics, no M5 publication lease or replay semantics, no history cutoff decision; no `governance/baseline.json`, existing baseline rows, `pinned_sha`, or `secret_allowlist` edits; no main/base write, force push, PR body/metadata change, public comment, reviewer request, merge or credentials.
+- Required trailer on implementation commit: `Authorized-Task: PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001`.
