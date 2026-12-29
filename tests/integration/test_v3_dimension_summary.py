@@ -6321,3 +6321,62 @@ def test_summary_publication_lease_rejects_owner_snapshot_reconciliation(tmp_pat
     } == original_refs
     assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
     assert store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1") == []
+
+def test_summary_publication_lease_guard_failure_never_publishes_partial_summary(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    reconciled = {"count": 0}
+
+    def reconcile_then_fail():
+        reconciled["count"] += 1
+        outside_window = Observation(
+            object_id="obs_summary_guard_failure_outside_window",
+            subject_id="user_1",
+            occurred=TemporalExtent.point(DAY - timedelta(days=1)),
+            learned_at=DAY - timedelta(days=1),
+            recorded_at=DAY - timedelta(days=1),
+            created_by="synthetic-summary-publication-lease-failure-test",
+            source_kind="test_external",
+            modality="text",
+            value="synthetic owner snapshot reconciliation before guard failure",
+            metadata={"dimension": INTERACTION_DIMENSION},
+        )
+        store.commit(
+            [outside_window],
+            OperationRequest(
+                operation_name="test.summary_snapshot_guard.reconcile_then_fail",
+                expected_world_revision=store.current_world_revision(),
+                reason="advance synthetic owner-local snapshot before raising from Summary guard",
+                idempotency_key="summary-snapshot-guard-reconcile-then-fail",
+                source_class=SourceClass.MAINTENANCE,
+            ),
+        )
+        raise RuntimeError("synthetic owner snapshot reconciliation failed")
+
+    service = DimensionSummaryService(
+        store=store,
+        index=index,
+        source_snapshot_guard=reconcile_then_fail,
+    )
+    prepared = _summary_window(service)
+    original_refs = {(item.object_id, item.revision) for item in prepared.sources}
+
+    with pytest.raises(RuntimeError, match="synthetic owner snapshot reconciliation failed"):
+        service.commit(
+            prepared,
+            content="synthetic Summary must not publish after guard failure",
+            generated_at=DAY + timedelta(days=1),
+        )
+
+    assert reconciled["count"] == 1
+    assert {
+        (item.object_id, item.revision)
+        for item in service.prepare(
+            dimension=INTERACTION_DIMENSION,
+            granularity="day",
+            window_start=DAY,
+            window_end=WINDOW_END,
+        ).sources
+    } == original_refs
+    assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
+    assert store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1") == []
+
