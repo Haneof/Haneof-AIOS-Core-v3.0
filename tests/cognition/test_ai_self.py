@@ -4177,3 +4177,127 @@ def test_cancelled_promise_self_lineage_admission_survives_restart(tmp_path):
         ObjectType.CLAIM.value,
         current_payload,
     ) is False
+
+@pytest.mark.parametrize(
+    ("transition", "terminal_status", "operation_name"),
+    [
+        ("fulfill", PromiseStatus.FULFILLED, "ai_self.fulfill_promise"),
+        ("cancel", PromiseStatus.CANCELLED, "ai_self.cancel_promise"),
+    ],
+)
+def test_promise_transition_cas_failure_recovers_and_retries_same_tracker(
+    tmp_path,
+    monkeypatch,
+    transition,
+    terminal_status,
+    operation_name,
+):
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
+
+    store = SQLiteWorldStore(tmp_path / f"promise-transition-cas-{transition}.sqlite")
+    tracker = AISelfMindTracker(store=store)
+    event_at = datetime.now(timezone.utc)
+    promise = tracker.record_promise(
+        description=f"synthetic_test_only {transition} transition CAS recovery",
+        committed_at=event_at,
+    )
+    original_commit = store.commit
+    peer_id = f"obs_synthetic_promise_{transition}_cas_peer"
+    peer_at = event_at + timedelta(minutes=1)
+    injected = False
+
+    peer = Observation(
+        object_id=peer_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(peer_at),
+        learned_at=peer_at,
+        recorded_at=peer_at,
+        created_by="synthetic_test_only_promise_transition_cas",
+        source_kind="synthetic_test_only",
+        modality="text",
+        value=f"synthetic_test_only peer write before {transition} CAS",
+    )
+
+    def commit_with_peer_race(objects, operation):
+        nonlocal injected
+        if operation.operation_name == operation_name and not injected:
+            injected = True
+            original_commit(
+                [peer],
+                OperationRequest(
+                    operation_name=f"test.ai_self.{transition}_peer_write",
+                    expected_world_revision=store.current_world_revision(),
+                    reason="synthetic peer write races Promise transition CAS",
+                    idempotency_key=f"test:ai-self:{transition}:peer-cas",
+                    source_class=SourceClass.USER,
+                ),
+            )
+        return original_commit(objects, operation)
+
+    monkeypatch.setattr(store, "commit", commit_with_peer_race)
+    world_before = store.current_world_revision()
+    with pytest.raises(StoreError) as rejected:
+        if transition == "fulfill":
+            tracker.fulfill_promise(
+                promise_id=promise.promise_id,
+                fulfilment_note="synthetic_test_only retry after CAS failure",
+                fulfilled_at=event_at + timedelta(minutes=2),
+            )
+        else:
+            tracker.cancel_promise(
+                promise_id=promise.promise_id,
+                cancellation_reason="synthetic_test_only retry after CAS failure",
+                cancelled_at=event_at + timedelta(minutes=2),
+            )
+
+    assert injected is True
+    assert rejected.value.code is ErrorCode.VERSION_CONFLICT
+    assert store.current_world_revision() == world_before + 1
+    assert store.get_payload(peer_id)["value"] == peer.value
+    after_conflict = store.get_payload(promise.promise_id)
+    assert after_conflict["revision"] == 1
+    assert after_conflict["metadata"]["promise_status"] == PromiseStatus.PROMISED.value
+    assert "fulfilled_at" not in after_conflict["metadata"]
+    assert "cancelled_at" not in after_conflict["metadata"]
+    assert tracker._rapport_snapshot_reconciliation_pending is True
+
+    # A current-state read reconciles the still-PROMISED durable ledger. It must
+    # not manufacture a terminal revision from the failed CAS attempt.
+    monkeypatch.setattr(store, "commit", original_commit)
+    summary = tracker.get_mind_summary()
+    assert [item["promise_id"] for item in summary["outstanding_promises"]] == [
+        promise.promise_id
+    ]
+    assert tracker._rapport_snapshot_reconciliation_pending is False
+    assert store.get_payload(promise.promise_id)["revision"] == 1
+
+    if transition == "fulfill":
+        receipt = tracker.fulfill_promise(
+            promise_id=promise.promise_id,
+            fulfilment_note="synthetic_test_only retry after CAS failure",
+            fulfilled_at=event_at + timedelta(minutes=2),
+        )
+    else:
+        receipt = tracker.cancel_promise(
+            promise_id=promise.promise_id,
+            cancellation_reason="synthetic_test_only retry after CAS failure",
+            cancelled_at=event_at + timedelta(minutes=2),
+        )
+
+    persisted = store.get_payload(promise.promise_id)
+    assert receipt.revision == 2
+    assert receipt.status is terminal_status
+    assert persisted["revision"] == 2
+    assert persisted["metadata"]["promise_status"] == terminal_status.value
+    assert store.get_payload(peer_id)["value"] == peer.value
+    assert len(
+        [
+            item for item in store.list_payloads(
+                object_type=ObjectType.OBSERVATION,
+                subject_id="user_1",
+            )
+            if item.get("object_id") == peer_id
+        ]
+    ) == 1
+
