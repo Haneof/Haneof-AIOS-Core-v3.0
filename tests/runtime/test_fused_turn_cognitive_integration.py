@@ -408,10 +408,17 @@ def test_runtime_active_rolling_window_envelope(tmp_path):
     index.rebuild()
 
     def model(snapshot):
-        # Verify cockpit ai_identity has symbiotic posture and rapport
+        # The AI self surface is an accountability ledger, never a relationship grade.
         ai_identity = snapshot.cockpit.get("ai_identity", {})
-        assert "symbiotic_posture" in ai_identity
-        assert "rapport_score" in ai_identity
+        assert "active_promise_count" in ai_identity
+        assert isinstance(ai_identity.get("outstanding_promises"), list)
+        assert isinstance(ai_identity.get("ethical_invariants"), list)
+        assert ai_identity["ethical_invariants"]
+        assert not {
+            "symbiotic_posture",
+            "rapport_score",
+            "rapport_tier",
+        }.intersection(ai_identity)
         return ModelDirective(response=f"收到，回答第 {snapshot.round_index} 轮。")
 
     runtime = FusedTurnRuntime(store=store, index=index, model_handler=model)

@@ -93,6 +93,42 @@ def test_nvidia_chat_completions_tool_loop_and_secret_safe_provenance():
     assert "do-not-leak" not in provenance
 
 
+
+def test_nvidia_budget_resume_resets_state_and_carries_segment_history():
+    """A resumed Core round with reset history starts a fresh provider segment."""
+    persisted = CapabilityResult(
+        name="search_world",
+        ok=True,
+        data={"marker": "persisted-result"},
+        call_id="persisted-call",
+    )
+    transport = FakeTransport([
+        {"id": "chatcmpl-a", "choices": [{"message": {"role": "assistant", "content": "first"}}]},
+        {"id": "chatcmpl-b", "choices": [{"message": {"role": "assistant", "content": "resumed"}}]},
+        {"id": "chatcmpl-c", "choices": [{"message": {"role": "assistant", "content": "fresh"}}]},
+    ])
+    handler = NVIDIAProviderResidentHandler(
+        NVIDIAProviderClient(
+            NVIDIAProviderConfig(provider="nvidia", model="test/model"),
+            transport=transport,
+            api_key="synthetic-test-key",
+        )
+    )
+
+    assert handler(snapshot(0, (persisted,))).response == "first"
+    assert handler(snapshot(9, (persisted,))).response == "resumed"
+    assert handler(snapshot(10, ())).response == "fresh"
+
+    resumed_messages = transport.calls[1][2]["messages"]
+    assert len(resumed_messages) == 2
+    assert resumed_messages[-1]["role"] == "user"
+    assert "persisted-result" in resumed_messages[-1]["content"]
+
+    empty_segment_messages = transport.calls[2][2]["messages"]
+    assert len(empty_segment_messages) == 2
+    assert empty_segment_messages[-1]["role"] == "user"
+
+
 def test_nvidia_tool_schema_matches_aios_capability_schema():
     tool = nvidia_tools(CATALOG)[0]
     assert tool["type"] == "function"
