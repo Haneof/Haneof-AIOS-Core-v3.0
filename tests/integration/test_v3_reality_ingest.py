@@ -2004,3 +2004,88 @@ def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
     assert store.get_payload(source_by_owner["user_1"].observation_id)["status"] == "superseded"
     assert store.get_payload(source_by_owner["user_2"].observation_id)["status"] == "active"
     assert source_by_owner["user_1"].observation_id != source_by_owner["user_2"].observation_id
+
+
+def test_synthetic_ai_self_withdrawal_exact_replay_is_owner_scoped(tmp_path):
+    db = tmp_path / "synthetic_test_only_ai_self_withdrawal_replay.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = RealityIngestService(
+        store=store,
+        index=index,
+        subject_id=AI_SELF_SUBJECT_ID,
+    )
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.ai_self_withdrawal_replay.v1",
+        source_kind="synthetic_test_only_ai_self_withdrawal",
+        dimension="dim:ai_self_maintenance",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    sources = {}
+    for owner in ("user_1", "user_2"):
+        sources[owner] = service.ingest_record(
+            spec,
+            RealityRecord(
+                external_record_id="synthetic_test_only_shared_withdrawal_identity",
+                external_revision="1",
+                occurred_at=NOW,
+                received_at=NOW,
+                value=f"synthetic_test_only source belonging to {owner}",
+                provenance={"ai_self_owner_id": owner, "fixture": "synthetic_test_only"},
+            ),
+        )
+
+    changed_at = NOW + timedelta(minutes=3)
+    reason = "synthetic_test_only exact owner-scoped upstream withdrawal"
+
+    first_owner_result = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_shared_withdrawal_identity",
+        external_revision="1",
+        withdrawn_at=changed_at,
+        reason=reason,
+        ai_self_owner_id="user_1",
+    )
+    after_first_withdrawal = store.current_world_revision()
+    first_owner_replay = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_shared_withdrawal_identity",
+        external_revision="1",
+        withdrawn_at=changed_at,
+        reason=reason,
+        ai_self_owner_id="user_1",
+    )
+    assert first_owner_replay.idempotent_replay is True
+    assert first_owner_replay.operation_id == first_owner_result.operation_id
+    assert first_owner_replay.world_revision == first_owner_result.world_revision
+    assert store.current_world_revision() == after_first_withdrawal
+    assert store.get_payload(sources["user_1"].observation_id)["status"] == "retracted"
+    assert store.get_payload(sources["user_2"].observation_id)["status"] == "active"
+
+    second_owner_result = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_shared_withdrawal_identity",
+        external_revision="1",
+        withdrawn_at=changed_at,
+        reason=reason,
+        ai_self_owner_id="user_2",
+    )
+    after_second_withdrawal = store.current_world_revision()
+    second_owner_replay = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_shared_withdrawal_identity",
+        external_revision="1",
+        withdrawn_at=changed_at,
+        reason=reason,
+        ai_self_owner_id="user_2",
+    )
+    assert second_owner_replay.idempotent_replay is True
+    assert second_owner_replay.operation_id == second_owner_result.operation_id
+    assert second_owner_replay.world_revision == second_owner_result.world_revision
+    assert second_owner_result.operation_id != first_owner_result.operation_id
+    assert store.current_world_revision() == after_second_withdrawal
+    assert store.get_payload(sources["user_1"].observation_id)["status"] == "retracted"
+    assert store.get_payload(sources["user_2"].observation_id)["status"] == "retracted"
+
