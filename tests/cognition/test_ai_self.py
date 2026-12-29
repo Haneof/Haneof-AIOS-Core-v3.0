@@ -532,7 +532,10 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
             created_by="test:promise_context_negative",
             purpose="negative context evidence fixture",
             knowledge_window=KnowledgeWindow(
-                knowledge_cutoff=now,
+                # EvidenceSet requires its knowledge cutoff not to exceed
+                # learned_at. Keep the negative fixtures valid so the
+                # record_promise admission guards below are actually reached.
+                knowledge_cutoff=min(now, evidence_learned_at),
                 world_revision=source_world_revision,
             ),
             member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
