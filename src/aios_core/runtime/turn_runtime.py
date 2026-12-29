@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import logging
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
@@ -4306,6 +4307,19 @@ class FusedTurnRuntime:
                             if action == "add":
                                 if not str(fact.get("statement") or "").strip():
                                     raise ValueError("T2' add action requires a non-blank statement")
+                                try:
+                                    confidence = float(fact.get("confidence", 0.9))
+                                except (TypeError, ValueError) as exc:
+                                    raise ValueError("T2' add confidence must be numeric") from exc
+                                if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                                    raise ValueError("T2' add confidence must be between 0 and 1")
+                                tags = fact.get("tags") or ["core_context"]
+                                if (
+                                    not isinstance(tags, Sequence)
+                                    or isinstance(tags, (str, bytes))
+                                    or any(not isinstance(tag, str) or not tag.strip() for tag in tags)
+                                ):
+                                    raise ValueError("T2' add tags must be a sequence of non-blank strings")
                                 continue
                             if action != "revise":
                                 raise ValueError(f"unsupported T2' action {action!r}")
@@ -4342,6 +4356,13 @@ class FusedTurnRuntime:
                                 raise ValueError("T2' revise action requires a reason")
                             if not str(fact.get("replacement_statement") or "").strip():
                                 raise ValueError("T2' revise action requires replacement_statement")
+                            if fact.get("confidence") is not None:
+                                try:
+                                    confidence = float(fact["confidence"])
+                                except (TypeError, ValueError) as exc:
+                                    raise ValueError("T2' revise confidence must be numeric") from exc
+                                if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+                                    raise ValueError("T2' revise confidence must be between 0 and 1")
                         persisted: list[dict[str, Any]] = []
                         evidence_refs = [
                             {
