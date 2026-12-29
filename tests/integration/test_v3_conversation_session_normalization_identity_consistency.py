@@ -61,7 +61,9 @@ def _assert_canonical_observations(store, entrypoint, expected_ids):
         for item in observations
     )
     assert all(
-        item["raw_locator"].split("/")[2] == CANONICAL_SESSION
+        item["raw_locator"].startswith(
+            f"conversation://synthetic_m1_normalization_owner/{CANONICAL_SESSION}/"
+        )
         for item in observations
     )
 
