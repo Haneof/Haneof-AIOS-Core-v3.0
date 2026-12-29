@@ -57,7 +57,7 @@
   "secret_allowlist": [],
   "require_trailer": true,
   "notes": [
-    "2026-12-29 PM registers PM-P16-NATURAL-LIFE-FACT-COVERAGE-001 on a dependent branch based on the exact P16 credential-isolation candidate. Scope: extend the built-in T2' provider extractor for object locations, repeated habits/routines, and explicit exact-target Claim revision using bounded current Claims. Reminder/task expiry and dictated credential enrollment remain separate gaps. No pin change; independent review and PR #449 integration required.",
+    "2026-12-29 PM registers PM-P16-NATURAL-LIFE-FACT-COVERAGE-001 on a dependent branch based on the exact P16 credential-isolation candidate. Scope: extend built-in T2' extraction for object locations and repeated habits/routines, using bounded current Claims plus topic-relevant prior USER observations from the existing theme-gated recommender, with exact-target Claim revision. Reminder/task expiry and dictated credential enrollment remain separate gaps. No pin change; independent review and PR #449 integration required.",
     "pinned_sha 是 PM 裁决过的唯一可信实现基线。",
     "推进新窗口时必须由 PM 更新 task_id 与 pinned_sha。",
     "allowed_paths 内变更无需 trailer（治理/文档类）。",
