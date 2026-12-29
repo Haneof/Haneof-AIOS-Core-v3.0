@@ -52,6 +52,22 @@ def _require_nonblank_message(value: str, field_name: str) -> None:
         raise ValueError(f"{field_name} must be non-blank text")
 
 
+def _normalize_session_turn_identity(
+    session_id: object,
+    turn_index: object,
+) -> tuple[str, int]:
+    """Validate exact source-identity types before deriving IDs or writing facts."""
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise ValueError("session_id must be non-blank text")
+    if (
+        isinstance(turn_index, bool)
+        or not isinstance(turn_index, int)
+        or turn_index < 1
+    ):
+        raise ValueError("turn_index must be a positive integer")
+    return session_id.strip(), turn_index
+
+
 class ConversationIngestor:
     """Persist raw user/assistant interaction facts into the unified world ledger."""
 
@@ -99,13 +115,12 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
+        session_id, turn_index = _normalize_session_turn_identity(
+            session_id,
+            turn_index,
+        )
         _require_nonblank_message(user_text, "user_text")
         reject_credential_material(user_text)
-        if not session_id.strip():
-            raise ValueError("session_id must not be blank")
-        session_id = session_id.strip()
-        if turn_index < 1:
-            raise ValueError("turn_index must be >= 1")
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -170,13 +185,12 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
+        session_id, turn_index = _normalize_session_turn_identity(
+            session_id,
+            turn_index,
+        )
         _require_nonblank_message(assistant_text, "assistant_text")
         reject_credential_material(assistant_text)
-        if not session_id.strip():
-            raise ValueError("session_id must not be blank")
-        session_id = session_id.strip()
-        if turn_index < 1:
-            raise ValueError("turn_index must be >= 1")
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -404,15 +418,14 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationCommit:
+        session_id, turn_index = _normalize_session_turn_identity(
+            session_id,
+            turn_index,
+        )
         _require_nonblank_message(user_text, "user_text")
         _require_nonblank_message(assistant_text, "assistant_text")
         reject_credential_material(user_text)
         reject_credential_material(assistant_text)
-        if not session_id.strip():
-            raise ValueError("session_id must not be blank")
-        session_id = session_id.strip()
-        if turn_index < 1:
-            raise ValueError("turn_index must be >= 1")
 
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
