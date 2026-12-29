@@ -20,6 +20,7 @@ from .provider_runtime import (
     _arguments, _terminal_directive, _resident_system_instruction,
     _summary_system_instruction, _dimension_summary_system_instruction,
     _snapshot_prompt, _result_payload, capability_input_json_schema,
+    safe_endpoint_for_provenance,
 )
 
 NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -54,7 +55,7 @@ class NVIDIAProviderConfig:
     def public_config(self) -> dict[str, Any]:
         return {
             "provider": self.provider, "model": self.model,
-            "model_id": self.model_id, "endpoint": self.endpoint,
+            "model_id": self.model_id, "endpoint": safe_endpoint_for_provenance(self.endpoint),
             "api_key_env": self.api_key_env,
             "max_output_tokens": self.max_output_tokens,
             "timeout_seconds": self.timeout_seconds,
@@ -258,7 +259,9 @@ def list_nvidia_models(api_key: str | None = None, timeout: float = 20.0) -> lis
         with urlopen(req, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except Exception as exc:
-        raise ProviderTransportError(f"NVIDIA model catalog request failed: {type(exc).__name__}") from exc
+        raise ProviderTransportError(
+            f"NVIDIA model catalog request failed: {type(exc).__name__}"
+        ) from None
     data = payload.get("data") if isinstance(payload, Mapping) else None
     if not isinstance(data, list):
         raise ProviderProtocolError("NVIDIA model catalog missing data array")

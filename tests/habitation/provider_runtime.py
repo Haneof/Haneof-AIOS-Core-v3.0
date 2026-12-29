@@ -13,8 +13,10 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from typing import Any, Callable, Mapping, Sequence
 from urllib import error as urllib_error
+from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 
 from aios_core.runtime.capabilities import CapabilityCall, CapabilityResult
@@ -40,13 +42,152 @@ class ProviderProtocolError(RuntimeError):
 
 
 class ProviderTransportError(RuntimeError):
-    """HTTP/transport failure with no secret-bearing request headers."""
+    """Sanitized HTTP/transport failure; never includes response bodies/reasons."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = (
+            status_code
+            if isinstance(status_code, int)
+            and not isinstance(status_code, bool)
+            and 100 <= status_code <= 599
+            else None
+        )
+
+
+def safe_provider_failure_message(error: BaseException) -> str:
+    """Fixed diagnostic text safe for logs, stderr and persisted artifacts."""
+
+    if isinstance(error, ProviderTransportError):
+        return (
+            "provider HTTP error"
+            if error.status_code is not None
+            else "provider transport error"
+        )
+    return "provider operation failed; diagnostic details omitted"
 
 
 JsonTransport = Callable[
     [str, Mapping[str, str], Mapping[str, Any], float],
     Mapping[str, Any],
 ]
+
+
+
+_SENSITIVE_ENDPOINT_QUERY_KEYS = frozenset({
+    "api_key", "apikey", "x_api_key", "x_goog_api_key", "key", "access_key",
+    "token", "api_token", "access_token", "refresh_token", "auth_token",
+    "bearer_token", "id_token", "session_token", "auth", "authorization",
+    "password", "passwd", "secret", "secret_key", "private_key", "client_secret",
+    "credential", "credentials", "signature", "sig", "x_amz_credential",
+    "x_amz_signature", "x_amz_security_token",
+})
+
+
+def _is_sensitive_endpoint_query_key(key: str) -> bool:
+    normalized = key.casefold().replace("-", "_").replace(".", "_")
+    if normalized in _SENSITIVE_ENDPOINT_QUERY_KEYS:
+        return True
+    # Provider/vendor-specific aliases are numerous; be conservative about
+    # any query parameter whose name signals credential or authentication data.
+    return any(
+        marker in normalized
+        for marker in (
+            "key", "token", "auth", "password", "passwd", "secret",
+            "credential", "signature", "sig", "jwt",
+        )
+    )
+
+
+_ENDPOINT_SECRET_PATTERNS = (
+    re.compile(
+        r"(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth(?:orization)?|"
+        r"password|passwd|secret(?:[_-]?key)?|credential|private[_-]?key|"
+        r"signature|jwt)\s*[:=]\s*[^\s,;&]+"
+    ),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{12,}|sk_[A-Za-z0-9_-]{12,}|"
+        r"gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|"
+        r"nvapi-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|"
+        r"AIza[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16})"
+    ),
+    re.compile(
+        r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    ),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", re.IGNORECASE),
+)
+_ENDPOINT_LOCAL_PATH_PATTERN = re.compile(
+    r"(?i)(?:file://|(?:[A-Z]:\\|\\\\[^\\\s]+\\)[^\s]*|"
+    r"/(?:home|users|root|tmp|var|etc|mnt|opt|srv|app|code|repo|proc|dev|"
+    r"workspace|workspaces|work|runner|github|build|private)/[^\s]*)"
+)
+
+
+def _contains_endpoint_secret_or_path(value: str) -> bool:
+    return (
+        any(pattern.search(value) for pattern in _ENDPOINT_SECRET_PATTERNS)
+        or bool(_ENDPOINT_LOCAL_PATH_PATTERN.search(value))
+    )
+
+
+def safe_endpoint_for_provenance(endpoint: str) -> str:
+    """Return endpoint metadata safe for public config, fingerprints and artifacts.
+
+    Known credential parameter values are replaced with a fixed marker. Opaque
+    credential material in any other URL component fails closed to a generic
+    endpoint marker. The original configured URL remains untouched for requests.
+    """
+
+    if not isinstance(endpoint, str):
+        return "redacted-endpoint"
+    try:
+        parts = urllib_parse.urlsplit(endpoint)
+        if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+            return "redacted-endpoint"
+
+        # Reject token-shaped hostnames and path components. Userinfo and fragments
+        # are deliberately omitted from the public representation.
+        if _contains_endpoint_secret_or_path(parts.hostname):
+            return "redacted-endpoint"
+        if _contains_endpoint_secret_or_path(parts.path):
+            return "redacted-endpoint"
+
+        hostname = parts.hostname
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        try:
+            port = parts.port
+        except ValueError:
+            return "redacted-endpoint"
+        netloc = hostname if port is None else f"{hostname}:{port}"
+
+        query = []
+        for key, value in urllib_parse.parse_qsl(
+            parts.query, keep_blank_values=True
+        ):
+            # Never preserve a parameter name that itself contains opaque
+            # credential material, even when its shape looks like a known key.
+            if _contains_endpoint_secret_or_path(key):
+                return "redacted-endpoint"
+            if _is_sensitive_endpoint_query_key(key):
+                query.append((key, "REDACTED"))
+                continue
+            if _contains_endpoint_secret_or_path(value):
+                return "redacted-endpoint"
+            query.append((key, value))
+
+        return urllib_parse.urlunsplit(
+            (
+                parts.scheme.lower(),
+                netloc,
+                parts.path,
+                urllib_parse.urlencode(query, doseq=True),
+                "",
+            )
+        )
+    except (TypeError, ValueError):
+        return "redacted-endpoint"
 
 
 def _canonical_json(value: Any) -> str:
@@ -313,7 +454,7 @@ class ProviderConfig:
             "provider": self.provider,
             "model": self.model,
             "model_id": self.model_id,
-            "endpoint": self.endpoint,
+            "endpoint": safe_endpoint_for_provenance(str(self.endpoint)),
             "api_key_env": self.api_key_env,
             "api_version": self.api_version,
             "max_output_tokens": self.max_output_tokens,
@@ -338,12 +479,43 @@ class ProviderRequestRecord:
     usage: Mapping[str, Any] = field(default_factory=dict)
     error_type: str | None = None
     error_message: str | None = None
+    status_code: int | None = None
 
 
 def _non_negative_int(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
+
+
+_SAFE_PROVIDER_USAGE_COUNTERS = frozenset({
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_input_tokens",
+    "total_output_tokens",
+    "total_token_count",
+    "prompt_token_count",
+    "candidates_token_count",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+})
+
+
+def safe_provider_usage(value: object) -> dict[str, int]:
+    """Whitelist exact provider-reported token counters; discard all other fields."""
+
+    if not isinstance(value, Mapping):
+        return {}
+    safe: dict[str, int] = {}
+    for key, raw in value.items():
+        if not isinstance(key, str) or key not in _SAFE_PROVIDER_USAGE_COUNTERS:
+            continue
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            safe[key] = raw
+    return safe
 
 
 def _model_usage(
@@ -456,21 +628,23 @@ def urllib_json_transport(
         with urllib_request.urlopen(req, timeout=timeout) as response:
             raw = response.read().decode("utf-8")
     except urllib_error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        status_code = exc.code if isinstance(exc.code, int) else None
+        try:
+            exc.close()
+        except Exception:
+            pass
         raise ProviderTransportError(
-            f"provider HTTP {exc.code}: {detail[:2000]}"
-        ) from exc
-    except urllib_error.URLError as exc:
-        raise ProviderTransportError(
-            f"provider transport error: {exc.reason}"
-        ) from exc
+            "provider HTTP error", status_code=status_code
+        ) from None
+    except urllib_error.URLError:
+        raise ProviderTransportError("provider transport error") from None
 
     try:
         parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except json.JSONDecodeError:
         raise ProviderTransportError(
             "provider returned non-JSON response"
-        ) from exc
+        ) from None
     if not isinstance(parsed, Mapping):
         raise ProviderTransportError("provider response must be a JSON object")
     return parsed
@@ -523,6 +697,12 @@ class ProviderClient:
                 float(self.config.timeout_seconds),
             )
         except Exception as exc:
+            status_code = (
+                exc.status_code if isinstance(exc, ProviderTransportError) else None
+            )
+            safe_error = ProviderTransportError(
+                safe_provider_failure_message(exc), status_code=status_code
+            )
             self._records.append(
                 ProviderRequestRecord(
                     sequence=sequence,
@@ -531,10 +711,12 @@ class ProviderClient:
                     completed_at=_utc_now(),
                     response_id=None,
                     error_type=type(exc).__name__,
-                    error_message=str(exc)[:2000],
+                    error_message=str(safe_error),
+                    status_code=status_code,
                 )
             )
-            raise
+            # Do not propagate arbitrary transport exception text to caller layers.
+            raise safe_error from None
 
         response_id = response.get("id")
         if response_id is not None and not isinstance(response_id, str):
@@ -542,8 +724,7 @@ class ProviderClient:
         usage = response.get("usage")
         if not isinstance(usage, Mapping):
             usage = response.get("usage_metadata")
-        if not isinstance(usage, Mapping):
-            usage = {}
+        usage = safe_provider_usage(usage)
         self._records.append(
             ProviderRequestRecord(
                 sequence=sequence,
@@ -551,7 +732,7 @@ class ProviderClient:
                 requested_at=started,
                 completed_at=_utc_now(),
                 response_id=response_id,
-                usage=_safe_json_value(dict(usage)),
+                usage=usage,
             )
         )
         return response
@@ -631,6 +812,7 @@ class ProviderClient:
                     "usage": dict(item.usage),
                     "error_type": item.error_type,
                     "error_message": item.error_message,
+                    "status_code": item.status_code,
                 }
                 for item in self._records
             ],
