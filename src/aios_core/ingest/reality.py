@@ -1272,6 +1272,96 @@ class RealityIngestService:
                         "exact retry does not match the committed supersession relation"
                     )
                 superseded_ref = ObjectRef.model_validate(raw_ref)
+            replayed_supersession = None
+            if superseded_ref is not None:
+                replacement_payload = self._get_latest_payload_if_exists(
+                    observation.object_id
+                )
+                if replacement_payload is None:
+                    raise SourceIdentityConflict(
+                        "supersession replay replacement disappeared before receipt recovery"
+                    )
+                replacement_observation = Observation.model_validate(
+                    replacement_payload
+                )
+                lifecycle = replacement_observation.metadata.get("source_lifecycle")
+                if (
+                    replacement_observation.status != "active"
+                    or not isinstance(lifecycle, dict)
+                    or lifecycle.get("action") != "supersedes"
+                    or lifecycle.get("supersedes_ref")
+                    != superseded_ref.model_dump(mode="json")
+                ):
+                    raise SourceIdentityConflict(
+                        "exact retry does not match the committed supersession lifecycle"
+                    )
+                predecessor_payload = self._get_latest_payload_if_exists(
+                    superseded_ref.object_id
+                )
+                if predecessor_payload is None:
+                    raise SourceIdentityConflict(
+                        "supersession replay predecessor disappeared"
+                    )
+                predecessor = Observation.model_validate(predecessor_payload)
+                if (
+                    predecessor.status != "superseded"
+                    or predecessor.revision != superseded_ref.revision + 1
+                ):
+                    raise SourceIdentityConflict(
+                        "supersession replay predecessor revision is not current"
+                    )
+                changed_at = as_utc(
+                    replacement_observation.learned_at, "replacement.learned_at"
+                )
+                reason = (
+                    f"external revision {record.external_revision} replaces "
+                    f"{record.supersedes_external_revision}"
+                )
+                operation_id = _stable_id(
+                    "op_reality_source_lifecycle",
+                    self.subject_id,
+                    superseded_ref.object_id,
+                    superseded_ref.revision,
+                    "supersede",
+                    replacement_observation.object_id,
+                    changed_at.isoformat(),
+                    reason,
+                )
+                operation = OperationRequest(
+                    operation_id=operation_id,
+                    operation_name="ingest.reality.supersede",
+                    arguments={
+                        "subject_id": self.subject_id,
+                        "ai_self_owner_id": self._ai_self_owner_from_metadata(
+                            predecessor.metadata
+                        ),
+                        "source_ref": superseded_ref.model_dump(mode="json"),
+                        "replacement_ref": ObjectRef(
+                            object_id=replacement_observation.object_id,
+                            revision=replacement_observation.revision,
+                        ).model_dump(mode="json"),
+                        "reason": reason,
+                    },
+                    expected_world_revision=self._expected_revision_for_retry(
+                        operation_id
+                    ),
+                    reason="retire exact Reality source revision via supersede",
+                    idempotency_key=f"reality-lifecycle:{operation_id}",
+                    source_class=spec.source_class,
+                )
+                replayed_supersession = self.store.replay_exact_operation(operation)
+                if (
+                    replayed_supersession is None
+                    or not replayed_supersession.idempotent_replay
+                    or tuple(ref for ref, _revision in replayed_supersession.object_refs)[:2]
+                    != (
+                        replacement_observation.object_id,
+                        predecessor.object_id,
+                    )
+                ):
+                    raise SourceIdentityConflict(
+                        "supersession history exists but exact lifecycle operation cannot be replayed"
+                    )
             self._catch_up()
             latest_existing = self._get_latest_payload_if_exists(observation.object_id)
             if latest_existing is not None and str(latest_existing.get("status") or "active") == "active":
@@ -1281,7 +1371,11 @@ class RealityIngestService:
                 )
             return IngestReceipt(
                 observation_id=observation.object_id,
-                world_revision=int(self.store.current_world_revision()),
+                world_revision=(
+                    replayed_supersession.world_revision
+                    if replayed_supersession is not None
+                    else int(self.store.current_world_revision())
+                ),
                 reused_existing=True,
                 superseded_ref=superseded_ref,
             )

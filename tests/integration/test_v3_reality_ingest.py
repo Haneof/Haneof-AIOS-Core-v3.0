@@ -2390,3 +2390,86 @@ def test_numeric_series_exact_replay_after_sqlite_restart_preserves_original_wor
         )
     assert reopened_store.current_world_revision() == advanced_world_revision
 
+def test_synthetic_supersession_exact_replay_returns_original_world_receipt_after_restart(tmp_path):
+    db = tmp_path / "synthetic_test_only_supersession_receipt_replay.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.supersession_receipt.v1",
+        source_kind="synthetic_test_only_supersession_receipt",
+        dimension="dim:synthetic_test_only_supersession_receipt",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    original = RealityRecord(
+        external_record_id="synthetic_test_only_supersession_receipt_1",
+        external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW,
+        value="synthetic_test_only original source revision",
+        provenance={"fixture": "synthetic_test_only"},
+    )
+    replacement = RealityRecord(
+        external_record_id="synthetic_test_only_supersession_receipt_1",
+        external_revision="2",
+        supersedes_external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW + timedelta(minutes=2),
+        value="synthetic_test_only corrected source revision",
+        provenance={"fixture": "synthetic_test_only"},
+    )
+    first = service.ingest_record(spec, original)
+    superseded = service.ingest_record(spec, replacement)
+    assert superseded.superseded_ref == ObjectRef(
+        object_id=first.observation_id, revision=1
+    )
+    revision_after_supersession = store.current_world_revision()
+
+    # An unrelated durable source write advances World beyond the original
+    # supersession operation receipt.
+    peer = RealityRecord(
+        external_record_id="synthetic_test_only_supersession_receipt_peer",
+        external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW + timedelta(minutes=3),
+        value="synthetic_test_only unrelated peer source",
+        provenance={"fixture": "synthetic_test_only"},
+    )
+    service.ingest_record(spec, peer)
+    revision_after_peer = store.current_world_revision()
+    assert revision_after_peer > revision_after_supersession
+
+    restarted_store = SQLiteWorldStore(db)
+    restarted_index = WorldSearchIndex(db, store=restarted_store)
+    restarted_index.rebuild()
+    restarted = RealityIngestService(
+        store=restarted_store,
+        index=restarted_index,
+    )
+    replay = restarted.ingest_record(spec, replacement)
+
+    assert replay.reused_existing is True
+    assert replay.observation_id == superseded.observation_id
+    assert replay.superseded_ref == superseded.superseded_ref
+    assert replay.world_revision == superseded.world_revision
+    assert replay.world_revision == revision_after_supersession
+    assert restarted_store.current_world_revision() == revision_after_peer
+    assert restarted_store.get_payload(first.observation_id)["status"] == "superseded"
+    assert restarted_store.get_payload(replay.observation_id)["status"] == "active"
+
+    with pytest.raises(SourceIdentityConflict, match="identity conflict"):
+        restarted.ingest_record(
+            spec,
+            replacement.model_copy(
+                update={"value": "synthetic_test_only mutated replacement"}
+            ),
+        )
+    with pytest.raises(SourceIdentityConflict, match="committed supersession relation"):
+        restarted.ingest_record(
+            spec,
+            replacement.model_copy(update={"supersedes_external_revision": "9"}),
+        )
+    assert restarted_store.current_world_revision() == revision_after_peer
+
