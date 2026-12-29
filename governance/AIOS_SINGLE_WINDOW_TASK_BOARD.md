@@ -1,3 +1,10 @@
+## 2026-12-29 — Extend P16 staging collision hardening to index rebuild
+
+- **Finding:** after backup/restore were moved to unique staging, `rebuild_index()` still used deterministic `<index>.rebuild.tmp` and called `_unlink_sqlite_family` before opening it. A Vault or unrelated user file at that name, or its `-wal` / `-shm` siblings, could still be deleted.
+- **Scope extension:** same registered task `PM-P16-RECOVERY-STAGING-PATH-COLLISION-001`; keep source/test scope limited to `src/aios_core/headless/recovery.py` and `tests/integration/test_p16_vault_backup_isolation.py`. Use unique exclusive same-directory staging for index rebuild too, retaining atomic index replacement and the existing watermark/quick-check contract.
+- **Regression:** place a synthetic Vault and sentinel sidecars at the legacy index-rebuild staging name, rebuild the index, and assert the Vault bytes, metadata, ciphertext, and sidecars remain unchanged.
+- **Boundaries:** synthetic-only; no provider calls, real credentials, sealed evidence changes, merge, or `pinned_sha` advancement. Exact-head CI and independent review remain required.
+
 ## 2026-12-22 — P16 Recovery Staging Path Collision Hardening
 
 - **Task:** `PM-P16-RECOVERY-STAGING-PATH-COLLISION-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on authorized implementation branch `pm/p16-recovery-staging-path-collision-001-authorized`, rooted at `main@ef37feddc82494fea0c735068b1318c294024761`. The unsuffixed branch `pm/p16-recovery-staging-path-collision-001` is superseded: its original protected source/test commits lack the required `Authorized-Task` trailer and must not be used as the PR head or as a continuation base.
