@@ -1038,6 +1038,67 @@ class RealityIngestService:
             )
         ):
             raise ValueError("withdrawal target identity does not match the adapter request")
+        if source.status == "retracted":
+            lifecycle = source.metadata.get("source_lifecycle")
+            changed = as_utc(withdrawn_at, "withdrawn_at")
+            cleaned_reason = reason.strip()
+            if (
+                isinstance(lifecycle, dict)
+                and lifecycle.get("action") == "withdrawn"
+                and lifecycle.get("changed_at") == changed.isoformat()
+                and lifecycle.get("reason") == cleaned_reason
+            ):
+                prior_revision = int(source.revision) - 1
+                if prior_revision < 1:
+                    raise SourceIdentityConflict(
+                        "withdrawal replay has no pinned predecessor revision"
+                    )
+                source_ref = ObjectRef(
+                    object_id=source.object_id,
+                    revision=prior_revision,
+                )
+                operation_id = _stable_id(
+                    "op_reality_source_lifecycle",
+                    self.subject_id,
+                    source.object_id,
+                    prior_revision,
+                    "withdraw",
+                    None,
+                    changed.isoformat(),
+                    cleaned_reason,
+                )
+                operation = OperationRequest(
+                    operation_id=operation_id,
+                    operation_name="ingest.reality.withdraw",
+                    arguments={
+                        "subject_id": self.subject_id,
+                        "ai_self_owner_id": self._ai_self_owner_from_metadata(
+                            source.metadata
+                        ),
+                        "source_ref": source_ref.model_dump(mode="json"),
+                        "replacement_ref": None,
+                        "reason": cleaned_reason,
+                    },
+                    expected_world_revision=self._expected_revision_for_retry(
+                        operation_id
+                    ),
+                    reason="retire exact Reality source revision via withdraw",
+                    idempotency_key=f"reality-lifecycle:{operation_id}",
+                    source_class=spec.source_class,
+                )
+                replay = self.store.replay_exact_operation(operation)
+                if (
+                    replay is None
+                    or not replay.idempotent_replay
+                    or (source.object_id, int(source.revision))
+                    not in tuple(replay.object_refs)
+                ):
+                    raise SourceIdentityConflict(
+                        "withdrawal history exists but exact lifecycle operation cannot be replayed"
+                    )
+                self._catch_up()
+                return replay
+
         self._assert_unique_active_external_identity(
             spec,
             external_record_id=external_record_id.strip(),
