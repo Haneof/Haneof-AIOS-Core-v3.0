@@ -520,6 +520,13 @@ class MediaDescriptorRecord(BaseModel):
             )
         return value
 
+    @field_validator("object_facts")
+    @classmethod
+    def reject_empty_object_facts(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not item for item in value):
+            raise ValueError("object_facts must not contain blank values")
+        return value
+
     @model_validator(mode="after")
     def validate_record(self) -> "MediaDescriptorRecord":
         reject_credential_material_in_value(self.model_dump(mode="python"))
@@ -532,8 +539,6 @@ class MediaDescriptorRecord(BaseModel):
         ):
             if not str(getattr(self, name)):
                 raise ValueError(f"{name} must not be blank")
-        if any(not item for item in self.object_facts):
-            raise ValueError("object_facts must not contain blank values")
         occurred = as_utc(self.occurred_at, "occurred_at")
         if self.occurred_end_at is not None:
             occurred_end = as_utc(self.occurred_end_at, "occurred_end_at")
