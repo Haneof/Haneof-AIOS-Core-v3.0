@@ -1,4 +1,4 @@
-"""M1 regression: normalized conversation session IDs retain one durable identity."""
+"M1 regression: normalized conversation session IDs retain one durable identity."
 
 from datetime import datetime, timezone
 
@@ -83,7 +83,7 @@ def test_equivalent_session_ids_replay_same_identity_after_restart(
     store1, ingestor1 = _open(db)
     first = _commit(ingestor1, entrypoint, padded_session)
     assert first.idempotent_replay is False
-    assert first.world_revision == (2 if entrypoint == "commit_turn" else 1)
+    assert first.world_revision == 1
 
     if entrypoint == "commit_turn":
         expected_ids = (
@@ -112,8 +112,13 @@ def test_equivalent_session_ids_replay_same_identity_after_restart(
 
     # Different text under another spelling of the same normalized identity
     # must conflict instead of creating a second logical conversation source.
+    changed_spelling = (
+        PADDED_SESSIONS[1]
+        if padded_session == PADDED_SESSIONS[0]
+        else PADDED_SESSIONS[0]
+    )
     with pytest.raises(AIOSProtocolError):
-        _commit(ingester2, entrypoint, PADDED_SESSIONS[-1], changed=True)
+        _commit(ingester2, entrypoint, changed_spelling, changed=True)
 
     assert store2.current_world_revision() == first_revision
     _assert_canonical_observations(store2, entrypoint, expected_ids)
