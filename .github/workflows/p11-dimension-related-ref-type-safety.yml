@@ -1,0 +1,33 @@
+name: p11-dimension-related-ref-type-safety
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_dimension_related_ref_type_safety.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_CI_001.md"
+      - ".github/workflows/p11-dimension-related-ref-type-safety.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_dimension_related_ref_type_safety.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_CI_001.md"
+      - ".github/workflows/p11-dimension-related-ref-type-safety.yml"
+
+jobs:
+  dimension-related-ref-type-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M3 related-dimension type-safety regression
+        run: pytest -q tests/integration/test_v3_dimension_related_ref_type_safety.py
