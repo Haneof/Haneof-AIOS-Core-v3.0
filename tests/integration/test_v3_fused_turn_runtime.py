@@ -7940,3 +7940,85 @@ def test_synthetic_index_catchup_no_progress_fails_closed_before_model_call(tmp_
     )
     assert store.get_payload(user_id) is not None
 
+def test_synthetic_prompt_snapshot_fence_exhaustion_fails_closed_before_model_dispatch(
+    tmp_path,
+    monkeypatch,
+):
+    db = tmp_path / "synthetic-prompt-snapshot-fence-exhaustion.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    model_calls = []
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda snapshot: (
+            model_calls.append(snapshot)
+            or ModelDirective(response="synthetic_test_only must never be delivered")
+        ),
+        subject_id="user_1",
+    )
+    peer = AISelfMindTracker(
+        store=store,
+        ai_subject_id=AI_SELF_SUBJECT_ID,
+        user_subject_id="user_1",
+    )
+    cutoff = datetime.now(timezone.utc) + timedelta(days=1)
+    assembly_descriptions = []
+    original_assemble = runtime.context_controller.assemble
+
+    def advance_peer_after_each_prompt_assembly(*args, **kwargs):
+        assembled = original_assemble(*args, **kwargs)
+        attempt = len(assembly_descriptions) + 1
+        description = (
+            "synthetic_test_only peer Promise invalidates prompt snapshot "
+            f"on assembly {attempt}"
+        )
+        peer.record_promise(
+            description=description,
+            committed_at=cutoff - timedelta(minutes=10 - attempt),
+        )
+        assembly_descriptions.append(description)
+        return assembled
+
+    monkeypatch.setattr(
+        runtime.context_controller,
+        "assemble",
+        advance_peer_after_each_prompt_assembly,
+    )
+    session_id = "synthetic-prompt-snapshot-exhaustion"
+    turn_index = 1
+    user_input = "synthetic_test_only keep memory snapshot stable before response"
+
+    with pytest.raises(
+        RuntimeError,
+        match="memory source World revision kept changing before ordinary-turn model delivery",
+    ):
+        runtime.run_turn(
+            session_id=session_id,
+            turn_index=turn_index,
+            user_input=user_input,
+            current_topic="synthetic prompt snapshot stability",
+            occurred_at=cutoff,
+        )
+
+    assert len(assembly_descriptions) == 3
+    assert len(set(assembly_descriptions)) == 3
+    assert model_calls == []
+    _, user_observation_id, assistant_observation_id = runtime.ingestor._turn_identity(
+        session_id, turn_index
+    )
+    assert store.get_payload(user_observation_id) is not None
+    assert not any(
+        payload.get("object_id") == assistant_observation_id
+        for payload in store.list_payloads()
+    )
+    execution = runtime.inspect_turn_execution(
+        session_id=session_id,
+        turn_index=turn_index,
+        user_input=user_input,
+        occurred_at=cutoff,
+    )
+    assert execution.state == "started"
+    assert execution.assistant_ref is None
+
