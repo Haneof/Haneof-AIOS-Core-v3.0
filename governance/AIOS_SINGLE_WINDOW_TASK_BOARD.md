@@ -2948,3 +2948,14 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Validation:** add the new test file to the p11 workflow path filters and pytest command; focused event regression plus exact-head p11 job must execute and report SUCCESS. Queued/skipped/in-progress/no-run does not count as PASS.
 - **Required trailer:** `Authorized-Task: PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001`.
 - **Guardrails:** preserve the existing baseline rows and `pinned_sha`; do not edit `secret_allowlist`; no real user data, credentials, network/provider calls, paid services, public comments, reviewer requests, main writes, force push, merge or PR state change.
+
+## 2026-12-29 — PM-M5-SUMMARY-UNCHANGED-WORLD-SNAPSHOT-FENCE-001 SUMMARY UNCHANGED-SKIP WORLD SNAPSHOT FENCE
+
+- **Status:** REGISTERED / M5 SUMMARY SCHEDULER / SYNTHETIC-ONLY.
+- **Observed code boundary:** `MultiScaleSummaryScheduler.run_due()` checks the World revision before invoking `_unchanged_with_snapshot_guard()`. That helper rechecks the optional AI-Self Promise fingerprint, but when no Promise guard is configured it has no post-comparison World revision fence. A normal same-window Observation can therefore commit while `_matching_current_summary()` is being evaluated, after the earlier revision check; the scheduler may classify the stale prepared source set as `skipped_unchanged`.
+- **Required regression:** create a CURRENT day Summary; during the next run's current-summary comparison, inject one synthetic, admissible Observation whose occurred time lies inside the summarized window; require the scheduler to detect the World revision change, reprepare, rebuild a new CURRENT Summary revision, include the late Observation in exact source refs, and not return that job in `skipped_unchanged`.
+- **Implementation contract:** before accepting an unchanged skip, fence the comparison against the WorldStore revision associated with the prepared source snapshot. On change, re-prepare and repeat the unchanged check with a bounded retry; if the World keeps changing, fail/report the job rather than silently skip it. Preserve the existing AI-Self Promise fingerprint fence and source admission rules.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `src/aios_core/summaries/scheduler.py`, `tests/integration/test_v3_dimension_summary.py` only. No unrelated production modules.
+- **Acceptance:** focused synthetic regression and exact-head `dimension-summary` workflow SUCCESS. A queued/no-run/skipped/in-progress check is not PASS.
+- **Required trailer:** `Authorized-Task: PM-M5-SUMMARY-UNCHANGED-WORLD-SNAPSHOT-FENCE-001`.
+- **Guardrails:** preserve all existing baseline rows and `pinned_sha`; do not edit `secret_allowlist`; no real user data, credentials, provider calls, network dependencies or paid services; no main write, force push, merge, public comment or reviewer request.
