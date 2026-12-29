@@ -163,6 +163,7 @@ def _assert_anchor_closure(store, summary_ref):
                 assert source_ref == (ANCHOR_ID, 1), (
                     "every terminal source edge must reach the exact original Observation anchor"
                 )
+                visited.add(source_ref)
     assert (ANCHOR_ID, 1) in visited
 
 
