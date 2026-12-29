@@ -384,8 +384,6 @@ def rebuild_index(config: HeadlessConfig) -> dict[str, Any]:
 
     target = config.index_path
     target.parent.mkdir(parents=True, exist_ok=True)
-    staged = Path(str(target) + ".rebuild.tmp")
-
     lease = _WriterLease(config.lock_path)
     lease.acquire()
     try:
@@ -394,7 +392,10 @@ def rebuild_index(config: HeadlessConfig) -> dict[str, Any]:
             raise RecoveryError("FATAL_INCOMPATIBLE: live World failed SQLite quick_check")
         world_revision = int(store.current_world_revision())
 
-        _unlink_sqlite_family(staged)
+        staged = _create_staging_file(
+            target.parent,
+            prefix=f".{target.name}.rebuild-",
+        )
         try:
             index = WorldSearchIndex(staged, store=store)
             applied = int(index.rebuild())
