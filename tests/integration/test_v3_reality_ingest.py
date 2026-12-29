@@ -2271,8 +2271,8 @@ def test_synthetic_ai_self_withdrawal_exact_replay_is_owner_scoped(tmp_path):
     assert reopened_store.current_world_revision() == revision_before_restart_replays
 
 def test_numeric_series_exact_replay_after_sqlite_restart_preserves_original_world_revision(tmp_path):
-    db_path = tmp_path / "numeric-series-exact-replay-restart.sqlite"
     store, index, service = _world(tmp_path)
+    db_path = store.db_path
     sensor = SourceAdapterSpec(
         adapter_id="synthetic_test_only.sensor.numeric.restart.v1",
         source_kind="synthetic_test_only_numeric_restart",
