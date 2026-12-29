@@ -6736,3 +6736,121 @@ def test_stale_summary_is_hidden_after_restart_until_recovery_rebuilds_current(t
     ]
     assert len(matching) == 1
     assert matching[0].revision == current.revision
+
+
+
+def test_event_revision_stales_direct_summary_and_rebuilds_from_current_event_revision(tmp_path):
+    from aios_core.contracts.enums import EventStatus
+    from aios_core.events.service import (
+        EventDimensionService,
+        EventTransitionRequest,
+        EventWriteRequest,
+    )
+
+    db = tmp_path / "event-revision-direct-summary-invalidation.sqlite"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    event_service = EventDimensionService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    )
+    summary_service = DimensionSummaryService(store=store, index=index)
+
+    first_at = DAY + timedelta(hours=8)
+    second_at = DAY + timedelta(hours=9)
+    first_evidence = _commit_observation(
+        store,
+        object_id="obs_direct_event_summary_initial",
+        value="synthetic initial evidence for a revisable EventAnchor",
+        occurred_at=first_at,
+        metadata={"dimension": "dim:events"},
+    )
+    revised_evidence = _commit_observation(
+        store,
+        object_id="obs_direct_event_summary_revision",
+        value="synthetic revised evidence for the same EventAnchor",
+        occurred_at=second_at,
+        metadata={"dimension": "dim:events"},
+    )
+    event = event_service.form_event(
+        EventWriteRequest(
+            title="Synthetic revisable event for Summary lifecycle",
+            interpretation="Synthetic initial interpretation.",
+            event_time=TemporalExtent.point(first_at),
+            evidence_refs=(ObjectRef(object_id=first_evidence.object_id, revision=1),),
+            confidence=0.9,
+        ),
+        learned_at=first_at + timedelta(minutes=1),
+    )
+    event_ref_v1 = ObjectRef(object_id=event.event_id, revision=1)
+    prepared_v1 = summary_service.prepare(
+        dimension="dim:events",
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    assert (event.event_id, 1) in {
+        (source.object_id, source.revision) for source in prepared_v1.sources
+    }
+    summary_v1 = summary_service.commit(
+        prepared_v1,
+        content="Synthetic daily summary pins EventAnchor revision one.",
+        generated_at=DAY + timedelta(hours=10),
+    )
+    original = store.get_payload(summary_v1.object_id, revision=1)
+    assert original["summary_status"] == "current"
+    assert {
+        (ref["object_id"], ref["revision"]) for ref in original["source_refs"]
+    } >= {(event.event_id, 1)}
+
+    transitioned = event_service.transition(
+        EventTransitionRequest(
+            event_ref=event_ref_v1,
+            new_status=EventStatus.REVISED,
+            reason="Synthetic event evidence and interpretation were revised.",
+            evidence_refs=(ObjectRef(object_id=revised_evidence.object_id, revision=1),),
+            replacement_interpretation="Synthetic revised interpretation grounded by new evidence.",
+        ),
+        changed_at=second_at + timedelta(minutes=1),
+    )
+    assert transitioned.new_revision == 2
+    current_event = store.get_payload(event.event_id)
+    assert current_event["revision"] == 2
+    stale_summary = store.get_payload(summary_v1.object_id)
+    assert stale_summary["revision"] == 2
+    assert stale_summary["summary_status"] == "stale"
+    assert stale_summary["status"] == "stale_review_required"
+    stale_causes = stale_summary["metadata"]["stale_due_to_refs"]
+    assert {
+        (item["object_id"], item["revision"]) for item in stale_causes
+    } >= {(event.event_id, 1)}
+
+    prepared_v2 = summary_service.prepare(
+        dimension="dim:events",
+        granularity="day",
+        window_start=DAY,
+        window_end=WINDOW_END,
+    )
+    selected_v2 = {
+        (source.object_id, source.revision) for source in prepared_v2.sources
+    }
+    assert (event.event_id, 2) in selected_v2
+    assert (event.event_id, 1) not in selected_v2
+    rebuilt = summary_service.commit(
+        prepared_v2,
+        content="Synthetic daily summary rebuilt from EventAnchor revision two.",
+        generated_at=DAY + timedelta(hours=11),
+    )
+    assert rebuilt.object_id == summary_v1.object_id
+    assert rebuilt.revision == 3
+    latest = store.get_payload(summary_v1.object_id)
+    assert latest["summary_status"] == "current"
+    latest_refs = {
+        (ref["object_id"], ref["revision"]) for ref in latest["source_refs"]
+    }
+    assert (event.event_id, 2) in latest_refs
+    assert (event.event_id, 1) not in latest_refs
+    assert store.get_payload(summary_v1.object_id, revision=1)["summary_status"] == "current"
+    assert store.get_payload(summary_v1.object_id, revision=2)["summary_status"] == "stale"
