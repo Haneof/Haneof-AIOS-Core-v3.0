@@ -82,7 +82,7 @@ from aios_core.review import (
     ReviewSchedulePolicy,
     ReviewWakeReceipt,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 from aios_core.security.sensitive_input import (
     contains_credential_material,
     reject_credential_material,
@@ -97,7 +97,7 @@ from aios_core.summaries import (
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc, canonical_utc_iso
-from aios_core.contracts.enums import AttentionClass, ObjectType, PolicyClass, UserReaction, WakeSource
+from aios_core.contracts.enums import AttentionClass, ErrorCode, ObjectType, PolicyClass, UserReaction, WakeSource
 from aios_core.wake import (
     AttentionRouter,
     AttentionSchedulingPolicy,
@@ -4287,8 +4287,10 @@ class FusedTurnRuntime:
                                     card.object_id,
                                     revision=card.revision,
                                 )
-                            except Exception:
-                                continue
+                            except StoreError as exc:
+                                    if exc.code is not ErrorCode.NOT_FOUND:
+                                        raise
+                                    continue
                             metadata = payload.get("metadata")
                             if (
                                 not isinstance(metadata, Mapping)
@@ -4328,8 +4330,10 @@ class FusedTurnRuntime:
                                         card.object_id,
                                         revision=card.revision,
                                     )
-                                except Exception:
-                                    continue
+                                except StoreError as exc:
+                                        if exc.code is not ErrorCode.NOT_FOUND:
+                                            raise
+                                        continue
                                 metadata = payload.get("metadata")
                                 if not isinstance(metadata, Mapping):
                                     continue
