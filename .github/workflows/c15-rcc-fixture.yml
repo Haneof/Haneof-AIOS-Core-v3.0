@@ -97,7 +97,10 @@ jobs:
             fi
             echo "Guard evaluated from merge base $merge_base"
           fi
-          if grep -q '^src/aios_core/' <<<"$changed"; then
-            echo "::error::Invariant rejected: C15-RCC-FIXTURE-001 must not modify src/aios_core/**"
-            exit 1
+          if grep -q '^reviews/internal_habitation/c15-rcc/v1/' <<<"$changed"; then
+            printf '%s\\n' "$changed" | python tools/governance/check_fixture_diff_scope.py \\
+              --fixture-prefix reviews/internal_habitation/c15-rcc/v1/ \\
+              --forbid-prefix src/aios_core/
+          else
+            echo "C15 fixture-only diff invariant: SKIP (no C15 v1 fixture files changed)"
           fi
