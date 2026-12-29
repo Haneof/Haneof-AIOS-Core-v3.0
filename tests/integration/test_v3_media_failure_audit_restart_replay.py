@@ -86,9 +86,9 @@ def test_media_failure_audit_exact_replay_is_redacted_and_write_free_after_resta
     assert reopened_store.get_payload(first.audit_observation_id, revision=1) == original_audit_payload
 
     changed_mapping = _rejected_mapping("synthetic_test_only changed rejected fact sentinel")
-    changed = reopened_service.ingest_media_descriptor(_spec(), changed_mapping)
-    assert changed.audit_observation_id != first.audit_observation_id
-    changed_audit = reopened_store.get_payload(changed.audit_observation_id, revision=1)
-    assert changed_audit["metadata"]["mechanical_ingest_failure"] is True
-    assert "synthetic_test_only changed rejected fact sentinel" not in str(changed_audit)
-    assert "synthetic_test_only descriptor must never enter failure audit" not in str(changed_audit)
+    from pytest import raises
+
+    with raises(ValueError, match="ingest failure identity conflict"):
+        reopened_service.ingest_media_descriptor(_spec(), changed_mapping)
+    assert reopened_store.current_world_revision() == original_world_revision
+    assert reopened_store.get_payload(first.audit_observation_id, revision=1) == original_audit_payload
