@@ -565,7 +565,7 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
         )
 
     stale = seed_evidence("stale", stale=True, learned_offset=timedelta(seconds=-1))
-    with pytest.raises(ValueError, match="is stale"):
+    with pytest.raises(ValueError, match="context evidence rejected by source admission policy"):
         tracker.record_promise(
             description="Reject stale context.",
             context_evidence_refs=[ObjectRef(object_id=stale.object_id, revision=1)],
@@ -1704,7 +1704,7 @@ def test_fulfilled_promise_self_lineage_does_not_revive_excluded_history_or_sour
 
     # The fulfilled revision must pin the exact prior Promise revision.
     assert {
-        (ref.object_id, ref.revision) for ref in current_payload["source_refs"]
+        (ref["object_id"], ref["revision"]) for ref in current_payload["source_refs"]
     } >= {
         (promise.promise_id, 1),
         (evidence.object_id, 1),

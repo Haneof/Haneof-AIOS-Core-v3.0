@@ -510,7 +510,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
     assert confirmation.selection_method == "validated_second_pass_confirmation_v1"
     assert confirmation.member_refs == [ObjectRef(object_id=noise.object_id, revision=1)]
     assert confirmation.context_refs == [
-        candidate_ref,
+        confirming_candidate_ref,
         ObjectRef(object_id=claim.claim_id, revision=1),
     ]
 

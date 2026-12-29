@@ -303,7 +303,7 @@ def test_metering_records_survive_sqlite_store_reopen(tmp_path):
         output_tokens=9,
         reasoning_tokens=4,
         cached_input_tokens=5,
-        total_tokens=32,
+        total_tokens=36,
         provider="synthetic-provider",
         model="synthetic-memory-maintenance",
         request_id="synthetic-metering-restart-001",
