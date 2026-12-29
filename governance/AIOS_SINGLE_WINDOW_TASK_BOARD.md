@@ -1,3 +1,12 @@
+## 2026-12-29 — C14/C15 fixture trigger scope extension: remove generic checkpoint path
+
+- **Task:** `PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001` — scope extension after exact-main workflow audit.
+- **Finding:** `AIOS_v3.0_CURRENT_CHECKPOINT.md` is a broad project history/status document, not a fixture-owned sealed artifact and not consumed as an input by either C14 or C15 workflow. Both workflows independently compile their fixture release code, validate the fixture-owned sealed JSON SHA256, and execute their fixture gates. Keeping the generic checkpoint in `pull_request.paths` preserves the same unrelated-Core-PR false-positive trigger class that removal of the generic task board fixed.
+- **Authorized scope extension:** remove only `AIOS_v3.0_CURRENT_CHECKPOINT.md` from both C14 and C15 `pull_request.paths`. Keep each workflow's own file path and its fixture-owned directory path. Preserve all mechanical checks, sealed fixture SHA checks, C14 frozen-v2 evidence guard, and complete whole-PR `src/aios_core/**` zero-diff guards byte-for-byte. Do not edit sealed evidence.
+- **Verification:** repeat task-board-only and checkpoint-only negative probes; retain own-workflow positive trigger evidence. Fixture-owned positive trigger remains runtime-unverified because sealed historical Resident evidence must not be altered merely to force a path event.
+- **Boundaries:** no Core/tests/fixture evidence changes, no `pinned_sha` or `secret_allowlist` changes, no merge. Independent review remains required.
+- **Protected commit trailer:** `Authorized-Task: PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001`.
+
 ## 2026-12-22 — C14/C15 fixture workflow trigger scope correction
 
 - **Task:** `PM-FIXTURE-WORKFLOW-TRIGGER-SCOPE-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm-fixture-workflow-trigger-scope-001-refresh`, rooted at `main@ef37feddc82494fea0c735068b1318c294024761`.
