@@ -2969,7 +2969,7 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 
 ## 2026-12-29 — PM-MEMORY-VECTOR-SIDECAR-ACCEPTANCE-001
 
-- **Status:** REGISTERED / SYNTHETIC-ONLY / MEMORY-MAINLINE.
+- **Status:** REGRESSION COMMITTED / CI NOT VERIFIED / SYNTHETIC-ONLY / MEMORY-MAINLINE.
 - **Objective:** establish deterministic regression evidence for the rebuildable semantic vector sidecar used by M1/M6, without crossing into the separately governed keyword Search, turn wiring, Summary or integration surfaces.
 - **Contract under test:** the vector index is derived/rebuildable rather than authoritative World state; subject filtering occurs before Top-K truncation; only the latest object revision remains eligible; tombstones remove prior vectors; a changed embedding model requires rebuild rather than silently reusing incompatible vectors.
 - **Authorized implementation/test paths for this task:** `tests/unit/test_vector_index_projection.py`; `.github/workflows/world-index.yml`. Production changes outside these two paths require a new scope check before editing.
@@ -2980,6 +2980,7 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 
  
 - **2026-12-29 coverage supplement (registered before test change):** add a deterministic cache-loss regression: build the vector sidecar from synthetic authoritative World rows, delete only the sidecar SQLite file, construct a new index instance, call `rebuild()`, and prove the same subject-scoped current hits return while World rows and `current_world_revision()` remain byte-for-byte / value-for-value unchanged. This closes the direct proof that the vector sidecar is disposable derived state, not an authority. Scope remains `tests/unit/test_vector_index_projection.py`; no production or workflow edit because `world-index.yml` already triggers and runs this file. The regression must execute in exact-head `world-index` CI before any acceptance claim.
+- **2026-12-29 regression commit:** `test_vector_sidecar_loss_rebuilds_from_world_without_mutating_authority` builds the sidecar, deletes only its SQLite file, reconstructs a new index, calls `rebuild()`, compares subject-filtered search hits/cosines, and asserts World rows plus World revision are unchanged. The test is committed but not executed; exact-head `world-index` CI remains required.
 ## 2026-12-29 — PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001
 
 - **Status:** REGISTERED / M5 MULTI-DIMENSIONAL MEMORY / SYNTHETIC-ONLY.

@@ -198,3 +198,71 @@ def test_provider_model_change_requires_rebuild(tmp_path: Path, vector_module) -
 
     with pytest.raises(RuntimeError, match="call rebuild"):
         index.search("query")
+
+
+def test_vector_sidecar_loss_rebuilds_from_world_without_mutating_authority(tmp_path: Path, vector_module) -> None:
+    """A deleted derived sidecar can be rebuilt without writing authoritative World state."""
+    world_rows = [
+        _world_row(1, "claim:rebuild-a", 1, "subject-A", {"text": "rebuild-a"}),
+        _world_row(2, "claim:rebuild-b", 1, "subject-B", {"text": "rebuild-b"}),
+        _world_row(3, "claim:rebuild-c", 1, "subject-A", {"text": "rebuild-c"}),
+    ]
+    store = _SyntheticStore(world_rows)
+    provider = _SyntheticProvider({
+        "query": [1.0, 0.0, 0.0],
+        "rebuild-a": [0.8, 0.6, 0.0],
+        "rebuild-b": [1.0, 0.0, 0.0],
+        "rebuild-c": [0.6, 0.8, 0.0],
+    })
+    world_snapshot = json.loads(json.dumps(store.rows, sort_keys=True))
+    world_revision_before = store.current_world_revision()
+    sidecar_path = tmp_path / "authoritative-world.sqlite.vector"
+
+    original = vector_module.WorldVectorIndex(
+        sidecar_path,
+        store=store,
+        provider=provider,
+    )
+    assert original.rebuild() == len(world_rows)
+    original_hits = original.search(
+        "query",
+        subject="subject-A",
+        top_k=10,
+        min_cosine=0.1,
+    )
+    original_signature = [
+        (hit.object_id, hit.revision, hit.cosine)
+        for hit in original_hits
+    ]
+    assert [item[0] for item in original_signature] == [
+        "claim:rebuild-a",
+        "claim:rebuild-c",
+    ]
+    assert sidecar_path.exists()
+
+    # Simulate complete loss of the derived projection file. Do not touch the
+    # authoritative synthetic World store or its commit/revision history.
+    sidecar_path.unlink()
+    assert not sidecar_path.exists()
+
+    recovered = vector_module.WorldVectorIndex(
+        sidecar_path,
+        store=store,
+        provider=provider,
+    )
+    assert recovered.watermark() == 0
+    assert recovered.rebuild() == len(world_rows)
+    recovered_signature = [
+        (hit.object_id, hit.revision, hit.cosine)
+        for hit in recovered.search(
+            "query",
+            subject="subject-A",
+            top_k=10,
+            min_cosine=0.1,
+        )
+    ]
+
+    assert recovered_signature == original_signature
+    assert recovered.lag() == 0
+    assert store.current_world_revision() == world_revision_before
+    assert store.rows == world_snapshot
