@@ -80,7 +80,7 @@ _CREDENTIAL_BYTE_PATTERNS = tuple(
             r"\b[A-Z0-9_]*(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|AUTH_TOKEN|BEARER_TOKEN|RECOVERY_CODE|PRIVATE_KEY)\s*=\s*[^\s,;]{4,}",
             re.IGNORECASE,
         ),
-        (r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE),
+        (r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----", re.IGNORECASE),
         (r"\bBearer\s+[A-Za-z0-9._~+/-]{12,}", re.IGNORECASE),
         (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", 0),
         (
