@@ -312,16 +312,26 @@ class FusedTurnRuntime:
         self.round_summary_handler = round_summary_handler
         self.durable_fact_extractor = durable_fact_extractor
         self._durable_extractor_accepts_current_claims = False
+        self._durable_extractor_accepts_recent_evidence = False
         if durable_fact_extractor is not None:
             try:
-                parameters = inspect.signature(durable_fact_extractor).parameters.values()
-                self._durable_extractor_accepts_current_claims = any(
-                    item.name == "current_claims"
-                    or item.kind is inspect.Parameter.VAR_KEYWORD
+                parameters = tuple(
+                    inspect.signature(durable_fact_extractor).parameters.values()
+                )
+                accepts_kwargs = any(
+                    item.kind is inspect.Parameter.VAR_KEYWORD
                     for item in parameters
+                )
+                parameter_names = {item.name for item in parameters}
+                self._durable_extractor_accepts_current_claims = (
+                    "current_claims" in parameter_names or accepts_kwargs
+                )
+                self._durable_extractor_accepts_recent_evidence = (
+                    "recent_evidence" in parameter_names or accepts_kwargs
                 )
             except (TypeError, ValueError):
                 self._durable_extractor_accepts_current_claims = False
+                self._durable_extractor_accepts_recent_evidence = False
         self.recent_turn_limit = int(recent_turn_limit)
         self.summary_chunk_turns = int(summary_chunk_turns)
         self.max_round_summaries_per_turn = int(max_round_summaries_per_turn)
@@ -4280,16 +4290,55 @@ class FusedTurnRuntime:
                             )
                             if not contains_credential_material(item.statement)
                         ]
+                        extractor_kwargs: dict[str, Any] = {}
                         if self._durable_extractor_accepts_current_claims:
-                            raw_facts = self.durable_fact_extractor(
-                                user_input,
-                                response_now,
-                                current_claims=current_claims,
-                            )
-                        else:
-                            raw_facts = self.durable_fact_extractor(
-                                user_input, response_now
-                            )
+                            extractor_kwargs["current_claims"] = current_claims
+                        if self._durable_extractor_accepts_recent_evidence:
+                            recent_evidence: list[dict[str, Any]] = []
+                            cutoff_store = self._cutoff_store(occurred_at)
+                            for card in recommendation.cards:
+                                if card.object_type != ObjectType.OBSERVATION.value:
+                                    continue
+                                try:
+                                    payload = cutoff_store.get_payload(
+                                        card.object_id,
+                                        revision=card.revision,
+                                    )
+                                except Exception:
+                                    continue
+                                metadata = payload.get("metadata")
+                                if not isinstance(metadata, Mapping):
+                                    continue
+                                if (
+                                    payload.get("subject_id") != self.subject_id
+                                    or metadata.get("role") != "user"
+                                ):
+                                    continue
+                                value = str(payload.get("value") or "")
+                                if not value or contains_credential_material(value):
+                                    continue
+                                occurred = payload.get("occurred")
+                                occurred_at_value = (
+                                    occurred.get("start")
+                                    if isinstance(occurred, Mapping)
+                                    else None
+                                )
+                                recent_evidence.append(
+                                    {
+                                        "object_id": card.object_id,
+                                        "revision": card.revision,
+                                        "occurred_at": occurred_at_value,
+                                        "value": value,
+                                    }
+                                )
+                                if len(recent_evidence) >= 20:
+                                    break
+                            extractor_kwargs["recent_evidence"] = recent_evidence
+                        raw_facts = self.durable_fact_extractor(
+                            user_input,
+                            response_now,
+                            **extractor_kwargs,
+                        )
                         current_by_ref = {
                             (item["object_id"], item["revision"]): item
                             for item in current_claims
