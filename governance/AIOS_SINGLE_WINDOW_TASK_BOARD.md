@@ -2781,3 +2781,14 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Regression cases:** (1) valid two-hop confirmation/retraction chain is admitted as a valid audit and excludes only exact candidate records; (2) confirmation EvidenceSet with an extra/foreign member is rejected; (3) altered context/candidate marker is rejected; (4) missing durable dependency is rejected; (5) historical knowledge-cutoff reads do not see future confirmation/retraction.
 - **Validation:** focused synthetic garbage-admission/Summary tests and exact-head `dimension-summary`/relevant memory gates must report SUCCESS. Missing/queued/skipped/in-progress results are not PASS.
 - **Governance:** preserve original World facts; do not weaken negative evidence or owner isolation; no real credentials/data, paid service, public comments, reviewer requests, baseline/pinned_sha change, secret_allowlist change, merge or force push.
+
+ 
+## 2026-12-29 — PM-AI-SELF-PROMISE-CONTEXT-FIXTURE-TIME-ORDER-001
+
+- **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC TEST FIXTURE.
+- **Observed failure evidence:** the historical #463 dimension-summary job log failed `tests/cognition/test_ai_self.py::test_record_promise_rejects_unpinned_stale_foreign_and_future_context` while constructing its stale EvidenceSet. Pydantic rejected the fixture because `knowledge_window.knowledge_cutoff` was later than `learned_at`; the intended record_promise stale/foreign/future guards were not reached.
+- **Required correction:** keep the fixture within the EvidenceSet contract (`knowledge_cutoff <= learned_at`) and make source Observations available at that exact cutoff. Preserve distinct stale flag, foreign owner and future learned-time cases.
+- **Exact scope:** `tests/cognition/test_ai_self.py` only. No production AI-Self semantics change for this task.
+- **Regression assertions:** stale fixture reaches and is rejected by the stale guard; foreign fixture reaches and is rejected by AI-Self/User subject boundary; future fixture remains unavailable at the promise decision cutoff; unpinned reference still fails before retrieval.
+- **Acceptance:** focused AI-Self test and exact-head related AI-Self/M7 workflow SUCCESS. A corrected fixture alone is not a production M7 PASS.
+- **Governance:** synthetic data only; no credentials, paid service, public comment, reviewer request, baseline/pinned_sha/secret_allowlist edit or PR merge.
