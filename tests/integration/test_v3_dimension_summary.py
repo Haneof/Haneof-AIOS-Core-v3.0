@@ -6439,3 +6439,119 @@ def test_summary_publication_lease_guard_failure_never_publishes_partial_summary
     assert store.list_payloads(object_type=ObjectType.SUMMARY, subject_id="user_1") == []
     assert store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1") == []
 
+
+
+def test_stale_summary_is_hidden_after_restart_until_recovery_rebuilds_current(tmp_path):
+    store, index, _ingest = _seed(tmp_path)
+    now = DAY + timedelta(days=2)
+    initial_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            "synthetic_test_only initial CURRENT Summary"
+        ),
+        subject_id="user_1",
+        enable_daily_digest=False,
+    )
+    initial = initial_scheduler.run_due(
+        now=now,
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert initial.failed == ()
+    assert len(initial.commits) == 1
+    original = initial.commits[0]
+    original_payload = store.get_payload(
+        original.object_id,
+        revision=original.revision,
+    )
+    assert original_payload["summary_status"] == "current"
+
+    late = _commit_observation(
+        store,
+        object_id="obs_synthetic_stale_summary_restart_late_source",
+        value="synthetic_test_only late source requires a Summary rebuild",
+        occurred_at=DAY + timedelta(hours=11),
+    )
+    index.catch_up()
+
+    def fail_generation(_prepared):
+        raise RuntimeError(
+            "synthetic_test_only fail Summary generation before restart"
+        )
+
+    failing_scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=fail_generation,
+        subject_id="user_1",
+        enable_daily_digest=False,
+    )
+    failed = failing_scheduler.run_due(
+        now=now + timedelta(minutes=1),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert len(failed.failed) == 1
+    assert failed.commits == ()
+    stale_payload = store.get_payload(original.object_id)
+    assert stale_payload["revision"] == original.revision + 1
+    assert stale_payload["summary_status"] == "stale"
+
+    # Reopen the durable World and rebuild the search index before recovery.
+    db = tmp_path / "world.db"
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    stale_search = reopened_index.search_mind(
+        subject="user_1",
+        dimension=INTERACTION_DIMENSION,
+        object_types=("summary",),
+        time_range=(DAY - timedelta(days=1), DAY + timedelta(days=3)),
+        limit=20,
+    )
+    assert all(hit.object_id != original.object_id for hit in stale_search.hits)
+    assert reopened.get_payload(original.object_id)["summary_status"] == "stale"
+
+    recovery_scheduler = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        summary_handler=lambda prepared: (
+            "synthetic_test_only recovered CURRENT Summary"
+        ),
+        subject_id="user_1",
+        enable_daily_digest=False,
+    )
+    recovered = recovery_scheduler.run_due(
+        now=now + timedelta(minutes=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=8,
+    )
+    assert recovered.failed == ()
+    assert len(recovered.commits) == 1
+    current = recovered.commits[0]
+    assert current.object_id == original.object_id
+    assert current.revision == original.revision + 2
+    current_payload = reopened.get_payload(current.object_id)
+    assert current_payload["summary_status"] == "current"
+    assert (late.object_id, late.revision) in {
+        (item["object_id"], item["revision"])
+        for item in current_payload["source_refs"]
+    }
+
+    current_search = reopened_index.search_mind(
+        subject="user_1",
+        dimension=INTERACTION_DIMENSION,
+        object_types=("summary",),
+        time_range=(DAY - timedelta(days=1), DAY + timedelta(days=3)),
+        limit=20,
+    )
+    matching = [
+        hit for hit in current_search.hits
+        if hit.object_id == current.object_id
+    ]
+    assert len(matching) == 1
+    assert matching[0].revision == current.revision
