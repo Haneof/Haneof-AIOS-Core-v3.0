@@ -1638,6 +1638,103 @@ def test_dimension_summary_commit_rejects_empty_source_window(tmp_path):
 
 
 
+def test_summary_unchanged_skip_rechecks_world_revision_after_comparison_race(tmp_path):
+    store, index, _ = _seed(tmp_path)
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"{prepared.granularity}:{prepared.dimension}:"
+            f"{len(prepared.sources)} sources"
+        ),
+        enable_daily_digest=False,
+    )
+
+    initial_run = scheduler.run_due(
+        now=DAY + timedelta(days=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+    assert len(initial_run.commits) == 1
+    initial = initial_run.commits[0]
+    initial_payload = store.get_payload(initial.object_id, revision=initial.revision)
+    assert initial_payload["summary_status"] == "current"
+    initial_refs = {
+        (item["object_id"], item["revision"])
+        for item in initial_payload["source_refs"]
+    }
+
+    late_learned_at = DAY + timedelta(days=2, minutes=1)
+    late_observation = Observation(
+        object_id="obs_summary_world_revision_changed_during_compare",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(DAY + timedelta(hours=8)),
+        learned_at=late_learned_at,
+        recorded_at=late_learned_at,
+        created_by="dimension-summary-world-revision-race-test",
+        source_kind="test_external",
+        modality="text",
+        value="合成补录事实：Summary 比较期间发生了新的 World 写入。",
+        metadata={"dimension": INTERACTION_DIMENSION},
+    )
+    receipt = {}
+    original_matching = scheduler._matching_current_summary
+    comparison_calls = {"count": 0}
+
+    def inject_world_write_during_comparison(prepared):
+        current = original_matching(prepared)
+        comparison_calls["count"] += 1
+        if comparison_calls["count"] == 1:
+            receipt["commit"] = store.commit(
+                [late_observation],
+                OperationRequest(
+                    operation_name="test.dimension_summary.world_revision_race",
+                    expected_world_revision=store.current_world_revision(),
+                    reason="inject an admissible late Observation during CURRENT Summary comparison",
+                    idempotency_key="dimension-summary-world-revision-race",
+                    source_class=SourceClass.USER,
+                ),
+            )
+            index.catch_up()
+        return current
+
+    # The write lands after _unchanged() has read the CURRENT Summary but before
+    # _unchanged_with_snapshot_guard() accepts the skip. The outer pre-check has
+    # already happened, so only its post-comparison World revision fence can catch it.
+    scheduler._matching_current_summary = inject_world_write_during_comparison
+
+    rebuilt_run = scheduler.run_due(
+        now=late_learned_at + timedelta(minutes=5),
+        scales=(SummaryScale.DAY,),
+        dimensions=(INTERACTION_DIMENSION,),
+        max_jobs=10,
+    )
+
+    assert comparison_calls["count"] >= 2
+    assert "commit" in receipt
+    assert rebuilt_run.failed == ()
+    assert rebuilt_run.truncated is False
+    assert rebuilt_run.skipped_unchanged == ()
+    assert len(rebuilt_run.commits) == 1
+
+    rebuilt = rebuilt_run.commits[0]
+    assert rebuilt.object_id == initial.object_id
+    assert rebuilt.revision == 3
+    stale = store.get_payload(initial.object_id, revision=2)
+    current = store.get_payload(initial.object_id)
+    assert stale["summary_status"] == "stale"
+    assert current["summary_status"] == "current"
+    current_refs = {
+        (item["object_id"], item["revision"])
+        for item in current["source_refs"]
+    }
+    assert current_refs == initial_refs | {(late_observation.object_id, 1)}
+    assert current["source_world_revision"] >= receipt["commit"].world_revision
+    assert "5 sources" in current["content"]
+
+
+
 def test_late_arriving_observation_reopens_historical_summary_window(tmp_path):
     store, index, _ = _seed(tmp_path)
     scheduler = MultiScaleSummaryScheduler(
