@@ -1946,6 +1946,92 @@ def test_synthetic_source_withdrawal_preserves_history_and_hides_current_revisio
     assert restarted_store.current_world_revision() == retry_world_revision
 
 
+
+def test_synthetic_reality_withdrawal_cannot_be_replayed_across_subjects_after_restart(
+    tmp_path,
+):
+    store, index, service = _world(tmp_path)
+    database_path = store.db_path
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.subject_withdrawal.v1",
+        source_kind="synthetic_test_only_subject_withdrawal",
+        dimension="dim:synthetic_test_only_subject_withdrawal",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    source = service.ingest_record(
+        spec,
+        RealityRecord(
+            external_record_id="synthetic_test_only_shared_subject_identity",
+            external_revision="1",
+            occurred_at=NOW,
+            received_at=NOW,
+            value="synthetic_test_only user_1 private withdrawal source",
+            provenance={"fixture": "synthetic_test_only"},
+        ),
+    )
+    withdrawn_at = NOW + timedelta(minutes=3)
+    reason = "synthetic_test_only exact source withdrawal for user_1"
+    original = service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_shared_subject_identity",
+        external_revision="1",
+        withdrawn_at=withdrawn_at,
+        reason=reason,
+    )
+    assert store.get_payload(source.observation_id)["status"] == "retracted"
+    revision_after_withdrawal = store.current_world_revision()
+
+    # Reconstruct the durable World/index after discarding the original objects.
+    del service
+    del index
+    del store
+    reopened_store = SQLiteWorldStore(database_path)
+    reopened_index = WorldSearchIndex(database_path, store=reopened_store)
+    reopened_index.rebuild()
+
+    # The same adapter and external identity under another ordinary user subject
+    # must map to a different source identity and reveal no withdrawal receipt.
+    other_subject_service = RealityIngestService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_2",
+    )
+    with pytest.raises(
+        ValueError,
+        match="withdrawal target does not exist for the exact external identity",
+    ):
+        other_subject_service.withdraw_record(
+            spec,
+            external_record_id="synthetic_test_only_shared_subject_identity",
+            external_revision="1",
+            withdrawn_at=withdrawn_at,
+            reason=reason,
+        )
+    assert reopened_store.current_world_revision() == revision_after_withdrawal
+
+    # The original subject can still replay its exact lifecycle operation after
+    # restart, while the other subject cannot address or reveal that receipt.
+    original_subject_service = RealityIngestService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id="user_1",
+    )
+    replay = original_subject_service.withdraw_record(
+        spec,
+        external_record_id="synthetic_test_only_shared_subject_identity",
+        external_revision="1",
+        withdrawn_at=withdrawn_at,
+        reason=reason,
+    )
+    assert replay.idempotent_replay is True
+    assert replay.operation_id == original.operation_id
+    assert replay.world_revision == original.world_revision
+    assert reopened_store.current_world_revision() == revision_after_withdrawal
+    assert reopened_store.get_payload(source.observation_id, revision=1)["status"] == "active"
+    assert reopened_store.get_payload(source.observation_id)["status"] == "retracted"
+
+
 def test_synthetic_ai_self_source_invalidation_is_owner_scoped(tmp_path):
     db = tmp_path / "synthetic_test_only_owner_lifecycle.sqlite"
     store = SQLiteWorldStore(db)

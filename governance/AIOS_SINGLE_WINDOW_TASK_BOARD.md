@@ -1,6 +1,6 @@
 ## 2026-12-29 — PM-M1-REALITY-WITHDRAWAL-CROSS-SUBJECT-REPLAY-ISOLATION-001 USER-SUBJECT WITHDRAWAL REPLAY ISOLATION AFTER SQLITE RESTART
 
-- **Status:** REGISTERED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
+- **Status:** REGRESSION COMMITTED / CI NOT VERIFIED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
 - **Observed coverage gap:** the existing non-AI-Self withdrawal test proves exact replay across SQLite restart and rejects changed reason/timestamp; the AI-Self variant proves per-owner replay isolation. No current test directly proves that a different ordinary user subject cannot address/replay the first user's withdrawn Reality identity after reopening the same World database.
 - **Required regression:** ingest and withdraw a synthetic Reality source as `user_1`; discard/reopen SQLite and rebuild the index; as `user_2`, attempt to withdraw the same adapter/external ID/revision and require a not-found boundary (no disclosure of user_1's lifecycle receipt), no World revision change, and no status change. Recreate a `user_1` service and prove its exact original withdrawal still replays the original operation ID and World revision without another World write.
 - **Fixture policy:** synthetic subject IDs, adapter ID, external identity, values, reason and timestamp only; no real users, credentials, provider/network calls or paid services.
@@ -9,6 +9,7 @@
 - **Guardrails:** no baseline or existing baseline-row changes, no `pinned_sha` or `secret_allowlist` edits, no other files, no main/base writes, force push, merge, PR metadata changes, public comments or reviewer requests.
 - **Acceptance:** focused subject-isolation regression and exact-head p13 workflow SUCCESS. Queued/skipped/in-progress/no-run remains NOT VERIFIED.
 
+- **2026-12-29 regression commit:** added `test_synthetic_reality_withdrawal_cannot_be_replayed_across_subjects_after_restart`; after user_1 withdraws a synthetic source and SQLite is reopened, user_2 cannot address the same adapter/external identity or observe its lifecycle receipt; user_1 can still exact-replay the original operation without a World revision increment. The test is committed but not executed.
 ---
 ## 2026-12-29 — PM-M3-GARBAGE-CONFIRMING-RESTART-RECOVERY-001 TWO-PASS GARBAGE CONFIRMATION RECOVERY AFTER SQLITE RESTART
 
