@@ -198,3 +198,194 @@ def test_assistant_output_alone_is_not_feedback(tmp_path):
             user_reaction=UserReaction.ACCEPTED,
             evidence_refs=[ai_ref],
         )
+
+
+
+def _seed_conversation_message(
+    store: SQLiteWorldStore,
+    *,
+    obs_id: str,
+    role: str,
+    session_id: str,
+    turn_index: int,
+    occurred_at: datetime,
+    text: str,
+) -> ObjectRef:
+    created_by = (
+        "conversation_ingest:assistant"
+        if role == "assistant"
+        else "conversation_ingest:user"
+    )
+    obs = Observation(
+        object_id=obs_id,
+        subject_id="user_1",
+        occurred=TemporalExtent.point(occurred_at),
+        learned_at=occurred_at,
+        recorded_at=occurred_at,
+        created_by=created_by,
+        source_kind="user_ai_interaction",
+        modality="text",
+        value=text,
+        metadata={
+            "dimension": "dim:user_ai_interaction",
+            "session_id": session_id,
+            "turn_index": turn_index,
+            "role": role,
+        },
+    )
+    store.commit(
+        [obs],
+        OperationRequest(
+            operation_name="test.seed_conversation_message",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed exact conversational provenance",
+            idempotency_key=f"seed-conversation-{obs_id}",
+            source_class=SourceClass.USER,
+        ),
+    )
+    return ObjectRef(object_id=obs_id, revision=1)
+
+
+def test_followup_feedback_requires_later_turn_and_same_session(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "followup-order.db")
+    tracker = ExperienceTracker(store=store)
+    assistant_ref = _seed_conversation_message(
+        store,
+        obs_id="assistant_turn_2",
+        role="assistant",
+        session_id="s1",
+        turn_index=2,
+        occurred_at=NOW,
+        text="此前回答。",
+    )
+    same_turn_feedback = _seed_conversation_message(
+        store,
+        obs_id="user_turn_2",
+        role="user",
+        session_id="s1",
+        turn_index=2,
+        occurred_at=NOW + timedelta(minutes=1),
+        text="回答太长。",
+    )
+
+    with pytest.raises(ValueError, match="later turn"):
+        tracker.record_interaction_experience(
+            scenario="daily_chat",
+            style="detailed",
+            user_reaction=UserReaction.RESISTED,
+            evidence_refs=[same_turn_feedback],
+            action_ref=assistant_ref,
+            recorded_at=NOW + timedelta(minutes=2),
+        )
+
+
+def test_followup_feedback_evidence_cannot_be_consumed_twice(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "followup-once.db")
+    tracker = ExperienceTracker(store=store)
+    assistant_ref = _seed_conversation_message(
+        store,
+        obs_id="assistant_turn_1",
+        role="assistant",
+        session_id="s1",
+        turn_index=1,
+        occurred_at=NOW,
+        text="此前回答。",
+    )
+    feedback_ref = _seed_conversation_message(
+        store,
+        obs_id="user_turn_2",
+        role="user",
+        session_id="s1",
+        turn_index=2,
+        occurred_at=NOW + timedelta(minutes=1),
+        text="回答太长了，请简洁一点。",
+    )
+    tracker.record_interaction_experience(
+        scenario="daily_chat",
+        style="detailed",
+        user_reaction=UserReaction.RESISTED,
+        evidence_refs=[feedback_ref],
+        action_ref=assistant_ref,
+        recorded_at=NOW + timedelta(minutes=2),
+    )
+
+    with pytest.raises(ValueError, match="already been consumed"):
+        tracker.record_interaction_experience(
+            scenario="daily_chat",
+            style="concise",
+            user_reaction=UserReaction.ACCEPTED,
+            evidence_refs=[feedback_ref],
+            action_ref=assistant_ref,
+            recorded_at=NOW + timedelta(minutes=3),
+        )
+
+
+def test_counterexamples_are_not_feedback_timing_or_consumption_evidence(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "counterexample-separation.db")
+    tracker = ExperienceTracker(store=store)
+
+    assistant_s1 = _seed_conversation_message(
+        store, obs_id="assistant_s1_turn_1", role="assistant",
+        session_id="s1", turn_index=1, occurred_at=NOW, text="第一段助手回复。",
+    )
+    feedback_s1 = _seed_conversation_message(
+        store, obs_id="user_s1_turn_2", role="user",
+        session_id="s1", turn_index=2,
+        occurred_at=NOW + timedelta(minutes=1),
+        text="第一段回答太长，请简洁一点。",
+    )
+    assistant_s2 = _seed_conversation_message(
+        store, obs_id="assistant_s2_turn_1", role="assistant",
+        session_id="s2", turn_index=1,
+        occurred_at=NOW + timedelta(minutes=2), text="第二段助手回复。",
+    )
+    counterexample_s2 = _seed_conversation_message(
+        store, obs_id="user_s2_turn_2", role="user",
+        session_id="s2", turn_index=2,
+        occurred_at=NOW + timedelta(minutes=3),
+        text="这条证据先作为另一经验的反例保存。",
+    )
+
+    first = tracker.record_interaction_experience(
+        scenario="daily_chat", style="detailed",
+        user_reaction=UserReaction.RESISTED,
+        evidence_refs=[feedback_s1], action_ref=assistant_s1,
+        counterexample_refs=[counterexample_s2],
+        recorded_at=NOW + timedelta(minutes=4),
+    )
+    first_payload = store.get_payload(first.experience_id, revision=first.revision)
+    source_keys = {
+        (item.get("object_id"), item.get("revision"))
+        for item in first_payload.get("source_refs", [])
+        if isinstance(item, dict)
+    }
+    metadata = first_payload.get("metadata") or {}
+    evidence_keys = {
+        (item.get("object_id"), item.get("revision"))
+        for item in metadata.get("evidence_refs", [])
+        if isinstance(item, dict)
+    }
+    counterexample_key = (counterexample_s2.object_id, counterexample_s2.revision)
+    assert counterexample_key in source_keys
+    assert counterexample_key not in evidence_keys
+    stored_counterexamples = {
+        (item.get("object_id"), item.get("revision"))
+        for item in first_payload.get("counterexample_refs", [])
+        if isinstance(item, dict)
+    }
+    assert counterexample_key in stored_counterexamples
+
+    # The same Observation can later be consumed as real feedback for the
+    # assistant output in its own session; its earlier counterexample role
+    # must not trigger a false timing or duplicate-consumption rejection.
+    second = tracker.record_interaction_experience(
+        scenario="daily_chat", style="detailed",
+        user_reaction=UserReaction.ACCEPTED,
+        evidence_refs=[counterexample_s2], action_ref=assistant_s2,
+        recorded_at=NOW + timedelta(minutes=5),
+    )
+    assert second.experience_id != first.experience_id
+    second_payload = store.get_payload(second.experience_id, revision=second.revision)
+    assert second_payload["metadata"]["evidence_refs"] == [
+        counterexample_s2.model_dump(mode="json")
+    ]
