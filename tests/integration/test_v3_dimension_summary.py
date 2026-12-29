@@ -489,14 +489,24 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
             revision=retraction_evidence_ref.revision,
         )
     )
-    assert retraction_evidence.counter_refs == [confirmed.confirmation_ref]
-    assert retraction_evidence.member_refs == [confirmed.confirmation_ref]
+    assert len(retraction_evidence.counter_refs) == 1
+    confirmation_ref = retraction_evidence.counter_refs[0]
+    assert retraction_evidence.member_refs == [confirmation_ref]
     confirmation = EvidenceSet.model_validate(
         store.get_payload(
-            confirmed.confirmation_ref.object_id,
-            revision=confirmed.confirmation_ref.revision,
+            confirmation_ref.object_id,
+            revision=confirmation_ref.revision,
         )
     )
+    confirming_candidate_ref = ObjectRef(
+        object_id=confirmed.object_id,
+        revision=confirmed.revision - 1,
+    )
+    assert confirmation.context_refs[0] == confirming_candidate_ref
+    assert store.get_payload(
+        confirming_candidate_ref.object_id,
+        revision=confirming_candidate_ref.revision,
+    )["review_state"] == "confirming"
     assert confirmation.selection_method == "validated_second_pass_confirmation_v1"
     assert confirmation.member_refs == [ObjectRef(object_id=noise.object_id, revision=1)]
     assert confirmation.context_refs == [
@@ -529,7 +539,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         payload = original_read(
             object_id, revision=revision, knowledge_cutoff=knowledge_cutoff
         )
-        if object_id == confirmed.confirmation_ref.object_id and payload is not None:
+        if object_id == confirmation_ref.object_id and payload is not None:
             payload = dict(payload)
             payload["member_refs"] = list(payload.get("member_refs") or []) + [
                 ObjectRef(object_id="obs_foreign_extra_member", revision=1).model_dump(mode="json")
@@ -547,7 +557,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         payload = original_read(
             object_id, revision=revision, knowledge_cutoff=knowledge_cutoff
         )
-        if object_id == confirmed.confirmation_ref.object_id and payload is not None:
+        if object_id == confirmation_ref.object_id and payload is not None:
             payload = dict(payload)
             payload["context_refs"] = []
         return payload
@@ -563,7 +573,7 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         result = original_dependencies(**kwargs)
         if (
             kwargs.get("dependency_type") == "evidence_set_contains_source"
-            and kwargs.get("dependent_ref") == confirmed.confirmation_ref
+            and kwargs.get("dependent_ref") == confirmation_ref
         ):
             return []
         return result

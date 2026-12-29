@@ -398,7 +398,43 @@ class GarbageSourceAdmission:
                 )
                 if confirmation is None:
                     continue
-                confirmed_records, candidate_ref, candidate = confirmation
+                confirmed_records, confirmed_candidate_ref, candidate = confirmation
+                if confirmed_candidate_ref.revision is None or confirmed_candidate_ref.revision < 2:
+                    raise ValueError("confirmed garbage candidate lacks its prior CONFIRMING revision")
+                confirming_candidate_ref = ObjectRef(
+                    object_id=confirmed_candidate_ref.object_id,
+                    revision=confirmed_candidate_ref.revision - 1,
+                )
+                confirming_candidate_payload = self._read_payload_for_admission(
+                    confirming_candidate_ref.object_id,
+                    revision=confirming_candidate_ref.revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+                if confirming_candidate_payload is None:
+                    raise ValueError("confirmed garbage candidate's CONFIRMING revision is missing")
+                try:
+                    confirming_candidate = GarbageReviewCandidate.model_validate(
+                        confirming_candidate_payload
+                    )
+                except Exception as exc:
+                    raise ValueError(
+                        "confirmed garbage candidate's CONFIRMING revision is invalid"
+                    ) from exc
+                if (
+                    confirming_candidate.object_id != candidate.object_id
+                    or confirming_candidate.revision != confirming_candidate_ref.revision
+                    or confirming_candidate.review_state is not GarbageReviewState.CONFIRMING
+                    or confirming_candidate.retraction_claim_ref is not None
+                    or confirming_candidate.target_claim_ref != candidate.target_claim_ref
+                    or confirming_candidate.record_refs != candidate.record_refs
+                    or confirming_candidate.candidate_reason != candidate.candidate_reason
+                    or confirming_candidate.review_reason != candidate.review_reason
+                    or confirming_candidate.reviewer_id != candidate.reviewer_id
+                    or confirming_candidate.reviewed_at != candidate.reviewed_at
+                ):
+                    raise ValueError(
+                        "confirmed garbage candidate does not extend its exact CONFIRMING revision"
+                    )
 
                 raw_claim = self._read_payload_for_admission(
                     claim_ref.object_id,
@@ -502,8 +538,8 @@ class GarbageSourceAdmission:
                         ) from exc
                     marker = confirmation.metadata.get("cleaning_confirmation")
                     expected_candidate = {
-                        "object_id": candidate_ref.object_id,
-                        "revision": candidate_ref.revision,
+                        "object_id": confirming_candidate_ref.object_id,
+                        "revision": confirming_candidate_ref.revision,
                     }
                     expected_claim = {
                         "object_id": candidate.target_claim_ref.object_id,
@@ -511,7 +547,7 @@ class GarbageSourceAdmission:
                     }
                     expected_records = [
                         {"object_id": ref.object_id, "revision": ref.revision}
-                        for ref in candidate.record_refs
+                        for ref in confirming_candidate.record_refs
                     ]
                     if (
                         confirmation.subject_id != subject_id
@@ -531,7 +567,7 @@ class GarbageSourceAdmission:
                             for ref in confirmation.member_refs
                         ] != sorted(
                             (ref.object_id, ref.revision)
-                            for ref in candidate.record_refs
+                            for ref in confirming_candidate.record_refs
                         )
                     ):
                         raise ValueError(
