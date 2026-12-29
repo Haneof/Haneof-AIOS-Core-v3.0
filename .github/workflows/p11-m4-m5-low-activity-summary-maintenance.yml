@@ -1,0 +1,21 @@
+name: p11-m4-m5-low-activity-summary-maintenance
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  low-activity-summary-maintenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify low-activity Summary maintenance and recovery
+        run: pytest -q tests/integration/test_v3_dimension_low_activity_summary_maintenance.py
