@@ -367,19 +367,24 @@ class WearableSensorPipeline:
         first_t = samples[0][0]
         if isinstance(first_t, (int, float)) and not isinstance(first_t, bool):
             normalized_samples: list[tuple[datetime, float]] = []
-            previous_offset: float | None = None
+            previous_at: datetime | None = None
             for offset, raw_value in samples:
                 if isinstance(offset, bool) or not isinstance(offset, (int, float)):
                     raise ValueError("IMU batch timestamps must use one consistent numeric or datetime type")
                 if not math.isfinite(float(offset)) or float(offset) < 0:
                     raise ValueError("IMU relative timestamps must be finite and non-negative")
-                if previous_offset is not None and float(offset) <= previous_offset:
-                    raise ValueError("IMU samples must be strictly ordered by timestamp")
+                # datetime stores microsecond precision. Round the numeric offset
+                # through timedelta, then validate ordering after normalization;
+                # otherwise distinct sub-microsecond offsets can truncate to the
+                # same timestamp and reach the compressor as a false ordered batch.
+                occurred_at = batch_start + timedelta(microseconds=float(offset))
+                if previous_at is not None and occurred_at <= previous_at:
+                    raise ValueError(
+                        "IMU samples must be strictly ordered at microsecond timestamp precision"
+                    )
                 value = _strict_finite_sensor_value(raw_value, "IMU")
-                normalized_samples.append(
-                    (batch_start + timedelta(microseconds=int(offset)), value)
-                )
-                previous_offset = float(offset)
+                normalized_samples.append((occurred_at, value))
+                previous_at = occurred_at
             dt_samples = normalized_samples
             replay_safe = started_at is not None
         elif isinstance(first_t, datetime):
