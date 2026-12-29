@@ -1,0 +1,16 @@
+# PM-M1-CONVERSATION-SESSION-TURN-IDENTITY-STRICT-TYPES-001
+
+- Date: 2026-12-30
+- Workstream: M1 — conversation Source Adapter identity and input validation
+- Status: REGISTERED / minimal production guard + standalone synthetic regression
+- Related PR: #463
+- Constitutional basis: AIOS v3.0 Data Acquisition Constitution §§II–V requires deterministic source identity and deduplication. A conversation source identity is scoped by owner, session_id and turn_index; malformed identity types must be rejected before a durable Observation or idempotency identity is derived.
+- Observed gap: `ConversationIngestor.commit_user_input()`, `commit_assistant_output()`, and `commit_turn()` currently call `session_id.strip()` and compare `turn_index < 1` without validating exact runtime types. Python treats bool as int, so `turn_index=True` aliases turn 1 in deterministic object IDs/idempotency keys. Non-string session IDs can raise incidental AttributeError, while floating or string-like turn indices can fail late or behave inconsistently.
+- Required behavior: all three session/turn ingestion entry points must validate `session_id` as a nonblank string and `turn_index` as a positive integer that is not bool, before timestamps, identity derivation, or World writes. Preserve existing trimming of valid session strings and all valid positive integer turn behavior.
+- Required regression: add standalone `tests/ingest/test_conversation_session_turn_identity_validation.py`. Parameterize the three entry points over invalid session values (None, integer, blank and whitespace-only) and invalid turn values (True, False, float, string, zero and negative integer). Each must raise a clear ValueError and leave World revision and Observation count at zero. Existing positive-integer/session tests continue to cover the valid path.
+- Minimal implementation: add a shared private normalizer in `src/aios_core/ingest/conversation.py` and call it from exactly those three public ingestion entry points. Do not change object ID format, idempotency keys, timestamp semantics, or assistant wake-delivery identity.
+- Fixture policy: fixed synthetic text, owner/session IDs, UTC timestamp and local temporary SQLite only; no real conversation/user data, provider/network/model calls, credentials or paid services.
+- Exact scope: this append-only task record, minimal production change in `src/aios_core/ingest/conversation.py`, standalone regression, and dedicated workflow `.github/workflows/p11-m1-conversation-session-turn-identity-validation.yml`. Do not edit existing tests/workflows or unrelated files.
+- CI contract: dedicated workflow triggers on pull_request and push changes to the task record, production file, standalone test, or workflow; it runs only the standalone regression on Python 3.12. Acceptance requires exact-head job execution and SUCCESS; queued/skipped/in-progress/absent remains NOT VERIFIED.
+- Guardrails: do not edit `governance/baseline.json`, existing baseline rows, `pinned_sha`, or `secret_allowlist`; no main/base writes, force push, PR metadata/body changes, comments, reviewer requests, merge, credentials or paid services.
+- Required trailer: `Authorized-Task: PM-M1-CONVERSATION-SESSION-TURN-IDENTITY-STRICT-TYPES-001` on each implementation/test/workflow commit.
