@@ -174,4 +174,5 @@ def test_extractor_uses_topic_relevant_observations_for_habit_calibration(monkey
     assert "无糖豆浆" in prompt
     assert "observation-secret" not in prompt
     assert "synthetic-secret-value-12345" not in prompt
-    assert "at least two distinct, consistent user observations" in captured["messages"][0]["content"]
+    assert "explicit user generalization" in captured["messages"][0]["content"]
+    assert "multiple distinct, consistent observations" in captured["messages"][0]["content"]
