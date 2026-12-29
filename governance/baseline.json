@@ -55,7 +55,8 @@
     "PM-M5-STALE-SUMMARY-RESTART-RECALL-GUARD-001",
     "PM-M7-CANCELLED-PROMISE-LINEAGE-RESTART-ADMISSION-001",
     "PM-M7-PROMISE-CONTEXT-REJECTION-DIAGNOSTIC-001",
-    "PM-METERING-TOKEN-TOTAL-COVERAGE-FIXTURE-001"
+    "PM-METERING-TOKEN-TOTAL-COVERAGE-FIXTURE-001",
+    "PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -169,6 +170,12 @@
     ],
     "PM-METERING-TOKEN-TOTAL-COVERAGE-FIXTURE-001": [
       "tests/runtime/test_metering_ledger.py"
+    ],
+    "PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      ".github/workflows/p11-dimension-gate.yml",
+      "tests/integration/test_v3_event_dimension.py"
     ]
   }
 }

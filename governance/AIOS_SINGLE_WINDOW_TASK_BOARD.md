@@ -2937,3 +2937,14 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Required correction:** correct only the synthetic fixture total_tokens to 36; leave ModelUsage validation and cached-token semantics unchanged.
 - **Scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `tests/runtime/test_metering_ledger.py` only.
 - **Acceptance:** metering restart persistence test and exact-head relevant CI succeed.
+
+## 2026-12-29 — PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001 EVENT ANCHOR PARTICIPANT REFERENCE PRESERVATION
+
+- **Status:** REGISTERED / EVENT-DIMENSION / SYNTHETIC-ONLY / TEST-ONLY.
+- **Constitution basis:** `docs/constitution/AIOS_v3.0_Event_Dimension_Constitution.md` defines Event as an independent observation axis that preserves its evidence chain. `EventAnchor.participant_refs` are exact pinned references supplied by the Resident AI.
+- **Observed API contract:** `EventWriteRequest` accepts pinned `participant_refs`; `EventTransitionRequest` has no participant replacement field. Therefore a lifecycle-only transition must preserve the exact participant references from the current Event revision. Transition evidence refs must not silently overwrite, infer, or erase the participant set.
+- **Required regression:** (1) form a synthetic Event with two distinct participant refs and assert the persisted Event keeps those exact pins; (2) revise the Event with a different evidence ref and assert the next Event revision preserves the original participant refs exactly; (3) assert the transition's new evidence does not become a participant unless explicitly part of the original participant set. Use only synthetic Observation records and IDs.
+- **Exact protected scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `.github/workflows/p11-dimension-gate.yml`, `tests/integration/test_v3_event_dimension.py`. No production files.
+- **Validation:** add the new test file to the p11 workflow path filters and pytest command; focused event regression plus exact-head p11 job must execute and report SUCCESS. Queued/skipped/in-progress/no-run does not count as PASS.
+- **Required trailer:** `Authorized-Task: PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001`.
+- **Guardrails:** preserve the existing baseline rows and `pinned_sha`; do not edit `secret_allowlist`; no real user data, credentials, network/provider calls, paid services, public comments, reviewer requests, main writes, force push, merge or PR state change.
