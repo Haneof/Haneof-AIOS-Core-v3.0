@@ -11,6 +11,7 @@ from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent
 from aios_core.ingest.reality import (
     MediaDescriptorRecord,
+    NumericSample,
     RealityIngestService,
     RealityRecord,
     SourceAdapterSpec,
@@ -477,3 +478,88 @@ def test_structured_credential_field_name_variants_are_rejected(field_name):
 )
 def test_non_secret_metadata_field_names_remain_allowed(field_name):
     reject_credential_material_in_value({field_name: "ordinary-metadata"})
+
+
+def test_reality_numeric_sample_rejects_credentials_in_source_locator():
+    with pytest.raises(SensitiveInputBlocked):
+        NumericSample(
+            external_record_id="synthetic-sample",
+            occurred_at=NOW,
+            value=1.25,
+            source_locator=(
+                "https://example.invalid/resource?api_key=nvapi-synthetic0123456789abcdef"
+            ),
+        )
+
+
+def test_reality_source_adapter_spec_rejects_credential_material():
+    with pytest.raises(SensitiveInputBlocked):
+        SourceAdapterSpec(
+            adapter_id="password: synthetic-password-0042",
+            source_kind="manual",
+            dimension="dim:notes",
+            source_class=SourceClass.USER,
+            default_modality="text",
+        )
+
+
+def test_reality_failure_audit_never_persists_credential_material(tmp_path):
+    db_path = tmp_path / "world.sqlite"
+    store = SQLiteWorldStore(db_path)
+    index = WorldSearchIndex(db_path, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    spec = SourceAdapterSpec(
+        adapter_id="manual.notes.v1",
+        source_kind="note",
+        dimension="dim:notes",
+        source_class=SourceClass.USER,
+        default_modality="text",
+    )
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        service.record_failure(
+            spec,
+            external_record_id="synthetic-record",
+            occurred_at=NOW,
+            source_locator="ordinary://synthetic",
+            error_type="password: synthetic-password-0042",
+        )
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
+
+
+def test_reality_numeric_series_rejects_sensitive_identity_without_audit(tmp_path):
+    db_path = tmp_path / "world.sqlite"
+    store = SQLiteWorldStore(db_path)
+    index = WorldSearchIndex(db_path, store=store)
+    index.rebuild()
+    service = RealityIngestService(store=store, index=index)
+    spec = SourceAdapterSpec(
+        adapter_id="sensor.numeric.v1",
+        source_kind="sensor",
+        dimension="dim:temperature",
+        source_class=SourceClass.SENSOR,
+        default_modality="numeric",
+    )
+    before = store.current_world_revision()
+
+    with pytest.raises(SensitiveInputBlocked):
+        service.ingest_numeric_series(
+            spec,
+            series_id="api_key: nvapi-synthetic0123456789abcdef",
+            samples=[
+                {
+                    "external_record_id": "sample-1",
+                    "occurred_at": NOW,
+                    "value": 21.5,
+                }
+            ],
+            policy={"tolerance": 0.1, "change_threshold": 1.0},
+        )
+
+    assert store.current_world_revision() == before
+    assert store.list_payloads() == []
+

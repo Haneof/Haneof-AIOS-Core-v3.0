@@ -374,6 +374,7 @@ class SourceAdapterSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_spec(self) -> "SourceAdapterSpec":
+        reject_credential_material_in_value(self.model_dump(mode="python"))
         for name in (
             "adapter_id",
             "source_kind",
@@ -521,6 +522,7 @@ class MediaDescriptorRecord(BaseModel):
 
     @model_validator(mode="after")
     def validate_record(self) -> "MediaDescriptorRecord":
+        reject_credential_material_in_value(self.model_dump(mode="python"))
         for name in (
             "external_record_id",
             "descriptor",
@@ -578,6 +580,7 @@ class NumericSample(BaseModel):
 
     @model_validator(mode="after")
     def validate_sample(self) -> "NumericSample":
+        reject_credential_material_in_value(self.model_dump(mode="python"))
         if not self.external_record_id:
             raise ValueError("external_record_id must not be blank")
         if self.source_locator is not None and not self.source_locator:
@@ -1444,6 +1447,9 @@ class RealityIngestService:
         external_revision: str = "1",
         field_errors: Sequence[Mapping[str, str]] = (),
     ) -> IngestFailureReceipt:
+        reject_credential_material_in_value(
+            (external_record_id, external_revision, source_locator, error_type, field_errors)
+        )
         spec = self._validated_spec(spec)
         occurred = as_utc(occurred_at, "occurred_at")
         external_record_id = str(external_record_id).strip()
@@ -1740,6 +1746,7 @@ class RealityIngestService:
         received_at: datetime | None = None,
     ) -> MechanicalSeriesReceipt | IngestFailureReceipt:
         """Validate a numeric batch and durably audit rejected input before compression."""
+        reject_credential_material_in_value((series_id, unit, samples, policy))
         spec = self._validated_spec(spec)
         safe_samples = (
             list(samples)
