@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from aios_core.ai_world import AIWorldClaimRequest, AIWorldCognitionService, AIWorldDomain
 from aios_core.contracts.enums import ObjectType, SourceClass
 from aios_core.contracts.models import Observation
@@ -170,4 +172,55 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
             subject_id="user_1",
         )
     ) == 1
+
+@pytest.mark.parametrize(
+    "mutate_payload,expected_error",
+    [
+        (lambda payload: payload.pop("evidence_refs"), "missing positive evidence refs"),
+        (lambda payload: payload.__setitem__("evidence_refs", None), "missing positive evidence refs"),
+        (lambda payload: payload.__setitem__("evidence_refs", []), "missing positive evidence refs"),
+        (
+            lambda payload: payload.__setitem__(
+                "evidence_refs",
+                [{"object_id": "obs_positive_evidence_view_one_001"}],
+            ),
+            "positive evidence refs must be pinned",
+        ),
+    ],
+)
+def test_typed_view_rejects_missing_empty_or_unpinned_positive_evidence_refs(
+    tmp_path,
+    monkeypatch,
+    mutate_payload,
+    expected_error,
+):
+    store, index, facts = _seed_synthetic_world(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+    committed = service.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="[SYNTHETIC] Claim for malformed evidence-ref view tests.",
+            evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+            confidence=0.75,
+            scope_key="synthetic.typed_positive_evidence.invalid_refs",
+            tags=("core_context",),
+        ),
+        learned_at=NOW,
+    )
+    payload = store.get_payload(committed.claim.claim_id, revision=1)
+    malformed = dict(payload)
+    mutate_payload(malformed)
+
+    # Isolate the typed-view parser from the independent admission policy:
+    # this test proves malformed positive refs cannot be emitted by the view.
+    monkeypatch.setattr(service.source_admission, "is_admitted", lambda *_args, **_kwargs: True)
+    before = store.current_world_revision()
+    with pytest.raises(ValueError, match=expected_error):
+        service._view_from_payload(
+            malformed,
+            allowed={AIWorldDomain.USER_UNDERSTANDING},
+            clean_scope=None,
+            required_tag_set=frozenset(),
+        )
+    assert store.current_world_revision() == before
 
