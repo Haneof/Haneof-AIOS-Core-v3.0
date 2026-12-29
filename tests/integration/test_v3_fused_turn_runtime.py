@@ -7880,3 +7880,63 @@ def test_synthetic_concurrent_completion_recovery_converges_on_durable_assistant
     ]
     assert len(assistant_rows) == 1
 
+
+
+def test_synthetic_index_catchup_no_progress_fails_closed_before_model_call(tmp_path, monkeypatch):
+    db = tmp_path / "synthetic-index-catchup-no-progress.sqlite"
+    store = SQLiteWorldStore(db)
+    prior = ConversationIngestor(store, subject_id="user_1").commit_turn(
+        session_id="synthetic-index-catchup-prior",
+        turn_index=1,
+        user_text="synthetic_test_only durable memory anchor before index failure",
+        assistant_text="synthetic_test_only prior assistant output",
+        occurred_at=NOW - timedelta(minutes=2),
+    )
+    index = WorldSearchIndex(db, store=store)
+    runtime_calls = []
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda snapshot: (
+            runtime_calls.append(snapshot)
+            or ModelDirective(response="synthetic_test_only must never be produced")
+        ),
+        subject_id="user_1",
+    )
+
+    index.drop_projection()
+    assert index.lag() > 0
+    catch_up_calls = []
+
+    def no_progress(*, max_rows=50_000):
+        catch_up_calls.append(max_rows)
+        return 0
+
+    monkeypatch.setattr(index, "catch_up", no_progress)
+    with pytest.raises(
+        RuntimeError,
+        match="search index has durable World lag but catch_up made no progress",
+    ):
+        runtime.run_turn(
+            session_id="synthetic-index-catchup-current",
+            turn_index=1,
+            user_input="synthetic_test_only ask using the durable memory anchor",
+            current_topic="synthetic_test_only memory anchor",
+            occurred_at=NOW,
+        )
+
+    _, _, assistant_id = runtime.ingestor._turn_identity(
+        "synthetic-index-catchup-current", 1
+    )
+    assert catch_up_calls == [50_000]
+    assert runtime_calls == []
+    assert index.lag() > 0
+    assert store.get_payload(prior.user_observation_id) is not None
+    assert store.get_payload(assistant_id) is None
+    # The current user input is durably admitted before projection recovery;
+    # fail-closed recall must not erase that valid input.
+    user_id, _, _ = runtime.ingestor._turn_identity(
+        "synthetic-index-catchup-current", 1
+    )
+    assert store.get_payload(user_id) is not None
+
