@@ -475,6 +475,34 @@ def test_source_admission_excludes_confirmed_garbage_and_commit_rechecks_forged_
         object_id=claim.claim_id,
         revision=2,
     )
+    # The retraction EvidenceSet must pin the second-pass confirmation receipt;
+    # that receipt, in turn, pins the exact original Observation reviewed.
+    retraction_payload = store.get_payload(
+        claim.claim_id, revision=2
+    )
+    retraction_evidence_ref = ObjectRef.model_validate(
+        retraction_payload["metadata"]["revision_evidence_set_ref"]
+    )
+    retraction_evidence = EvidenceSet.model_validate(
+        store.get_payload(
+            retraction_evidence_ref.object_id,
+            revision=retraction_evidence_ref.revision,
+        )
+    )
+    assert retraction_evidence.counter_refs == [confirmed.confirmation_ref]
+    assert retraction_evidence.member_refs == [confirmed.confirmation_ref]
+    confirmation = EvidenceSet.model_validate(
+        store.get_payload(
+            confirmed.confirmation_ref.object_id,
+            revision=confirmed.confirmation_ref.revision,
+        )
+    )
+    assert confirmation.selection_method == "validated_second_pass_confirmation_v1"
+    assert confirmation.member_refs == [ObjectRef(object_id=noise.object_id, revision=1)]
+    assert confirmation.context_refs == [
+        candidate_ref,
+        ObjectRef(object_id=claim.claim_id, revision=1),
+    ]
     index.catch_up()
 
     # The automatic first-turn recommendation path must revalidate already-built
