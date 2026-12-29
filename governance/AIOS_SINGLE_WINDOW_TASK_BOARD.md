@@ -1,3 +1,26 @@
+## 2026-12-29 — PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001 CREDENTIAL-INGRESS GUARD INTEGRATION
+
+- **Status:** REGISTERED / #463 MEMORY-MAINLINE / SYNTHETIC-ONLY.
+- **Blocking evidence:** #463's current turn runtime commits raw user conversation to World before inference; its conversation and Reality ingestion paths and final SQLite World commit boundary do not invoke the credential-ingress guards already implemented in #449. This is an integration gap, not authorization to merge #449.
+- **Required behavior:** reject high-confidence credential material before turn claims, model inference, conversation persistence, Reality normalization/audit, or SQLite persistence. Structured values must be recursively inspected; rejection errors and test output must never echo matched values.
+- **Exact protected implementation scope — only these files:**
+  - `governance/baseline.json`
+  - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`
+  - `src/aios_core/security/__init__.py`
+  - `src/aios_core/security/sensitive_input.py`
+  - `src/aios_core/runtime/turn_runtime.py`
+  - `src/aios_core/ingest/conversation.py`
+  - `src/aios_core/ingest/reality.py`
+  - `src/aios_core/storage/sqlite_store.py`
+  - `tests/security/test_sensitive_input.py`
+  - `.github/workflows/dimension-summary.yml`
+- **Test contract:** synthetic-only positive/negative text and structured-field cases; verify rejected turn input causes no model call or World revision; rejected conversation/Reality input creates no Observation or mechanical-failure audit; direct SQLite commit rejection creates no object or operation row. Preserve ordinary security discussion and safe non-secret data.
+- **CI contract:** add the focused synthetic test module to the existing `dimension-summary` pull-request path filter and pytest command. No new workflow and no network/provider call.
+- **Required trailer:** `Authorized-Task: PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001` on every commit touching the scoped protected paths.
+- **Explicit exclusions:** do not copy or merge #449 wholesale; do not add Credential Vault/DPAPI/CLI/provider changes; do not alter `secret_allowlist`, `pinned_sha`, any existing baseline entry, or the baseline protected-path policy; no main write, rebase/force-push, merge, PR state/base change, public comment, reviewer request, real credential/data, or paid service.
+- **Acceptance:** exact-head relevant Actions jobs must execute and report SUCCESS; skipped/queued/in-progress is NOT VERIFIED. Keep #463 Open/Draft and unmerged.
+
+---
 ## 2026-12-26 — PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001 SHARED OBSERVATION GRANT / DE-IDENTIFICATION CONTRACT
 
 - **Dispatch status:** OWNER-DIRECTED / EXISTING MEMORY-MAINLINE DRAFT PR / SYNTHETIC-ONLY.
