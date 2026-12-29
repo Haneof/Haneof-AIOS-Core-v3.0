@@ -500,12 +500,14 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
         stale: bool = False,
         learned_offset: timedelta = timedelta(seconds=1),
     ) -> EvidenceSet:
+        evidence_learned_at = now + learned_offset
+        source_available_at = min(now, evidence_learned_at)
         source = Observation(
             object_id=f"obs:promise-context:{suffix}",
             subject_id=source_subject_id,
-            occurred=TemporalExtent.point(now),
-            learned_at=now,
-            recorded_at=now,
+            occurred=TemporalExtent.point(source_available_at),
+            learned_at=source_available_at,
+            recorded_at=source_available_at,
             created_by="test:promise_context_negative",
             source_kind="conversation",
             modality="text",
@@ -522,26 +524,27 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
             ),
         )
         source_world_revision = store.current_world_revision()
-        evidence_learned_at = now + learned_offset
         evidence = EvidenceSet(
             object_id=f"evset:promise-context:{suffix}",
             subject_id=subject_id,
-            occurred=TemporalExtent.point(now),
+            occurred=TemporalExtent.point(source_available_at),
             learned_at=evidence_learned_at,
             recorded_at=evidence_learned_at,
             created_by="test:promise_context_negative",
             purpose="negative context evidence fixture",
             knowledge_window=KnowledgeWindow(
-                # EvidenceSet requires its knowledge cutoff not to exceed
-                # learned_at. Keep the negative fixtures valid so the
-                # record_promise admission guards below are actually reached.
-                knowledge_cutoff=min(now, evidence_learned_at),
+                # The source Observation must already be available at the
+                # exact snapshot cutoff. Keep future EvidenceSets learned in
+                # the future while pinning their source at the current cutoff.
+                knowledge_cutoff=source_available_at,
                 world_revision=source_world_revision,
             ),
             member_refs=[ObjectRef(object_id=source.object_id, revision=1)],
             selection_method="test.pinned_context.v1",
             stale=stale,
         )
+        assert source.learned_at <= evidence.knowledge_window.knowledge_cutoff
+        assert evidence.knowledge_window.knowledge_cutoff <= evidence.learned_at
         store.commit(
             [evidence],
             OperationRequest(
