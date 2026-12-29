@@ -1,3 +1,15 @@
+## 2026-12-29 — PM-M1-REALITY-WITHDRAWAL-CROSS-SUBJECT-REPLAY-ISOLATION-001 USER-SUBJECT WITHDRAWAL REPLAY ISOLATION AFTER SQLITE RESTART
+
+- **Status:** REGISTERED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
+- **Observed coverage gap:** the existing non-AI-Self withdrawal test proves exact replay across SQLite restart and rejects changed reason/timestamp; the AI-Self variant proves per-owner replay isolation. No current test directly proves that a different ordinary user subject cannot address/replay the first user's withdrawn Reality identity after reopening the same World database.
+- **Required regression:** ingest and withdraw a synthetic Reality source as `user_1`; discard/reopen SQLite and rebuild the index; as `user_2`, attempt to withdraw the same adapter/external ID/revision and require a not-found boundary (no disclosure of user_1's lifecycle receipt), no World revision change, and no status change. Recreate a `user_1` service and prove its exact original withdrawal still replays the original operation ID and World revision without another World write.
+- **Fixture policy:** synthetic subject IDs, adapter ID, external identity, values, reason and timestamp only; no real users, credentials, provider/network calls or paid services.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/integration/test_v3_reality_ingest.py` only. No production or workflow change; `.github/workflows/p13-reality-ingest.yml` already includes this test path.
+- **Required trailer:** `Authorized-Task: ${taskId}`.
+- **Guardrails:** no baseline or existing baseline-row changes, no `pinned_sha` or `secret_allowlist` edits, no other files, no main/base writes, force push, merge, PR metadata changes, public comments or reviewer requests.
+- **Acceptance:** focused subject-isolation regression and exact-head p13 workflow SUCCESS. Queued/skipped/in-progress/no-run remains NOT VERIFIED.
+
+---
 ## 2026-12-29 — PM-M3-GARBAGE-CONFIRMING-RESTART-RECOVERY-001 TWO-PASS GARBAGE CONFIRMATION RECOVERY AFTER SQLITE RESTART
 
 - **Status:** REGRESSION COMMITTED / CI NOT VERIFIED / M3 DATA CLEANING + M2 SOURCE ADMISSION / SYNTHETIC TEST-ONLY.
