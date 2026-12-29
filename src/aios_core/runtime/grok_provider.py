@@ -28,6 +28,7 @@ from typing import Any, Callable, Collection, Mapping, Sequence
 
 from aios_core.context.budget_policy import resolve_context_budget_policy
 from aios_core.runtime.capabilities import CapabilityCall, json_schema_for_arguments
+from aios_core.security.sensitive_input import contains_credential_material
 from aios_core.runtime.cognitive_runtime import (
     ModelCallProvenance,
     ModelDirective,
@@ -1156,7 +1157,6 @@ class GrokStreamingProvider:
                 continue
             # Old pre-guard Worlds may contain credential-like text. Never echo
             # such a Claim into a secondary model prompt.
-            from aios_core.security.sensitive_input import contains_credential_material
             if contains_credential_material(statement):
                 continue
             safe_claims.append(
