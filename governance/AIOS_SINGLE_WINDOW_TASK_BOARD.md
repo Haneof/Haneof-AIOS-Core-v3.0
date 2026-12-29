@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-P16-SECRET-ALLOWLIST-EXCEPTION-RESTORE-001 RESTORE PRE-EXISTING OWNER-AUTHORIZED EXCEPTION
+
+- **Status:** REGISTERED / SECURITY POLICY RESTORATION / #465 STACK ONLY.
+- **Observed drift:** #465 head `74c726aaa4a5b3f7c9df4657c33cc07600f56d92` has `governance/baseline.json:secret_allowlist = []`; its declared `main` base `d26283554acdccccb4b72efef2cb1651dc27c5c4` retains the pre-existing single owner-authorized exception for `src/aios_core/runtime/resilient_handler.py` / `nvidia_nim_key`.
+- **Required change:** restore exactly the original existing allowlist record from the current main baseline. Do not add any new exception, do not alter the original record's note/authorization metadata, and do not modify any other baseline value.
+- **Exact scope:** `governance/baseline.json` (only restore the exact `secret_allowlist` array) and `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` (this registration).
+- **Required evidence:** post-write parse and exact structural equality of the restored `secret_allowlist` array to main; confirm all other baseline keys/values are unchanged from the pre-restore #465 file; confirm `pinned_sha` unchanged and array length remains one.
+- **Dependency:** #465 remains a stacked Draft PR based on #449's exact credential-isolation candidate. This task restores a pre-existing owner-authorized governance exception only; it does not integrate, merge, or approve #449/#465.
+- **Explicit exclusions:** no source/test/workflow edits, no new allowlist entries, no deletion or rewrite of other baseline entries, no `pinned_sha` change, no main write, no base change, no PR merge, no public comment/reviewer request, no real credentials or paid service.
+- **Required trailer:** `Authorized-Task: PM-P16-SECRET-ALLOWLIST-EXCEPTION-RESTORE-001`.
+
+---
+
 ## 2026-12-29 — P16 Natural-Life Fact Extraction Coverage
 
 - **Task:** `PM-P16-NATURAL-LIFE-FACT-COVERAGE-001` — REGISTERED / IMPLEMENTATION IN PROGRESS on `pm/p16-natural-life-fact-coverage-001`, based on exact credential-isolation candidate `868140d9d2633f1e0192e3e7b6dfe84fbc4c0fa7`; dependent on PR #449 integration. No main or pin change.
