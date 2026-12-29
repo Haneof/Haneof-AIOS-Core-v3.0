@@ -829,3 +829,113 @@ def test_synthetic_dimension_transition_rejects_peer_world_advance_atomically(tm
     assert unchanged_target["revision"] == 1
     assert unchanged_target["lifecycle"] == DimensionLifecycle.CANDIDATE.value
 
+
+
+
+def test_dimension_transition_exact_replay_recovers_after_sqlite_restart(tmp_path):
+    from aios_core.contracts.enums import ObjectType
+
+    db = tmp_path / "synthetic-dimension-transition-restart-replay.sqlite"
+    store = SQLiteWorldStore(db)
+    evidence = Observation(
+        object_id="obs_synthetic_dimension_restart_replay_initial",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW - timedelta(days=1)),
+        learned_at=NOW - timedelta(days=1),
+        recorded_at=NOW - timedelta(days=1),
+        created_by="synthetic_test_only:dimension_restart_replay",
+        source_kind="test_external",
+        modality="text",
+        value="synthetic_test_only evidence for a restart-replay Candidate",
+        metadata={"dimension": "dim:user_ai_interaction"},
+    )
+    store.commit(
+        [evidence],
+        OperationRequest(
+            operation_name="test.seed.dimension_restart_replay",
+            expected_world_revision=store.current_world_revision(),
+            reason="seed synthetic evidence for durable dimension transition replay",
+            idempotency_key="test:dimension-restart-replay:evidence",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    service = DimensionRegistryService(store=store, index=index)
+    proposal_request = _request(evidence).model_copy(
+        update={"dimension_key": "dim:synthetic_restart_replay"}
+    )
+    proposed = service.propose(proposal_request, proposed_at=NOW)
+
+    clean_ref = _seed_clean_observation(
+        store,
+        object_id="obs_synthetic_dimension_restart_replay_transition",
+    )
+    request = DimensionTransitionRequest(
+        dimension_ref=ObjectRef(object_id=proposed.dimension_id, revision=1),
+        new_lifecycle=DimensionLifecycle.TRIAL,
+        reason="synthetic_test_only durable transition replay after SQLite restart",
+        evidence_refs=(clean_ref,),
+    )
+    changed_at = NOW + timedelta(minutes=30)
+    first = service.transition(request, changed_at=changed_at)
+    assert first.new_revision == 2
+    world_revision_after_first = store.current_world_revision()
+
+    def counts(active_store):
+        return {
+            object_type: len(active_store.list_payloads(object_type=object_type))
+            for object_type in (
+                ObjectType.DIMENSION_DEFINITION,
+                ObjectType.EVIDENCE_SET,
+                ObjectType.DIMENSION_DERIVATION,
+                ObjectType.DEPENDENCY,
+            )
+        }
+
+    counts_after_first = counts(store)
+    history_after_first = store.get_payload(proposed.dimension_id)["metadata"][
+        "lifecycle_history"
+    ]
+    assert len(history_after_first) == 1
+
+    # SQLiteWorldStore opens short-lived connections per operation. Reconstruct
+    # the store, index and service to model a fresh process with no in-memory state.
+    del service, index, store
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    restarted_service = DimensionRegistryService(
+        store=reopened_store,
+        index=reopened_index,
+    )
+
+    replay = restarted_service.transition(request, changed_at=changed_at)
+
+    assert replay == first
+    assert reopened_store.current_world_revision() == world_revision_after_first
+    assert counts(reopened_store) == counts_after_first
+    assert reopened_store.get_payload(
+        proposed.dimension_id,
+        revision=1,
+    )["lifecycle"] == DimensionLifecycle.CANDIDATE.value
+    current = reopened_store.get_payload(proposed.dimension_id)
+    assert current["revision"] == 2
+    assert current["lifecycle"] == DimensionLifecycle.TRIAL.value
+    history = current["metadata"]["lifecycle_history"]
+    assert history == history_after_first
+    assert len(history) == 1
+    assert history[0]["reason"] == request.reason
+    assert history[0]["changed_at"] == changed_at.isoformat()
+    assert history[0]["evidence_set_ref"] == {
+        "object_id": first.evidence_set_id,
+        "revision": 1,
+    }
+
+    current_hits = reopened_index.recall_candidates(
+        "dim:synthetic_restart_replay",
+        object_types=[ObjectType.DIMENSION_DEFINITION.value],
+    )
+    matching = [hit for hit in current_hits.hits if hit.object_id == proposed.dimension_id]
+    assert len(matching) == 1
+    assert matching[0].revision == 2
