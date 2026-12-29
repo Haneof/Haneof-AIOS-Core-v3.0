@@ -2553,3 +2553,74 @@ def test_synthetic_valid_media_descriptor_exact_replay_after_sqlite_restart_pres
             ),
         )
     assert restarted_store.current_world_revision() == advanced_world_revision
+
+
+
+def test_synthetic_media_descriptor_empty_object_fact_is_redacted_and_idempotently_audited(
+    tmp_path,
+):
+    store, _, service = _world(tmp_path)
+    camera = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.camera.empty_object_fact.v1",
+        source_kind="synthetic_test_only_camera",
+        dimension="dim:synthetic_test_only_camera",
+        source_class=SourceClass.SENSOR,
+        default_modality="image_caption",
+    )
+    rejected = {
+        "external_record_id": "synthetic_test_only_empty_object_fact_1",
+        "external_revision": "1",
+        "occurred_at": NOW,
+        "received_at": NOW,
+        "descriptor": "synthetic_test_only visible red mug on a wooden desk",
+        "descriptor_kind": "image_caption",
+        "source_locator": "synthetic://camera/empty-object-fact-1",
+        "provenance": {"fixture": "synthetic_test_only"},
+        "object_facts": (
+            "synthetic_test_only visible red mug",
+            "   ",
+        ),
+    }
+
+    first = service.ingest_media_descriptor(camera, rejected)
+    assert first.audit_observation_id is not None
+    audit = store.get_payload(first.audit_observation_id, revision=1)
+    assert audit["source_kind"] == "ingest_audit"
+    assert audit["metadata"]["mechanical_ingest_failure"] is True
+    assert audit["metadata"]["dimension"] == AUDIT_DIMENSION
+    errors = audit["value"]["field_errors"]
+    assert any(
+        item["location"].startswith("object_facts")
+        and item["type"] == "value_error"
+        for item in errors
+    )
+    serialized_audit = str(audit)
+    assert "synthetic_test_only visible red mug" not in serialized_audit
+    assert "synthetic_test_only visible red mug on a wooden desk" not in serialized_audit
+    assert "   " not in serialized_audit
+    assert not any(
+        item.get("source_kind") == "synthetic_test_only_camera"
+        and (item.get("metadata") or {}).get("external_record_id")
+        == rejected["external_record_id"]
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
+
+    revision_after_failure = store.current_world_revision()
+    replay = service.ingest_media_descriptor(camera, rejected)
+    assert replay.audit_observation_id == first.audit_observation_id
+    assert store.current_world_revision() == revision_after_failure
+
+    changed_rejected_value = {
+        **rejected,
+        "object_facts": (
+            "synthetic_test_only different red mug sentinel",
+            "   ",
+        ),
+    }
+    distinct_failure = service.ingest_media_descriptor(camera, changed_rejected_value)
+    assert distinct_failure.audit_observation_id != first.audit_observation_id
+    distinct_audit = store.get_payload(distinct_failure.audit_observation_id, revision=1)
+    assert "synthetic_test_only different red mug sentinel" not in str(distinct_audit)
