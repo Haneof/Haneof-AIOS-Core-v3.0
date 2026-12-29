@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-RUNTIME-TURN-COMPLETION-RECONCILIATION-RACE-001 DURABLE ASSISTANT OUTPUT COMPLETION RECONCILIATION RACE
+
+- **Status:** REGISTERED / M6 CHAT-TIME RUNTIME LIFECYCLE / SYNTHETIC TEST-ONLY.
+- **Gap:** `FusedTurnRuntime.run_turn` durably writes the assistant Observation before acknowledging `TurnExecutionStore.complete`. An interruption in that window leaves a started execution claim with a durable assistant output. There is no focused regression proving concurrent completion-recovery callers converge on the same durable receipt without duplicating assistant output.
+- **Required regression:** synthetic deterministic turn; persist assistant output while execution remains started; call `recover_turn_completion` concurrently twice for the same subject/session/turn/input/time; require both callers to return completed with the same assistant reference, no retry authorization/count change, and exactly one assistant output.
+- **Fixture policy:** synthetic IDs, text and timestamps only; no provider/network calls, credentials, real user data or paid services.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/integration/test_v3_fused_turn_runtime.py` only. No production changes, baseline changes or workflow changes.
+- **Required trailer:** `Authorized-Task: PM-RUNTIME-TURN-COMPLETION-RECONCILIATION-RACE-001`.
+- **Exclusions:** no `turn_runtime.py` / `turn_execution.py` production edits; no `governance/baseline.json`, `pinned_sha`, existing baseline entries or `secret_allowlist` edits; no main/base writes, PR metadata changes, public comments, reviewer requests, merge or force push.
+- **Acceptance:** named regression executes and exact-head fused-turn-runtime workflow reports SUCCESS. Queued/skipped/in-progress/no-run remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M7-CANCELLED-PROMISE-LINEAGE-RESTART-ADMISSION-001 CANCELLED PROMISE LINEAGE ADMISSION AFTER RESTART
 
 - **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC-ONLY.
