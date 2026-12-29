@@ -1,6 +1,6 @@
 ## 2026-12-29 — PM-M1-AI-SELF-WITHDRAWAL-EXACT-REPLAY-AFTER-RESTART-001 AI-SELF WITHDRAWAL EXACT REPLAY AFTER SQLITE RESTART
 
-- **Status:** REGISTERED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
+- **Status:** TEST COMMITTED / CI NOT VERIFIED / M1 REALITY SOURCE LIFECYCLE / SYNTHETIC-ONLY.
 - **Observed coverage gap:** `test_synthetic_ai_self_withdrawal_exact_replay_is_owner_scoped` currently verifies two AI-Self owners can use the same external identity with isolated source/operation IDs and same-process exact replay. The separate non-AI-self withdrawal test verifies exact replay after reconstructing the SQLite store/service. The AI-Self shared-identity case does not yet prove exact replay survives the same restart boundary for both owners.
 - **Required regression:** after both owners' distinct withdrawal commits are durable, discard the original store/index/service, reopen the same SQLite database, rebuild the index, create a fresh AI-Self RealityIngestService, and exact-replay each owner's own withdrawal. Require each replay to return its original operation ID and World revision, leave the current World revision unchanged, preserve both source statuses as retracted, and keep owner operation identities distinct. Add a cross-owner replay attempt and require it not to return either owner's prior operation.
 - **Fixture policy:** synthetic adapter, external ID/revision, owner IDs, source values, reasons and timestamps only; no credentials, real user data, provider/network calls or paid services.
@@ -9,6 +9,7 @@
 - **Guardrails:** no baseline or existing baseline-row edits, no `pinned_sha` or `secret_allowlist` changes, no other modules, no main/base writes, force push, merge, PR metadata changes, public comments or reviewer requests.
 - **Acceptance:** the focused AI-Self Reality withdrawal test and exact-head p13 workflow must execute and report SUCCESS. Queued/skipped/in-progress/no-run remains NOT VERIFIED.
 
+- **2026-12-29 test update:** extended `test_synthetic_ai_self_withdrawal_exact_replay_is_owner_scoped` with a fresh SQLite store/index/service after both owner withdrawals; both owners must replay their own original operation IDs and World revisions with no revision increment, while a third synthetic owner is rejected. The test is committed but not executed yet.
 ---
 ## 2026-12-29 — PM-ACTIONS-OBSOLETE-QUEUED-RUN-CANCELLATION-001 CANCEL ONLY SUPERSEDED PR-HEAD QUEUED RUNS
 

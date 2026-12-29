@@ -2132,4 +2132,56 @@ def test_synthetic_ai_self_withdrawal_exact_replay_is_owner_scoped(tmp_path):
     assert store.current_world_revision() == after_second_withdrawal
     assert store.get_payload(sources["user_1"].observation_id)["status"] == "retracted"
     assert store.get_payload(sources["user_2"].observation_id)["status"] == "retracted"
+    # Simulate a full process restart after both owner-specific lifecycle
+    # operations have committed. The new service must replay each exact operation
+    # only within the owner scope that produced it.
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    restarted_service = RealityIngestService(
+        store=reopened_store,
+        index=reopened_index,
+        subject_id=AI_SELF_SUBJECT_ID,
+    )
+    revision_before_restart_replays = reopened_store.current_world_revision()
+
+    replayed_after_restart = {}
+    for owner, original_result in (
+        ("user_1", first_owner_result),
+        ("user_2", second_owner_result),
+    ):
+        replayed = restarted_service.withdraw_record(
+            spec,
+            external_record_id="synthetic_test_only_shared_withdrawal_identity",
+            external_revision="1",
+            withdrawn_at=changed_at,
+            reason=reason,
+            ai_self_owner_id=owner,
+        )
+        replayed_after_restart[owner] = replayed
+        assert replayed.idempotent_replay is True
+        assert replayed.operation_id == original_result.operation_id
+        assert replayed.world_revision == original_result.world_revision
+
+    assert (
+        replayed_after_restart["user_1"].operation_id
+        != replayed_after_restart["user_2"].operation_id
+    )
+    assert reopened_store.current_world_revision() == revision_before_restart_replays
+    assert reopened_store.get_payload(sources["user_1"].observation_id)["status"] == "retracted"
+    assert reopened_store.get_payload(sources["user_2"].observation_id)["status"] == "retracted"
+
+    # An owner absent from the two source lineages cannot replay either owner's
+    # committed withdrawal, even though it presents the same external identity.
+    with pytest.raises(ValueError, match="withdrawal target does not exist"):
+        restarted_service.withdraw_record(
+            spec,
+            external_record_id="synthetic_test_only_shared_withdrawal_identity",
+            external_revision="1",
+            withdrawn_at=changed_at,
+            reason=reason,
+            ai_self_owner_id="user_3",
+        )
+    assert reopened_store.current_world_revision() == revision_before_restart_replays
+
 
