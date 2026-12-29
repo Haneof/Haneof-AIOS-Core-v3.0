@@ -95,10 +95,19 @@ def test_summary_scheduler_budget_round_robins_owners_across_restarts(tmp_path):
     assert [result.truncated for result in runs] == [True, True, False, False]
     assert len(handler_calls) == 6
     assert set(handler_calls) == expected
-    assert all(
-        {commit.subject_id for commit in result.commits} == {"user_1", "user_2"}
-        for result in runs[:3]
-    )
+    published_owners_by_run = []
+    for result in runs:
+        published_owners = {
+            store.get_payload(commit.object_id, revision=commit.revision)["subject_id"]
+            for commit in result.commits
+        }
+        published_owners_by_run.append(published_owners)
+    assert published_owners_by_run == [
+        {"user_1", "user_2"},
+        {"user_1", "user_2"},
+        {"user_1", "user_2"},
+        set(),
+    ]
 
     summaries = [
         payload
