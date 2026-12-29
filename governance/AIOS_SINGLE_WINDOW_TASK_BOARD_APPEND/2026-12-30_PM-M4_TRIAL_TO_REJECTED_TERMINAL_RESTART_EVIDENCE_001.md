@@ -1,0 +1,26 @@
+# PM-M4-TRIAL-TO-REJECTED-TERMINAL-RESTART-EVIDENCE-001
+
+- Date: 2026-12-30
+- Workstream: M4 — Dimension lifecycle rejection from Trial, with durable evidence and terminal recovery
+- Status: REGISTERED / Trial -> Rejected after SQLite restart regression
+- Related PR: #463
+- Constitutional basis: AIOS v3.0 Dimension Registration Constitution §VI explicitly allows Candidate / Trial -> Rejected. §VII requires each important lifecycle transition to preserve the previous/new state, reason, exact pinned Evidence, time, and immutable prior revision.
+- Existing coverage review:
+  - `test_dimension_registry_rejects_garbage_backed_proposals_and_only_allows_rejection` covers source-invalid Candidate -> Rejected with independent admissible evidence.
+  - `test_rejected_dimension_is_terminal_and_excluded_from_summary_after_restart` covers Candidate -> Rejected, terminal behavior, summary exclusion, and SQLite restart.
+  - Neither covers the separate constitutionally permitted Trial -> Rejected transition after reconstructing the Registry/Store/Index.
+- Required regression: seed two synthetic owner-local Observations; propose one Candidate using the first; transition Candidate -> Trial using the first pinned revision; close all stateful objects; reopen SQLite, rebuild WorldSearchIndex and reconstruct DimensionRegistryService; transition Trial -> Rejected using the second independent admissible pinned Observation. Reopen again and verify full historical state, exact transition provenance, terminal guard, owner-local EvidenceSet/Dependency closure, and exclusion from active Summary scheduling.
+- Required assertions:
+  - Revision sequence is exactly Candidate@1, Trial@2, Rejected@3.
+  - The Trial and Rejected transitions have distinct EvidenceSet IDs; each EvidenceSet is owned by `user_1` and pins exactly the evidence source used for that transition.
+  - Rejected history entry is exactly `from=trial`, `to=rejected`, with nonblank reason, fixed UTC `changed_at`, and exact EvidenceSet ref; historical Candidate and Trial revisions remain readable.
+  - The lifecycle Dependency from DimensionDefinition revision 3 to the Rejected EvidenceSet is exact and owner-local; EvidenceSet-to-Observation Dependency closure pins the second source revision.
+  - After restart, `current_dimensions(include_terminal=True)` and `find_by_key` return the Rejected revision; `include_terminal=False` excludes it.
+  - A further Trial or Active transition from Rejected is rejected without advancing World revision or adding EvidenceSet/Dependency rows.
+  - A fresh MultiScaleSummaryScheduler with an explicit dimension override does not schedule or call the Summary handler for the Rejected dimension.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_trial_to_rejected_terminal_restart.py`; new `.github/workflows/p11-m4-dimension-trial-to-rejected-terminal-restart.yml`. No production edits and no changes to existing tests or workflows.
+- Fixture policy: synthetic owner, dimension key, Observation IDs, values and reasons only; fixed UTC; temporary SQLite; local index rebuild; no real user data, external provider/model/network calls, credentials, secrets or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test or workflow; Python 3.12; runs only the named pytest file. Acceptance requires terminal SUCCESS on the exact PR head. Queued, skipped, cancelled, absent or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no new lifecycle transitions or interpretations; no Promise lineage, EventAnchor participant semantics, historical cognition cutoff, M5 publication lease/replay, Merge/Split Dependency graph semantics, runner allocation or governance-drift changes.
+- Guardrails: no main/base writes, no force push, no PR metadata/body changes, no public comments, no reviewer requests, no merge, no baseline/pinned_sha changes, no `secret_allowlist` changes, no real credentials/secrets and no paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-TRIAL-TO-REJECTED-TERMINAL-RESTART-EVIDENCE-001`.
