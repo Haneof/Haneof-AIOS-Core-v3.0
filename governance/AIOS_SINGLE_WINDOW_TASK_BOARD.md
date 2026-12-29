@@ -1,3 +1,16 @@
+## 2026-12-29 — PM-M7-PROMISE-OWNER-TRANSITION-REPLAY-AFTER-RESTART-001 OWNER-SCOPED PROMISE TRANSITIONS AND EXACT REPLAY AFTER RESTART
+
+- **Status:** REGISTERED / M7 AI-SELF-USER CONTINUITY / SYNTHETIC REGRESSION.
+- **Observed gap:** `test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_restart` verifies that a foreign-user fulfilment is rejected before restart and that each reconstructed tracker reads only its own Promise/Rapport history. It does not verify that exact fulfilled/cancelled transition replays remain available only to the owning user after restart, or that a reconstructed foreign tracker cannot fulfil/cancel the other owner's persisted Promise.
+- **Required regression:** in a shared synthetic World, create one Promise for each user; fulfil user_1's Promise and cancel user_2's Promise; reconstruct both trackers from the same SQLite database; require each owner to exact-replay its own terminal transition at the same revision; require the other owner to be unable to fulfil or cancel that Promise; assert both terminal revisions/statuses remain unchanged and rejected cross-owner calls add no World revision.
+- **Fixture policy:** synthetic Promise descriptions, notes, reasons and timestamps only; no model/provider/network calls, credentials, real user data or paid service.
+- **Exact scope:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` and `tests/cognition/test_ai_self.py` only. Test-only task; no production changes, workflow changes, or baseline changes.
+- **Required trailer:** `Authorized-Task: PM-M7-PROMISE-OWNER-TRANSITION-REPLAY-AFTER-RESTART-001`.
+- **Explicit exclusions:** no `governance/baseline.json`, existing baseline entries, `pinned_sha` or `secret_allowlist` edits; no production `ai_self.py` / `admission.py` edits; no main/base writes, PR metadata changes, comments, reviewers, merge or force push.
+- **Acceptance:** focused test `test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_restart` and exact-head P10 workflow SUCCESS. A committed assertion without executed pytest/CI remains NOT VERIFIED.
+
+---
+
 ## 2026-12-29 — PM-M1-REALITY-WITHDRAWAL-EXACT-REPLAY-IDEMPOTENCY-001 IDEMPOTENT EXACT REALITY SOURCE WITHDRAWAL REPLAY
 
 - **Status:** REGISTERED / M1 SOURCE INTERFACE + M2 INGEST LIFECYCLE / SYNTHETIC REGRESSION + MINIMAL IMPLEMENTATION.
