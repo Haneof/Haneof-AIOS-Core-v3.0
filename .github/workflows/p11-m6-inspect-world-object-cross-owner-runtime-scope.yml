@@ -1,0 +1,31 @@
+name: p11-m6-inspect-world-object-cross-owner-runtime-scope
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_INSPECT_WORLD_OBJECT_CROSS_OWNER_RUNTIME_SCOPE_001.md"
+      - "tests/integration/test_v3_inspect_world_object_cross_owner_runtime_scope.py"
+      - ".github/workflows/p11-m6-inspect-world-object-cross-owner-runtime-scope.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_INSPECT_WORLD_OBJECT_CROSS_OWNER_RUNTIME_SCOPE_001.md"
+      - "tests/integration/test_v3_inspect_world_object_cross_owner_runtime_scope.py"
+      - ".github/workflows/p11-m6-inspect-world-object-cross-owner-runtime-scope.yml"
+
+jobs:
+  inspect-world-object-cross-owner-runtime-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify direct World inspection respects runtime owner scope
+        run: pytest -q tests/integration/test_v3_inspect_world_object_cross_owner_runtime_scope.py
