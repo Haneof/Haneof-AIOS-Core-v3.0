@@ -9,6 +9,10 @@ on:
       - "tests/integration/test_core_recovery.py"
       - ".github/workflows/core-recovery.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   recovery-fault-injection:
     runs-on: ubuntu-latest

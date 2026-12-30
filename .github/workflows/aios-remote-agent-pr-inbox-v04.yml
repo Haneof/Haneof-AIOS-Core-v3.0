@@ -18,8 +18,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: aios-gateway-pr-v04-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 
 jobs:
   public-policy-ci:

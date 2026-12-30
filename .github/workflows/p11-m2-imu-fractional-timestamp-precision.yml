@@ -16,6 +16,10 @@ on:
       - "tests/ingest/test_imu_fractional_timestamp_precision.py"
       - ".github/workflows/p11-m2-imu-fractional-timestamp-precision.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   imu-fractional-timestamp-precision:
     runs-on: ubuntu-latest

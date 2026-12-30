@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_summary_late_arrival_hierarchical_invalidation_rebuild.py"
       - ".github/workflows/p11-m5-summary-late-arrival-hierarchical-invalidation-rebuild.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   late-arrival-hierarchical-summary-rebuild:
     runs-on: ubuntu-latest

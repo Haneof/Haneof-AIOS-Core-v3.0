@@ -16,6 +16,10 @@ on:
       - "tests/integration/test_v3_dimension_related_ref_subject_isolation.py"
       - ".github/workflows/p11-m4-dimension-related-ref-subject-isolation.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   related-dimension-subject-isolation:
     runs-on: ubuntu-latest

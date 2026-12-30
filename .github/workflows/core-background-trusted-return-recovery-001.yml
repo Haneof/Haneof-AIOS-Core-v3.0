@@ -8,6 +8,10 @@ on:
       - ".github/workflows/core-background-trusted-return-recovery-001.yml"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   formal-core-gate:
     runs-on: ubuntu-latest

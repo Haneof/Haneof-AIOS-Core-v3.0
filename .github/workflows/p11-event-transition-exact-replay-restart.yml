@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_EVENT_TRANSITION_EXACT_REPLAY_AFTER_RESTART_CI_001.md"
       - ".github/workflows/p11-event-transition-exact-replay-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   event-transition-exact-replay-restart:
     runs-on: ubuntu-latest

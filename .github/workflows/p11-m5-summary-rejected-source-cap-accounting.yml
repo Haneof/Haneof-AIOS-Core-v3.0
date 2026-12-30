@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_summary_rejected_source_cap_accounting.py"
       - ".github/workflows/p11-m5-summary-rejected-source-cap-accounting.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   summary-rejected-source-cap-accounting:
     runs-on: ubuntu-latest

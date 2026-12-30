@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_summary_source_cap_restart_recovery.py"
       - ".github/workflows/p11-m5-summary-source-cap-restart-recovery.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   summary-source-cap-restart-recovery:
     runs-on: ubuntu-latest

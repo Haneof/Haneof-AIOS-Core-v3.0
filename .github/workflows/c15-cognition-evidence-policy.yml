@@ -23,6 +23,10 @@ on:
       - "tests/integration/test_v3_c15_cognition_evidence_policy.py"
       - ".github/workflows/c15-cognition-evidence-policy.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

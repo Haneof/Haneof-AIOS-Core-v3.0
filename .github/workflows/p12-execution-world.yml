@@ -13,6 +13,10 @@ on:
       - "src/aios_core/execution/**"
       - "tests/integration/test_v3_execution_world.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   p12:
     runs-on: ubuntu-latest

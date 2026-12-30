@@ -16,6 +16,10 @@ on:
       - "tests/integration/test_v3_ai_world_counter_evidence_read_integrity.py"
       - ".github/workflows/p11-m7-ai-world-counter-evidence-read-integrity.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   counter-evidence-read-integrity:
     runs-on: ubuntu-latest

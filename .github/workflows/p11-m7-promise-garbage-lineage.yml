@@ -20,6 +20,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_CI_WIRING_001.md"
       - ".github/workflows/p11-m7-promise-garbage-lineage.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   promise-garbage-lineage:
     runs-on: ubuntu-latest

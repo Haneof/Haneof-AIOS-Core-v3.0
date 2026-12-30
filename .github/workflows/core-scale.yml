@@ -12,6 +12,10 @@ on:
 env:
   CORE_SCALE_CONSTRUCTION_MAIN: "3fe3c924fd855251e8fe195486a072ddf5d86169"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   semantic-equivalence:
     runs-on: ubuntu-latest

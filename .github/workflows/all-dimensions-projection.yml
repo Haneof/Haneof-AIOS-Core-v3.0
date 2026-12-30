@@ -17,6 +17,10 @@ on:
       - "src/aios_core/curves/**"
       - "tests/integration/test_v3_all_dimensions_projection.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

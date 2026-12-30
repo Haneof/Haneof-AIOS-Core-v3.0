@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_LEGACY_SUBJECT_BACKFILL_001.md"
       - ".github/workflows/m6-vector-legacy-subject-backfill.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   legacy-subject-backfill:
     runs-on: ubuntu-latest

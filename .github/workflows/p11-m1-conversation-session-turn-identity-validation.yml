@@ -16,6 +16,10 @@ on:
       - "tests/ingest/test_conversation_session_turn_identity_validation.py"
       - ".github/workflows/p11-m1-conversation-session-turn-identity-validation.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   conversation-session-turn-identity-validation:
     runs-on: ubuntu-latest

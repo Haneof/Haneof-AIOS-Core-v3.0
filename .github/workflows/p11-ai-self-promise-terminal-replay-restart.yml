@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_CI_001.md"
       - ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   promise-terminal-replay-restart:
     runs-on: ubuntu-latest

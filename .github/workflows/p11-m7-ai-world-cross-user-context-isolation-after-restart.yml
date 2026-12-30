@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_ai_world_cross_user_context_isolation_after_restart.py"
       - ".github/workflows/p11-m7-ai-world-cross-user-context-isolation-after-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ai-world-cross-user-context-isolation-after-restart:
     runs-on: ubuntu-latest

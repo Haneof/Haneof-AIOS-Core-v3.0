@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_dimension_trial_to_rejected_terminal_restart.py"
       - ".github/workflows/p11-m4-dimension-trial-to-rejected-terminal-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   trial-rejected-terminal-restart:
     runs-on: ubuntu-latest

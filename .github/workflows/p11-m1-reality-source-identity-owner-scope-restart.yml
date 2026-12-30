@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_reality_source_identity_owner_scope_restart.py"
       - ".github/workflows/p11-m1-reality-source-identity-owner-scope-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   reality-source-identity-owner-scope-restart:
     runs-on: ubuntu-latest

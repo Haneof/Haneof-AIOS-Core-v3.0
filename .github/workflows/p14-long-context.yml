@@ -22,6 +22,10 @@ on:
       - "tests/integration/test_v3_long_context_continuity.py"
       - ".github/workflows/p14-long-context.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   p14:
     runs-on: ubuntu-latest

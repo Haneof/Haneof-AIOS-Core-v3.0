@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_summary_upper_scale_dependency_window_closure.py"
       - ".github/workflows/p11-m5-upper-scale-summary-dependency-window-closure.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   upper-scale-summary-dependency-window-closure:
     runs-on: ubuntu-latest

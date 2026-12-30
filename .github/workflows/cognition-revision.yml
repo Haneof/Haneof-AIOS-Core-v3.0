@@ -15,6 +15,10 @@ on:
       - "src/aios_core/revision/**"
       - "tests/integration/test_v3_cognition_revision.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_REALITY_RECORD_RESTART_EXACT_REPLAY_CI_001.md"
       - ".github/workflows/p11-reality-record-restart-exact-replay.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   reality-record-restart-exact-replay:
     runs-on: ubuntu-latest

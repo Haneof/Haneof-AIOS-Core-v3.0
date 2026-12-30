@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_CATCHUP_EMBED_FAILURE_ATOMICITY_CI_001.md"
       - ".github/workflows/m6-vector-embedding-failure-atomicity.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   vector-embedding-failure-atomicity:
     runs-on: ubuntu-latest

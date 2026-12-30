@@ -20,6 +20,10 @@ on:
       - "tests/integration/test_v3_wake_dispatch.py"
       - "tests/integration/test_v3_attention_watch.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   c09:
     runs-on: ubuntu-latest

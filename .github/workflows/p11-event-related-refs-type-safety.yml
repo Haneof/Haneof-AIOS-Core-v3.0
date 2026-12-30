@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_EVENT_RELATED_REFS_CI_WIRING_001.md"
       - ".github/workflows/p11-event-related-refs-type-safety.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   event-related-refs:
     runs-on: ubuntu-latest

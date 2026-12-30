@@ -20,6 +20,10 @@ on:
       - "tests/integration/test_v3_execution_world.py"
       - "tests/integration/test_v3_fused_turn_runtime.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   p12:
     runs-on: ubuntu-latest

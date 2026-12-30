@@ -33,6 +33,10 @@ on:
       - "tests/runtime/test_provider_memory_maintenance_runtime.py"
       - "tests/runtime/test_metering_ledger.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

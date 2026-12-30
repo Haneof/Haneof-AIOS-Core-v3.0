@@ -16,6 +16,10 @@ on:
       - "tests/integration/test_v3_explicit_search_world_result_trust_boundary.py"
       - ".github/workflows/p11-m6-explicit-search-world-result-trust-boundary.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   explicit-search-world-result-trust-boundary:
     runs-on: ubuntu-latest

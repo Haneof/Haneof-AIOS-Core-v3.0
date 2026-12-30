@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_conversation_split_message_replay_restart.py"
       - ".github/workflows/p11-m1-conversation-split-message-replay-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   split-message-replay-restart:
     runs-on: ubuntu-latest

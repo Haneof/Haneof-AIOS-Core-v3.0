@@ -16,6 +16,10 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_SUMMARY_SCHEDULER_LEASE_RETRY_CI_001.md"
       - ".github/workflows/p11-m5-summary-scheduler-lease-retry.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   summary-scheduler-lease-retry:
     runs-on: ubuntu-latest

@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: core-rc-refreeze-003-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 
 jobs:
   frozen-software-regression:

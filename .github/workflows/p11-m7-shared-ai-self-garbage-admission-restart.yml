@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_ai_self_garbage_admission_restart.py"
       - ".github/workflows/p11-m7-shared-ai-self-garbage-admission-restart.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   shared-ai-self-garbage-admission-restart:
     runs-on: ubuntu-latest

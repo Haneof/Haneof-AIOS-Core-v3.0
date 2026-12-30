@@ -14,6 +14,10 @@ on:
       - "tests/integration/test_v3_inspect_world_object_cross_owner_runtime_scope.py"
       - ".github/workflows/p11-m6-inspect-world-object-cross-owner-runtime-scope.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   inspect-world-object-cross-owner-runtime-scope:
     runs-on: ubuntu-latest
