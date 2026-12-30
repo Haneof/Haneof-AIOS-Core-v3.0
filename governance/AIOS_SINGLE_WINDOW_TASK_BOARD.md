@@ -1,5 +1,7 @@
 ## 2026-12-30 — P16 Local Chat Credential Ingress Contract
 
+- **Repository inspection:** this checkout contains a headless Python core and no checked-in chat UI/client package. The secure composer/modal must be integrated in the actual local client; until that client is identified and connected, this feature remains incomplete. Do not route secrets through the headless model request as a substitute.
+
 - **Task:** `PM-P16-CHAT-CREDENTIAL-LOCAL-INGRESS-001` — REGISTERED / DESIGN CONTRACT IN PROGRESS on `pm/p16-chat-credential-local-ingress-001`, stacked on the P16 credential-vault candidate; no main or `pinned_sha` change.
 - **User requirement:** users may ask AI in ordinary chat to save a platform/account credential, but after enrollment the model must not have permission to read the password. The request and non-secret metadata may be discussed in chat; password bytes must never enter model context, provider requests, ordinary chat history, World observations, durable memory, summaries, traces, or logs.
 - **Required boundary:** a local client-side intent detector may route a save request into a trusted capture control. The password field is local-only, masked, and submits directly to a per-user Windows broker over authenticated local IPC (current-user SID ACL); voice capture must use local speech recognition. The model may receive only a redacted enrollment receipt and non-secret metadata. A pre-send DLP scan is defense in depth, not the primary guarantee.
