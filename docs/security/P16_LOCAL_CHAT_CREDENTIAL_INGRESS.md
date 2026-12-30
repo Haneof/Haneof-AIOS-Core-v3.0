@@ -99,6 +99,10 @@ It does **not** yet have:
 
 Therefore, the existing console is a safe interim enrollment path, not completion of the requested chat-integrated experience. Do not relax the ordinary-chat credential guard to simulate support.
 
+
+## Repository integration note
+The inspected P16 candidate is a headless Python core (`src/aios_core/headless/`) and has no checked-in `apps/`, `frontend/`, `desktop/`, or chat-client package. Therefore, this repository alone cannot deliver the visible chat composer/modal UX. Implementation must either add/identify the actual local client repository and integrate the secure capture control there, or provide a documented local client adapter contract here and keep the feature marked incomplete until a real client is connected. Do not simulate a chat UI by allowing secrets through the headless model request.
+
 ## Non-goals
 
 - Never send a password to a hosted model, even temporarily.
