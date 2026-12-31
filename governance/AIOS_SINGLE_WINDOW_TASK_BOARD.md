@@ -3413,3 +3413,16 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** the focused recovery regression and the existing fused-turn integration regression must execute on the final exact PR head; the `fused-turn-runtime` workflow job must reach terminal SUCCESS. Queued, skipped, cancelled, absent, in-progress, stale-head or failed evidence remains NOT VERIFIED.
 - **Required trailer:** `Authorized-Task: PM-M1-TURN-EXECUTION-CANONICAL-TIME-001` on every implementation commit.
 - **Guardrails:** PR #463 remains Open·Draft·unmerged; no main/base writes, force push, PR body/metadata changes, public comments, reviewer requests, merge, existing baseline row edits, pinned_sha/path policy/secret_allowlist changes, credentials or paid services.
+
+## 2027-01-01 — PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001 M6 antecedent fallback zero lexical overlap fixture
+
+- **Status:** CENTRALLY REGISTERED / FIXTURE-ONLY CHANGE AUTHORIZED / NOT TESTED / NOT VERIFIED.
+- **Finding:** the existing antecedent_fallback fixture shares “synthetic” and “antecedent” tokens with the prior synthetic source text, so it is not a true zero-lexical-overlap case.
+- **Exact test change:** in `tests/integration/test_v3_fused_turn_runtime.py::test_synthetic_recommendation_delivery_rechecks_source_admission_on_all_paths`, change only `current_topic` to `violet ceramic inventory 88429` for the antecedent_fallback parameter. Preserve every selected-object, match_reason, source-admission callback, and delivery-guard rejection assertion.
+- **Production boundary:** no production code or source-admission policy change; no source-admission expansion.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_ANTECEDENT_FALLBACK_ZERO_LEXICAL_OVERLAP_FIXTURE_001.md`, `tests/integration/test_v3_fused_turn_runtime.py`.
+- **Workflow:** `fused-turn-runtime` covers the target test under pull_request.paths. P10's current path filters do not cover these files and are not changed in this task.
+- **Architecture and fixture policy:** local-device only; account and device isolation; no cloud/cross-account/device sharing, real user data, credentials, or paid services.
+- **Acceptance:** the named test and fused-turn-runtime workflow must execute on the final exact PR head and reach terminal SUCCESS. Pending, skipped, cancelled, absent, in-progress, prior-head or failed remains NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001`.
+
