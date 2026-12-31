@@ -109,6 +109,7 @@ def test_fresh_scheduler_catches_up_three_year_summary_ladder_after_downtime(tmp
         observation_ref = {
             "object_id": f"obs_synthetic_long_horizon_{year}",
             "revision": 1,
+            "source_locator": None,
         }
         assert payload["source_refs"] == [observation_ref]
         assert payload["summary_time"]["start"] == datetime(
@@ -145,6 +146,7 @@ def test_fresh_scheduler_catches_up_three_year_summary_ladder_after_downtime(tmp
         assert current["source_refs"] == [{
             "object_id": f"obs_synthetic_long_horizon_{year}",
             "revision": 1,
+            "source_locator": None,
         }]
 
     # Restart once more with no new facts: the exact four summaries must be
