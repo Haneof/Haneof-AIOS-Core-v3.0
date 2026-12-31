@@ -3288,3 +3288,18 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Explicit exclusions:** no production files; no source-admission expansion; no changes to local-device/account isolation or fail-closed historical shared Claim behavior; no M4 terminal-dimension visibility/admission changes; no workflow/concurrency changes; no main/base writes, force push, PR metadata changes, public comments, reviewer requests or merge.
 - **Baseline constraints:** append only this task ID, one note and one task_scopes entry. Preserve every existing baseline entry, `pinned_sha`, and `secret_allowlist` exactly.
 - **Required trailer:** `Authorized-Task: PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001` on each commit in this task.
+
+
+
+## 2026-12-31 — PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001 M3 — related DimensionDefinition reference type safety
+
+- **Status:** REGISTERED / TEST-ONLY CORRECTIVE FOLLOW-UP / NOT VERIFIED.
+- **Exact-head failure:** `dimension-related-ref-type-safety`, job `163889979351`, failed both `MERGED` and `SPLIT` cases only after the intended type rejection. The final assertion passed a plain string to `SQLiteWorldStore.list_payloads(object_type=...)`; this API requires `ObjectType` and raised `AttributeError: 'str' object has no attribute 'value'`.
+- **Authorized correction:** import/use `ObjectType.DIMENSION_DEFINITION`; snapshot the full current World payload mapping and counts of EvidenceSet, DimensionDefinition, DimensionDerivation and Dependency before the rejected transition, then require exact equality after rejection.
+- **Production boundary:** `DimensionRegistryService.transition()` already resolves each related ref and checks concrete DimensionDefinition type, same subject, and existing source admission before constructing the transition EvidenceSet. No production code or admission policy change is authorized.
+- **Historical integrity:** original test commit `e175a5d67be2fc6cc7b7958e58c3e852a7dcf82c` predates formal baseline/Task Board registration; this entry does not retroactively accept that commit. Corrective commits must carry the required trailer.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_001.md`, `tests/integration/test_v3_dimension_related_ref_type_safety.py`.
+- **Fixture policy:** synthetic `user_1` Observation and DimensionDefinition only, temporary SQLite/local index; no real data, credentials, providers, network or paid service.
+- **Acceptance:** both parameters execute and the dedicated exact-head job reaches terminal SUCCESS with all no-write assertions intact. Otherwise NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001`.
+- **Guardrails:** no source admission expansion, historical shared Claim re-entry, cloud/cross-account/device sharing, main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, secrets or merge. Preserve existing baseline rows, `pinned_sha`, `allowed_paths` and `secret_allowlist`.
