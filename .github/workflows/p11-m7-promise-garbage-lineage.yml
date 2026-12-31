@@ -9,6 +9,8 @@ on:
       - "tests/integration/test_v3_ai_self_promise_garbage_lineage.py"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_DOES_NOT_MASK_GARBAGE_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_CI_WIRING_001.md"
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - ".github/workflows/p11-m7-promise-garbage-lineage.yml"
   push:
     branches: [main]
@@ -18,6 +20,8 @@ on:
       - "tests/integration/test_v3_ai_self_promise_garbage_lineage.py"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_DOES_NOT_MASK_GARBAGE_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_CI_WIRING_001.md"
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - ".github/workflows/p11-m7-promise-garbage-lineage.yml"
 
 concurrency:

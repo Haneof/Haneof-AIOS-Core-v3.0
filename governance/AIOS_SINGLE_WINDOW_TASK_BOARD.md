@@ -3316,3 +3316,24 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** registration and corrective test changes trigger the dedicated job on the final exact PR head; the named test job reaches terminal SUCCESS. Queued, skipped, cancelled, absent or in-progress is NOT VERIFIED.
 - **Required trailer:** `Authorized-Task: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001`.
 - **Guardrails:** workflow-only; no source/admission edits, no cloud/cross-account/device sharing, no real data/credentials, no paid service, main/base writes, force push, PR metadata/body changes, public comments, reviewer requests or merge. Preserve all baseline rows, `pinned_sha`, `allowed_paths` and `secret_allowlist`.
+
+## 2026-12-31 — PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001
+
+- **Status:** CENTRALLY REGISTERED / OWNER-LOCAL REGRESSION PRESENT / PRIOR EXACT-HEAD FOCUSED CHECK SUCCESS / POST-REGISTRATION EXACT-HEAD RERUN PENDING / NOT VERIFIED.
+- **Workstream:** M7 — owner-local AI-Self Promise evidence lineage; an exact Promise self-lineage revision must not mask a later-confirmed garbage external source root.
+- **Existing focused evidence:** PR #463 head `4536638d5bc4bae8ee4a19c5a4dcee0534f5b47b`, dedicated check `promise-garbage-lineage` completed SUCCESS. Both fulfil/cancel parameter cases ran in the standalone workflow. This is pre-registration-completion evidence only; it does not satisfy the post-registration exact-head acceptance.
+- **Implementation boundary:** the standalone synthetic regression and independent workflow already exist. The append record explicitly authorizes no production change. If a production defect is exposed by the post-registration run, stop and register a narrowly scoped implementation task before changing production.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_DOES_NOT_MASK_GARBAGE_001.md`, `tests/integration/test_v3_ai_self_promise_garbage_lineage.py`.
+- **Isolation and safety:** owner-local synthetic records and local SQLite only; no shared AI-Self across accounts/devices, no cloud state, no live user data or credentials, no provider/network/paid service, no source-admission expansion, and no physical deletion.
+- **Acceptance:** the dedicated workflow must execute the named regression on the final exact PR head and reach terminal SUCCESS. Queued, skipped, absent, cancelled or in-progress remains NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001`.
+
+## 2026-12-31 — PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001
+
+- **Status:** CENTRALLY REGISTERED / DEDICATED WORKFLOW PRESENT / GOVERNANCE PATH FILTERS ADDED / POST-REGISTRATION EXACT-HEAD RUN PENDING / NOT VERIFIED.
+- **Parent test task:** `PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001`.
+- **Authorized change:** make the independent Promise garbage-lineage workflow trigger on central baseline and Task Board registration updates in addition to the existing append, test, relevant production-watch paths, and workflow file. Preserve Python 3.12, targeted pytest command, branches, permissions, timeout, and concurrency behavior.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_CI_WIRING_001.md`, `.github/workflows/p11-m7-promise-garbage-lineage.yml`.
+- **Acceptance:** the dedicated `promise-garbage-lineage` job must be present for the final exact PR head, execute both parameter cases, and reach terminal SUCCESS.
+- **Safety:** workflow wiring only; no production files or existing test files changed, no source-admission expansion, no cross-account/device sharing, no main/base writes, no force push, PR metadata/body changes, public comments, reviewer requests, secrets, paid services, or merge.
+- **Required trailer:** `Authorized-Task: PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001`.
