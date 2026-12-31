@@ -84,7 +84,10 @@
     "PM-M4-LOW-ACTIVITY-EXACT-HEAD-CI-TRIGGER-001",
     "PM-M4-LOW-ACTIVITY-RESTART-RECOVERY-001",
     "PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001",
-    "PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001"
+    "PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001",
+    "PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001",
+    "PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001",
+    "PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -170,7 +173,10 @@
     "2026-12-31 central registration: existing independent exact-head lifecycle workflow task is retained unchanged; focused trigger remains separate from the ordinary lifecycle workflow and does not broaden test or production scope.",
     "2026-12-31 central registration: existing M4 LOW_ACTIVITY restart/reconstruction regression is retained unchanged; local synthetic SQLite reconstruction, exact pinned history and final ACTIVE registry/search state only. No production or lifecycle policy change.",
     "2026-12-31 central registration: existing M4/M5 low-activity Summary-maintenance regression is retained unchanged; current exact-head workflow failed its source_refs equality assertion at test line 130 and remains NOT VERIFIED pending a separately authorized narrow correction and terminal SUCCESS.",
-    "2026-12-31 central registration addendum: indexes the five pre-existing M4 low-activity task records without rewriting their append files or scopes; append-only baseline registration, Task Board entry, and governance path-filter additions to the lifecycle/restart workflows. No test or production change. Three focused lifecycle/restart/exact-head workflows succeeded at preparation head 394c9a4a; the M4/M5 Summary-maintenance workflow failed at test line 130 on source_refs equality and remains NOT VERIFIED. Local-device-only and per-account/device isolation remain mandatory; no cloud/cross-account/device sharing or shared package execution."
+    "2026-12-31 central registration addendum: indexes the five pre-existing M4 low-activity task records without rewriting their append files or scopes; append-only baseline registration, Task Board entry, and governance path-filter additions to the lifecycle/restart workflows. No test or production change. Three focused lifecycle/restart/exact-head workflows succeeded at preparation head 394c9a4a; the M4/M5 Summary-maintenance workflow failed at test line 130 on source_refs equality and remains NOT VERIFIED. Local-device-only and per-account/device isolation remain mandatory; no cloud/cross-account/device sharing or shared package execution.",
+    "2026-12-31 central registration: PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001 retains the synthetic empty/whitespace object_facts rejection, redacted mechanical failure audit, exact replay idempotency, and no fact Observation write. Existing append and test scope retained.",
+    "2026-12-31 central registration: PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001 retains the object_facts field-validator rejection and safe field-level failure location. Existing append, production validator, and test scope retained; no source-admission expansion.",
+    "2026-12-31 central registration addendum: centrally indexes the two existing M2 media object_facts append records. At preparation head bffc80118fbe3fea9b472e46e999da6318f0811d, p13-reality-ingest run 52961304970 failed only because the regression demanded a bracket index not required by either append contract; the actual field-level object_facts location is sufficient. Existing P13 workflow already covers the source and test paths. Local synthetic-only media; no real bytes, credentials, cross-account/device sharing, or cloud sharing."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -414,6 +420,20 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md",
       ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml",
       ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
+    ],
+    "PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M2_MEDIA_OBJECT_FACTS_EMPTY_ENTRY_FAILURE_AUDIT_001.md",
+      "tests/integration/test_v3_reality_ingest.py"
+    ],
+    "PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M2_MEDIA_OBJECT_FACTS_FIELD_LOCATION_001.md",
+      "src/aios_core/ingest/reality.py",
+      "tests/integration/test_v3_reality_ingest.py"
+    ],
+    "PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M2_MEDIA_OBJECT_FACTS_CENTRAL_REGISTRATION_ADDENDUM_001.md"
     ]
   }
 }

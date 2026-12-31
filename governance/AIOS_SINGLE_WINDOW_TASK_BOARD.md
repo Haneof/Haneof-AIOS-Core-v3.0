@@ -3383,3 +3383,17 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** central registration is complete when these append-only records and path filters are present on the final head. Each implementation remains independently NOT VERIFIED until its named exact-head workflow executes and reaches terminal SUCCESS. The M4/M5 Summary-maintenance test currently fails and remains NOT VERIFIED.
 - **Required trailer:** `Authorized-Task: PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001`.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main/base writes, force push, merge, PR body/metadata changes, public comments, reviewer requests, production/test changes, credentials, or paid services.
+
+## 2026-12-31 — PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001 — M2 media object_facts tasks central registration
+
+- **Status:** REGISTERED / CENTRAL INDEXING APPENDED / EXISTING APPEND RECORDS PRESERVED / TARGETED REGRESSION CORRECTION IN THIS BATCH / NOT VERIFIED.
+- **Indexed records:** PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001 and PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001; both existing append files remain byte-for-byte unchanged.
+- **Registration finding:** both append records existed at preparation head bffc80118fbe3fea9b472e46e999da6318f0811d, but their Task IDs, notes, scopes, and Task Board entries were absent from central registration.
+- **Exact-head CI evidence:** p13-reality-ingest run 52961304970/job 163974546750 failed with 55 passed and one failed. The only failure was an extra test assertion requiring literal `[1]` in the error location at tests/integration/test_v3_reality_ingest.py:2710. The existing production field validator and field-level audit already identify object_facts; neither original append contract requires bracket indexing.
+- **Workflow:** existing .github/workflows/p13-reality-ingest.yml already watches src/aios_core/ingest/** and tests/integration/test_v3_reality_ingest.py for pull_request and push. No workflow change is needed.
+- **Baseline:** append only the two existing Task IDs and this addendum Task ID, three notes, and three exact task_scopes entries. Preserve all prior rows and pinned_sha, allowed_paths, protected_paths, secret_allowlist, secret_scan_paths, and require_trailer.
+- **Exact scope:** baseline.json, this Task Board, and this registration append only. The two existing child task scopes remain unchanged.
+- **Architecture:** synthetic media only; local-device and per-account/device isolation; no raw media bytes, real user data, credentials, cloud/cross-account/device sharing, or source-admission expansion.
+- **Acceptance:** central registration present on the PR branch; the named synthetic regression and exact-head P13 workflow must reach terminal SUCCESS. Pending/skipped/absent/in-progress/prior-head is NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001`.
+- **Guardrails:** PR #463 remains Open·Draft·unmerged; no main/base writes, force push, merge, PR metadata/body changes, public comments, reviewers, or paid services.
