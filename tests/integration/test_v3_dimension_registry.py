@@ -933,7 +933,7 @@ def test_dimension_transition_exact_replay_recovers_after_sqlite_restart(tmp_pat
     }
 
     current_hits = reopened_index.recall_candidates(
-        "dim:synthetic_restart_replay",
+        "学习能力",
         object_types=[ObjectType.DIMENSION_DEFINITION.value],
     )
     matching = [hit for hit in current_hits.hits if hit.object_id == proposed.dimension_id]
