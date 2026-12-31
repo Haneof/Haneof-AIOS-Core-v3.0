@@ -93,7 +93,11 @@ from aios_core.review import (
     ReviewSchedulePolicy,
     ReviewWakeReceipt,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+from aios_core.storage.sqlite_store import SQLiteWorldStore
+
+
+class _ForeignOwnerReadDenied(ValueError):
+    """Private denial marker for metadata-only inspection auditing.""", StoreError
 from aios_core.security.sensitive_input import (
     reject_credential_material,
     reject_credential_material_in_value,
@@ -318,6 +322,8 @@ class FusedTurnRuntime:
         self.store = store
         self.index = index
         self.vector_index = vector_index
+        self._foreign_owner_inspection_attempt_count = 0
+        self._foreign_owner_inspection_audit: list[dict[str, str]] = []
         candidate_reviewer = getattr(model_handler, "review_garbage_candidate", None)
         self.garbage_review_reviewer = (
             candidate_reviewer if callable(candidate_reviewer) else None
@@ -2296,9 +2302,8 @@ class FusedTurnRuntime:
         )
         payload_subject = str(payload.get("subject_id") or "")
         if payload_subject not in self._runtime_subject_scope():
-            raise ValueError(
-                "world object crosses the runtime private-world subject scope: "
-                f"{payload_subject!r}"
+            raise _ForeignOwnerReadDenied(
+                "world object crosses the runtime private-world subject scope"
             )
         self._enforce_active_read_cutoff(payload)
         return payload
@@ -2308,7 +2313,16 @@ class FusedTurnRuntime:
         object_id: str,
         revision: int | None = None,
     ) -> dict[str, Any]:
-        payload = self._scoped_payload(str(object_id), revision=revision)
+        try:
+            payload = self._scoped_payload(str(object_id), revision=revision)
+        except _ForeignOwnerReadDenied:
+            try:
+                raise
+            finally:
+                self._foreign_owner_inspection_attempt_count += 1
+                self._foreign_owner_inspection_audit.append(
+                    {"capability": "inspect_world_object", "outcome": "denied_foreign_owner"}
+                )
         if not self._admit_memory_source(
             str(object_id),
             str(payload.get("object_type") or ""),
@@ -2316,6 +2330,14 @@ class FusedTurnRuntime:
         ):
             raise ValueError("world object rejected by source admission policy")
         return payload
+
+    @property
+    def foreign_owner_inspection_attempt_count(self) -> int:
+        return self._foreign_owner_inspection_attempt_count
+
+    @property
+    def foreign_owner_inspection_audit(self) -> tuple[dict[str, str], ...]:
+        return tuple(dict(item) for item in self._foreign_owner_inspection_audit)
 
     def _read_periodic_review_anchors(
         self,

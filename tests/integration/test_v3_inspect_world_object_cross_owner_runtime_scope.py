@@ -128,6 +128,10 @@ def test_inspect_world_object_rejects_foreign_owner_through_actual_runtime_capab
     ]
     own_result, foreign_result = result.runtime.capability_history
     assert own_result.ok is True
+    assert runtime.foreign_owner_inspection_attempt_count == 1
+    assert runtime.foreign_owner_inspection_audit == (
+        {"capability": "inspect_world_object", "outcome": "denied_foreign_owner"},
+    )
     assert own_result.data["object_id"] == own_id
     assert own_result.data["revision"] == 1
     assert own_result.data["subject_id"] == "user_A"

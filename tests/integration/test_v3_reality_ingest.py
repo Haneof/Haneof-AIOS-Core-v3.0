@@ -2466,7 +2466,7 @@ def test_synthetic_supersession_exact_replay_returns_original_world_receipt_afte
                 update={"value": "synthetic_test_only mutated replacement"}
             ),
         )
-    with pytest.raises(SourceIdentityConflict, match="committed supersession relation"):
+    with pytest.raises(SourceIdentityConflict, match="identity conflict"):
         restarted.ingest_record(
             spec,
             replacement.model_copy(update={"supersedes_external_revision": "9"}),

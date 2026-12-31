@@ -1819,8 +1819,8 @@ def test_attention_watch_retry_is_future_only_and_wake_signal_is_idempotent(tmp_
         created_by="attention-future-only-test",
         source_kind="system",
         modality="marker",
-        value={"state_changed": True},
-        metadata={"dimension": "dim:future_watch"},
+        value={"untrusted_value_only": True},
+        metadata={"dimension": "dim:future_watch", "state_changed": True},
     )
     store.commit(
         [future],
@@ -1834,6 +1834,8 @@ def test_attention_watch_retry_is_future_only_and_wake_signal_is_idempotent(tmp_
     )
     index.catch_up()
     future_ref = ObjectRef(object_id=future.object_id, revision=1)
+    value_only = future.model_copy(update={"metadata": {"dimension": "dim:future_watch"}, "value": {"state_changed": True}})
+    assert runtime.attention_watches.evaluate_observation(value_only) == ()
     first = runtime.attention_watches.evaluate_observation(future_ref)
     assert len(first) == 1
     pending_after_first = runtime.wake_bus.pending_wakes()
