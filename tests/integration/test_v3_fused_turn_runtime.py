@@ -7944,7 +7944,10 @@ def test_synthetic_index_catchup_no_progress_fails_closed_before_model_call(tmp_
     assert runtime_calls == []
     assert index.lag() > 0
     assert store.get_payload(prior.user_observation_id) is not None
-    assert store.get_payload(assistant_id) is None
+    assert assistant_id not in {
+        payload["object_id"]
+        for payload in store.list_payloads(object_type=ObjectType.OBSERVATION)
+    }
     # The current user input is durably admitted before projection recovery;
     # fail-closed recall must not erase that valid input.
     _, user_id, _ = runtime.ingestor._turn_identity(
