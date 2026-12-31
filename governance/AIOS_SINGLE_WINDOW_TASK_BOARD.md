@@ -3222,3 +3222,15 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Baseline delta:** new task ID, note and task_scope appended only; all pre-existing entries, `pinned_sha` and `secret_allowlist` preserved.
 - **Acceptance:** focused tests and exact-head workflow terminal SUCCESS; otherwise NOT VERIFIED.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main writes, force push, PR metadata/body update, comments, reviewers, real credentials/data, paid service, or source-admission expansion.
+
+
+## 2026-12-31 — PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001 M7 — 账号本地 AI Self 校准隔离
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** Each account uses an independent local SQLite World and its own AI Self calibration. AI-self-subject cognition Claims carry exact `ai_self_owner_id=user_id`; typed current/core-context/snapshot views and revise/retract authorization require exact owner match. Historical untagged or foreign-owner shared Claims remain stored for audit but fail closed; no migration/copy/backfill/re-admission.
+- **Source admission:** existing source-admission subjects/rules are unchanged; no cloud or cross-account/device shared experience.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_ACCOUNT_LOCAL_AI_SELF_CALIBRATION_ISOLATION_001.md`.
+- **Pre-change evidence:** nine exact-head target blob SHAs are recorded in the append entry.
+- **Baseline delta:** append one task ID, one task_scope and one note only (64/22/38 → 65/23/39); preserve every prior entry, `pinned_sha` and `secret_allowlist`.
+- **Acceptance:** both M7 focused workflow jobs terminal SUCCESS on exact PR head; otherwise NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data/credentials, paid service or source-admission expansion.
