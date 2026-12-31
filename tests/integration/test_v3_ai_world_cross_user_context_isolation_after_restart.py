@@ -135,6 +135,11 @@ def test_ai_self_calibration_is_account_local_after_independent_world_restarts(t
             changed_at=NOW + timedelta(seconds=2),
         )
 
+    # Each account owns an independent World; their revision counters are
+    # intentionally not required to match.
+    world_revision_a_before_restart = store_a.current_world_revision()
+    world_revision_b_before_restart = store_b.current_world_revision()
+
     del foreign_reader, service_a, service_b, index_a, index_b, store_a, store_b
     reopened_a = SQLiteWorldStore(db_a)
     reopened_b = SQLiteWorldStore(db_b)
@@ -158,4 +163,5 @@ def test_ai_self_calibration_is_account_local_after_independent_world_restarts(t
     assert [item.object_id for item in reader_b.current(domains=(AIWorldDomain.SELF,))] == [
         claim_b.claim.claim_id
     ]
-    assert reopened_a.current_world_revision() == reopened_b.current_world_revision()
+    assert reopened_a.current_world_revision() == world_revision_a_before_restart
+    assert reopened_b.current_world_revision() == world_revision_b_before_restart

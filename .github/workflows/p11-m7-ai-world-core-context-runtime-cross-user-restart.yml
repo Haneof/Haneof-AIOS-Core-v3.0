@@ -20,7 +20,7 @@ on:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_ACCOUNT_LOCAL_AI_SELF_CALIBRATION_ISOLATION_001.md"
       - "src/aios_core/ai_world/cognition.py"
       - "src/aios_core/curves/provenance.py"
-      - "tests/integration/test_v3_ai_world-core-context-runtime-cross-user-restart.py"
+      - "tests/integration/test_v3_ai_world_core_context_cross_user_runtime_restart.py"
       - ".github/workflows/p11-m7-ai-world-cross-user-context-isolation-after-restart.yml"
       - ".github/workflows/p11-m7-ai-world-core-context-runtime-cross-user-restart.yml"
 

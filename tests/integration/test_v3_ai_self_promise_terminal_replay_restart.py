@@ -16,11 +16,13 @@ def test_exact_terminal_promise_replay_after_restart_is_write_free(tmp_path, tra
     transition_text = f"[SYNTHETIC] exact {transition} request"
 
     store = SQLiteWorldStore(db)
-    tracker = AISelfMindTracker(store=store, user_subject_id="user_1")
+    tracker = AISelfMindTracker(store=store, user_subject_id="user_A")
     promise = tracker.record_promise(
         description=description,
         committed_at=committed_at,
     )
+    initial_payload = store.get_payload(promise.promise_id, revision=1)
+    assert initial_payload["metadata"]["ai_self_owner_id"] == "user_A"
     if transition == "fulfill":
         first = tracker.fulfill_promise(
             promise_id=promise.promise_id,
@@ -39,6 +41,7 @@ def test_exact_terminal_promise_replay_after_restart_is_write_free(tmp_path, tra
     assert first.revision == 2
     assert first.status is terminal_status
     first_payload = store.get_payload(promise.promise_id, revision=2)
+    assert first_payload["metadata"]["ai_self_owner_id"] == "user_A"
     first_curve = tracker.dimension_curves.query_points(
         "dim:ai_rapport_depth", ascending=True
     )
@@ -52,7 +55,7 @@ def test_exact_terminal_promise_replay_after_restart_is_write_free(tmp_path, tra
     # Reconstruct the entire SQLite-backed tracker boundary.
     del tracker, store
     reopened_store = SQLiteWorldStore(db)
-    restarted = AISelfMindTracker(store=reopened_store, user_subject_id="user_1")
+    restarted = AISelfMindTracker(store=reopened_store, user_subject_id="user_A")
     world_before_replay = reopened_store.current_world_revision()
     assert world_before_replay == first_world_revision
 
@@ -75,8 +78,11 @@ def test_exact_terminal_promise_replay_after_restart_is_write_free(tmp_path, tra
     assert replay.world_revision == first_operation_world_revision
     assert reopened_store.current_world_revision() == world_before_replay
     assert reopened_store.get_payload(promise.promise_id, revision=2) == first_payload
+    reopened_initial = reopened_store.get_payload(promise.promise_id, revision=1)
+    assert reopened_initial["metadata"]["ai_self_owner_id"] == "user_A"
     latest = reopened_store.get_payload(promise.promise_id)
     assert latest["revision"] == 2
+    assert latest["metadata"]["ai_self_owner_id"] == "user_A"
     assert latest["metadata"]["promise_status"] == terminal_status.value
 
     replay_curve = restarted.dimension_curves.query_points(

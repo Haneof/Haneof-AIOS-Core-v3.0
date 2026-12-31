@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_AI_SELF_PROMISE_OWNER_MARKER_001.md"
+      - "src/aios_core/cognition/ai_self.py"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_CI_001.md"
       - ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"
@@ -12,6 +14,8 @@ on:
     branches: [main]
     paths:
       - "tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_AI_SELF_PROMISE_OWNER_MARKER_001.md"
+      - "src/aios_core/cognition/ai_self.py"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_TERMINAL_REPLAY_AFTER_RESTART_CI_001.md"
       - ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"

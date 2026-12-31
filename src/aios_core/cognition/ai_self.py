@@ -911,6 +911,7 @@ class AISelfMindTracker:
             "accounting_type": "DEBIT_LIABILITY",
             "due_time": due_dt.isoformat() if due_dt else None,
             "target_user_id": self.user_subject_id,
+            "ai_self_owner_id": self.user_subject_id,
             "dimension": "dim:ai_promises_ledger",
         }
 
