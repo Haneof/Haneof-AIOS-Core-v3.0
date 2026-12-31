@@ -619,6 +619,20 @@ class IngestReceipt:
     stale_refs: tuple[tuple[str, int], ...] = ()
 
 
+
+def _stable_commit_result(result: CommitResult) -> CommitResult:
+    """Keep the durable operation receipt stable across first commit and replay.
+
+    ``CommitResult.idempotent_replay`` describes this invocation, not the
+    committed operation. ``IngestReceipt.reused_existing`` carries the
+    invocation-local reuse signal; the embedded CommitResult is the original
+    durable outcome and therefore always retains the first-commit value.
+    """
+    if result.idempotent_replay:
+        return result.model_copy(update={"idempotent_replay": False})
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class IngestFailureReceipt:
     audit_observation_id: str
@@ -1402,7 +1416,7 @@ class RealityIngestService:
                 ),
                 reused_existing=True,
                 operation_id=(replayed_supersession or replayed_record).operation_id,
-                commit_result=(replayed_supersession or replayed_record),
+                commit_result=_stable_commit_result(replayed_supersession or replayed_record),
                 superseded_ref=superseded_ref,
             )
 
@@ -1473,7 +1487,7 @@ class RealityIngestService:
                 world_revision=result.world_revision,
                 reused_existing=result.idempotent_replay,
                 operation_id=result.operation_id,
-                commit_result=result,
+                commit_result=_stable_commit_result(result),
                 superseded_ref=superseded_ref,
                 stale_refs=tuple(invalidation.stale_refs),
             )
@@ -1552,7 +1566,7 @@ class RealityIngestService:
                 world_revision=replay.world_revision,
                 reused_existing=True,
                 operation_id=replay.operation_id,
-                commit_result=replay,
+                commit_result=_stable_commit_result(replay),
             )
 
         self._assert_no_active_external_identity(
@@ -1568,7 +1582,7 @@ class RealityIngestService:
             world_revision=result.world_revision,
             reused_existing=result.idempotent_replay,
             operation_id=result.operation_id,
-            commit_result=result,
+            commit_result=_stable_commit_result(result),
         )
 
     def ingest_mapping(

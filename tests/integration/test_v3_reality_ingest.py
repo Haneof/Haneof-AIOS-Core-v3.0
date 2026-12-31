@@ -134,6 +134,82 @@ def test_exact_source_retry_reuses_fact_but_mutated_identity_conflicts(tmp_path)
         )
 
 
+def test_ordinary_reality_record_replay_preserves_stable_operation_receipt_after_restart(tmp_path):
+    db = tmp_path / "ordinary-reality-stable-receipt.sqlite"
+    spec = SourceAdapterSpec(
+        adapter_id="synthetic_test_only.stable_receipt.v1",
+        source_kind="synthetic_test_only_stable_receipt",
+        dimension="dim:synthetic_test_only_stable_receipt",
+        source_class=SourceClass.USER,
+        schema_version="1",
+        default_modality="text",
+    )
+    record = RealityRecord(
+        external_record_id="synthetic_test_only_stable_receipt_1",
+        external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW,
+        value={"text": "synthetic_test_only durable source receipt"},
+        source_locator="synthetic://stable-receipt/1",
+        provenance={"fixture": "synthetic_test_only"},
+    )
+
+    first_store = SQLiteWorldStore(db)
+    first_index = WorldSearchIndex(db, store=first_store)
+    first_index.rebuild()
+    first_service = RealityIngestService(store=first_store, index=first_index)
+    first = first_service.ingest_record(spec, record)
+    assert first.reused_existing is False
+    assert first.operation_id is not None
+    assert first.commit_result is not None
+    assert first.commit_result.operation_id == first.operation_id
+    assert first.commit_result.idempotent_replay is False
+    first_payload = first_store.get_payload(first.observation_id, revision=1)
+    first_world_revision = first_store.current_world_revision()
+
+    # An unrelated synthetic source write makes a stale-current-revision receipt
+    # observable if replay incorrectly substitutes current_world_revision().
+    peer = RealityRecord(
+        external_record_id="synthetic_test_only_stable_receipt_peer",
+        external_revision="1",
+        occurred_at=NOW,
+        received_at=NOW + timedelta(minutes=1),
+        value={"text": "synthetic_test_only unrelated peer"},
+        source_locator="synthetic://stable-receipt/peer",
+        provenance={"fixture": "synthetic_test_only"},
+    )
+    first_service.ingest_record(spec, peer)
+    advanced_world_revision = first_store.current_world_revision()
+    assert advanced_world_revision > first_world_revision
+
+    del first_service, first_index, first_store
+    reopened_store = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened_store)
+    reopened_index.rebuild()
+    reopened_service = RealityIngestService(store=reopened_store, index=reopened_index)
+
+    replay = reopened_service.ingest_record(spec, record)
+    assert replay.reused_existing is True
+    assert replay.observation_id == first.observation_id
+    assert replay.operation_id == first.operation_id
+    assert replay.commit_result is not None
+    assert replay.commit_result == first.commit_result
+    assert replay.commit_result.operation_id == replay.operation_id
+    assert replay.commit_result.world_revision == first_world_revision
+    assert replay.commit_result.object_refs == first.commit_result.object_refs
+    assert replay.commit_result.idempotent_replay is False
+    assert replay.world_revision == first.world_revision == first_world_revision
+    assert reopened_store.current_world_revision() == advanced_world_revision
+    assert reopened_store.get_payload(replay.observation_id, revision=1) == first_payload
+
+    with pytest.raises(SourceIdentityConflict, match="source record identity conflict"):
+        reopened_service.ingest_record(
+            spec,
+            record.model_copy(update={"value": {"text": "synthetic_test_only mutation"}}),
+        )
+    assert reopened_store.current_world_revision() == advanced_world_revision
+    assert reopened_store.get_payload(replay.observation_id, revision=1) == first_payload
+
 def test_media_descriptor_persists_text_not_raw_binary(tmp_path):
     store, index, service = _world(tmp_path)
     camera = SourceAdapterSpec(
@@ -157,6 +233,10 @@ def test_media_descriptor_persists_text_not_raw_binary(tmp_path):
     receipt = service.ingest_media_descriptor(camera, descriptor)
     payload = store.get_payload(receipt.observation_id)
 
+    assert receipt.operation_id is not None
+    assert receipt.commit_result is not None
+    assert receipt.commit_result.operation_id == receipt.operation_id
+    assert receipt.commit_result.idempotent_replay is False
     assert payload["modality"] == "image_caption"
     assert "笔记本电脑" in payload["value"]
     assert payload["metadata"]["provenance"]["raw_media_retained"] is False
@@ -174,6 +254,8 @@ def test_media_descriptor_persists_text_not_raw_binary(tmp_path):
     assert replay.world_revision == receipt.world_revision
     assert replay.operation_id == receipt.operation_id
     assert replay.commit_result == receipt.commit_result
+    assert replay.commit_result is not None
+    assert replay.commit_result.idempotent_replay is False
     assert store.current_world_revision() == revision_before_replay
 
 
@@ -1727,12 +1809,17 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
         provenance={"fixture": "synthetic_test_only"},
     )
     replacement = service.ingest_record(spec, replacement_record)
+    assert replacement.operation_id is not None
+    assert replacement.commit_result is not None
+    assert replacement.commit_result.idempotent_replay is False
     replacement_revision_before_replay = store.current_world_revision()
     replacement_replay = service.ingest_record(spec, replacement_record)
     assert replacement_replay.reused_existing is True
     assert replacement_replay.world_revision == replacement.world_revision
     assert replacement_replay.operation_id == replacement.operation_id
     assert replacement_replay.commit_result == replacement.commit_result
+    assert replacement_replay.commit_result is not None
+    assert replacement_replay.commit_result.idempotent_replay is False
     assert store.current_world_revision() == replacement_revision_before_replay
     assert replacement.superseded_ref == ObjectRef(object_id=first.observation_id, revision=1)
     assert store.get_payload(first.observation_id)["status"] == "superseded"
@@ -2436,6 +2523,9 @@ def test_synthetic_supersession_exact_replay_returns_original_world_receipt_afte
     )
     first = service.ingest_record(spec, original)
     superseded = service.ingest_record(spec, replacement)
+    assert superseded.operation_id is not None
+    assert superseded.commit_result is not None
+    assert superseded.commit_result.idempotent_replay is False
     assert superseded.superseded_ref == ObjectRef(
         object_id=first.observation_id, revision=1
     )
@@ -2467,6 +2557,10 @@ def test_synthetic_supersession_exact_replay_returns_original_world_receipt_afte
     assert replay.reused_existing is True
     assert replay.observation_id == superseded.observation_id
     assert replay.superseded_ref == superseded.superseded_ref
+    assert replay.operation_id == superseded.operation_id
+    assert replay.commit_result is not None
+    assert replay.commit_result == superseded.commit_result
+    assert replay.commit_result.idempotent_replay is False
     assert replay.world_revision == superseded.world_revision
     assert replay.world_revision == revision_after_supersession
     assert restarted_store.current_world_revision() == revision_after_peer
@@ -2549,6 +2643,10 @@ def test_synthetic_valid_media_descriptor_exact_replay_after_sqlite_restart_pres
     replay = restarted.ingest_media_descriptor(camera, descriptor)
 
     assert replay.observation_id == first.observation_id
+    assert replay.operation_id == first.operation_id
+    assert replay.commit_result is not None
+    assert replay.commit_result == first.commit_result
+    assert replay.commit_result.idempotent_replay is False
     assert replay.world_revision == original_world_revision
     assert replay.reused_existing is True
     assert restarted_store.current_world_revision() == advanced_world_revision

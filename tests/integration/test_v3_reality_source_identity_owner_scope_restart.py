@@ -63,10 +63,14 @@ def test_reality_source_identity_is_owner_scoped_and_replays_after_restart(tmp_p
     first_a = service_a.ingest_record(ADAPTER, _record(owner_a))
     assert first_a.reused_existing is False
     assert first_a.world_revision == 1
+    assert first_a.commit_result is not None
+    assert first_a.commit_result.idempotent_replay is False
 
     first_b = service_b.ingest_record(ADAPTER, _record(owner_b))
     assert first_b.reused_existing is False
     assert first_b.world_revision == 2
+    assert first_b.commit_result is not None
+    assert first_b.commit_result.idempotent_replay is False
     assert first_a.observation_id != first_b.observation_id
 
     payload_a = store1.get_payload(first_a.observation_id, revision=1)
@@ -91,14 +95,18 @@ def test_reality_source_identity_is_owner_scoped_and_replays_after_restart(tmp_p
     assert replay_a.observation_id == first_a.observation_id
     assert replay_a.world_revision == first_a.world_revision == 1
     assert replay_a.operation_id == first_a.operation_id
+    assert replay_a.commit_result is not None
     assert replay_a.commit_result == first_a.commit_result
+    assert replay_a.commit_result.idempotent_replay is False
 
     replay_b = _service(store2, index2, owner_b).ingest_record(ADAPTER, _record(owner_b))
     assert replay_b.reused_existing is True
     assert replay_b.observation_id == first_b.observation_id
     assert replay_b.world_revision == first_b.world_revision == 2
     assert replay_b.operation_id == first_b.operation_id
+    assert replay_b.commit_result is not None
     assert replay_b.commit_result == first_b.commit_result
+    assert replay_b.commit_result.idempotent_replay is False
     assert store2.current_world_revision() == 2
 
     # A's conflicting replay must not alter B's independent identity or payload.
