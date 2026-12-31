@@ -3353,3 +3353,16 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Required trailer:** `Authorized-Task: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001`.
 - **Guardrails:** PR remains Open / Draft; no base/main writes, force push, merge, PR metadata/body changes, public comments, unfamiliar reviewer requests, or unrelated file changes.
 
+
+
+## 2026-12-31 — PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001 — M4 dedicated workflow duplicate path removal
+
+- **Status:** REGISTERED / WORKFLOW-ONLY DEDUPE AUTHORIZED / NOT TESTED / NOT VERIFIED.
+- **Parent:** PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001.
+- **Finding:** the dedicated cleaning/query import-cycle workflow lists `src/aios_core/query/__init__.py` twice in `pull_request.paths`; the duplicate is redundant.
+- **Authorized diff:** delete only the second identical pull_request path line. Keep the first; do not add the path to push.paths; do not change any other workflow line, path, trigger, job, command, permission, runner, or concurrency setting.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_WORKFLOW_DEDUPE_001.md`, `.github/workflows/p11-m4-cleaning-package-import-cycle.yml`.
+- **Baseline:** append this Task ID, one note and one exact task_scopes entry only; preserve all existing rows, `pinned_sha`, `allowed_paths`, and `secret_allowlist`.
+- **Acceptance:** final workflow diff is exactly one deletion and zero additions; push.paths unchanged; concurrency group and `cancel-in-progress: true` retained. Applicable dedicated workflow on final exact PR head must reach terminal SUCCESS. Queued/skipped/cancelled/absent/disabled/in-progress/prior-head success is NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001`.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no production/test changes, source-admission expansion, shared Claim reactivation, cross-account/device/cloud sharing, main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, secrets or paid services.
