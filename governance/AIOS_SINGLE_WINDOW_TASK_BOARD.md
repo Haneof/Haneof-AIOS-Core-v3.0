@@ -3248,3 +3248,14 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Required trailer:** `Authorized-Task: PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001`.
 - **Guardrails:** local per-account isolation only; no cloud/cross-account/device sharing, source-admission expansion, real data/credentials, paid service, main write, merge, force push, PR metadata/body update, public comment, or reviewer request. Preserve all existing baseline rows, `pinned_sha`, and `secret_allowlist`.
 
+
+
+## 2026-12-31 — PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001
+
+- **Status:** REGISTERED / IMPLEMENTATION PENDING / NOT TESTED / NOT VERIFIED.
+- **Root cause:** eager `cleaning.__init__` re-exports load `cleaning.pipeline` when another module imports `cleaning.admission`; the pipeline imports `revision.service` while that module is still initializing. Exact failure appears in `event-transition-exact-replay-restart` during pytest collection.
+- **Authorized change:** replace eager package exports with lazy exports while preserving the existing public names and module locations. No changes to cleaning/retraction/admission semantics.
+- **Regression:** add `tests/integration/test_v3_cleaning_package_import_cycle.py` using fresh subprocesses for Event/Revision/Cleaning import orders and verify all legacy package exports.
+- **Workflow:** add `.github/workflows/p11-m4-cleaning-package-import-cycle.yml` to execute that named integration regression under Python 3.12.
+- **Isolation:** no source-admission expansion, no history migration or re-entry, no cross-account or cloud sharing, no secrets/provider calls/paid services.
+- **Required trailer:** `Authorized-Task: PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001`
