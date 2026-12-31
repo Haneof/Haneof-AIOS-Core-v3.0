@@ -11,5 +11,5 @@
 - Fixture policy: synthetic Observation records, deterministic UTC, temporary SQLite; no real user data, provider/model/network calls, credentials or paid services.
 - Acceptance: the new named test must execute in the independent workflow on the exact PR head and report terminal SUCCESS. Queued, skipped, cancelled, absent or in-progress is NOT VERIFIED. Code presence is not test execution evidence.
 - Semantic exclusions: no Promise lineage, EventAnchor participant semantics, historical cognition cutoff, publication lease/replay/idempotency policy changes.
-- Guardrails: no `governance/baseline.json`, existing baseline rows, `pinned_sha`, or `secret_allowlist` edits; no main/base writes, force push, PR body/metadata changes, public comments, reviewer requests, merge, real credentials or secrets.
+- **Guardrails:** `governance/baseline.json` may receive only this task's append-only `task_id`, `notes`, and `task_scopes` entries; preserve every existing baseline entry, `pinned_sha`, and `secret_allowlist` exactly. No main/base writes, force push, PR body/metadata changes, public comments, reviewer requests, merge, real credentials or secrets.
 - Required trailer on test/workflow commit: `Authorized-Task: PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001`.

@@ -71,7 +71,8 @@
     "PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001",
     "PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001",
     "PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001",
-    "PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001"
+    "PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001",
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -144,7 +145,8 @@
     "2026-12-31 registration: PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001 enforces account-local AI Self calibration: every AI-self-subject cognition Claim carries exact ai_self_owner_id; typed views and revise/retract authorization require that owner; historical untagged or foreign-owner shared Claims remain stored for audit but fail closed, without migration, copy, backfill or re-admission. Each account uses an independent local SQLite World. Existing source-admission subjects/rules remain unchanged; no cloud or cross-account/device shared experience.",
     "2026-12-31 registration: PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001 authorizes adding ai_self_owner_id=self.user_subject_id to newly created ai_agent_self Promise Claims and synthetic terminal-replay tests that verify the marker on creation, terminal revision, and post-restart read. Existing provenance and source-admission gates remain strict; historical untagged/foreign-owner Claims remain fail-closed without migration, copy, backfill, or re-admission. Each account remains local and isolated; no cross-account/device shared experience or calibration.",
     "2026-12-31 registration: PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 authorizes lazy package-level exports in aios_core.cleaning to break the proven cleaning.pipeline ↔ revision.service initialization cycle. Preserve the existing public exports and all cleaning/admission/retraction semantics. Add isolated-subprocess import-order regressions and a dedicated Python 3.12 workflow. No source-admission, account-sharing, or historical-Claim behavior changes.",
-    "2026-12-31 registration: PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001 corrects only the M5 multi-dimension Summary search test's UTC timestamp representation assertion: parse durable Z/+00:00 strings as timezone-aware UTC instants and compare exact start/end instants including microseconds. No production time behavior, search behavior, source admission, owner boundary, or Summary publication semantics change."
+    "2026-12-31 registration: PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001 corrects only the M5 multi-dimension Summary search test's UTC timestamp representation assertion: parse durable Z/+00:00 strings as timezone-aware UTC instants and compare exact start/end instants including microseconds. No production time behavior, search behavior, source admission, owner boundary, or Summary publication semantics change.",
+    "2026-12-31 registration: PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001 adds a synthetic multi-year downtime regression for M5. On exact PR head 2a9c1968e31ee1de37f247970dc775144dd02444, dedicated workflow run 52930143066 / job 163870682949 failed at the annual Summary source_refs assertion because the durable SourceRef payload correctly includes the schema default source_locator: null. SourceRef defines source_locator: str | None = None and SQLiteWorldStore persists model_dump(mode='python', round_trip=True); this is a test expectation mismatch, not a production defect. Authorized implementation is limited to adding source_locator: None to the two annual leaf source_refs expected dictionaries in tests/integration/test_v3_long_horizon_summary_downtime_rebuild.py. No production, source-admission, account-isolation, workflow or concurrency changes. Existing baseline entries, pinned_sha, and secret_allowlist are preserved."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -312,6 +314,13 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_SUMMARY_UTC_INSTANT_ASSERTION_001.md",
       "tests/integration/test_v3_summary_multi_dimension_search_precision.py"
+    ],
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_LONG_HORIZON_SUMMARY_DOWNTIME_REBUILD_001.md",
+      "tests/integration/test_v3_long_horizon_summary_downtime_rebuild.py",
+      ".github/workflows/p11-m5-long-horizon-summary-downtime-rebuild.yml"
     ]
   }
 }
