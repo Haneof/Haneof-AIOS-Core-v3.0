@@ -91,7 +91,11 @@ def _proposal_object_payloads(store, receipt):
                     receipt.evidence_set_id,
                     receipt.derivation_id,
                 }
-                or dependent_id in {receipt.dimension_id, receipt.derivation_id}
+                or dependent_id in {
+                    receipt.dimension_id,
+                    receipt.evidence_set_id,
+                    receipt.derivation_id,
+                }
                 or dependency_id == receipt.evidence_set_id
             ):
                 selected[(object_type.value, object_id)] = payload
@@ -159,7 +163,7 @@ def test_dimension_proposal_exact_replay_recovers_after_sqlite_restart(tmp_path)
     }
 
     indexed = reopened_index.recall_candidates(
-        "dim:synthetic_proposal_restart_replay",
+        "Synthetic restart replay dimension",
         object_types=[ObjectType.DIMENSION_DEFINITION.value],
     )
     matching = [hit for hit in indexed.hits if hit.object_id == first.dimension_id]
