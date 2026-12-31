@@ -10,7 +10,7 @@ from aios_core.cognition.ai_self import (
 )
 from aios_core.cleaning import GarbageReviewService
 from aios_core.curves.dimension_curve import DimensionCurveTracker
-from aios_core.contracts.enums import ClaimType, KnowledgeState, ObjectType, SourceClass
+from aios_core.contracts.enums import ClaimType, DimensionLifecycle, KnowledgeState, ObjectType, SourceClass
 from aios_core.contracts.models import Claim, EvidenceSet, Observation, ObjectRef
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent
@@ -1086,6 +1086,7 @@ def test_tracker_construction_repairs_a_partially_bootstrapped_ai_world(tmp_path
         name="AI承诺负债与兑现账本",
         description="partial bootstrap fixture",
         data_shape="text",
+        lifecycle=DimensionLifecycle.ACTIVE,
         metadata={"dimension_key": "dim:ai_promises_ledger"},
     )
     store.commit(
@@ -1099,10 +1100,12 @@ def test_tracker_construction_repairs_a_partially_bootstrapped_ai_world(tmp_path
             maintenance_class=MaintenanceClass.PERIODIC_REVIEW,
         ),
     )
+    existing_promises = store.get_payload("dim:ai_promises_ledger")
 
     # Construction must discover the missing rapport axis instead of assuming
     # that the presence of the promises ledger means bootstrap is complete.
     tracker = AISelfMindTracker(store=store)
+    assert store.get_payload("dim:ai_promises_ledger") == existing_promises
     assert store.get_payload("dim:ai_promises_ledger")["revision"] == 1
     rapport = store.get_payload("dim:ai_rapport_depth")
     assert rapport["subject_id"] == "ai_agent_self"
