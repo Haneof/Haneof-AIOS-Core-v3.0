@@ -3120,3 +3120,64 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Implementation/regression update 2026-12-29:** current `scheduler.py` already performs a post-`_unchanged()` World revision fence and bounded re-prepare; added `test_summary_unchanged_skip_rechecks_world_revision_after_comparison_race` to inject a synthetic admissible Observation after the current Summary is read but before the skip decision. Test and focused `dimension-summary` CI remain NOT VERIFIED until an exact-head workflow executes successfully.
 - **Required trailer:** `Authorized-Task: PM-M5-SUMMARY-UNCHANGED-WORLD-SNAPSHOT-FENCE-001`.
 - **Guardrails:** preserve all existing baseline rows and `pinned_sha`; do not edit `secret_allowlist`; no real user data, credentials, provider calls, network dependencies or paid services; no main write, force push, merge, public comment or reviewer request.
+
+
+## 2026-12-31 — PM-M1-REALITY-EXACT-OPERATION-RECEIPT-RESTORE-001 M1-A — Reality 原始操作回执精确回放
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M1-REALITY-EXACT-OPERATION-RECEIPT-RESTORE-001 authorizes exact Reality ingest replay to return the original stable operation_id and complete CommitResult (original world_revision/object_refs), without a new World write; covers ordinary record, media descriptor delegation, and supersession receipt replay. Synthetic SQLite tests only; changed identity remains fail-closed.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M1_REALITY_EXACT_OPERATION_RECEIPT_RESTORE_001.md`.
+- **Pre-change evidence:** exact-head target blob SHAs are recorded in the corresponding append entry.
+- **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
+
+## 2026-12-31 — PM-M1-REALITY-INGESTOR2-SPELLING-AUDIT-001 M1-B — Reality ingestion 变量拼写审计（no-op）
+
+- **Status:** VERIFIED NO-OP / NO EMPTY COMMIT.
+- **Contract:** 2026-12-31 registration: PM-M1-REALITY-INGESTOR2-SPELLING-AUDIT-001 records a verified no-op after scanning all eight tracked tests/**/*.py files whose paths contain reality or ingest; neither ingester2 nor ingestor2 occurs in those files. No source/test edit or empty commit is authorized.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M1_REALITY_INGESTOR2_SPELLING_AUDIT_001.md`.
+- **Pre-change evidence:** exact-head target blob SHAs are recorded in the corresponding append entry.
+- **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
+
+## 2026-12-31 — PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001 M7 — Claim Support EvidenceSet typed provenance view
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001 authorizes the actual provenance chain Claim.support_evidence_set_refs -> EvidenceSet.support_refs; do not read Claim.evidence_refs. Add fail-closed synthetic tests and align source learned_at with Claim knowledge cutoff.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_CLAIM_SUPPORT_EVIDENCE_SET_REFS_TYPED_VIEW_001.md`.
+- **Pre-change evidence:** exact-head target blob SHAs are recorded in the corresponding append entry.
+- **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
+
+## 2026-12-31 — PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001 M6-A — vector watermark 存储键断言
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001 keeps implementation _WATERMARK_KEY=vector_watermark_world_revision normative and authorizes correction of the synthetic vector_meta assertion in tests/unit/test_vector_index_embedding_failure_atomicity.py only.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_VECTOR_WATERMARK_STORAGE_KEY_ASSERTION_001.md`.
+- **Pre-change evidence:** exact-head target blob SHAs are recorded in the corresponding append entry.
+- **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
+
+## 2026-12-31 — PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001 M6-B — foreign-owner inspect audit counter
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001 authorizes a minimal runtime-local inspect_world_object foreign-owner denied-attempt counter/audit, incremented in the rejection path finally block, with no payload or owner data returned and no source-admission expansion.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_FOREIGN_OWNER_INSPECTION_AUDIT_COUNTER_001.md`.
+- **Pre-change evidence:** exact-head target blob SHAs are recorded in the corresponding append entry.
+- **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
+
+## 2026-12-31 — PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001 C09 — AttentionWatch 返回类型与 metadata 谓词测试
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001 authorizes test-only alignment with current contracts: _list_attention_watches() returns list ([]), AttentionWatchService.current() returns tuple (()), and metadata_equals matches Observation.metadata rather than Observation.value.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-C09_ATTENTION_WATCH_RETURN_CONTRACT_001.md`.
+- **Pre-change evidence:** exact-head target blob SHAs are recorded in the corresponding append entry.
+- **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
