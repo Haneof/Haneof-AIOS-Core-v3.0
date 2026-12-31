@@ -6312,7 +6312,7 @@ def test_synthetic_recommendation_delivery_rechecks_source_admission_on_all_path
             "current_utterance": "我刚才让你记住的那句话是什么？",
         },
         "antecedent_fallback": {
-            "current_topic": "unmatched synthetic antecedent query 88429",
+            "current_topic": "violet ceramic inventory 88429",
             "antecedent_fallback": True,
         },
     }[source_path]
