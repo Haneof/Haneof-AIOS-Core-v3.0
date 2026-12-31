@@ -1398,7 +1398,7 @@ class RealityIngestService:
                 world_revision=(
                     replayed_supersession.world_revision
                     if replayed_supersession is not None
-                    else int(self.store.current_world_revision())
+                    else replayed_record.world_revision
                 ),
                 reused_existing=True,
                 operation_id=(replayed_supersession or replayed_record).operation_id,

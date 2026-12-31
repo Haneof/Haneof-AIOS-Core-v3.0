@@ -5754,16 +5754,18 @@ class FusedTurnRuntime:
             self._active_user_turn_execution_id = None
 
         assistant_text = runtime_result.response or ""
-        assistant_commit = self.ingestor.commit_assistant_output(
-            session_id=session,
-            turn_index=turn_index,
-            assistant_text=assistant_text,
-            occurred_at=occurred_at,
-        )
+        assistant_commit = None
+        if not runtime_result.silenced and assistant_text.strip():
+            assistant_commit = self.ingestor.commit_assistant_output(
+                session_id=session,
+                turn_index=turn_index,
+                assistant_text=assistant_text,
+                occurred_at=occurred_at,
+            )
 
         # T2' receives current claim cards for semantic maintenance. Core binds
         # evidence to this turn and validates exact target revision/domain/owner.
-        if self.durable_fact_extractor is not None and assistant_text.strip():
+        if self.durable_fact_extractor is not None and assistant_commit is not None:
             self._active_turn_time = occurred_at
             self._active_meter_time = occurred_at
             self._active_session_id = session
@@ -5996,15 +5998,31 @@ class FusedTurnRuntime:
                 self._active_session_id = None
 
         commit = ConversationCommit(
-            world_revision=assistant_commit.world_revision,
+            world_revision=(
+                assistant_commit.world_revision
+                if assistant_commit is not None
+                else user_commit.world_revision
+            ),
             user_observation_id=user_commit.observation_id,
-            assistant_observation_id=assistant_commit.observation_id,
+            assistant_observation_id=(
+                assistant_commit.observation_id
+                if assistant_commit is not None
+                else None
+            ),
             idempotent_replay=(
                 user_commit.idempotent_replay
-                and assistant_commit.idempotent_replay
+                and (
+                    assistant_commit.idempotent_replay
+                    if assistant_commit is not None
+                    else True
+                )
             ),
             user_world_revision=user_commit.world_revision,
-            assistant_world_revision=assistant_commit.world_revision,
+            assistant_world_revision=(
+                assistant_commit.world_revision
+                if assistant_commit is not None
+                else None
+            ),
         )
         self.index.catch_up()
         rolling_window = self.active_rolling_windows.setdefault(
@@ -6019,19 +6037,24 @@ class FusedTurnRuntime:
         rolling_window.record_turn(
             turn_index=turn_index,
             user_text=user_input,
-            assistant_text=assistant_text,
+            assistant_text=assistant_text if assistant_commit is not None else None,
             user_observation_ref=ObjectRef(object_id=user_commit.observation_id, revision=1),
-            assistant_observation_ref=ObjectRef(object_id=assistant_commit.observation_id, revision=1),
+            assistant_observation_ref=(
+                ObjectRef(object_id=assistant_commit.observation_id, revision=1)
+                if assistant_commit is not None
+                else None
+            ),
             occurred_at=occurred_at,
         )
 
         # DEF-002: Close Bayesian communication adaptation loop automatically
-        self._record_turn_experience(
-            user_input=user_input,
-            assistant_text=assistant_text,
-            user_obs_ref=ObjectRef(object_id=user_commit.observation_id, revision=1),
-            occurred_at=occurred_at,
-        )
+        if assistant_commit is not None:
+            self._record_turn_experience(
+                user_input=user_input,
+                assistant_text=assistant_text,
+                user_obs_ref=ObjectRef(object_id=user_commit.observation_id, revision=1),
+                occurred_at=occurred_at,
+            )
 
         # Summarization is maintenance after the user-visible turn. Deterministic
         # code decides when a closed range needs summarization; an injected real

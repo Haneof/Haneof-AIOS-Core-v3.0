@@ -16,6 +16,19 @@ from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 NOW = datetime(2026, 10, 12, 10, 0, tzinfo=timezone.utc)
 
+def _support_evidence_refs(store, claim_payload):
+    """Resolve the Claim's exact pinned support EvidenceSets to source refs."""
+    refs = []
+    for raw_set_ref in claim_payload.get("support_evidence_set_refs") or []:
+        set_ref = ObjectRef.model_validate(raw_set_ref)
+        assert set_ref.revision is not None
+        evidence_set = store.get_payload(
+            set_ref.object_id,
+            revision=set_ref.revision,
+        )
+        refs.extend(evidence_set["support_refs"])
+    return refs
+
 
 def _seed_synthetic_world(tmp_path):
     db = tmp_path / "positive-evidence-view.sqlite"
@@ -81,6 +94,9 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
     )
     claim_id = first.claim.claim_id
     revision_one = store.get_payload(claim_id, revision=1)
+    assert _support_evidence_refs(store, revision_one) == [
+        {"object_id": first_ref.object_id, "revision": 1}
+    ]
     world_revision_after_write = store.current_world_revision()
 
     current_one = service.current(
@@ -121,13 +137,13 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
         changed_at=NOW + timedelta(seconds=1),
         confidence=0.88,
     )
-    assert revised.revision == 2
+    assert revised.new_revision == 2
     world_revision_after_revision = store.current_world_revision()
 
     # Historical Claim@1 keeps its original pinned source.
     assert store.get_payload(claim_id, revision=1) == revision_one
     revision_two = store.get_payload(claim_id, revision=2)
-    assert revision_two["evidence_refs"] == [
+    assert _support_evidence_refs(store, revision_two) == [
         {"object_id": second_ref.object_id, "revision": 1}
     ]
 
@@ -181,10 +197,10 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
         (lambda payload: payload.__setitem__("support_evidence_set_refs", []), "missing support EvidenceSet refs"),
         (
             lambda payload: payload.__setitem__(
-                "evidence_refs",
-                [{"object_id": "obs_positive_evidence_view_one_001"}],
+                "support_evidence_set_refs",
+                [{"object_id": "evset_synthetic_unpinned"}],
             ),
-            "positive evidence refs must be pinned",
+            "AI-world Claim support EvidenceSet refs must be pinned",
         ),
     ],
 )

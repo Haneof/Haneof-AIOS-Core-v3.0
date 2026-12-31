@@ -3,7 +3,8 @@
 from datetime import datetime, timezone
 
 from aios_core.contracts.enums import ObjectType, SourceClass
-from aios_core.contracts.models import Observation, OperationRequest
+from aios_core.contracts.models import Observation
+from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.time import TemporalExtent
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore

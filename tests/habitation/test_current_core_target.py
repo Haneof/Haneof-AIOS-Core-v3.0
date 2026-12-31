@@ -7,6 +7,7 @@ from aios_core.ingest import SourceAdapterSpec
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.wake import ObservationWakeRule
+from aios_core.storage.sqlite_store import StoreError
 
 from .current_core import (
     CurrentCoreHabitationTarget,
@@ -496,6 +497,34 @@ def test_photo_description_uses_media_descriptor_boundary(tmp_path):
     assert payload["metadata"]["provenance"]["raw_media_retained"] is False
 
 
+def test_current_core_silent_turn_persists_user_only_without_blank_assistant(tmp_path):
+    target = _target(tmp_path, "model-silent")
+    session_id = "synthetic-silent-session"
+    target.advance_to(NOW)
+
+    result = target.handle_event(
+        LifeEvent(
+            event_id="synthetic-silent-turn",
+            occurred_at=NOW,
+            channel="conversation",
+            payload="[SYNTHETIC] inbound user message with silent model response",
+            metadata={"session": session_id},
+        ).resident_view()
+    )
+
+    assert result["kind"] == "conversation"
+    assert result["silenced"] is True
+    assert result["response"] is None
+    _turn_key, user_id, assistant_id = target.runtime.ingestor._turn_identity(
+        session_id,
+        1,
+    )
+    user_payload = target.store.get_payload(user_id, revision=1)
+    assert user_payload["value"] == "[SYNTHETIC] inbound user message with silent model response"
+    with pytest.raises(StoreError):
+        target.store.get_payload(assistant_id)
+
+
 def test_current_core_factory_creates_fresh_private_worlds(tmp_path):
     def handler_factory(model_id: str):
         def model(_snapshot):
@@ -511,8 +540,9 @@ def test_current_core_factory_creates_fresh_private_worlds(tmp_path):
     second = factory(model_id="provider/model-b", scenario=descriptor)
 
     assert first.isolation_key != second.isolation_key
-    assert first.store.current_world_revision() == 0
-    assert second.store.current_world_revision() == 0
+    # Each private World receives the local AI-Self bootstrap ledger.
+    assert first.store.current_world_revision() == 1
+    assert second.store.current_world_revision() == 1
 
 
 def test_current_core_can_resume_same_world_with_replacement_model(tmp_path):

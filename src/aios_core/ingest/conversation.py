@@ -27,7 +27,7 @@ INTERACTION_DIMENSION = "dim:user_ai_interaction"
 class ConversationCommit:
     world_revision: int
     user_observation_id: str
-    assistant_observation_id: str
+    assistant_observation_id: str | None
     idempotent_replay: bool
     user_world_revision: int | None = None
     assistant_world_revision: int | None = None

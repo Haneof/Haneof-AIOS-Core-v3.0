@@ -20,6 +20,19 @@ REVISED_KNOWN_AT = BASE + timedelta(hours=3)
 WINDOW_START = BASE - timedelta(minutes=1)
 WINDOW_END = BASE + timedelta(days=1)
 
+def _support_evidence_refs(store, claim_payload):
+    """Resolve the Claim's exact pinned support EvidenceSets to source refs."""
+    refs = []
+    for raw_set_ref in claim_payload.get("support_evidence_set_refs") or []:
+        set_ref = ObjectRef.model_validate(raw_set_ref)
+        assert set_ref.revision is not None
+        evidence_set = store.get_payload(
+            set_ref.object_id,
+            revision=set_ref.revision,
+        )
+        refs.extend(evidence_set["support_refs"])
+    return refs
+
 
 def _observation(object_id: str, *, value: str, learned_at: datetime) -> Observation:
     # The late source deliberately describes an earlier event but is learned later.
@@ -79,7 +92,7 @@ def test_projection_distinguishes_historical_and_current_ai_user_understanding_a
     claim_id = claim.claim.claim_id
     first_world_revision = store.current_world_revision()
     initial_claim_payload = store.get_payload(claim_id, revision=1)
-    assert initial_claim_payload["evidence_refs"] == [
+    assert _support_evidence_refs(store, initial_claim_payload) == [
         {"object_id": initial_source.object_id, "revision": 1}
     ]
     assert initial_claim_payload["counter_evidence_set_refs"] == []
@@ -103,9 +116,9 @@ def test_projection_distinguishes_historical_and_current_ai_user_understanding_a
         changed_at=REVISED_KNOWN_AT,
         confidence=0.91,
     )
-    assert revised.revision == 2
+    assert revised.new_revision == 2
     latest_claim_payload = store.get_payload(claim_id, revision=2)
-    assert latest_claim_payload["evidence_refs"] == [
+    assert _support_evidence_refs(store, latest_claim_payload) == [
         {"object_id": initial_source.object_id, "revision": 1}
     ]
     assert len(latest_claim_payload["counter_evidence_set_refs"]) == 1

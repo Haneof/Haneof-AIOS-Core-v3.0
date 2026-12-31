@@ -144,19 +144,17 @@ def test_media_descriptor_persists_text_not_raw_binary(tmp_path):
         default_modality="image_caption",
     )
 
-    receipt = service.ingest_media_descriptor(
-        camera,
-        MediaDescriptorRecord(
-            external_record_id="photo-1",
-            occurred_at=NOW,
-            received_at=NOW,
-            descriptor="桌上有一台打开的笔记本电脑和一杯水。",
-            descriptor_kind="image_caption",
-            source_locator="media://camera/photo-1",
-            provenance={"caption_model": "upstream-vision"},
-            object_facts=("笔记本电脑可见", "水杯可见"),
-        ),
+    descriptor = MediaDescriptorRecord(
+        external_record_id="photo-1",
+        occurred_at=NOW,
+        received_at=NOW,
+        descriptor="桌上有一台打开的笔记本电脑和一杯水。",
+        descriptor_kind="image_caption",
+        source_locator="media://camera/photo-1",
+        provenance={"caption_model": "upstream-vision"},
+        object_facts=("笔记本电脑可见", "水杯可见"),
     )
+    receipt = service.ingest_media_descriptor(camera, descriptor)
     payload = store.get_payload(receipt.observation_id)
 
     assert payload["modality"] == "image_caption"
@@ -169,6 +167,14 @@ def test_media_descriptor_persists_text_not_raw_binary(tmp_path):
         object_types=["observation"],
     )
     assert receipt.observation_id in {hit.object_id for hit in hits.hits}
+
+    revision_before_replay = store.current_world_revision()
+    replay = service.ingest_media_descriptor(camera, descriptor)
+    assert replay.reused_existing is True
+    assert replay.world_revision == receipt.world_revision
+    assert replay.operation_id == receipt.operation_id
+    assert replay.commit_result == receipt.commit_result
+    assert store.current_world_revision() == revision_before_replay
 
 
 
@@ -1711,18 +1717,23 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
         generated_at=NOW + timedelta(minutes=2),
     )
     changed_at = NOW + timedelta(minutes=5)
-    replacement = service.ingest_record(
-        spec,
-        RealityRecord(
-            external_record_id="synthetic_test_only_external_1",
-            external_revision="2",
-            supersedes_external_revision="1",
-            occurred_at=NOW,
-            received_at=changed_at,
-            value="synthetic_test_only corrected replacement fact",
-            provenance={"fixture": "synthetic_test_only"},
-        ),
+    replacement_record = RealityRecord(
+        external_record_id="synthetic_test_only_external_1",
+        external_revision="2",
+        supersedes_external_revision="1",
+        occurred_at=NOW,
+        received_at=changed_at,
+        value="synthetic_test_only corrected replacement fact",
+        provenance={"fixture": "synthetic_test_only"},
     )
+    replacement = service.ingest_record(spec, replacement_record)
+    replacement_revision_before_replay = store.current_world_revision()
+    replacement_replay = service.ingest_record(spec, replacement_record)
+    assert replacement_replay.reused_existing is True
+    assert replacement_replay.world_revision == replacement.world_revision
+    assert replacement_replay.operation_id == replacement.operation_id
+    assert replacement_replay.commit_result == replacement.commit_result
+    assert store.current_world_revision() == replacement_revision_before_replay
     assert replacement.superseded_ref == ObjectRef(object_id=first.observation_id, revision=1)
     assert store.get_payload(first.observation_id)["status"] == "superseded"
     assert store.get_payload(replacement.observation_id)["status"] == "active"
@@ -1822,6 +1833,9 @@ def test_synthetic_external_revision_supersession_is_atomic_and_historical(tmp_p
     replayed_retired_source = service.ingest_record(spec, first_record)
     assert replayed_retired_source.reused_existing is True
     assert replayed_retired_source.observation_id == first.observation_id
+    assert replayed_retired_source.world_revision == first.world_revision
+    assert replayed_retired_source.operation_id == first.operation_id
+    assert replayed_retired_source.commit_result == first.commit_result
     assert notifications == []
     assert store.current_world_revision() == retry_world_revision
 
