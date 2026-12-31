@@ -3453,3 +3453,18 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** the named restart-replay regression and `p11-dimension-registry` must execute on the final exact PR head and reach terminal SUCCESS. Until then NOT TESTED / NOT VERIFIED; this does not change M1–M7 acceptance.
 - **Required trailer:** `Authorized-Task: PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001` on the implementation commit.
 - **Guardrails:** PR #463 remains Open·Draft·unmerged; no main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, baseline existing-row change, `pinned_sha`, `allowed_paths`, `protected_paths`, or `secret_allowlist` change.
+
+
+## 2027-01-01 — PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001 — M3 proposal replay test scope reconciliation
+
+- **Status:** REGISTERED / SCOPE RECONCILED / TEST-ONLY / NOT IMPLEMENTED / NOT TESTED / NOT VERIFIED.
+- **Historical parent:** `PM-M3-DIMENSION-PROPOSAL-EXACT-REPLAY-AFTER-RESTART-001`, append `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_PROPOSAL_EXACT_REPLAY_AFTER_RESTART_001.md`; retained unchanged.
+- **Historical child:** `PM-M3-DIMENSION-PROPOSAL-RESTART-REPLAY-CI-WIRING-001`, append `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_PROPOSAL_RESTART_REPLAY_CI_WIRING_001.md`; retained unchanged.
+- **Scope conflict reconciled:** the parent append named `tests/integration/test_v3_dimension_registry.py`, while the actual isolated replay regression lives in `tests/integration/test_v3_dimension_proposal_restart_replay.py`; the child append only covered its existing dedicated CI workflow. This new addendum is the explicit authorization for the standalone test file; it does not retroactively expand either old append.
+- **Failure evidence:** exact head `1bdc900cb142beecc5e5aba5fab85c09518db654`; run `53020687055`, job `164172887132`, failed at test line 122 with actual selected payload count 5 vs expected 6. Production `DimensionRegistryService.propose` creates three Dependency edges (registry.py:505-537); helper line 94 omits the EvidenceSet dependent edge. A later static-only issue at test line 162 queries non-indexed metadata.dimension_key; search.py:66 indexes DimensionDefinition name/description/expected_value.
+- **Exact implementation scope:** `tests/integration/test_v3_dimension_proposal_restart_replay.py` only. Add `receipt.evidence_set_id` to the helper's dependent_id selection set near line 94; change only the recall query near line 162 to the indexed name `Synthetic restart replay dimension`. Keep expected six-object assertion, complete replay/payload equality, world revision, counts, Candidate revision, pinned EvidenceSet and duplicate-key no-write assertions intact.
+- **CI:** reuse existing `.github/workflows/p11-dimension-proposal-restart-replay.yml`; no workflow modification.
+- **Central registration scope:** this addendum, baseline append-only registration, this Task Board section, and the standalone test file. Baseline protected fields remain unchanged.
+- **Required implementation trailer:** `Authorized-Task: PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001`.
+- **Acceptance:** named test and dedicated workflow must reach terminal SUCCESS on final exact PR head. Until then NOT TESTED / NOT VERIFIED; M1–M7 remain PARTIAL, 24 items NOT VERIFIED, 0 PASS.
+- **Guardrails:** no production/source-admission changes, no account/device sharing, no main/base writes, no merge/force push, no PR metadata/body changes, public comments, reviewer requests, credentials or paid services.

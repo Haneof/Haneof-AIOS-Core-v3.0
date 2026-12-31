@@ -91,7 +91,8 @@
     "PM-M1-TURN-EXECUTION-CANONICAL-TIME-001",
     "PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001",
     "PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001",
-    "PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001"
+    "PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001",
+    "PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -184,7 +185,8 @@
     "2026-12-31 registration: PM-M1-TURN-EXECUTION-CANONICAL-TIME-001 canonicalizes aware ISO-8601 occurred_at instants at TurnExecutionStore._input_hash so equivalent UTC spellings share one execution identity; preserves different-instant conflict; adds synthetic direct-store regression and includes it in fused-turn-runtime exact-head CI. No account/device sharing.",
     "2027-01-01 registration: PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001 changes only the synthetic antecedent_fallback current_topic fixture from overlapping 'synthetic antecedent' wording to 'violet ceramic inventory 88429'; all match_reason, source-admission callback and delivery-guard rejection assertions remain unchanged. Fixture-only; existing fused-turn-runtime workflow covers the target test. P10 path filters do not cover these paths and are not changed. Local-device/per-account isolation; no cross-account/device sharing or source-admission expansion.",
     "2027-01-01 registration: PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001 corrects the synthetic canonical-conversation runtime revision baseline. Capture the baseline after FusedTurnRuntime construction because AI-Self bootstrap may commit during construction; assistant conversation commit advances one revision and subsequent CommunicationExperience write advances one further revision. Retain all existing idempotency and no-duplicate assertions. Test-only; no production, fixture, manifest, source-admission, or workflow changes.",
-    "2027-01-01 02:50 user-authorized central registration extension for PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001: preserve the original append unchanged; test-only change replaces the unindexed metadata dimension_key recall query with the DimensionDefinition name '学习能力', which is in the search text whitelist; all receipt, revision, history, World-revision, count, and current-index-revision assertions remain unchanged. Existing p11-dimension-registry workflow covers the test. No production or workflow change, no source-admission expansion, local synthetic fixture only."
+    "2027-01-01 02:50 user-authorized central registration extension for PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001: preserve the original append unchanged; test-only change replaces the unindexed metadata dimension_key recall query with the DimensionDefinition name '学习能力', which is in the search text whitelist; all receipt, revision, history, World-revision, count, and current-index-revision assertions remain unchanged. Existing p11-dimension-registry workflow covers the test. No production or workflow change, no source-admission expansion, local synthetic fixture only.",
+    "2027-01-01 scope reconciliation for M3 durable Dimension proposal replay: explicitly adds only tests/integration/test_v3_dimension_proposal_restart_replay.py to the existing parent proposal-replay append's test scope without rewriting the historical parent or child CI append. Fix only the payload-selection helper to include the EvidenceSet dependent edge and replace the non-indexed metadata.dimension_key query with the indexed DimensionDefinition name. Preserve all replay, object graph, World revision, Candidate revision, indexed revision and duplicate-key no-write assertions. Existing dedicated p11-dimension-proposal-restart-replay workflow reused; no production/workflow/source-admission changes."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -468,6 +470,12 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M3_DIMENSION_TRANSITION_EXACT_REPLAY_AFTER_RESTART_001.md",
       "tests/integration/test_v3_dimension_registry.py"
+    ],
+    "PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M3_DIMENSION_PROPOSAL_REPLAY_TEST_SCOPE_RECONCILIATION_001.md",
+      "tests/integration/test_v3_dimension_proposal_restart_replay.py"
     ]
   }
 }
