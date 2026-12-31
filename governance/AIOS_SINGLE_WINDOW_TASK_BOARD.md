@@ -3234,3 +3234,17 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Baseline delta:** append one task ID, one task_scope and one note only (64/22/38 → 65/23/39); preserve every prior entry, `pinned_sha` and `secret_allowlist`.
 - **Acceptance:** both M7 focused workflow jobs terminal SUCCESS on exact PR head; otherwise NOT VERIFIED.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data/credentials, paid service or source-admission expansion.
+
+## 2026-12-31 — PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001 M7 — AI Self Promise Claim owner marker
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Root cause:** `AISelfMindTracker.record_promise()` writes a new `ai_agent_self` Promise Claim with `target_user_id` but omits `ai_self_owner_id`, so the existing strict owner provenance gate rejects the producer output.
+- **Required implementation:** add `ai_self_owner_id=self.user_subject_id` to the new Promise Claim metadata only. Do not weaken the owner provenance gate or change source-admission rules.
+- **Required regression:** use synthetic owner `user_A`; assert the marker on revision 1, terminal revision 2, and post-restart latest Promise read for both fulfil and cancel replay cases. Preserve all no-write replay and Rapport assertions.
+- **Historical policy:** untagged/foreign-owner shared Claims remain audit-only and fail-closed; no migration, copy, backfill, or re-admission.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_AI_SELF_PROMISE_OWNER_MARKER_001.md`, `src/aios_core/cognition/ai_self.py`, `tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py`, `.github/workflows/p11-ai-self-promise-terminal-replay-restart.yml`.
+- **Workflow:** add the new append path and `src/aios_core/cognition/ai_self.py` to both pull_request and push paths in `p11-ai-self-promise-terminal-replay-restart.yml`.
+- **Acceptance:** targeted Promise terminal replay tests pass; exact-head workflow terminal SUCCESS; otherwise NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001`.
+- **Guardrails:** local per-account isolation only; no cloud/cross-account/device sharing, source-admission expansion, real data/credentials, paid service, main write, merge, force push, PR metadata/body update, public comment, or reviewer request. Preserve all existing baseline rows, `pinned_sha`, and `secret_allowlist`.
+

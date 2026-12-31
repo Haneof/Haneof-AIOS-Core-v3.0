@@ -68,7 +68,8 @@
     "PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001",
     "PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001",
     "PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001",
-    "PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001"
+    "PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001",
+    "PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -138,7 +139,8 @@
     "2026-12-31 registration: PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001 authorizes test-only historical/current projection assertions to resolve Claim.support_evidence_set_refs -> exact EvidenceSet.support_refs, and uses ClaimRevisionReceipt.new_revision without altering projection semantics.",
     "2026-12-31 registration: PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001 authorizes a minimal silence lifecycle repair: persist the inbound user Observation, persist no blank/assistant transcript Observation when RuntimeTurnResult.silenced or has no response, mark TurnExecution terminal locally, keep rolling-window user input with optional assistant ref, and isolate per-account fresh local World paths; synthetic tests only.",
     "2026-12-31 registration: PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001 authorizes test-only import correction in the two upper-scale Summary acceptance tests: OperationRequest is imported from aios_core.contracts.operations, not aios_core.contracts.models; retain all fixtures/assertions.",
-    "2026-12-31 registration: PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001 enforces account-local AI Self calibration: every AI-self-subject cognition Claim carries exact ai_self_owner_id; typed views and revise/retract authorization require that owner; historical untagged or foreign-owner shared Claims remain stored for audit but fail closed, without migration, copy, backfill or re-admission. Each account uses an independent local SQLite World. Existing source-admission subjects/rules remain unchanged; no cloud or cross-account/device shared experience."
+    "2026-12-31 registration: PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001 enforces account-local AI Self calibration: every AI-self-subject cognition Claim carries exact ai_self_owner_id; typed views and revise/retract authorization require that owner; historical untagged or foreign-owner shared Claims remain stored for audit but fail closed, without migration, copy, backfill or re-admission. Each account uses an independent local SQLite World. Existing source-admission subjects/rules remain unchanged; no cloud or cross-account/device shared experience.",
+    "2026-12-31 registration: PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001 authorizes adding ai_self_owner_id=self.user_subject_id to newly created ai_agent_self Promise Claims and synthetic terminal-replay tests that verify the marker on creation, terminal revision, and post-restart read. Existing provenance and source-admission gates remain strict; historical untagged/foreign-owner Claims remain fail-closed without migration, copy, backfill, or re-admission. Each account remains local and isolated; no cross-account/device shared experience or calibration."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -284,6 +286,14 @@
       "tests/integration/test_v3_ai_world_core_context_cross_user_runtime_restart.py",
       ".github/workflows/p11-m7-ai-world-cross-user-context-isolation-after-restart.yml",
       ".github/workflows/p11-m7-ai-world-core-context-runtime-cross-user-restart.yml"
+    ],
+    "PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_AI_SELF_PROMISE_OWNER_MARKER_001.md",
+      "src/aios_core/cognition/ai_self.py",
+      "tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py",
+      ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"
     ]
   }
 }
