@@ -3426,3 +3426,16 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** the named test and fused-turn-runtime workflow must execute on the final exact PR head and reach terminal SUCCESS. Pending, skipped, cancelled, absent, in-progress, prior-head or failed remains NOT VERIFIED.
 - **Required trailer:** `Authorized-Task: PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001`.
 
+## 2027-01-01 — PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001 C14 canonical conversation runtime revision baseline
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION BASELINE CORRECTION AUTHORIZED / NOT TESTED / NOT VERIFIED.
+- **Exact-head failure:** PR #463 head `4cb184516053b6c8a58ea82d530435b32b2cebc7`; `c14-resident-fixture-v2` run `53010091680`, job `164137471477`; `test_03_exact_ack_then_run_turn_reuses_user_commit_without_duplicate` failed at the assistant World revision assertion (then lines 508–512; observed `28 != 27`). The later no-Core guard step was skipped after the earlier test failure.
+- **Root cause:** the test sampled World revision before `FusedTurnRuntime` construction. Attaching `AISelfMindTracker` may bootstrap built-in AI-Self dimensions during construction. The assistant conversation commit advances one revision; CommunicationExperience is committed afterward and advances another.
+- **Authorized test correction:** move the baseline sample to immediately after runtime construction; rename it `before_turn_revision`; assert assistant receipt revision = baseline + 1 and final World revision = baseline + 2. Preserve every existing idempotency, canonical-user reuse, no-duplicate, and exactly-one-assistant assertion.
+- **Explicit non-scope:** no production source, fixture, manifest, source-admission, or workflow changes. Do not modify the existing C14 no-Core guard; its separately authorized task is the next batch.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-C14_CANONICAL_CONVERSATION_RUNTIME_REVISION_BASELINE_001.md`, `reviews/internal_habitation/c14-resident/v2/release/test_canonical_conversation_release.py`.
+- **Workflow:** existing `c14-resident-fixture-v2` path filter covers `reviews/internal_habitation/c14-resident/v2/**` and runs the target test; no workflow edit.
+- **Baseline:** append this Task ID, one note, and one exact `task_scopes` entry only. Preserve all existing rows and `pinned_sha`, `allowed_paths`, `protected_paths`, and `secret_allowlist`.
+- **Required trailer:** `Authorized-Task: PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001` on the implementation commit.
+- **Guardrails:** PR remains Open·Draft·unmerged; no main/base writes, force push, merge, PR metadata/body changes, public comments, reviewers, credentials, or paid services.
+

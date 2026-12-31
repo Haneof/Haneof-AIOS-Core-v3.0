@@ -89,7 +89,8 @@
     "PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001",
     "PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001",
     "PM-M1-TURN-EXECUTION-CANONICAL-TIME-001",
-    "PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001"
+    "PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001",
+    "PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -180,7 +181,8 @@
     "2026-12-31 central registration: PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001 retains the object_facts field-validator rejection and safe field-level failure location. Existing append, production validator, and test scope retained; no source-admission expansion.",
     "2026-12-31 central registration addendum: centrally indexes the two existing M2 media object_facts append records. At preparation head bffc80118fbe3fea9b472e46e999da6318f0811d, p13-reality-ingest run 52961304970 failed only because the regression demanded a bracket index not required by either append contract; the actual field-level object_facts location is sufficient. Existing P13 workflow already covers the source and test paths. Local synthetic-only media; no real bytes, credentials, cross-account/device sharing, or cloud sharing.",
     "2026-12-31 registration: PM-M1-TURN-EXECUTION-CANONICAL-TIME-001 canonicalizes aware ISO-8601 occurred_at instants at TurnExecutionStore._input_hash so equivalent UTC spellings share one execution identity; preserves different-instant conflict; adds synthetic direct-store regression and includes it in fused-turn-runtime exact-head CI. No account/device sharing.",
-    "2027-01-01 registration: PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001 changes only the synthetic antecedent_fallback current_topic fixture from overlapping 'synthetic antecedent' wording to 'violet ceramic inventory 88429'; all match_reason, source-admission callback and delivery-guard rejection assertions remain unchanged. Fixture-only; existing fused-turn-runtime workflow covers the target test. P10 path filters do not cover these paths and are not changed. Local-device/per-account isolation; no cross-account/device sharing or source-admission expansion."
+    "2027-01-01 registration: PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001 changes only the synthetic antecedent_fallback current_topic fixture from overlapping 'synthetic antecedent' wording to 'violet ceramic inventory 88429'; all match_reason, source-admission callback and delivery-guard rejection assertions remain unchanged. Fixture-only; existing fused-turn-runtime workflow covers the target test. P10 path filters do not cover these paths and are not changed. Local-device/per-account isolation; no cross-account/device sharing or source-admission expansion.",
+    "2027-01-01 registration: PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001 corrects the synthetic canonical-conversation runtime revision baseline. Capture the baseline after FusedTurnRuntime construction because AI-Self bootstrap may commit during construction; assistant conversation commit advances one revision and subsequent CommunicationExperience write advances one further revision. Retain all existing idempotency and no-duplicate assertions. Test-only; no production, fixture, manifest, source-admission, or workflow changes."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -452,6 +454,12 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_ANTECEDENT_FALLBACK_ZERO_LEXICAL_OVERLAP_FIXTURE_001.md",
       "tests/integration/test_v3_fused_turn_runtime.py"
+    ],
+    "PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-C14_CANONICAL_CONVERSATION_RUNTIME_REVISION_BASELINE_001.md",
+      "reviews/internal_habitation/c14-resident/v2/release/test_canonical_conversation_release.py"
     ]
   }
 }
