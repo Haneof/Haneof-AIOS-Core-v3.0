@@ -3303,3 +3303,16 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** both parameters execute and the dedicated exact-head job reaches terminal SUCCESS with all no-write assertions intact. Otherwise NOT VERIFIED.
 - **Required trailer:** `Authorized-Task: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001`.
 - **Guardrails:** no source admission expansion, historical shared Claim re-entry, cloud/cross-account/device sharing, main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, secrets or merge. Preserve existing baseline rows, `pinned_sha`, `allowed_paths` and `secret_allowlist`.
+
+
+
+## 2026-12-31 — PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001 M3 — related-ref dedicated CI wiring follow-up
+
+- **Status:** REGISTERED / WORKFLOW-ONLY FOLLOW-UP / NOT VERIFIED.
+- **Parent task:** PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001.
+- **Historical integrity:** original workflow commit `99635d9e8cff002d0719884d628d5b64b3849d8b` predates formal baseline/Task Board registration and is not retroactively accepted.
+- **Authorized change:** add `governance/baseline.json` and `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` to both pull_request and push path filters in the existing dedicated workflow. Preserve all existing filters, Python 3.12 setup, targeted pytest command, concurrency group and cancel-in-progress behavior.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_CI_001.md`, `.github/workflows/p11-dimension-related-ref-type-safety.yml`.
+- **Acceptance:** registration and corrective test changes trigger the dedicated job on the final exact PR head; the named test job reaches terminal SUCCESS. Queued, skipped, cancelled, absent or in-progress is NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001`.
+- **Guardrails:** workflow-only; no source/admission edits, no cloud/cross-account/device sharing, no real data/credentials, no paid service, main/base writes, force push, PR metadata/body changes, public comments, reviewer requests or merge. Preserve all baseline rows, `pinned_sha`, `allowed_paths` and `secret_allowlist`.
