@@ -7831,7 +7831,7 @@ def test_synthetic_concurrent_completion_recovery_converges_on_durable_assistant
     assert before.assistant_ref is None
     assert before.retry_authorized is False
     assert before.retry_count == 0
-    assert before.model_attempts == []
+    assert before.model_attempts == ()
 
     committed = runtime.ingestor.commit_turn(
         session_id=session_id,
@@ -7851,7 +7851,7 @@ def test_synthetic_concurrent_completion_recovery_converges_on_durable_assistant
     assert interrupted.assistant_ref.object_id == committed.assistant_observation_id
     assert interrupted.retry_authorized is False
     assert interrupted.retry_count == 0
-    assert interrupted.model_attempts == []
+    assert interrupted.model_attempts == ()
 
     def recover():
         return runtime.recover_turn_completion(
@@ -7872,7 +7872,7 @@ def test_synthetic_concurrent_completion_recovery_converges_on_durable_assistant
     )
     assert all(result.retry_authorized is False for result in results)
     assert all(result.retry_count == 0 for result in results)
-    assert all(result.model_attempts == [] for result in results)
+    assert all(result.model_attempts == () for result in results)
     final = runtime.inspect_turn_execution(
         session_id=session_id,
         turn_index=turn_index,
@@ -7883,7 +7883,7 @@ def test_synthetic_concurrent_completion_recovery_converges_on_durable_assistant
     assert final.assistant_ref == interrupted.assistant_ref
     assert final.retry_authorized is False
     assert final.retry_count == 0
-    assert final.model_attempts == []
+    assert final.model_attempts == ()
     assert model_calls == []
     assistant_rows = [
         payload

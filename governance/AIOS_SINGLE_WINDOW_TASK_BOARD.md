@@ -3531,3 +3531,14 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Required trailer:** `Authorized-Task: PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001`.
 - **Acceptance:** named ActiveWindow tests must execute on the final exact PR head and pass; P14's unrelated pre-existing failures remain separately classified. Overall M1–M7 acceptance is not inferred from this batch.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main/base writes, force push, merge, PR body/metadata updates, comments, reviewers, credentials, personal data, paid services or whole-file `update_file` writes.
+
+## 2027-01-01 — PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001 — Empty model-attempt tuple assertions
+
+- **Status:** REGISTERED / IMPLEMENTED IN THIS COMMIT / NOT TESTED / NOT VERIFIED.
+- **Verified contract:** the runtime inspection's `model_attempts` field and `BackgroundModelAttemptStore.list_for_work()` use tuples; the four empty-result expectations in this integration test incorrectly compared against lists.
+- **Implementation:** change only the four expected empty values from `[]` to `()` in `tests/integration/test_v3_fused_turn_runtime.py` (the two direct snapshots, the recovered result collection, and the final snapshot). Preserve all other assertions, especially the list-valued `model_calls == []` check.
+- **Exact scope:** `governance/baseline.json`, this Task Board append, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M1-FUSED_TURN_MODEL_ATTEMPT_EMPTY_TUPLE_ASSERTION_001.md`, and `tests/integration/test_v3_fused_turn_runtime.py`. No production code, retry/recovery protocol, source admission, pinned baseline, or workflow changes.
+- **CI:** reuse `.github/workflows/fused-turn-runtime.yml`, which already covers the target integration test. The new exact-head run must reach terminal SUCCESS before this task can be marked TESTED / VERIFIED; broader pre-existing failures remain separate.
+- **Baseline append:** task IDs 92→93; notes 66→67; task scopes 50→51. Existing entries and policy fields remain unchanged, including `pinned_sha`, `allowed_paths`, `protected_paths`, and `secret_allowlist`.
+- **Required trailer:** `Authorized-Task: PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001`.
+- **Explicit non-scope:** P14 five existing failures, M1–M7 unrelated PARTIAL items, all pending-extraction semantic holds, share packages / old shared append, provider authorization, Connector target boundaries, Skill promotion gates, Specialist sharing semantics, and all other RECONCILE_REQUIRED items remain fail-closed and untouched.

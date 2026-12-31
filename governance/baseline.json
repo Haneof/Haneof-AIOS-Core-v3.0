@@ -95,7 +95,8 @@
     "PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001",
     "PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001",
     "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001",
-    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001"
+    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001",
+    "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -192,7 +193,8 @@
     "2027-01-01 scope reconciliation for M3 durable Dimension proposal replay: explicitly adds only tests/integration/test_v3_dimension_proposal_restart_replay.py to the existing parent proposal-replay append's test scope without rewriting the historical parent or child CI append. Fix only the payload-selection helper to include the EvidenceSet dependent edge and replace the non-indexed metadata.dimension_key query with the indexed DimensionDefinition name. Preserve all replay, object graph, World revision, Candidate revision, indexed revision and duplicate-key no-write assertions. Existing dedicated p11-dimension-proposal-restart-replay workflow reused; no production/workflow/source-admission changes.",
     "2027-01-01 PM dispatch: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001 is a test-fixture-only correction for `tests/cognition/test_ai_self.py::test_tracker_construction_repairs_a_partially_bootstrapped_ai_world`. The fixture omits `DimensionDefinition.lifecycle`, whose default is Candidate; existing AI-Self bootstrap promotes a built-in keyed Candidate to Active and increments revision, so the test's expected unchanged revision 1 is invalid for that fixture. Set only the seeded existing dimension to `DimensionLifecycle.ACTIVE`, snapshot its payload after commit, and assert exact payload preservation after tracker construction; retain revision and Rapport assertions. No production, workflow, other-test, source-admission, or Candidate migration policy changes. The broader Candidate compatibility policy remains RECONCILE_REQUIRED. Local synthetic SQLite only; account/device isolation unchanged.",
     "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001: register and isolate ActiveRollingWindow overflow staging by (subject_id, session_id, turn_index); restore/upsert/ack are owner-scoped. Migrate legacy rows only when both exact pinned Observation refs prove the same owner and their role/session/turn metadata and values match the staged text; otherwise keep the row in a non-readable pre-owner quarantine. Synthetic same-World/same-session cross-account, same-owner restart/session, and fail-closed legacy tests; token estimator, P14 semantics, source admission, Candidate policy and share packages unchanged.",
-    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001: align ActiveRollingWindow raw user/assistant text estimates with count_text_tokens (CJK 0.7 / other 0.25, ceil); add CJK/ASCII/mixed/oversized-turn regressions and separate-local-database same-session isolation. Keep 6 turns, 1500 budget, oldest-first eviction, current oversized-single-turn preservation, text-only accounting, existing same-owner different-session test, staging ownership and source admission unchanged. Two semantics remain RECONCILE_REQUIRED: oversized single turn hard-cap policy; serialized metadata inclusion."
+    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001: align ActiveRollingWindow raw user/assistant text estimates with count_text_tokens (CJK 0.7 / other 0.25, ceil); add CJK/ASCII/mixed/oversized-turn regressions and separate-local-database same-session isolation. Keep 6 turns, 1500 budget, oldest-first eviction, current oversized-single-turn preservation, text-only accounting, existing same-owner different-session test, staging ownership and source admission unchanged. Two semantics remain RECONCILE_REQUIRED: oversized single turn hard-cap policy; serialized metadata inclusion.",
+    "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001: align the four empty model_attempts assertions in tests/integration/test_v3_fused_turn_runtime.py with the tuple contract (TurnExecutionInspection.model_attempts and BackgroundModelAttemptStore.list_for_work return tuples). Change only those expected empty values from [] to (); retain all other assertions, including list-valued model_calls. Test-only; no production code, recovery protocol, source admission, or workflow changes. Reuse fused-turn-runtime.yml for exact-head targeted CI."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -504,6 +506,12 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_TOKEN_ESTIMATOR_ALIGNMENT_001.md",
       "src/aios_core/context/active_window.py",
       "tests/context/test_active_window.py"
+    ],
+    "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M1-FUSED_TURN_MODEL_ATTEMPT_EMPTY_TUPLE_ASSERTION_001.md",
+      "tests/integration/test_v3_fused_turn_runtime.py"
     ]
   }
 }
