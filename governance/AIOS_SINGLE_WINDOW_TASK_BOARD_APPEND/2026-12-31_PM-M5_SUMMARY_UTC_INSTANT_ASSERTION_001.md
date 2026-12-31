@@ -1,0 +1,21 @@
+# PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001
+
+- Date: 2026-12-31
+- Workstream: M5 — multi-dimension Summary search exact-time assertion
+- Status: REGISTERED / IMPLEMENTATION PENDING / NOT TESTED / NOT VERIFIED
+- Related PR: #463
+- Base head at registration: `5a28bd577668f4fbb5fee6ecbc8d58ac8c5be163`
+- Root cause evidence: exact-head check `multi-dimension-summary-search-precision` failed in `tests/integration/test_v3_summary_multi_dimension_search_precision.py::test_multi_dimension_summary_search_returns_exact_revision_after_restart`. The assertion expected `2022-01-01T00:00:00+00:00` from `WINDOW_START.isoformat()`, while the durable Summary payload returned `2022-01-01T00:00:00Z`. These are equivalent UTC instants, so the test incorrectly equates serialization spelling with timestamp identity.
+- Contract: timestamps remain timezone-aware; comparison must normalize to UTC and preserve exact instant precision. Do not change the production serializer or the TemporalExtent/UTC contract to satisfy a string-only test.
+- Authorized implementation: add a test-local parser for UTC timestamp strings; parse both `Z` and `+00:00` into aware UTC datetimes; compare Summary `start` and `end` to `WINDOW_START` and `WINDOW_END` respectively. Exact end microseconds remain part of the assertion.
+- Exact scope:
+  - `governance/baseline.json` — append only task_id, one note and one task_scopes entry.
+  - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` — append this task section only.
+  - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_SUMMARY_UTC_INSTANT_ASSERTION_001.md` — this complete registration.
+  - `tests/integration/test_v3_summary_multi_dimension_search_precision.py` — test-only assertion correction.
+- Workflow coverage: existing `.github/workflows/p11-m5-multi-dimension-summary-search-precision.yml` already includes this test path in its PR trigger and runs this exact pytest file; no workflow edit is required.
+- Explicit non-scope: no production code; no changes to serialization, search, Summary generation/publication, dimension separation, owner isolation, source admission, provenance, scheduler or CI policy. Do not touch other M5 work or any deferred semantic decision.
+- Synthetic-only policy: preserve the current fixed UTC fixture, synthetic owner/dimensions/observations/Summary payloads and temporary SQLite/index rebuild. No real user data, credentials, providers, network or paid services.
+- Validation: local test execution has not been performed. Acceptance requires the dedicated workflow on the final exact PR head to reach terminal SUCCESS. Queued/in_progress/skipped/absent remains NOT VERIFIED.
+- Guardrails: preserve existing baseline entries, `pinned_sha`, `secret_allowlist`, allowed/protected paths; keep PR #463 Open·Draft·unmerged; no main writes, merge, force push, public comments or reviewer requests.
+- Required trailer: `Authorized-Task: PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001`

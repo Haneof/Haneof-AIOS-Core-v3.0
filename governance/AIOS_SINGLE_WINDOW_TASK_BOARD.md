@@ -3259,3 +3259,17 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Workflow:** add `.github/workflows/p11-m4-cleaning-package-import-cycle.yml` to execute that named integration regression under Python 3.12.
 - **Isolation:** no source-admission expansion, no history migration or re-entry, no cross-account or cloud sharing, no secrets/provider calls/paid services.
 - **Required trailer:** `Authorized-Task: PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001`
+
+## 2026-12-31 — PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001
+
+- **Status:** REGISTERED / IMPLEMENTATION PENDING / NOT TESTED / NOT VERIFIED.
+- **Workstream:** M5 — multi-dimension Summary exact-search time assertion.
+- **CI evidence:** exact head `5a28bd57`; check `multi-dimension-summary-search-precision` failed in `tests/integration/test_v3_summary_multi_dimension_search_precision.py::test_multi_dimension_summary_search_returns_exact_revision_after_restart`. The assertion compared persisted `summary_time.start` value `2022-01-01T00:00:00Z` with Python `WINDOW_START.isoformat()` value `2022-01-01T00:00:00+00:00`. They represent the same UTC instant; the failure is a string-representation assertion mismatch.
+- **Root cause:** the regression asserts serialized timestamp text equality against `datetime.isoformat()`, although durable model serialization emits the valid UTC `Z` spelling. The test should validate aware zero-offset UTC instants, not one textual spelling.
+- **Authorized change:** test-only helper parses persisted timestamps into aware UTC datetimes; both Summary window start and end are compared to their exact expected UTC instants. This preserves year-window boundaries and microsecond precision.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_SUMMARY_UTC_INSTANT_ASSERTION_001.md`, `tests/integration/test_v3_summary_multi_dimension_search_precision.py`.
+- **Explicit non-scope:** no production changes; no change to timestamp serialization, temporal contracts, summary window generation, search indexing, dimension separation, owner isolation, source provenance/admission, currentness, publication or scheduler semantics; no changes to the existing dedicated workflow because it already triggers on this test path and runs this exact test.
+- **Fixture policy:** synthetic two-dimension Observations and Summary content only, fixed UTC window, temporary SQLite and local index rebuild. No provider/model/network, credentials, real user data or paid services.
+- **Acceptance:** the dedicated `p11-m5-multi-dimension-summary-search-precision` workflow must run this named test on the final exact PR head and reach terminal SUCCESS. Until then: NOT TESTED / NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001`.
+- **Registration constraints:** append-only baseline `task_id`/`notes`/`task_scopes`; preserve all existing entries, `pinned_sha`, `secret_allowlist`, allowed/protected paths. PR remains Open·Draft·unmerged.

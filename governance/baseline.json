@@ -70,7 +70,8 @@
     "PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001",
     "PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001",
     "PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001",
-    "PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001"
+    "PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001",
+    "PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -142,7 +143,8 @@
     "2026-12-31 registration: PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001 authorizes test-only import correction in the two upper-scale Summary acceptance tests: OperationRequest is imported from aios_core.contracts.operations, not aios_core.contracts.models; retain all fixtures/assertions.",
     "2026-12-31 registration: PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001 enforces account-local AI Self calibration: every AI-self-subject cognition Claim carries exact ai_self_owner_id; typed views and revise/retract authorization require that owner; historical untagged or foreign-owner shared Claims remain stored for audit but fail closed, without migration, copy, backfill or re-admission. Each account uses an independent local SQLite World. Existing source-admission subjects/rules remain unchanged; no cloud or cross-account/device shared experience.",
     "2026-12-31 registration: PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001 authorizes adding ai_self_owner_id=self.user_subject_id to newly created ai_agent_self Promise Claims and synthetic terminal-replay tests that verify the marker on creation, terminal revision, and post-restart read. Existing provenance and source-admission gates remain strict; historical untagged/foreign-owner Claims remain fail-closed without migration, copy, backfill, or re-admission. Each account remains local and isolated; no cross-account/device shared experience or calibration.",
-    "2026-12-31 registration: PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 authorizes lazy package-level exports in aios_core.cleaning to break the proven cleaning.pipeline ↔ revision.service initialization cycle. Preserve the existing public exports and all cleaning/admission/retraction semantics. Add isolated-subprocess import-order regressions and a dedicated Python 3.12 workflow. No source-admission, account-sharing, or historical-Claim behavior changes."
+    "2026-12-31 registration: PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 authorizes lazy package-level exports in aios_core.cleaning to break the proven cleaning.pipeline ↔ revision.service initialization cycle. Preserve the existing public exports and all cleaning/admission/retraction semantics. Add isolated-subprocess import-order regressions and a dedicated Python 3.12 workflow. No source-admission, account-sharing, or historical-Claim behavior changes.",
+    "2026-12-31 registration: PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001 corrects only the M5 multi-dimension Summary search test's UTC timestamp representation assertion: parse durable Z/+00:00 strings as timezone-aware UTC instants and compare exact start/end instants including microseconds. No production time behavior, search behavior, source admission, owner boundary, or Summary publication semantics change."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -304,6 +306,12 @@
       "src/aios_core/cleaning/__init__.py",
       "tests/integration/test_v3_cleaning_package_import_cycle.py",
       ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
+    ],
+    "PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_SUMMARY_UTC_INSTANT_ASSERTION_001.md",
+      "tests/integration/test_v3_summary_multi_dimension_search_precision.py"
     ]
   }
 }
