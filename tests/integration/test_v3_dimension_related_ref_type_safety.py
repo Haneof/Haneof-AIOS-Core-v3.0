@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aios_core.contracts.enums import DimensionLifecycle, SourceClass
+from aios_core.contracts.enums import DimensionLifecycle, ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -104,6 +104,20 @@ def test_terminal_dimension_transition_rejects_observation_as_related_dimension_
     )
     before_world_revision = store.current_world_revision()
     before_dimension = store.get_payload(dimension_id)
+    before_world_objects = {
+        (item["object_type"], item["object_id"]): item
+        for item in store.list_payloads()
+    }
+    tracked_artifact_types = (
+        ObjectType.EVIDENCE_SET,
+        ObjectType.DIMENSION_DEFINITION,
+        ObjectType.DIMENSION_DERIVATION,
+        ObjectType.DEPENDENCY,
+    )
+    before_artifact_counts = {
+        object_type: len(store.list_payloads(object_type=object_type))
+        for object_type in tracked_artifact_types
+    }
 
     # ObjectRef is intentionally generic; the service must resolve and validate
     # the concrete object type before creating an EvidenceSet or new revision.
@@ -122,12 +136,22 @@ def test_terminal_dimension_transition_rejects_observation_as_related_dimension_
         service.transition(request, changed_at=NOW + timedelta(minutes=4))
 
     assert store.current_world_revision() == before_world_revision
+    after_world_objects = {
+        (item["object_type"], item["object_id"]): item
+        for item in store.list_payloads()
+    }
+    assert after_world_objects == before_world_objects
+    assert {
+        object_type: len(store.list_payloads(object_type=object_type))
+        for object_type in tracked_artifact_types
+    } == before_artifact_counts
+
     after_dimension = store.get_payload(dimension_id)
     assert after_dimension["revision"] == before_dimension["revision"] == active_revision
     assert after_dimension["lifecycle"] == DimensionLifecycle.ACTIVE.value
     assert len(
         store.list_payloads(
-            object_type="dimension_definition",
+            object_type=ObjectType.DIMENSION_DEFINITION,
             subject_id="user_1",
         )
     ) == 1

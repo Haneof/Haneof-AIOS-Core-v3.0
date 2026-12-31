@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - "tests/integration/test_v3_dimension_related_ref_type_safety.py"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_CI_001.md"
@@ -11,6 +13,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - "tests/integration/test_v3_dimension_related_ref_type_safety.py"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_CI_001.md"
