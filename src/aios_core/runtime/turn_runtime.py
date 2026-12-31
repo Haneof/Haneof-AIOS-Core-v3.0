@@ -93,11 +93,7 @@ from aios_core.review import (
     ReviewSchedulePolicy,
     ReviewWakeReceipt,
 )
-from aios_core.storage.sqlite_store import SQLiteWorldStore
-
-
-class _ForeignOwnerReadDenied(ValueError):
-    """Private denial marker for metadata-only inspection auditing.""", StoreError
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 from aios_core.security.sensitive_input import (
     reject_credential_material,
     reject_credential_material_in_value,
@@ -158,6 +154,10 @@ from .cognitive_runtime import (
 )
 from .metering import ModelMeteringLedger
 from .late_return import ExternalReturnObserver, LateReturnVerifier
+
+
+class _ForeignOwnerReadDenied(ValueError):
+    """Private denial marker for metadata-only inspection auditing."""
 
 
 _AUTO_TOPIC = object()
