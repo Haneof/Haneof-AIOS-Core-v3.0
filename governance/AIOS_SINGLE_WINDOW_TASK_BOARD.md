@@ -3468,3 +3468,20 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Required implementation trailer:** `Authorized-Task: PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001`.
 - **Acceptance:** named test and dedicated workflow must reach terminal SUCCESS on final exact PR head. Until then NOT TESTED / NOT VERIFIED; M1–M7 remain PARTIAL, 24 items NOT VERIFIED, 0 PASS.
 - **Guardrails:** no production/source-admission changes, no account/device sharing, no main/base writes, no merge/force push, no PR metadata/body changes, public comments, reviewer requests, credentials or paid services.
+
+## 2027-01-01 — PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001 — M7 partial bootstrap existing-dimension preservation
+
+- **Status:** REGISTERED / TEST-ONLY / IMPLEMENTATION NOT VERIFIED.
+- **Root cause:** the named test seeds `dim:ai_promises_ledger` without `lifecycle`; `DimensionDefinition` defaults it to `CANDIDATE`. Existing AI-Self bootstrap promotes a built-in keyed Candidate to `ACTIVE` and increments the revision, so the fixture is not modeling an already-active existing dimension and the revision assertion sees 2 instead of 1. This is a fixture defect; production behavior is intentionally unchanged.
+- **Exact protected implementation scope:** `tests/cognition/test_ai_self.py::test_tracker_construction_repairs_a_partially_bootstrapped_ai_world` only.
+- **Authorized test-only correction:** import `DimensionLifecycle`; set `only_promises.lifecycle=DimensionLifecycle.ACTIVE`; capture `existing_promises` immediately after seed commit; after tracker construction assert exact payload equality; retain revision `1` and all existing Rapport/summary assertions.
+- **Workflow:** existing `.github/workflows/dimension-summary.yml` already runs `tests/cognition/test_ai_self.py`; no workflow edit.
+- **Candidate policy:** the existing Candidate→Active migration behavior is not changed. Any wider policy decision remains `RECONCILE_REQUIRED` and out of scope.
+- **Baseline delta:** append exactly one task ID, one note and one task_scope (89/63/47 → 90/64/48). Preserve all prior entries plus `pinned_sha`, `allowed_paths`, `protected_paths`, and `secret_allowlist`.
+- **Locality and isolation:** synthetic local SQLite fixture only; account-local state stays isolated; no cross-user/device sharing and no source-admission expansion.
+- **Acceptance:** named test and existing workflow must reach terminal SUCCESS on the final exact PR head; otherwise NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no production changes, other tests, workflow edits, main writes, merge, force push, PR metadata/body updates, public comments, reviewer requests, credentials, personal data or paid services.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_PARTIAL_BOOTSTRAP_EXISTING_DIMENSION_PRESERVATION_001.md`.
+- **Pre-change head:** `ce4c36d1c849e2b1fa6df7ed0521477097d7722e`; target test blob `94cc7609b00b2d48157a2c28c667b92cd9995913`.
+
+Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
