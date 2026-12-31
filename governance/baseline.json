@@ -78,7 +78,13 @@
     "PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001",
     "PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001",
     "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001",
-    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001"
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001",
+    "PM-M4-LOW-ACTIVITY-RECOVERY-LIFECYCLE-001",
+    "PM-M4-LOW-ACTIVITY-REGRESSION-FIXTURE-AND-DEPENDENCY-CLOSURE-001",
+    "PM-M4-LOW-ACTIVITY-EXACT-HEAD-CI-TRIGGER-001",
+    "PM-M4-LOW-ACTIVITY-RESTART-RECOVERY-001",
+    "PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001",
+    "PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -158,7 +164,13 @@
     "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001 is an owner-local, synthetic-only regression verifying that an exact prior Promise self-lineage revision cannot mask a later-confirmed garbage external Observation root after SQLite restart. Existing test and workflow are present; no production change is authorized absent a demonstrated defect. No cloud/cross-account/device sharing and no source-admission expansion.",
     "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001 owns the independent Python 3.12 Promise garbage-lineage workflow. Its pull_request/push path filters include baseline and Task Board registration, both append records, the standalone regression, and the workflow itself. No production or admission semantics change.",
     "2026-12-31 registration: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001 closes the second package-initialization cycle exposed after PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 made cleaning exports lazy. The cycle is cleaning.admission -> query.search -> query package initializer -> eager query.topic_associator -> context.budget_policy -> context package initializer -> context.continuity -> partially initialized cleaning.admission. Keep query.search exports eager; make only AdHocTopicCard and DynamicTopicAssociator lazy with module __getattr__/__dir__, preserve the public __all__ and object identities, add three fresh-process import-order regressions (six total), and extend the existing Python 3.12 workflow path filters. No source-admission, cleaning, lifecycle, account-isolation, or historical shared-Claim semantics change.",
-    "2026-12-31 registration: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001 authorizes exactly one workflow-only deletion: remove the second duplicate src/aios_core/query/__init__.py entry under pull_request.paths in .github/workflows/p11-m4-cleaning-package-import-cycle.yml. Do not add this path to push.paths or alter any other workflow content. This is a narrow child hygiene task of PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001. Preserve all prior baseline entries, pinned_sha, allowed_paths, and secret_allowlist."
+    "2026-12-31 registration: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001 authorizes exactly one workflow-only deletion: remove the second duplicate src/aios_core/query/__init__.py entry under pull_request.paths in .github/workflows/p11-m4-cleaning-package-import-cycle.yml. Do not add this path to push.paths or alter any other workflow content. This is a narrow child hygiene task of PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001. Preserve all prior baseline entries, pinned_sha, allowed_paths, and secret_allowlist.",
+    "2026-12-31 central registration: existing M4 low-activity lifecycle task append is retained unchanged; synthetic evidence-backed Active → LOW_ACTIVITY → Active lifecycle transitions, revision history, dependency closure and final current search projection. No production change or inactivity threshold.",
+    "2026-12-31 central registration: existing M4 lifecycle regression fixture/dependency-closure follow-up is retained unchanged; self-contained synthetic fixtures and exact transition EvidenceSet/Observation dependency assertions only. No production or lifecycle policy change.",
+    "2026-12-31 central registration: existing independent exact-head lifecycle workflow task is retained unchanged; focused trigger remains separate from the ordinary lifecycle workflow and does not broaden test or production scope.",
+    "2026-12-31 central registration: existing M4 LOW_ACTIVITY restart/reconstruction regression is retained unchanged; local synthetic SQLite reconstruction, exact pinned history and final ACTIVE registry/search state only. No production or lifecycle policy change.",
+    "2026-12-31 central registration: existing M4/M5 low-activity Summary-maintenance regression is retained unchanged; current exact-head workflow failed its source_refs equality assertion at test line 130 and remains NOT VERIFIED pending a separately authorized narrow correction and terminal SUCCESS.",
+    "2026-12-31 central registration addendum: indexes the five pre-existing M4 low-activity task records without rewriting their append files or scopes; append-only baseline registration, Task Board entry, and governance path-filter additions to the lifecycle/restart workflows. No test or production change. Three focused lifecycle/restart/exact-head workflows succeeded at preparation head 394c9a4a; the M4/M5 Summary-maintenance workflow failed at test line 130 on source_refs equality and remains NOT VERIFIED. Local-device-only and per-account/device isolation remain mandatory; no cloud/cross-account/device sharing or shared package execution."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -371,6 +383,37 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_WORKFLOW_DEDUPE_001.md",
       ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-RECOVERY-LIFECYCLE-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RECOVERY_LIFECYCLE_001.md",
+      "tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py",
+      ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-REGRESSION-FIXTURE-AND-DEPENDENCY-CLOSURE-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_REGRESSION_FIXTURE_AND_DEPENDENCY_CLOSURE_001.md",
+      "tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py"
+    ],
+    "PM-M4-LOW-ACTIVITY-EXACT-HEAD-CI-TRIGGER-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_EXACT_HEAD_CI_TRIGGER_001.md",
+      ".github/workflows/p11-m4-dimension-low-activity-recovery-exact-head.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-RESTART-RECOVERY-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RESTART_RECOVERY_001.md",
+      "tests/integration/test_v3_dimension_low_activity_restart_recovery.py",
+      ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
+    ],
+    "PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_M5_LOW_ACTIVITY_SUMMARY_MAINTENANCE_001.md",
+      "tests/integration/test_v3_dimension_low_activity_summary_maintenance.py",
+      ".github/workflows/p11-m4-m5-low-activity-summary-maintenance.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md",
+      ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml",
+      ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
     ]
   }
 }

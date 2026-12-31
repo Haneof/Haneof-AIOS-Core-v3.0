@@ -4,12 +4,18 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RESTART_RECOVERY_001.md"
       - "tests/integration/test_v3_dimension_low_activity_restart_recovery.py"
       - ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
   push:
     branches: [main]
     paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RESTART_RECOVERY_001.md"
       - "tests/integration/test_v3_dimension_low_activity_restart_recovery.py"
       - ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
