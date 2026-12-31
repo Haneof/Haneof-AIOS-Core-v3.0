@@ -4,11 +4,14 @@ on:
   pull_request:
     paths:
       - "src/aios_core/cleaning/__init__.py"
+      - "src/aios_core/query/__init__.py"
+      - "src/aios_core/query/__init__.py"
       - "tests/integration/test_v3_cleaning_package_import_cycle.py"
       - ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
       - "governance/baseline.json"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_PACKAGE_IMPORT_CYCLE_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_FOLLOWUP_001.md"
   push:
     paths:
       - "src/aios_core/cleaning/__init__.py"
@@ -17,6 +20,7 @@ on:
       - "governance/baseline.json"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_PACKAGE_IMPORT_CYCLE_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_FOLLOWUP_001.md"
 
 permissions:
   contents: read

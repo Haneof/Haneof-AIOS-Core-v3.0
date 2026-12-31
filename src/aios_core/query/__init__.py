@@ -5,6 +5,8 @@ must expose freshness/watermark state rather than pretending a stale projection 
 current.
 """
 
+from importlib import import_module
+
 from .search import (
     MindSearchHit,
     MindSearchPage,
@@ -15,7 +17,6 @@ from .search import (
     normalize_alias,
     tokens_for,
 )
-from .topic_associator import AdHocTopicCard, DynamicTopicAssociator
 
 __all__ = [
     "AdHocTopicCard",
@@ -29,3 +30,16 @@ __all__ = [
     "normalize_alias",
     "tokens_for",
 ]
+
+
+def __getattr__(name: str):
+    if name in {"AdHocTopicCard", "DynamicTopicAssociator"}:
+        module = import_module(".topic_associator", __name__)
+        value = getattr(module, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
