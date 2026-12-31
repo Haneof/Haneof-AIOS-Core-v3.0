@@ -8,7 +8,7 @@ from aios_core.dimensions import DimensionRegistryService, DimensionTransitionRe
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
-from tests.integration.test_v3_dimension_registry import (
+from test_v3_dimension_registry import (
     NOW,
     _request,
     _seed,
