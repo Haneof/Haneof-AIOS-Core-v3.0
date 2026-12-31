@@ -15,6 +15,7 @@ import json
 from typing import TYPE_CHECKING, Any, Sequence
 
 from aios_core.context.budget_policy import resolve_context_budget_policy
+from aios_core.context.tokenization import count_text_tokens
 from aios_core.contracts.models import ObjectRef
 from aios_core.contracts.time import as_utc
 
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 
 def _estimate_tokens(text: str) -> int:
-    return max(1, (len(text) + 3) // 4)
+    return count_text_tokens(text)
 
 
 @dataclass(frozen=True, slots=True)

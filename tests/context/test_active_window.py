@@ -82,7 +82,7 @@ def test_token_budget_overflow_eviction():
         occurred_at=NOW,
     )
 
-    # Turn 2: Very long text (1400 chars ~ 350 tokens)
+    # CJK-heavy text; the canonical CJK-aware estimate is well above the 300-token budget.
     long_text = "这是一段非常冗长的回复内容。" * 100
     _, slid_out = win.record_turn(
         turn_index=2,
@@ -511,3 +511,162 @@ def test_legacy_staging_with_mixed_owners_or_overwritten_text_is_quarantined(tmp
         ).fetchone()["count"]
     assert new_rows == 0
     assert old_rows == 3
+
+
+def test_cjk_text_budget_evicts_only_oldest_turns_at_the_1500_threshold():
+    win = ActiveRollingWindow(max_active_turns=6, max_token_budget=1500)
+    slid_indices = []
+
+    for turn_index in range(1, 7):
+        turn, slid_out = win.record_turn(
+            turn_index=turn_index,
+            user_text="汉" * 250,
+            user_observation_ref=ObjectRef(
+                object_id=f"cjk_user_{turn_index}", revision=1
+            ),
+            assistant_text="字" * 250,
+            assistant_observation_ref=ObjectRef(
+                object_id=f"cjk_assistant_{turn_index}", revision=1
+            ),
+            occurred_at=NOW + timedelta(minutes=turn_index),
+        )
+        assert turn.estimated_tokens == 350
+        slid_indices.extend(item.turn_index for item in slid_out)
+
+    assert slid_indices == [1, 2]
+    assert [turn.turn_index for turn in win.active_turns] == [3, 4, 5, 6]
+    assert win.total_active_tokens() == 1400
+
+
+def test_ascii_text_at_exactly_1500_tokens_is_not_evicted():
+    win = ActiveRollingWindow(max_active_turns=6, max_token_budget=1500)
+
+    for turn_index in range(1, 7):
+        _, slid_out = win.record_turn(
+            turn_index=turn_index,
+            user_text="u" * 500,
+            user_observation_ref=ObjectRef(
+                object_id=f"ascii_user_{turn_index}", revision=1
+            ),
+            assistant_text="a" * 500,
+            assistant_observation_ref=ObjectRef(
+                object_id=f"ascii_assistant_{turn_index}", revision=1
+            ),
+            occurred_at=NOW + timedelta(minutes=turn_index),
+        )
+        assert slid_out == []
+
+    assert [turn.turn_index for turn in win.active_turns] == [1, 2, 3, 4, 5, 6]
+    assert win.total_active_tokens() == 1500
+
+
+def test_mixed_cjk_ascii_text_uses_mixed_rates_and_oldest_first_eviction():
+    win = ActiveRollingWindow(max_active_turns=6, max_token_budget=1500)
+    user_text = "汉" * 100 + "u" * 400
+    assistant_text = "a" * 400 + "字" * 100
+    slid_indices = []
+
+    for turn_index in range(1, 6):
+        turn, slid_out = win.record_turn(
+            turn_index=turn_index,
+            user_text=user_text,
+            user_observation_ref=ObjectRef(
+                object_id=f"mixed_user_{turn_index}", revision=1
+            ),
+            assistant_text=assistant_text,
+            assistant_observation_ref=ObjectRef(
+                object_id=f"mixed_assistant_{turn_index}", revision=1
+            ),
+            occurred_at=NOW + timedelta(minutes=turn_index),
+        )
+        assert turn.estimated_tokens == 340
+        slid_indices.extend(item.turn_index for item in slid_out)
+
+    assert slid_indices == [1]
+    assert [turn.turn_index for turn in win.active_turns] == [2, 3, 4, 5]
+    assert win.total_active_tokens() == 1360
+
+
+def test_single_oversized_newest_turn_is_retained_complete_without_truncation():
+    win = ActiveRollingWindow(max_active_turns=6, max_token_budget=1500)
+    user_text = "u" * 7000
+    assistant_text = "a" * 7000
+
+    turn, slid_out = win.record_turn(
+        turn_index=1,
+        user_text=user_text,
+        user_observation_ref=ObjectRef(object_id="oversized_user", revision=1),
+        assistant_text=assistant_text,
+        assistant_observation_ref=ObjectRef(
+            object_id="oversized_assistant", revision=1
+        ),
+        occurred_at=NOW,
+    )
+
+    assert turn.estimated_tokens == 3500
+    assert slid_out == []
+    assert len(win.active_turns) == 1
+    assert win.active_turns[0].user_text == user_text
+    assert win.active_turns[0].assistant_text == assistant_text
+    assert win.total_active_tokens() == 3500
+    assert win.pending_extract_turns == []
+
+
+def test_separate_account_local_stores_with_same_session_id_remain_isolated(tmp_path):
+    session_id = "synthetic_same_device_session_id"
+    accounts = (
+        (
+            "account_a",
+            "A",
+            SQLiteWorldStore(tmp_path / "account_a.sqlite"),
+        ),
+        (
+            "account_b",
+            "B",
+            SQLiteWorldStore(tmp_path / "account_b.sqlite"),
+        ),
+    )
+
+    for owner, prefix, store in accounts:
+        commits = [
+            _seed_conversation_turn(
+                store,
+                subject_id=owner,
+                session_id=session_id,
+                turn_index=turn_index,
+                user_text=f"synthetic_test_only {prefix} local user {turn_index}",
+                assistant_text=f"synthetic_test_only {prefix} local assistant {turn_index}",
+            )
+            for turn_index in (1, 2)
+        ]
+        window = ActiveRollingWindow(
+            max_active_turns=1,
+            max_token_budget=1500,
+            session_id=session_id,
+            subject_id=owner,
+            store=store,
+        )
+        for turn_index, commit in enumerate(commits, start=1):
+            _record_seeded_turn(
+                window,
+                commit,
+                turn_index=turn_index,
+                user_text=f"synthetic_test_only {prefix} local user {turn_index}",
+                assistant_text=f"synthetic_test_only {prefix} local assistant {turn_index}",
+            )
+
+        assert [turn.turn_index for turn in window.active_turns] == [2]
+        assert [turn.user_text for turn in window.pending_extract_turns] == [
+            f"synthetic_test_only {prefix} local user 1"
+        ]
+
+        restored = ActiveRollingWindow(
+            session_id=session_id,
+            subject_id=owner,
+            store=store,
+        )
+        assert [turn.user_text for turn in restored.pending_extract_turns] == [
+            f"synthetic_test_only {prefix} local user 1"
+        ]
+        # Active turns are intentionally in-memory; only pending extraction is restored.
+

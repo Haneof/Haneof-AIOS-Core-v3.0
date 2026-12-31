@@ -3514,3 +3514,20 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** named tests plus exact-head P14 workflow terminal SUCCESS and independent cross-account/owner verification. Until then NOT VERIFIED.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main write, merge, force push, PR body/metadata update, comment, reviewer request, paid service, credentials, personal data, source-admission expansion, or baseline existing-row edits.
 - **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_STAGING_OWNER_ISOLATION_001.md`.
+
+
+## 2027-01-01 — PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001 — ActiveWindow plain-text token estimator alignment
+
+- **Status:** REGISTERED / IMPLEMENTATION AND TARGETED REGRESSIONS AUTHORIZED / NOT TESTED / NOT VERIFIED.
+- **Successor scope:** this task supersedes only the prior ActiveWindow owner-isolation note's “do not change `_estimate_tokens`” restriction. It does not reopen the predecessor's other exclusions.
+- **Verified defect:** `active_window.py::_estimate_tokens` still divides all raw text by four, underestimating CJK. Reuse the existing `count_text_tokens` plain-text helper (CJK 0.7, other characters 0.25, rounded up); do not use the JSON-object `estimate_tokens`.
+- **Implementation:** change only the estimator boundary in `active_window.py`; keep user and assistant strings estimated separately and summed. Preserve six turns, 1500 budget, oldest-first eviction, staging persistence/owner keys, Observation records and source-admission behavior.
+- **Targeted tests:** CJK threshold and oldest-only eviction; ASCII exactly 1500 with no eviction; mixed CJK/ASCII rates; one oversized newest turn retained whole; add separate-local-SQLite-store same-session account isolation. Retain and rerun the existing same-owner different-session test and shared-World owner-isolation test.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_TOKEN_ESTIMATOR_ALIGNMENT_001.md`, `src/aios_core/context/active_window.py`, `tests/context/test_active_window.py`. No `turn_runtime.py` or workflow edit.
+- **Existing P14 workflow:** `.github/workflows/p14-long-context.yml` already watches and runs the ActiveWindow test file. Its six pre-existing integration failures are separately tracked, not fixed or mixed into this batch; report module-level evidence separately from the workflow's overall conclusion.
+- **RECONCILE_REQUIRED:** keep the sole newest turn intact when it exceeds 1500; do not settle hard-cap/truncation policy. Continue counting raw user/assistant text only; do not settle whether serialized metadata counts. These holds remain fail-closed.
+- **Explicit non-scope:** C14 guard/dimension; M5 Summary holds; direct-inspect; old sibling repair; M6 tuple/CurvePoint; old M7 cross-user append records; built-in Candidate migration; P14 Summary stage/session lifecycle, time-window semantics and token-pressure work in continuity/tokenization/ContextController/provider budgets; pending-extraction semantic holds; source-admission expansion; share package or old shared append execution.
+- **Baseline append:** task IDs 91→92, notes 65→66, task scopes 49→50. Existing rows and policy fields unchanged, including pinned_sha, allowed_paths, protected_paths and secret_allowlist.
+- **Required trailer:** `Authorized-Task: PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001`.
+- **Acceptance:** named ActiveWindow tests must execute on the final exact PR head and pass; P14's unrelated pre-existing failures remain separately classified. Overall M1–M7 acceptance is not inferred from this batch.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main/base writes, force push, merge, PR body/metadata updates, comments, reviewers, credentials, personal data, paid services or whole-file `update_file` writes.
