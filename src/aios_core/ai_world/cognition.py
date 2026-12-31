@@ -187,6 +187,8 @@ class AIWorldCognitionService:
             "ai_domain": domain.value,
             "ai_world": True,
         }
+        if subject_id == self.ai_subject_id:
+            metadata["ai_self_owner_id"] = self.user_id
         if request.scope_key is not None:
             metadata["scope_key"] = request.scope_key.strip()
         if request.tags:
@@ -234,6 +236,13 @@ class AIWorldCognitionService:
             return None
         expected_subject = self._subject_for(domain)
         if str(payload.get("subject_id") or "") != expected_subject:
+            return None
+        if (
+            expected_subject == self.ai_subject_id
+            and str(metadata.get("ai_self_owner_id") or "") != self.user_id
+        ):
+            # Historical shared AI-self Claims without an exact owner remain
+            # stored for audit but are never exposed to an account's model view.
             return None
         if str(payload.get("status") or "active") != "active":
             return None
@@ -534,6 +543,15 @@ class AIWorldCognitionService:
                 "target_ref AI-world subject mismatch: "
                 f"{actual_subject!r} != {expected_subject!r}"
             )
+        if expected_subject == self.ai_subject_id:
+            metadata = payload.get("metadata")
+            if (
+                not isinstance(metadata, dict)
+                or str(metadata.get("ai_self_owner_id") or "") != self.user_id
+            ):
+                raise ValueError(
+                    "target_ref AI-self owner mismatch or missing owner marker"
+                )
         return expected_subject
 
     def revise(

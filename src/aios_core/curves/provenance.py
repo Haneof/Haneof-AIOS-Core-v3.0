@@ -73,6 +73,16 @@ def ai_self_memory_is_owned_by_user(
     ):
         return False
 
+    # Every Claim on the AI-self subject is account-local cognition. A
+    # missing owner is legacy shared state and must fail closed, even when a
+    # historical target_user_id would otherwise fall back to user_1.
+    if (
+        kind == ObjectType.CLAIM.value
+        and subject == AI_SELF_SUBJECT_ID
+        and str(metadata.get("ai_self_owner_id") or "") != owner
+    ):
+        return False
+
     if kind == ObjectType.CLAIM.value and subject == AI_SELF_SUBJECT_ID and dimension == AI_PROMISES_DIMENSION:
         if str(metadata.get("target_user_id") or LEGACY_AI_SELF_OWNER_ID) != owner:
             return False
