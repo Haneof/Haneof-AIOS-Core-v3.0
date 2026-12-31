@@ -2707,7 +2707,7 @@ def test_synthetic_media_descriptor_empty_object_fact_is_redacted_and_idempotent
     ]
     assert field_errors
     assert all(item["type"] == "value_error" for item in field_errors)
-    assert any("[1]" in item["location"] for item in field_errors)
+    assert any(item["location"] == "object_facts" for item in field_errors)
     serialized_audit = str(audit)
     assert "synthetic_test_only visible red mug" not in serialized_audit
     assert "synthetic_test_only visible red mug on a wooden desk" not in serialized_audit
