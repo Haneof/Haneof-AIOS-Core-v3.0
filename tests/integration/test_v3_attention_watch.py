@@ -1807,15 +1807,45 @@ def test_attention_watch_retry_is_future_only_and_wake_signal_is_idempotent(tmp_
     ) == ()
     assert runtime.wake_bus.pending_wakes() == ()
 
-    # A fact occurring after watch creation matches. Replaying its exact pinned
-    # Observation must resolve to the same Wake signal instead of duplicating a
-    # hit, revision, or pending Wake.
-    future = Observation(
-        object_id="obs_attention_future_only_future",
+    # A matching key present only in Observation.value must not satisfy a
+    # metadata_equals predicate. Persist a distinct synthetic Observation and
+    # evaluate its exact pinned ObjectRef, just like the runtime contract requires.
+    value_only = Observation(
+        object_id="obs_attention_future_only_value_only",
         subject_id="user_1",
         occurred=TemporalExtent.point(created_at + timedelta(minutes=1)),
         learned_at=created_at + timedelta(minutes=1),
         recorded_at=created_at + timedelta(minutes=1),
+        created_by="attention-future-only-test",
+        source_kind="system",
+        modality="marker",
+        value={"state_changed": True},
+        metadata={"dimension": "dim:future_watch"},
+    )
+    store.commit(
+        [value_only],
+        OperationRequest(
+            operation_name="test.seed.attention.future_only.value_only",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed value-only negative metadata predicate Observation",
+            idempotency_key="seed-attention-future-only-value-only",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    value_only_ref = ObjectRef(object_id=value_only.object_id, revision=1)
+    assert runtime.attention_watches.evaluate_observation(value_only_ref) == ()
+    assert runtime.wake_bus.pending_wakes() == ()
+
+    # A fact occurring after watch creation with the key in metadata matches.
+    # Replaying its exact pinned Observation must resolve to the same Wake signal
+    # instead of duplicating a hit, revision, or pending Wake.
+    future = Observation(
+        object_id="obs_attention_future_only_future",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(created_at + timedelta(minutes=2)),
+        learned_at=created_at + timedelta(minutes=2),
+        recorded_at=created_at + timedelta(minutes=2),
         created_by="attention-future-only-test",
         source_kind="system",
         modality="marker",
@@ -1834,8 +1864,6 @@ def test_attention_watch_retry_is_future_only_and_wake_signal_is_idempotent(tmp_
     )
     index.catch_up()
     future_ref = ObjectRef(object_id=future.object_id, revision=1)
-    value_only = future.model_copy(update={"metadata": {"dimension": "dim:future_watch"}, "value": {"state_changed": True}})
-    assert runtime.attention_watches.evaluate_observation(value_only) == ()
     first = runtime.attention_watches.evaluate_observation(future_ref)
     assert len(first) == 1
     pending_after_first = runtime.wake_bus.pending_wakes()
