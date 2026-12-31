@@ -1699,7 +1699,7 @@ def test_attention_watch_stops_matching_after_its_reason_source_is_confirmed_gar
     # A physically retained watch is no longer a valid future instruction after
     # its exact pinned reason source has been excluded by the independent audit.
     assert runtime.attention_watches.current() == ()
-    assert runtime._list_attention_watches() == ()
+    assert runtime._list_attention_watches() == []
 
     future_match = Observation(
         object_id="obs_attention_watch_future_match_after_garbage",

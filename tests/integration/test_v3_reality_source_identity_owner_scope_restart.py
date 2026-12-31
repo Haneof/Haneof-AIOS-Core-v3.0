@@ -90,11 +90,15 @@ def test_reality_source_identity_is_owner_scoped_and_replays_after_restart(tmp_p
     assert replay_a.reused_existing is True
     assert replay_a.observation_id == first_a.observation_id
     assert replay_a.world_revision == first_a.world_revision == 1
+    assert replay_a.operation_id == first_a.operation_id
+    assert replay_a.commit_result == first_a.commit_result
 
     replay_b = _service(store2, index2, owner_b).ingest_record(ADAPTER, _record(owner_b))
     assert replay_b.reused_existing is True
     assert replay_b.observation_id == first_b.observation_id
     assert replay_b.world_revision == first_b.world_revision == 2
+    assert replay_b.operation_id == first_b.operation_id
+    assert replay_b.commit_result == first_b.commit_result
     assert store2.current_world_revision() == 2
 
     # A's conflicting replay must not alter B's independent identity or payload.

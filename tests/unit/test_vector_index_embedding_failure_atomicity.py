@@ -138,7 +138,7 @@ def test_late_embedding_batch_failure_does_not_publish_partial_vectors_or_waterm
             "SELECT COUNT(*) AS n FROM vector_docs"
         ).fetchone()["n"]
         watermark = conn.execute(
-            "SELECT value FROM vector_meta WHERE key='world_revision'"
+            "SELECT value FROM vector_meta WHERE key='vector_watermark_world_revision'"
         ).fetchone()
     assert int(vector_count) == 33
     assert int(watermark["value"]) == 33

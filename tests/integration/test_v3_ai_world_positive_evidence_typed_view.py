@@ -37,8 +37,8 @@ def _seed_synthetic_world(tmp_path):
             object_id="obs_positive_evidence_view_two_001",
             subject_id="user_1",
             occurred=TemporalExtent.point(NOW + timedelta(minutes=1)),
-            learned_at=NOW + timedelta(minutes=1),
-            recorded_at=NOW + timedelta(minutes=1),
+            learned_at=NOW,
+            recorded_at=NOW,
             created_by="synthetic_m7_positive_evidence_view",
             source_kind="conversation",
             modality="text",
@@ -176,9 +176,9 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
 @pytest.mark.parametrize(
     "mutate_payload,expected_error",
     [
-        (lambda payload: payload.pop("evidence_refs"), "missing positive evidence refs"),
-        (lambda payload: payload.__setitem__("evidence_refs", None), "missing positive evidence refs"),
-        (lambda payload: payload.__setitem__("evidence_refs", []), "missing positive evidence refs"),
+        (lambda payload: payload.pop("support_evidence_set_refs"), "missing support EvidenceSet refs"),
+        (lambda payload: payload.__setitem__("support_evidence_set_refs", None), "missing support EvidenceSet refs"),
+        (lambda payload: payload.__setitem__("support_evidence_set_refs", []), "missing support EvidenceSet refs"),
         (
             lambda payload: payload.__setitem__(
                 "evidence_refs",

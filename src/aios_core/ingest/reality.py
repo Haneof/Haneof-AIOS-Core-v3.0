@@ -25,7 +25,7 @@ from pydantic import (
 
 from aios_core.contracts.enums import ErrorCode, ObjectType, SourceClass
 from aios_core.contracts.models import Observation
-from aios_core.contracts.operations import OperationRequest
+from aios_core.contracts.operations import CommitResult, OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
 from aios_core.query.search import WorldSearchIndex
@@ -613,6 +613,8 @@ class IngestReceipt:
     observation_id: str
     world_revision: int
     reused_existing: bool
+    operation_id: str | None = None
+    commit_result: CommitResult | None = None
     superseded_ref: ObjectRef | None = None
     stale_refs: tuple[tuple[str, int], ...] = ()
 
@@ -1278,6 +1280,7 @@ class RealityIngestService:
                     )
                 superseded_ref = ObjectRef.model_validate(raw_ref)
             replayed_supersession = None
+            replayed_record = None
             if superseded_ref is not None:
                 replacement_payload = self._get_latest_payload_if_exists(
                     observation.object_id
@@ -1367,6 +1370,22 @@ class RealityIngestService:
                     raise SourceIdentityConflict(
                         "supersession history exists but exact lifecycle operation cannot be replayed"
                     )
+            else:
+                operation_identity = [self.subject_id, spec.adapter_id, record.external_record_id, record.external_revision]
+                if self.subject_id == AI_SELF_SUBJECT_ID:
+                    operation_identity.append(observation.metadata.get("ai_self_owner_id") or LEGACY_AI_SELF_OWNER_ID)
+                record_operation_id = _stable_id("op_reality_record", *operation_identity)
+                record_operation = OperationRequest(
+                    operation_id=record_operation_id,
+                    operation_name="ingest.reality.record",
+                    arguments={"subject_id": self.subject_id, "ai_self_owner_id": observation.metadata.get("ai_self_owner_id"), "adapter_id": spec.adapter_id, "external_record_id": record.external_record_id, "external_revision": record.external_revision, "dimension": spec.dimension, "source_class": spec.source_class.value, "schema_version": spec.schema_version},
+                    expected_world_revision=self._expected_revision_for_retry(record_operation_id),
+                    reason="persist canonical source fact without semantic interpretation",
+                    idempotency_key=f"reality:{record_operation_id}", source_class=spec.source_class,
+                )
+                replayed_record = self.store.replay_exact_operation(record_operation)
+                if replayed_record is None or not replayed_record.idempotent_replay or len(replayed_record.object_refs) != 1 or replayed_record.object_refs[0][0] != observation.object_id:
+                    raise SourceIdentityConflict("existing Reality source has no matching exact durable operation receipt")
             self._catch_up()
             latest_existing = self._get_latest_payload_if_exists(observation.object_id)
             if latest_existing is not None and str(latest_existing.get("status") or "active") == "active":
@@ -1382,6 +1401,8 @@ class RealityIngestService:
                     else int(self.store.current_world_revision())
                 ),
                 reused_existing=True,
+                operation_id=(replayed_supersession or replayed_record).operation_id,
+                commit_result=(replayed_supersession or replayed_record),
                 superseded_ref=superseded_ref,
             )
 
@@ -1451,6 +1472,8 @@ class RealityIngestService:
                 observation_id=observation.object_id,
                 world_revision=result.world_revision,
                 reused_existing=result.idempotent_replay,
+                operation_id=result.operation_id,
+                commit_result=result,
                 superseded_ref=superseded_ref,
                 stale_refs=tuple(invalidation.stale_refs),
             )
@@ -1528,6 +1551,8 @@ class RealityIngestService:
                 observation_id=observation.object_id,
                 world_revision=replay.world_revision,
                 reused_existing=True,
+                operation_id=replay.operation_id,
+                commit_result=replay,
             )
 
         self._assert_no_active_external_identity(
@@ -1542,6 +1567,8 @@ class RealityIngestService:
             observation_id=observation.object_id,
             world_revision=result.world_revision,
             reused_existing=result.idempotent_replay,
+            operation_id=result.operation_id,
+            commit_result=result,
         )
 
     def ingest_mapping(

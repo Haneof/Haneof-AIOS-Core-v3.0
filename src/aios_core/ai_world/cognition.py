@@ -260,15 +260,32 @@ class AIWorldCognitionService:
         )
         raw_unknown = payload.get("unknown_items")
         unknown_items = tuple(str(x) for x in (raw_unknown or ()))
-        raw_evidence_refs = payload.get("evidence_refs")
-        if not isinstance(raw_evidence_refs, list) or not raw_evidence_refs:
+        raw_support_set_refs = payload.get("support_evidence_set_refs")
+        if not isinstance(raw_support_set_refs, list) or not raw_support_set_refs:
+            raise ValueError("AI-world Claim is missing support EvidenceSet refs")
+        support_set_refs = tuple(ObjectRef.model_validate(item) for item in raw_support_set_refs)
+        if any(ref.revision is None for ref in support_set_refs):
+            raise ValueError("AI-world Claim support EvidenceSet refs must be pinned")
+        evidence_refs_list: list[ObjectRef] = []
+        seen_support_refs: set[tuple[str, int]] = set()
+        for evidence_set_ref in support_set_refs:
+            evidence_payload = self.store.get_payload(evidence_set_ref.object_id, revision=evidence_set_ref.revision)
+            if str(evidence_payload.get("object_type") or "") != ObjectType.EVIDENCE_SET.value or str(evidence_payload.get("subject_id") or "") != expected_subject:
+                raise ValueError("AI-world Claim support EvidenceSet crosses owner or type boundary")
+            raw_support_refs = evidence_payload.get("support_refs")
+            if not isinstance(raw_support_refs, list) or not raw_support_refs:
+                raise ValueError("AI-world support EvidenceSet is missing support refs")
+            for raw_ref in raw_support_refs:
+                ref = ObjectRef.model_validate(raw_ref)
+                if ref.revision is None:
+                    raise ValueError("AI-world support EvidenceSet refs must be pinned")
+                key = (ref.object_id, int(ref.revision))
+                if key not in seen_support_refs:
+                    seen_support_refs.add(key)
+                    evidence_refs_list.append(ref)
+        if not evidence_refs_list:
             raise ValueError("AI-world Claim is missing positive evidence refs")
-        evidence_refs = tuple(
-            ObjectRef.model_validate(item)
-            for item in raw_evidence_refs
-        )
-        if any(ref.revision is None for ref in evidence_refs):
-            raise ValueError("AI-world Claim positive evidence refs must be pinned")
+        evidence_refs = tuple(evidence_refs_list)
 
         counter_set_refs = payload.get("counter_evidence_set_refs") or []
         counter_refs_collected: list[dict[str, Any]] = []
