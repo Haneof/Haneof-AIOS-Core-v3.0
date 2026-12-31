@@ -3181,3 +3181,44 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Baseline:** new task ID, task_scope and note appended only; existing rows, `pinned_sha` and `secret_allowlist` preserved.
 - **Acceptance:** exact-head terminal CI SUCCESS; queued, skipped or in-progress remains NOT VERIFIED.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main write, force push, PR metadata/body update, public comment, reviewer request, real data, credentials, paid service or source-admission expansion.
+
+
+## 2026-12-31 — PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001 M7 — Support EvidenceSet typed-view 与跨用户重启测试
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001 authorizes test-only migration of raw Claim evidence assertions to Claim.support_evidence_set_refs -> exact pinned EvidenceSet.support_refs, correction of ClaimRevisionReceipt.revision to new_revision, and the remaining unpinned Claim support-set negative fixture; preserve current typed-view API output evidence_refs and all owner isolation checks.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_SUPPORT_EVIDENCE_SET_RESTART_AND_NEGATIVE_TESTS_001.md`.
+- **Pre-change blob SHAs and exact acceptance boundary:** recorded in the corresponding append entry.
+- **Baseline delta:** new task ID, note and task_scope appended only; all pre-existing entries, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** focused tests and exact-head workflow terminal SUCCESS; otherwise NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main writes, force push, PR metadata/body update, comments, reviewers, real credentials/data, paid service, or source-admission expansion.
+
+## 2026-12-31 — PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001 M6 — 历史 AI Cognition projection 支持证据集合测试
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001 authorizes test-only historical/current projection assertions to resolve Claim.support_evidence_set_refs -> exact EvidenceSet.support_refs, and uses ClaimRevisionReceipt.new_revision without altering projection semantics.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_HISTORICAL_AI_COGNITION_PROJECTION_SUPPORT_EVIDENCE_SET_001.md`.
+- **Pre-change blob SHAs and exact acceptance boundary:** recorded in the corresponding append entry.
+- **Baseline delta:** new task ID, note and task_scope appended only; all pre-existing entries, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** focused tests and exact-head workflow terminal SUCCESS; otherwise NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main writes, force push, PR metadata/body update, comments, reviewers, real credentials/data, paid service, or source-admission expansion.
+
+## 2026-12-31 — PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001 P16 — 静默轮次与本地私有 World 引导
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001 authorizes a minimal silence lifecycle repair: persist the inbound user Observation, persist no blank/assistant transcript Observation when RuntimeTurnResult.silenced or has no response, mark TurnExecution terminal locally, keep rolling-window user input with optional assistant ref, and isolate per-account fresh local World paths; synthetic tests only.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-P16_HABITATION_SILENCE_AND_PRIVATE_WORLD_BOOTSTRAP_001.md`.
+- **Pre-change blob SHAs and exact acceptance boundary:** recorded in the corresponding append entry.
+- **Baseline delta:** new task ID, note and task_scope appended only; all pre-existing entries, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** focused tests and exact-head workflow terminal SUCCESS; otherwise NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main writes, force push, PR metadata/body update, comments, reviewers, real credentials/data, paid service, or source-admission expansion.
+
+## 2026-12-31 — PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001 M5 — upper-scale Summary 测试 OperationRequest 导入修正
+
+- **Status:** REGISTERED / IMPLEMENTATION NOT VERIFIED.
+- **Contract:** 2026-12-31 registration: PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001 authorizes test-only import correction in the two upper-scale Summary acceptance tests: OperationRequest is imported from aios_core.contracts.operations, not aios_core.contracts.models; retain all fixtures/assertions.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_UPPER_SCALE_OPERATION_REQUEST_IMPORT_001.md`.
+- **Pre-change blob SHAs and exact acceptance boundary:** recorded in the corresponding append entry.
+- **Baseline delta:** new task ID, note and task_scope appended only; all pre-existing entries, `pinned_sha` and `secret_allowlist` preserved.
+- **Acceptance:** focused tests and exact-head workflow terminal SUCCESS; otherwise NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main writes, force push, PR metadata/body update, comments, reviewers, real credentials/data, paid service, or source-admission expansion.

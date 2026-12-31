@@ -63,7 +63,11 @@
     "PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001",
     "PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001",
     "PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001",
-    "PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001"
+    "PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001",
+    "PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001",
+    "PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001",
+    "PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001",
+    "PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -128,7 +132,11 @@
     "2026-12-31 registration: PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001 authorizes the actual provenance chain Claim.support_evidence_set_refs -> EvidenceSet.support_refs; do not read Claim.evidence_refs. Add fail-closed synthetic tests and align source learned_at with Claim knowledge cutoff.",
     "2026-12-31 registration: PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001 keeps implementation _WATERMARK_KEY=vector_watermark_world_revision normative and authorizes correction of the synthetic vector_meta assertion in tests/unit/test_vector_index_embedding_failure_atomicity.py only.",
     "2026-12-31 registration: PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001 authorizes a minimal runtime-local inspect_world_object foreign-owner denied-attempt counter/audit, incremented in the rejection path finally block, with no payload or owner data returned and no source-admission expansion.",
-    "2026-12-31 registration: PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001 authorizes test-only alignment with current contracts: _list_attention_watches() returns list ([]), AttentionWatchService.current() returns tuple (()), and metadata_equals matches Observation.metadata rather than Observation.value."
+    "2026-12-31 registration: PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001 authorizes test-only alignment with current contracts: _list_attention_watches() returns list ([]), AttentionWatchService.current() returns tuple (()), and metadata_equals matches Observation.metadata rather than Observation.value.",
+    "2026-12-31 registration: PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001 authorizes test-only migration of raw Claim evidence assertions to Claim.support_evidence_set_refs -> exact pinned EvidenceSet.support_refs, correction of ClaimRevisionReceipt.revision to new_revision, and the remaining unpinned Claim support-set negative fixture; preserve current typed-view API output evidence_refs and all owner isolation checks.",
+    "2026-12-31 registration: PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001 authorizes test-only historical/current projection assertions to resolve Claim.support_evidence_set_refs -> exact EvidenceSet.support_refs, and uses ClaimRevisionReceipt.new_revision without altering projection semantics.",
+    "2026-12-31 registration: PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001 authorizes a minimal silence lifecycle repair: persist the inbound user Observation, persist no blank/assistant transcript Observation when RuntimeTurnResult.silenced or has no response, mark TurnExecution terminal locally, keep rolling-window user input with optional assistant ref, and isolate per-account fresh local World paths; synthetic tests only.",
+    "2026-12-31 registration: PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001 authorizes test-only import correction in the two upper-scale Summary acceptance tests: OperationRequest is imported from aios_core.contracts.operations, not aios_core.contracts.models; retain all fixtures/assertions."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -235,6 +243,34 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-C09_ATTENTION_WATCH_RETURN_CONTRACT_001.md",
       "tests/integration/test_v3_attention_watch.py"
+    ],
+    "PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_SUPPORT_EVIDENCE_SET_RESTART_AND_NEGATIVE_TESTS_001.md",
+      "tests/integration/test_v3_ai_world_positive_evidence_typed_view.py",
+      "tests/integration/test_v3_ai_world_cross_user_context_isolation_after_restart.py"
+    ],
+    "PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_HISTORICAL_AI_COGNITION_PROJECTION_SUPPORT_EVIDENCE_SET_001.md",
+      "tests/integration/test_v3_projection_historical_ai_cognition_revision.py"
+    ],
+    "PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-P16_HABITATION_SILENCE_AND_PRIVATE_WORLD_BOOTSTRAP_001.md",
+      "src/aios_core/runtime/turn_runtime.py",
+      "src/aios_core/ingest/conversation.py",
+      "tests/habitation/test_current_core_target.py"
+    ],
+    "PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_UPPER_SCALE_OPERATION_REQUEST_IMPORT_001.md",
+      "tests/integration/test_v3_summary_upper_scale_ladder_anchor_restart.py",
+      "tests/integration/test_v3_summary_upper_scale_dependency_window_closure.py"
     ]
   }
 }
