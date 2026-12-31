@@ -118,7 +118,7 @@ def test_equivalent_session_ids_replay_same_identity_after_restart(
         else PADDED_SESSIONS[0]
     )
     with pytest.raises(AIOSProtocolError):
-        _commit(ingester2, entrypoint, changed_spelling, changed=True)
+        _commit(ingestor2, entrypoint, changed_spelling, changed=True)
 
     assert store2.current_world_revision() == first_revision
     _assert_canonical_observations(store2, entrypoint, expected_ids)
