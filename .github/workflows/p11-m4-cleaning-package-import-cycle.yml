@@ -5,7 +5,6 @@ on:
     paths:
       - "src/aios_core/cleaning/__init__.py"
       - "src/aios_core/query/__init__.py"
-      - "src/aios_core/query/__init__.py"
       - "tests/integration/test_v3_cleaning_package_import_cycle.py"
       - ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
       - "governance/baseline.json"
