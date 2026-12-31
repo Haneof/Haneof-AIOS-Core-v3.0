@@ -3356,6 +3356,7 @@ def test_run_turn_rejects_blank_user_input_before_persisting_or_calling_model(tm
         index=index,
         model_handler=model,
     )
+    world_revision_before_turn = store.current_world_revision()
     with pytest.raises(ValueError, match="user_input must be non-blank text"):
         runtime.run_turn(
             session_id="blank-runtime-input",
@@ -3366,7 +3367,7 @@ def test_run_turn_rejects_blank_user_input_before_persisting_or_calling_model(tm
         )
 
     assert model_calls == []
-    assert store.current_world_revision() == 0
+    assert store.current_world_revision() == world_revision_before_turn
     assert store.list_payloads(object_type=ObjectType.OBSERVATION) == []
 
 
