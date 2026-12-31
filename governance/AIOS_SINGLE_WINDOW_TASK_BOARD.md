@@ -3337,3 +3337,19 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Acceptance:** the dedicated `promise-garbage-lineage` job must be present for the final exact PR head, execute both parameter cases, and reach terminal SUCCESS.
 - **Safety:** workflow wiring only; no production files or existing test files changed, no source-admission expansion, no cross-account/device sharing, no main/base writes, no force push, PR metadata/body changes, public comments, reviewer requests, secrets, paid services, or merge.
 - **Required trailer:** `Authorized-Task: PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001`.
+
+## 2026-12-31 — PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001 — M4 query package lazy-export cycle follow-up
+
+- **Status:** REGISTERED / IMPLEMENTATION AND SIX-ORDER SYNTHETIC REGRESSION AUTHORIZED / NOT TESTED / NOT VERIFIED.
+- **Parent:** `PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001`; the current follow-up is a distinct second initialization cycle, not a repeat of the cleaning export cycle.
+- **Observed root cause:** `cleaning.admission` imports `query.search`; package initialization eagerly imports `query.topic_associator`; that reaches `context.budget_policy`, which initializes `context.continuity`; continuity imports `GarbageSourceAdmission` from partially initialized `cleaning.admission`.
+- **Implementation:** keep all `query.search` exports eager; make only `AdHocTopicCard` and `DynamicTopicAssociator` lazy with PEP 562 `__getattr__`/`__dir__` and cached module globals. Preserve `__all__` order, public API names, and export object identity.
+- **Tests:** retain the three existing fresh-interpreter orders and add three more: cleaning.admission first with an explicit assertion that topic_associator is not eagerly loaded; query exports then context continuity then cleaning admission; context continuity then cleaning admission and query exports. All six verify cleaning/query export identity, exact query `__all__`, and `__dir__`.
+- **Workflow:** reuse the existing dedicated Python 3.12 workflow; add the new query initializer and this append to both existing pull_request/push path filters only. Preserve all other filters, permissions, concurrency, and the targeted pytest command.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_FOLLOWUP_001.md`, `src/aios_core/query/__init__.py`, `tests/integration/test_v3_cleaning_package_import_cycle.py`, `.github/workflows/p11-m4-cleaning-package-import-cycle.yml`.
+- **Safety boundary:** no source-admission, cleaning/retraction, lifecycle, event/revision, account-isolation, or historical shared-Claim behavior change. No cloud/cross-account/device sharing, credentials, real data, or paid services.
+- **Baseline:** append only this task ID, one note, and one `task_scopes` entry. Preserve all existing baseline rows, `pinned_sha`, `allowed_paths`, and `secret_allowlist`.
+- **Acceptance:** all six subprocess orders execute successfully and the existing exact-head workflow reports terminal SUCCESS on the final PR head. Pending, queued, skipped, cancelled, absent, or in-progress is NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001`.
+- **Guardrails:** PR remains Open / Draft; no base/main writes, force push, merge, PR metadata/body changes, public comments, unfamiliar reviewer requests, or unrelated file changes.
+

@@ -76,7 +76,8 @@
     "PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001",
     "PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001",
     "PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001",
-    "PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001"
+    "PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001",
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -154,7 +155,8 @@
     "2026-12-31 registration: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001 authorizes only a synthetic M3 test correction. The prior exact-head job 163889979351 showed both MERGED/SPLIT inputs reached the expected related-ref ValueError; the test then failed because list_payloads(object_type=...) was passed a string instead of ObjectType. Correct enum usage and assert unchanged full World payload snapshot plus EvidenceSet, DimensionDefinition, DimensionDerivation and Dependency counts. Production transition() already validates DimensionDefinition type, same owner and existing admission before creating EvidenceSet; no production/admission edit. Earlier test commit e175a5d67be2fc6cc7b7958e58c3e852a7dcf82c predates formal baseline/Task Board registration and is not retroactively accepted; only follow-up commits with this trailer are authorized.",
     "2026-12-31 registration: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001 authorizes workflow-only path-filter follow-up for the existing p11-dimension-related-ref-type-safety workflow. Add baseline.json and the Task Board path to both pull_request and push filters; preserve the existing test/append/workflow paths, Python 3.12 runner, targeted pytest command and concurrency behavior. The original workflow creation commit 99635d9e8cff002d0719884d628d5b64b3849d8b predates formal baseline/Task Board registration and is not retroactively accepted; this task authorizes only its follow-up CI trigger-path correction. New commit requires this task trailer.",
     "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001 is an owner-local, synthetic-only regression verifying that an exact prior Promise self-lineage revision cannot mask a later-confirmed garbage external Observation root after SQLite restart. Existing test and workflow are present; no production change is authorized absent a demonstrated defect. No cloud/cross-account/device sharing and no source-admission expansion.",
-    "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001 owns the independent Python 3.12 Promise garbage-lineage workflow. Its pull_request/push path filters include baseline and Task Board registration, both append records, the standalone regression, and the workflow itself. No production or admission semantics change."
+    "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001 owns the independent Python 3.12 Promise garbage-lineage workflow. Its pull_request/push path filters include baseline and Task Board registration, both append records, the standalone regression, and the workflow itself. No production or admission semantics change.",
+    "2026-12-31 registration: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001 closes the second package-initialization cycle exposed after PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 made cleaning exports lazy. The cycle is cleaning.admission -> query.search -> query package initializer -> eager query.topic_associator -> context.budget_policy -> context package initializer -> context.continuity -> partially initialized cleaning.admission. Keep query.search exports eager; make only AdHocTopicCard and DynamicTopicAssociator lazy with module __getattr__/__dir__, preserve the public __all__ and object identities, add three fresh-process import-order regressions (six total), and extend the existing Python 3.12 workflow path filters. No source-admission, cleaning, lifecycle, account-isolation, or historical shared-Claim semantics change."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -353,6 +355,14 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_CI_WIRING_001.md",
       ".github/workflows/p11-m7-promise-garbage-lineage.yml"
+    ],
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_FOLLOWUP_001.md",
+      "src/aios_core/query/__init__.py",
+      "tests/integration/test_v3_cleaning_package_import_cycle.py",
+      ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
     ]
   }
 }
