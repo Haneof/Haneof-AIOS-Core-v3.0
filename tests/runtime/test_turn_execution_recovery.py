@@ -17,7 +17,7 @@ from aios_core.runtime.background_attempt import (
     BackgroundModelAttemptStore,
     BackgroundModelResponseConflict,
 )
-from aios_core.runtime.turn_execution import TURN_MODEL_ATTEMPT_PROTOCOL
+from aios_core.runtime.turn_execution import TURN_MODEL_ATTEMPT_PROTOCOL, TurnExecutionStore
 from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
@@ -55,6 +55,35 @@ def successful_directive(request_id="cg003-ok"):
         ),
     )
 
+
+
+def test_turn_execution_store_canonicalizes_equivalent_utc_timestamp_spellings(tmp_path):
+    store = SQLiteWorldStore(tmp_path / "canonical-turn-time.sqlite")
+    execution = TurnExecutionStore(store.db_path)
+    identity = {
+        "subject_id": "synthetic-owner",
+        "session_id": "synthetic-canonical-time-session",
+        "turn_index": 1,
+        "user_input": "synthetic canonical timestamp identity",
+        "assistant_id": "synthetic-assistant-output",
+    }
+
+    execution.claim(
+        **identity,
+        occurred_at="2026-09-24T07:00:00.000000Z",
+    )
+    inspected = execution.inspect(
+        **identity,
+        occurred_at="2026-09-24T09:00:00.000000+02:00",
+    )
+    assert inspected.state == "started"
+    assert inspected.recovery_disposition == "safe_to_retry"
+
+    with pytest.raises(TurnInputConflict):
+        execution.inspect(
+            **identity,
+            occurred_at="2026-09-24T07:00:00.000001Z",
+        )
 
 
 def test_cg003_claim_to_attempt_crash_is_repeatably_recoverable(tmp_path, monkeypatch):

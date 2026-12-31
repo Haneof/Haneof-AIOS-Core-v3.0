@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 from pathlib import Path
 import sqlite3
 from typing import Iterator, Literal
 
 from aios_core.contracts.refs import ObjectRef
+from aios_core.contracts.time import canonical_utc_iso
 from aios_core.storage.idempotency import canonical_json_dumps
 
 
@@ -122,8 +124,13 @@ class TurnExecutionStore:
 
     @staticmethod
     def _input_hash(*, user_input: str, occurred_at: str) -> str:
+        try:
+            parsed = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("occurred_at must be a valid timezone-aware ISO-8601 timestamp") from exc
+        canonical_occurred_at = canonical_utc_iso(parsed, "occurred_at")
         return hashlib.sha256(
-            canonical_json_dumps([user_input, occurred_at]).encode()
+            canonical_json_dumps([user_input, canonical_occurred_at]).encode()
         ).hexdigest()
 
     @staticmethod
