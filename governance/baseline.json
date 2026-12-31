@@ -93,7 +93,8 @@
     "PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001",
     "PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001",
     "PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001",
-    "PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001"
+    "PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001",
+    "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -188,7 +189,8 @@
     "2027-01-01 registration: PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001 corrects the synthetic canonical-conversation runtime revision baseline. Capture the baseline after FusedTurnRuntime construction because AI-Self bootstrap may commit during construction; assistant conversation commit advances one revision and subsequent CommunicationExperience write advances one further revision. Retain all existing idempotency and no-duplicate assertions. Test-only; no production, fixture, manifest, source-admission, or workflow changes.",
     "2027-01-01 02:50 user-authorized central registration extension for PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001: preserve the original append unchanged; test-only change replaces the unindexed metadata dimension_key recall query with the DimensionDefinition name '学习能力', which is in the search text whitelist; all receipt, revision, history, World-revision, count, and current-index-revision assertions remain unchanged. Existing p11-dimension-registry workflow covers the test. No production or workflow change, no source-admission expansion, local synthetic fixture only.",
     "2027-01-01 scope reconciliation for M3 durable Dimension proposal replay: explicitly adds only tests/integration/test_v3_dimension_proposal_restart_replay.py to the existing parent proposal-replay append's test scope without rewriting the historical parent or child CI append. Fix only the payload-selection helper to include the EvidenceSet dependent edge and replace the non-indexed metadata.dimension_key query with the indexed DimensionDefinition name. Preserve all replay, object graph, World revision, Candidate revision, indexed revision and duplicate-key no-write assertions. Existing dedicated p11-dimension-proposal-restart-replay workflow reused; no production/workflow/source-admission changes.",
-    "2027-01-01 PM dispatch: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001 is a test-fixture-only correction for `tests/cognition/test_ai_self.py::test_tracker_construction_repairs_a_partially_bootstrapped_ai_world`. The fixture omits `DimensionDefinition.lifecycle`, whose default is Candidate; existing AI-Self bootstrap promotes a built-in keyed Candidate to Active and increments revision, so the test's expected unchanged revision 1 is invalid for that fixture. Set only the seeded existing dimension to `DimensionLifecycle.ACTIVE`, snapshot its payload after commit, and assert exact payload preservation after tracker construction; retain revision and Rapport assertions. No production, workflow, other-test, source-admission, or Candidate migration policy changes. The broader Candidate compatibility policy remains RECONCILE_REQUIRED. Local synthetic SQLite only; account/device isolation unchanged."
+    "2027-01-01 PM dispatch: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001 is a test-fixture-only correction for `tests/cognition/test_ai_self.py::test_tracker_construction_repairs_a_partially_bootstrapped_ai_world`. The fixture omits `DimensionDefinition.lifecycle`, whose default is Candidate; existing AI-Self bootstrap promotes a built-in keyed Candidate to Active and increments revision, so the test's expected unchanged revision 1 is invalid for that fixture. Set only the seeded existing dimension to `DimensionLifecycle.ACTIVE`, snapshot its payload after commit, and assert exact payload preservation after tracker construction; retain revision and Rapport assertions. No production, workflow, other-test, source-admission, or Candidate migration policy changes. The broader Candidate compatibility policy remains RECONCILE_REQUIRED. Local synthetic SQLite only; account/device isolation unchanged.",
+    "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001: register and isolate ActiveRollingWindow overflow staging by (subject_id, session_id, turn_index); restore/upsert/ack are owner-scoped. Migrate legacy rows only when both exact pinned Observation refs prove the same owner and their role/session/turn metadata and values match the staged text; otherwise keep the row in a non-readable pre-owner quarantine. Synthetic same-World/same-session cross-account, same-owner restart/session, and fail-closed legacy tests; token estimator, P14 semantics, source admission, Candidate policy and share packages unchanged."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -484,6 +486,15 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_PARTIAL_BOOTSTRAP_EXISTING_DIMENSION_PRESERVATION_001.md",
       "tests/cognition/test_ai_self.py"
+    ],
+    "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_STAGING_OWNER_ISOLATION_001.md",
+      "src/aios_core/context/active_window.py",
+      "src/aios_core/runtime/turn_runtime.py",
+      "tests/context/test_active_window.py",
+      ".github/workflows/p14-long-context.yml"
     ]
   }
 }

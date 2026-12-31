@@ -68,6 +68,7 @@ class ActiveRollingWindow:
         max_active_turns: int | None = None,
         max_token_budget: int | None = None,
         session_id: str = "default_session",
+        subject_id: str | None = None,
         store: SQLiteWorldStore | None = None,
     ) -> None:
         # Omitted -> policy (which also honours AIOS_BUDGET_* overrides); an
@@ -84,9 +85,14 @@ class ActiveRollingWindow:
         if max_token_budget < 256:
             raise ValueError("max_token_budget must be at least 256")
 
+        owner = subject_id.strip() if isinstance(subject_id, str) else ""
+        if store is not None and not owner:
+            raise ValueError("subject_id is required when ActiveRollingWindow uses a store")
+
         self.max_active_turns = max_active_turns
         self.max_token_budget = max_token_budget
         self.session_id = session_id
+        self.subject_id = owner or None
         self.store = store
         self._active_turns: list[ActiveTurn] = []
         self._pending_extract_turns: list[ActiveTurn] = []
@@ -95,29 +101,228 @@ class ActiveRollingWindow:
             self._ensure_staging_table()
             self._load_persisted_pending()
 
+    @staticmethod
+    def _create_staging_table(conn: Any) -> None:
+        conn.execute(
+            """
+            CREATE TABLE active_window_overflow_staging (
+                subject_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_index INTEGER NOT NULL,
+                user_text TEXT NOT NULL,
+                user_ref_id TEXT NOT NULL,
+                user_ref_rev INTEGER NOT NULL,
+                assistant_text TEXT,
+                assistant_ref_id TEXT,
+                assistant_ref_rev INTEGER,
+                occurred_at TEXT NOT NULL,
+                estimated_tokens INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                staged_at TEXT NOT NULL,
+                PRIMARY KEY (subject_id, session_id, turn_index)
+            )
+            """
+        )
+
+    def _legacy_row_owner(self, row: dict[str, Any]) -> str | None:
+        """Resolve an old staging row only from two exact, matching Observation pins.
+
+        The text check is essential: the legacy conflict clause could replace text
+        without replacing its refs, so ref ownership alone cannot prove the text's
+        owner. Anything incomplete or inconsistent remains quarantined.
+        """
+        if self.store is None:
+            return None
+        try:
+            owners: list[str] = []
+            for role in ("user", "assistant"):
+                object_id = row.get(f"{role}_ref_id")
+                revision = row.get(f"{role}_ref_rev")
+                staged_text = row.get(f"{role}_text")
+                if (
+                    not isinstance(object_id, str)
+                    or not object_id
+                    or type(revision) is not int
+                    or revision < 1
+                    or not isinstance(staged_text, str)
+                ):
+                    return None
+
+                record = self.store.object_revision_record(
+                    object_id,
+                    revision=revision,
+                )
+                if record.get("object_type") != "observation":
+                    return None
+                owner = str(record.get("subject_id") or "").strip()
+                if not owner:
+                    return None
+
+                payload = self.store.get_payload(object_id, revision=revision)
+                metadata = payload.get("metadata")
+                if (
+                    payload.get("object_id") != object_id
+                    or payload.get("object_type") != "observation"
+                    or payload.get("subject_id") != owner
+                    or not isinstance(payload.get("value"), str)
+                    or payload["value"].strip() != staged_text.strip()
+                    or not isinstance(metadata, dict)
+                    or metadata.get("role") != role
+                    or metadata.get("session_id") != row.get("session_id")
+                    or metadata.get("turn_index") != row.get("turn_index")
+                ):
+                    return None
+                owners.append(owner)
+
+            if len(owners) != 2 or owners[0] != owners[1]:
+                return None
+            return owners[0]
+        except Exception:
+            # Missing, pruned, malformed, or otherwise unverifiable pins never
+            # acquire an inferred account owner.
+            return None
+
     def _ensure_staging_table(self) -> None:
         if self.store is None:
             return
+
+        legacy_table = "active_window_overflow_staging_legacy_pre_owner_v1"
+        required_legacy_columns = {
+            "session_id",
+            "turn_index",
+            "user_text",
+            "user_ref_id",
+            "user_ref_rev",
+            "assistant_text",
+            "assistant_ref_id",
+            "assistant_ref_rev",
+            "occurred_at",
+            "estimated_tokens",
+            "status",
+            "staged_at",
+        }
         with self.store._connection() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS active_window_overflow_staging (
-                    session_id TEXT NOT NULL,
-                    turn_index INTEGER NOT NULL,
-                    user_text TEXT NOT NULL,
-                    user_ref_id TEXT NOT NULL,
-                    user_ref_rev INTEGER NOT NULL,
-                    assistant_text TEXT,
-                    assistant_ref_id TEXT,
-                    assistant_ref_rev INTEGER,
-                    occurred_at TEXT NOT NULL,
-                    estimated_tokens INTEGER NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    staged_at TEXT NOT NULL,
-                    PRIMARY KEY (session_id, turn_index)
+            table = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                ("active_window_overflow_staging",),
+            ).fetchone()
+            if table is None:
+                self._create_staging_table(conn)
+                conn.commit()
+                return
+
+            info = conn.execute(
+                "PRAGMA table_info(active_window_overflow_staging)"
+            ).fetchall()
+            columns = {row["name"] for row in info}
+            if "subject_id" in columns:
+                primary_key = [
+                    row["name"]
+                    for row in sorted(info, key=lambda item: item["pk"])
+                    if row["pk"]
+                ]
+                if primary_key != ["subject_id", "session_id", "turn_index"]:
+                    raise RuntimeError(
+                        "active-window staging schema is not owner-scoped; refusing to load it"
+                    )
+                return
+
+            if not required_legacy_columns.issubset(columns):
+                raise RuntimeError(
+                    "legacy active-window staging schema is incomplete; refusing migration"
                 )
-                """
+            legacy_name_exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                (legacy_table,),
+            ).fetchone()
+            if legacy_name_exists is not None:
+                raise RuntimeError(
+                    "legacy active-window quarantine table already exists; refusing migration"
+                )
+            legacy_rows = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT session_id, turn_index, user_text, user_ref_id, user_ref_rev,
+                           assistant_text, assistant_ref_id, assistant_ref_rev,
+                           occurred_at, estimated_tokens, status, staged_at
+                    FROM active_window_overflow_staging
+                    ORDER BY session_id, turn_index
+                    """
+                ).fetchall()
+            ]
+
+        # Resolve owners using exact pinned World revisions before opening the
+        # schema transaction. The subsequent row-snapshot equality check prevents
+        # migration if a legacy writer changed staging during this resolution.
+        owner_by_key = {
+            (row["session_id"], row["turn_index"]): self._legacy_row_owner(row)
+            for row in legacy_rows
+        }
+
+        with self.store._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            info = conn.execute(
+                "PRAGMA table_info(active_window_overflow_staging)"
+            ).fetchall()
+            current_columns = {row["name"] for row in info}
+            if "subject_id" in current_columns:
+                conn.commit()
+                return
+            current_rows = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT session_id, turn_index, user_text, user_ref_id, user_ref_rev,
+                           assistant_text, assistant_ref_id, assistant_ref_rev,
+                           occurred_at, estimated_tokens, status, staged_at
+                    FROM active_window_overflow_staging
+                    ORDER BY session_id, turn_index
+                    """
+                ).fetchall()
+            ]
+            if current_rows != legacy_rows:
+                conn.rollback()
+                raise RuntimeError(
+                    "legacy active-window staging changed during owner resolution; refusing migration"
+                )
+
+            conn.execute(
+                "ALTER TABLE active_window_overflow_staging "
+                f"RENAME TO {legacy_table}"
             )
+            self._create_staging_table(conn)
+            for row in legacy_rows:
+                owner = owner_by_key.get((row["session_id"], row["turn_index"]))
+                if not owner:
+                    # The pre-owner row remains only in the legacy quarantine
+                    # table and is never restored to any account.
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO active_window_overflow_staging (
+                        subject_id, session_id, turn_index, user_text,
+                        user_ref_id, user_ref_rev, assistant_text,
+                        assistant_ref_id, assistant_ref_rev, occurred_at,
+                        estimated_tokens, status, staged_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        owner,
+                        row["session_id"],
+                        row["turn_index"],
+                        row["user_text"],
+                        row["user_ref_id"],
+                        row["user_ref_rev"],
+                        row["assistant_text"],
+                        row["assistant_ref_id"],
+                        row["assistant_ref_rev"],
+                        row["occurred_at"],
+                        row["estimated_tokens"],
+                        row["status"],
+                        row["staged_at"],
+                    ),
+                )
             conn.commit()
 
     def _load_persisted_pending(self) -> None:
@@ -130,10 +335,10 @@ class ActiveRollingWindow:
                        assistant_text, assistant_ref_id, assistant_ref_rev,
                        occurred_at, estimated_tokens
                 FROM active_window_overflow_staging
-                WHERE session_id = ? AND status = 'pending'
+                WHERE subject_id = ? AND session_id = ? AND status = 'pending'
                 ORDER BY turn_index ASC
                 """,
-                (self.session_id,),
+                (self.subject_id, self.session_id),
             )
             for row in cur.fetchall():
                 user_ref = ObjectRef(object_id=row["user_ref_id"], revision=row["user_ref_rev"])
@@ -161,17 +366,19 @@ class ActiveRollingWindow:
             conn.execute(
                 """
                 INSERT INTO active_window_overflow_staging (
-                    session_id, turn_index, user_text, user_ref_id, user_ref_rev,
-                    assistant_text, assistant_ref_id, assistant_ref_rev,
-                    occurred_at, estimated_tokens, status, staged_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-                ON CONFLICT(session_id, turn_index) DO UPDATE SET
+                    subject_id, session_id, turn_index, user_text,
+                    user_ref_id, user_ref_rev, assistant_text,
+                    assistant_ref_id, assistant_ref_rev, occurred_at,
+                    estimated_tokens, status, staged_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                ON CONFLICT(subject_id, session_id, turn_index) DO UPDATE SET
                     user_text = excluded.user_text,
                     assistant_text = excluded.assistant_text,
                     status = 'pending',
                     staged_at = excluded.staged_at
                 """,
                 (
+                    self.subject_id,
                     self.session_id,
                     turn.turn_index,
                     turn.user_text,
@@ -259,8 +466,9 @@ class ActiveRollingWindow:
             with self.store._connection() as conn:
                 for idx in ack_set:
                     conn.execute(
-                        "UPDATE active_window_overflow_staging SET status = 'extracted' WHERE session_id = ? AND turn_index = ?",
-                        (self.session_id, idx),
+                        "UPDATE active_window_overflow_staging SET status = 'extracted' "
+                        "WHERE subject_id = ? AND session_id = ? AND turn_index = ?",
+                        (self.subject_id, self.session_id, idx),
                     )
                 conn.commit()
         return original_count - len(self._pending_extract_turns)

@@ -6031,6 +6031,7 @@ class FusedTurnRuntime:
             # resolves them from the shared policy (AIOS_BUDGET_* honoured).
             ActiveRollingWindow(
                 session_id=session,
+                subject_id=self.subject_id,
                 store=self.store,
             ),
         )

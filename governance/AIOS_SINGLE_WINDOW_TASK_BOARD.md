@@ -3485,3 +3485,32 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Pre-change head:** `ce4c36d1c849e2b1fa6df7ed0521477097d7722e`; target test blob `94cc7609b00b2d48157a2c28c667b92cd9995913`.
 
 Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
+
+
+## 2027-01-01 — PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001 — ActiveRollingWindow staging account isolation
+
+- **Status:** REGISTERED / IMPLEMENTED IN THIS BATCH / TEST NOT YET EXECUTED / CI NOT YET VERIFIED.
+- **Root cause verified at pre-change head `5ce7de307304684b75b5eccfbbff203ac6efec3b`:** staging keyed only by `(session_id, turn_index)`; load, conflict and ack were session-only; runtime construction omitted the fixed runtime subject. With a shared World SQLite file and equal session/turn IDs, one account could read, overwrite, or acknowledge another account's staged text.
+- **Exact scope:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_STAGING_OWNER_ISOLATION_001.md`, `src/aios_core/context/active_window.py`, `src/aios_core/runtime/turn_runtime.py`, `tests/context/test_active_window.py`, `.github/workflows/p14-long-context.yml`.
+- **Implementation:** owner is mandatory for store-backed windows; schema primary key is `(subject_id, session_id, turn_index)`; restore/upsert/ack are owner-scoped; FusedTurnRuntime passes its fixed `self.subject_id`.
+- **Legacy migration:** transactionally rebuild the pre-owner table. Migrate only when exact pinned user and assistant Observation revisions both exist, are Observation type, have the same nonblank owner, match expected role/session/turn metadata, and the payload values equal the staged text. The value comparison is required because the previous conflict clause could update text but leave stale refs. Every unverified row remains in `active_window_overflow_staging_legacy_pre_owner_v1` and is not loaded by any account.
+- **Targeted tests added:** store-backed owner required; shared DB + same session/turn across two accounts proves independent rows, restart reads and ack status; same-owner distinct session recovery; valid pinned-ref legacy migration; mixed-owner refs, stale-ref/overwritten-text, and missing-assistant legacy rows stay quarantined.
+- **Workflow:** reuse `.github/workflows/p14-long-context.yml`; add `tests/context/test_active_window.py` to push/PR path filters and pytest command. No new workflow.
+- C14 guard 与 C14 dimension：不改 C14 fixture/guard、dimension contract、相关 source-admission 或 C14 语义。
+- M5 两项 HOLD：不改 Summary scheduler、publication/lease、provenance、multi-dimension Summary、backlog 或恢复代码。
+- direct-inspect：`turn_runtime.py` 仅在 ActiveRollingWindow 构造处注入 `self.subject_id`；不改 `_inspect_world_object`、inspect 授权/过滤或 direct-inspect 语义。
+- 旧 sibling repair：不改 sibling repair 文件、测试或 provenance。
+- M6 tuple：不改 tuple 结构、key、历史 tuple append 或 recall。
+- 旧 M7 两个 cross-user append：不执行、不改写、不复用；本任务是独立的本地 staging owner key。
+- 内置 Candidate 迁移政策：不改 DimensionLifecycle / Candidate→Active 行为。
+- M6 CurvePoint recall：不改 CurvePoint、dimension curve 或相关 recall/filter。
+- P14 阶段/会话 Summary lifecycle：不改 Continuity/Summary lifecycle、stage/session 状态转换。
+- P14 时间区间三项：不改时间范围解析、cutoff、历史窗口或时间语义。
+- P14 token-pressure 两项：不改 `continuity.py`、`tokenization.py`、ContextController 或 provider token 预算。
+- ActiveWindow token estimation 三项语义搁置：与本任务同属 `active_window.py`，但仅变更 owner 字段/SQL/迁移；`_estimate_tokens`、1500 token budget、6-turn bound、eviction 顺序及单轮超预算保留行为不变。
+- Share package 与旧 shared append：永不执行；本批只新增 staging-owner 专项记录，不载入任何 share payload。
+- **Baseline delta:** task IDs 90→91; notes 64→65; task scopes 48→49. Existing values and entries remain unchanged, including `pinned_sha`, `allowed_paths`, `protected_paths`, and `secret_allowlist`.
+- **Required trailer:** `Authorized-Task: PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001`.
+- **Acceptance:** named tests plus exact-head P14 workflow terminal SUCCESS and independent cross-account/owner verification. Until then NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main write, merge, force push, PR body/metadata update, comment, reviewer request, paid service, credentials, personal data, source-admission expansion, or baseline existing-row edits.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_STAGING_OWNER_ISOLATION_001.md`.
