@@ -3439,3 +3439,17 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 - **Required trailer:** `Authorized-Task: PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001` on the implementation commit.
 - **Guardrails:** PR remains Open·Draft·unmerged; no main/base writes, force push, merge, PR metadata/body changes, public comments, reviewers, credentials, or paid services.
 
+
+
+## 2027-01-01 — PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001 — M3 transition replay after SQLite restart
+
+- **Status:** CENTRALLY REGISTERED / TEST-ONLY QUERY CORRECTION AUTHORIZED / NOT TESTED / NOT VERIFIED.
+- **Original task record:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M3_DIMENSION_TRANSITION_EXACT_REPLAY_AFTER_RESTART_001.md`; preserved byte-for-byte. The 2027-01-01 02:50 user instruction separately authorizes only append-only central registration in baseline and this Task Board; it does not expand implementation scope beyond the original test file.
+- **Exact-head failure:** head `4e5306e6b0c3fd0679190437d65d82206c6ac495`; `p11-dimension-registry` run `53015995690`, job `164157202568`; `test_dimension_transition_exact_replay_recovers_after_sqlite_restart` failed at line 940 because a search for the non-indexed metadata-only `dimension_key` returned zero hits.
+- **Minimal correction:** change only the query literal at `tests/integration/test_v3_dimension_registry.py:936` to the DimensionDefinition name `学习能力`, which is included in the `dimension_definition` search text allowlist. Keep the current-revision-only assertions and all other assertions unchanged.
+- **Exact registered paths:** `governance/baseline.json`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M3_DIMENSION_TRANSITION_EXACT_REPLAY_AFTER_RESTART_001.md`, `tests/integration/test_v3_dimension_registry.py`.
+- **Workflow:** existing `.github/workflows/p11-dimension-registry.yml` covers the target test; no workflow change.
+- **Architecture / safety:** local SQLite and synthetic fixtures only; no account/device sharing, no source-admission changes, no production changes, no credentials or paid services.
+- **Acceptance:** the named restart-replay regression and `p11-dimension-registry` must execute on the final exact PR head and reach terminal SUCCESS. Until then NOT TESTED / NOT VERIFIED; this does not change M1–M7 acceptance.
+- **Required trailer:** `Authorized-Task: PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001` on the implementation commit.
+- **Guardrails:** PR #463 remains Open·Draft·unmerged; no main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, baseline existing-row change, `pinned_sha`, `allowed_paths`, `protected_paths`, or `secret_allowlist` change.
