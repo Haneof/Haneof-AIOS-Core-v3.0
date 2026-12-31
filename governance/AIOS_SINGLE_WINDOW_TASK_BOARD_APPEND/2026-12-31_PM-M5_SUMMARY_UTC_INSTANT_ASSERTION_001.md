@@ -2,12 +2,12 @@
 
 - Date: 2026-12-31
 - Workstream: M5 — multi-dimension Summary search exact-time assertion
-- Status: REGISTERED / IMPLEMENTATION PENDING / NOT TESTED / NOT VERIFIED
+- Status: IMPLEMENTED / TEST NOT RUN / NOT VERIFIED
 - Related PR: #463
 - Base head at registration: `5a28bd577668f4fbb5fee6ecbc8d58ac8c5be163`
 - Root cause evidence: exact-head check `multi-dimension-summary-search-precision` failed in `tests/integration/test_v3_summary_multi_dimension_search_precision.py::test_multi_dimension_summary_search_returns_exact_revision_after_restart`. The assertion expected `2022-01-01T00:00:00+00:00` from `WINDOW_START.isoformat()`, while the durable Summary payload returned `2022-01-01T00:00:00Z`. These are equivalent UTC instants, so the test incorrectly equates serialization spelling with timestamp identity.
 - Contract: timestamps remain timezone-aware; comparison must normalize to UTC and preserve exact instant precision. Do not change the production serializer or the TemporalExtent/UTC contract to satisfy a string-only test.
-- Authorized implementation: add a test-local parser for UTC timestamp strings; parse both `Z` and `+00:00` into aware UTC datetimes; compare Summary `start` and `end` to `WINDOW_START` and `WINDOW_END` respectively. Exact end microseconds remain part of the assertion.
+- Implemented test-only diff: added `_utc_instant_from_serialized()` to parse `Z` and `+00:00` into timezone-aware zero-offset UTC datetimes; changed both Summary `start` and `end` assertions to compare exact UTC instants against `WINDOW_START` and `WINDOW_END`. Exact end microseconds remain part of the assertion. No production file changed.
 - Exact scope:
   - `governance/baseline.json` — append only task_id, one note and one task_scopes entry.
   - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` — append this task section only.

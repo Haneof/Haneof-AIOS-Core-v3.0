@@ -3252,7 +3252,7 @@ Next READY task: C15-RCC-PREFLIGHT-001 — new window only; this window must not
 
 ## 2026-12-31 — PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001
 
-- **Status:** REGISTERED / IMPLEMENTATION PENDING / NOT TESTED / NOT VERIFIED.
+- **Status:** IMPLEMENTED / TEST NOT RUN / NOT VERIFIED.
 - **Root cause:** eager `cleaning.__init__` re-exports load `cleaning.pipeline` when another module imports `cleaning.admission`; the pipeline imports `revision.service` while that module is still initializing. Exact failure appears in `event-transition-exact-replay-restart` during pytest collection.
 - **Authorized change:** replace eager package exports with lazy exports while preserving the existing public names and module locations. No changes to cleaning/retraction/admission semantics.
 - **Regression:** add `tests/integration/test_v3_cleaning_package_import_cycle.py` using fresh subprocesses for Event/Revision/Cleaning import orders and verify all legacy package exports.

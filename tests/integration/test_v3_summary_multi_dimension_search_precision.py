@@ -75,6 +75,15 @@ def _fresh_scheduler(db_path, handler):
     )
     return store, index, scheduler
 
+def _utc_instant_from_serialized(value):
+    """Compare durable Z/+00:00 spellings by their exact aware UTC instant."""
+    assert isinstance(value, str)
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(normalized)
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == UTC.utcoffset(parsed)
+    return parsed.astimezone(UTC)
+
 
 def test_multi_dimension_summary_search_returns_exact_revision_after_restart(tmp_path):
     db_path = tmp_path / "multi-dimension-summary-search-precision.sqlite"
@@ -118,8 +127,8 @@ def test_multi_dimension_summary_search_returns_exact_revision_after_restart(tmp
         assert expected["summary_status"] == "current"
         assert expected["subject_id"] == "user_1"
         assert expected["metadata"]["dimension"] == dimension
-        assert expected["summary_time"]["start"] == WINDOW_START.isoformat()
-        assert expected["summary_time"]["end"] == WINDOW_END.isoformat()
+        assert _utc_instant_from_serialized(expected["summary_time"]["start"]) == WINDOW_START
+        assert _utc_instant_from_serialized(expected["summary_time"]["end"]) == WINDOW_END
         assert expected["content"] == CONTENT_BY_DIMENSION[dimension]
         assert expected["source_refs"] == [{
             "object_id": OBSERVATION_BY_DIMENSION[dimension],
