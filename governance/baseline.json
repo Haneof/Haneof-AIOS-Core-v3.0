@@ -97,7 +97,8 @@
     "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001",
     "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001",
     "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001",
-    "PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001"
+    "PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001",
+    "PM-M4-SAME-KEY-OWNER-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -196,7 +197,8 @@
     "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001: register and isolate ActiveRollingWindow overflow staging by (subject_id, session_id, turn_index); restore/upsert/ack are owner-scoped. Migrate legacy rows only when both exact pinned Observation refs prove the same owner and their role/session/turn metadata and values match the staged text; otherwise keep the row in a non-readable pre-owner quarantine. Synthetic same-World/same-session cross-account, same-owner restart/session, and fail-closed legacy tests; token estimator, P14 semantics, source admission, Candidate policy and share packages unchanged.",
     "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001: align ActiveRollingWindow raw user/assistant text estimates with count_text_tokens (CJK 0.7 / other 0.25, ceil); add CJK/ASCII/mixed/oversized-turn regressions and separate-local-database same-session isolation. Keep 6 turns, 1500 budget, oldest-first eviction, current oversized-single-turn preservation, text-only accounting, existing same-owner different-session test, staging ownership and source admission unchanged. Two semantics remain RECONCILE_REQUIRED: oversized single turn hard-cap policy; serialized metadata inclusion.",
     "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001: align the four empty model_attempts assertions in tests/integration/test_v3_fused_turn_runtime.py with the tuple contract (TurnExecutionInspection.model_attempts and BackgroundModelAttemptStore.list_for_work return tuples). Change only those expected empty values from [] to (); retain all other assertions, including list-valued model_calls. Test-only; no production code, recovery protocol, source admission, or workflow changes. Reuse fused-turn-runtime.yml for exact-head targeted CI.",
-    "2027-01-01 PM dispatch: PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001 aligns the fused-turn cross-account AI Self Calibration read regression with the local-device/account-isolation ruling. In tests/integration/test_v3_fused_turn_runtime.py::test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users, preserve the existing User Claim non-visibility assertion and also require calibration_id to be absent from read_object_ids. Add only the exact five-path task scope and a dedicated path-filtered, contents-read-only workflow that runs this test alone. Test-only behavior assertion; no production code or source-admission changes. Acceptance remains NOT VERIFIED until the target test and exact-head workflow reach terminal SUCCESS."
+    "2027-01-01 PM dispatch: PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001 aligns the fused-turn cross-account AI Self Calibration read regression with the local-device/account-isolation ruling. In tests/integration/test_v3_fused_turn_runtime.py::test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users, preserve the existing User Claim non-visibility assertion and also require calibration_id to be absent from read_object_ids. Add only the exact five-path task scope and a dedicated path-filtered, contents-read-only workflow that runs this test alone. Test-only behavior assertion; no production code or source-admission changes. Acceptance remains NOT VERIFIED until the target test and exact-head workflow reach terminal SUCCESS.",
+    "PM-M4-SAME-KEY-OWNER-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001: align three same-key owner DimensionDefinition source_refs expectations with SourceRef serialization by including source_locator: None. Test-only: namespace restart payload_a/payload_b and dependency restart definition only. Preserve owner, revision, EvidenceSet/Derivation/Dependency closure, restart and cross-owner isolation assertions. Reuse both existing dedicated p11-m4 workflows; no production/source-admission/workflow changes."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -521,6 +523,13 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_FUSED_TURN_ACCOUNT_LOCAL_CALIBRATION_READ_ALIGNMENT_001.md",
       "tests/integration/test_v3_fused_turn_runtime.py",
       ".github/workflows/p11-m7-fused-turn-account-local-calibration-read-alignment.yml"
+    ],
+    "PM-M4-SAME-KEY-OWNER-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_SAME_KEY_OWNER_SOURCE_REF_NULL_LOCATOR_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_same_key_owner_namespace_restart.py",
+      "tests/integration/test_v3_dimension_same_key_owner_namespace_dependency_restart.py"
     ]
   }
 }

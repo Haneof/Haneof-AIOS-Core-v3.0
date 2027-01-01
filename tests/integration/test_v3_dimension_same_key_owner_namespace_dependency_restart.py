@@ -135,7 +135,7 @@ def test_same_key_owner_provenance_and_dependency_closure_survive_lifecycle_rest
         assert definition["subject_id"] == owner
         assert evidence["subject_id"] == owner
         assert derivation["subject_id"] == owner
-        assert definition["source_refs"] == [{"object_id": source.object_id, "revision": 1}]
+        assert definition["source_refs"] == [{"object_id": source.object_id, "revision": 1, "source_locator": None}]
         assert evidence["member_refs"] == [{"object_id": source.object_id, "revision": 1}]
         assert derivation["input_refs"] == [{"object_id": source.object_id, "revision": 1}]
         closure = _assert_dependency_closure(

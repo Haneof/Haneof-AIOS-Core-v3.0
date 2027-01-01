@@ -99,8 +99,8 @@ def test_same_dimension_key_is_owner_namespaced_and_lifecycle_isolated_after_res
     payload_b = store.get_payload(proposal_b.dimension_id)
     assert payload_a["subject_id"] == "user_a"
     assert payload_b["subject_id"] == "user_b"
-    assert payload_a["source_refs"] == [{"object_id": evidence_a.object_id, "revision": 1}]
-    assert payload_b["source_refs"] == [{"object_id": evidence_b.object_id, "revision": 1}]
+    assert payload_a["source_refs"] == [{"object_id": evidence_a.object_id, "revision": 1, "source_locator": None}]
+    assert payload_b["source_refs"] == [{"object_id": evidence_b.object_id, "revision": 1, "source_locator": None}]
 
     evidence_set_a = store.get_payload(proposal_a.evidence_set_id)
     evidence_set_b = store.get_payload(proposal_b.evidence_set_id)
