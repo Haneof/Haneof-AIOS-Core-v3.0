@@ -3831,3 +3831,16 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** the target test must execute on the final exact PR head and relevant exact-head CI must reach terminal SUCCESS; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED. A terminal overall CI with failures is not a pass.
 - **Guardrails:** synthetic owner fixture only; preserve per-account and per-device isolation and no source-admission expansion. #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, credentials, or paid services.
 - **Required trailer:** `Authorized-Task: PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001`.
+
+## 2027-01-02 — PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001 — M7 legacy AI-world account isolation test alignment
+
+- **Status:** REGISTERED / TEST-ONLY ALIGNMENT / NOT TESTED / NOT VERIFIED.
+- **Parent task:** `PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001`. The parent task's exact scope does not include this legacy integration test; this child registration authorizes only the additional test file.
+- **Exact-head evidence:** PR #463 head `7d104b5f78df55ebac145dbd0e48ac58dcfc6622`; target blob `cfe00e5a58cb36a275492b67beb0b048e9c635b2`; `core-headless` run `53165851505` / job `164636591397` exposes the old cross-account read/revise expectations; dedicated cross-user restart run `53165849294` / job `164636584614` succeeded.
+- **Exact test-only alignment:** B cannot see or revise A's owner-marked SELF/CALIBRATION Claims; B sees its own SELF/CALIBRATION Claims; rejected B revision leaves A at revision 1; A can still revise its own Claim to revision 2. Core-context assertions verify A's and B's owner-local SELF Claims independently.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_WORLD_LEGACY_ACCOUNT_ISOLATION_TEST_ALIGNMENT_001.md`; and `tests/integration/test_v3_ai_world.py` only. No production, admission, workflow, runtime, helper, or unrelated test changes.
+- **Baseline append:** task_id 114→115, notes 88→89, task_scopes 72→73. Append one new entry to each; preserve every existing entry, `pinned_sha`, `allowed_paths`, `protected_paths`, and the existing `secret_allowlist` exception exactly.
+- **Workflow:** reuse existing `.github/workflows/p16-convergence-gate.yml`; its PR path filter includes `tests/**` and its full-core-regression job runs `pytest -q`. No workflow modification.
+- **Acceptance:** target tests execute and pass; relevant exact-head CI is terminal SUCCESS; 二狗 independently verifies. Until then NOT VERIFIED. CI terminal with failures or skipped target tests is not acceptance.
+- **Guardrails:** account/device-local only; no source-admission expansion, no cloud sharing, no credentials, personal data, paid services, main write, force push, merge, PR metadata/body update, public comment, reviewer request, or HOLD changes. J remains HOLD; existing fail-closed reconciliations remain unchanged.
+- **Required trailer:** `Authorized-Task: PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001`.
