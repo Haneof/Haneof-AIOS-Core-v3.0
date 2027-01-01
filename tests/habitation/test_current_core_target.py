@@ -89,6 +89,69 @@ def test_current_core_target_ingests_visible_life_into_private_world(tmp_path):
     )
 
 
+def test_silent_account_worlds_are_private_and_reject_existing_path(tmp_path):
+    device_root = tmp_path / "synthetic-device"
+    account_a = CurrentCoreHabitationTarget(
+        model_id="model-account-a",
+        subject_id="synthetic-account-a",
+        db_path=device_root / "account-a" / "world.sqlite",
+        model_handler=_silent_model,
+    )
+    account_b = CurrentCoreHabitationTarget(
+        model_id="model-account-b",
+        subject_id="synthetic-account-b",
+        db_path=device_root / "account-b" / "world.sqlite",
+        model_handler=_silent_model,
+    )
+    assert account_a.isolation_key != account_b.isolation_key
+
+    account_a.advance_to(NOW)
+    account_b.advance_to(NOW)
+    delivered = account_a.handle_event(
+        LifeEvent(
+            event_id="account-a-only-chat",
+            occurred_at=NOW,
+            channel="conversation",
+            payload="备用钥匙平时放在玄关抽屉。",
+            metadata={"session": "account-a-session"},
+        ).resident_view()
+    )
+
+    assert delivered["silenced"] is True
+    assert delivered["response"] is None
+    snapshot_a = account_a.audit_snapshot()
+    snapshot_b = account_b.audit_snapshot()
+    account_a_observations = [
+        item for item in snapshot_a["objects"]
+        if item["object_type"] == ObjectType.OBSERVATION.value
+    ]
+    account_b_observations = [
+        item for item in snapshot_b["objects"]
+        if item["object_type"] == ObjectType.OBSERVATION.value
+    ]
+    assert len(account_a_observations) == 1
+    user_observation = account_a_observations[0]
+    assert user_observation["subject_id"] == "synthetic-account-a"
+    assert user_observation.get("metadata", {}).get("role") == "user"
+    assert account_b_observations == []
+    assert user_observation["object_id"] not in {
+        item["object_id"] for item in snapshot_b["objects"]
+    }
+    with pytest.raises(StoreError):
+        account_b.store.get_payload(
+            user_observation["object_id"],
+            revision=user_observation["revision"],
+        )
+
+    with pytest.raises(ValueError, match="fresh private world"):
+        CurrentCoreHabitationTarget(
+            model_id="model-account-a-reopened",
+            subject_id="synthetic-account-a",
+            db_path=account_a.db_path,
+            model_handler=_silent_model,
+        )
+
+
 def test_current_core_targets_are_real_world_isolated(tmp_path):
     scenario = HabitationScenario(
         scenario_id="isolation",
