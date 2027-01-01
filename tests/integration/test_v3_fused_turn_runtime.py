@@ -1127,14 +1127,12 @@ def test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users(
         read = history[-1]
         assert read.name == "read_ai_world"
         assert read.ok is True
-        assert user_claim_id not in {item["object_id"] for item in read.data}
-        shared_calibration = next(
-            item for item in read.data if item["object_id"] == calibration_id
+        read_object_ids = {item["object_id"] for item in read.data}
+        assert user_claim_id not in read_object_ids
+        assert calibration_id not in read_object_ids
+        return ModelDirective(
+            response="User B 无法读取 User A 的 User Claim 或 AI Self Calibration。"
         )
-        assert shared_calibration["revision"] == 3
-        assert shared_calibration["subject_id"] == AI_SELF_SUBJECT_ID
-        assert "更完整详细" in shared_calibration["statement"]
-        return ModelDirective(response="User B 只读到了共享的 AI Self Calibration。")
 
     runtime_b = FusedTurnRuntime(
         store=store,

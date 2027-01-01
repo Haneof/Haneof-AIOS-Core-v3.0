@@ -1,0 +1,39 @@
+name: p11-m7-fused-turn-account-local-calibration-read-alignment
+
+on:
+  push:
+    paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_FUSED_TURN_ACCOUNT_LOCAL_CALIBRATION_READ_ALIGNMENT_001.md"
+      - "tests/integration/test_v3_fused_turn_runtime.py"
+      - ".github/workflows/p11-m7-fused-turn-account-local-calibration-read-alignment.yml"
+  pull_request:
+    paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_FUSED_TURN_ACCOUNT_LOCAL_CALIBRATION_READ_ALIGNMENT_001.md"
+      - "tests/integration/test_v3_fused_turn_runtime.py"
+      - ".github/workflows/p11-m7-fused-turn-account-local-calibration-read-alignment.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  account-local-calibration-read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify cross-account AI Self Calibration read isolation
+        run: >-
+          pytest -q
+          tests/integration/test_v3_fused_turn_runtime.py::test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users

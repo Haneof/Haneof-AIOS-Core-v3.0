@@ -3542,3 +3542,16 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Baseline append:** task IDs 92→93; notes 66→67; task scopes 50→51. Existing entries and policy fields remain unchanged, including `pinned_sha`, `allowed_paths`, `protected_paths`, and `secret_allowlist`.
 - **Required trailer:** `Authorized-Task: PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001`.
 - **Explicit non-scope:** P14 five existing failures, M1–M7 unrelated PARTIAL items, all pending-extraction semantic holds, share packages / old shared append, provider authorization, Connector target boundaries, Skill promotion gates, Specialist sharing semantics, and all other RECONCILE_REQUIRED items remain fail-closed and untouched.
+
+## 2027-01-01 — PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001 M7 — FusedTurn 跨账号 AI Self Calibration 读取隔离对齐
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION IMPLEMENTED / TEST NOT RUN / NOT VERIFIED.
+- **Contract:** align the cross-account `read_ai_world` integration regression with the local-device/account-isolation ruling. Preserve the User Claim isolation assertion and require both User A's `user_claim_id` and `calibration_id` to be absent from User B's `read_object_ids`.
+- **Target:** `tests/integration/test_v3_fused_turn_runtime.py::test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users`. Remove only the contradictory expectation that User B can read User A's AI Self Calibration; no production changes.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_FUSED_TURN_ACCOUNT_LOCAL_CALIBRATION_READ_ALIGNMENT_001.md`.
+- **Workflow:** `.github/workflows/p11-m7-fused-turn-account-local-calibration-read-alignment.yml` listens only to the five exact scoped paths, grants `contents: read`, cancels superseded runs, and runs only the target test.
+- **Baseline delta:** append one Task ID, one note and one task_scope only (93/67/51 → 94/68/52); preserve every prior entry, `pinned_sha`, `allowed_paths`, `protected_paths` and `secret_allowlist`.
+- **Acceptance:** target test and dedicated exact-head workflow must both reach terminal SUCCESS; until then NOT VERIFIED.
+- **Architecture:** local-device only; accounts and devices remain independent; no cloud or cross-account/device experience/calibration sharing; no source-admission expansion.
+- **Guardrails:** #463 remains Open·Draft·unmerged; no main writes, force push, merge, PR body/metadata changes, public comments, reviewer requests, real credentials/data or paid services.
+- **Required trailer:** `Authorized-Task: PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001`.
