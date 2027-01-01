@@ -117,7 +117,8 @@ def test_historical_transition_exact_replay_after_later_advancement_is_write_fre
     changed_request = request_r1.model_copy(
         update={"reason": "synthetic_test_only altered historical replay"}
     )
-    from aios_core.contracts.errors import ErrorCode, StoreError
+    from aios_core.contracts.enums import ErrorCode
+    from aios_core.storage.sqlite_store import StoreError
 
     try:
         service.transition(changed_request, changed_at=changed_at_r1)
