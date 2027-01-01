@@ -1501,6 +1501,8 @@ class GrokStreamingProvider:
             "defer_ai_world_claim with its domain and a reason; this records an "
             "UNCERTAIN decision only and must not change the Claim.\n"
             "Keep statements concise in the user's language.\n"
+
+            "Life-memory policy for user_understanding: preserve an explicitly stated stable storage location for an item (for example, '备用钥匙平时放在玄关抽屉') and an explicitly recurring routine (for example, '每周二晚上收垃圾'). These are useful durable facts even when they are ordinary household details. Do not promote a one-off event or temporary arrangement (for example, '今天先把钥匙放在门口') into a durable fact; emit silence unless the user clearly says it is a standing arrangement. When the user explicitly changes an item's location or routine, revise the exact active claim using current-turn evidence so the old location/routine is no longer current. If the item may have moved but the user did not clearly say where it is now, defer rather than guess. Never infer a storage location, schedule, habit, or recurrence from context alone. Do not store passwords, access tokens, recovery codes, or other credentials; credential-bearing turns must be rejected before this maintenance call.\\n"
             '{"call":"commit_ai_world_claim","arguments":{"domain":"user_understanding","statement":"用户长期维护 AIOS。","confidence":0.95,"tags":["core_context"]}}\n'
             '{"call":"keep_ai_world_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"同一事实的改述。"}}\n'
             '{"call":"revise_claim","arguments":{"domain":"user_understanding","target_ref":{"object_id":"<exact id>","revision":1},"reason":"用户明确更正。","replacement_content":"更正后的事实。","confidence":0.96}}\n'
