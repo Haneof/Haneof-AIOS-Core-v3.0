@@ -80,7 +80,9 @@ def test_current_core_target_ingests_visible_life_into_private_world(tmp_path):
 
     snapshot = run.final_snapshot
     assert snapshot["world_revision"] > 0
-    # One user Observation plus one calendar Observation; the model is silent,\n    # so no assistant transcript Observation is expected.\n    assert snapshot["object_counts"]["observation"] == 2
+    # One user Observation plus one calendar Observation; the model is silent,
+    # so no assistant transcript Observation is expected.
+    assert snapshot["object_counts"]["observation"] == 2
     assert all(
         item["subject_id"] == "synthetic-user-1"
         for item in snapshot["objects"]
