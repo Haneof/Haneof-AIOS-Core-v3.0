@@ -3857,4 +3857,18 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Workflow:** reuse p16-convergence-gate.yml, already covering tests/** and pytest -q. No workflow change.
 - **Acceptance:** full target module plus relevant exact-head CI terminal SUCCESS and 二狗 independent verification. Until then NOT TESTED / NOT VERIFIED; no PASS claim.
 - **Required trailer:** Authorized-Task: PM-M7-LEGACY-AI-WORLD-SUPPORT-EVIDENCE-ASSERTION-ALIGNMENT-001
+## 2027-01-02 — PM-M4-REJECTED-TERMINAL-ERROR-PRECEDENCE-ASSERTION-ALIGNMENT-001 — M4 rejected-terminal error-precedence assertion alignment
 
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Workstream:** M4 — rejected terminal lifecycle durability and scheduler exclusion after restart.
+- **Parent/history boundary:** the existing 2026-12-30 rejected-terminal restart/scheduler append remains unchanged; this is a separate central registration for the single stale exception-message assertion. No historical append backfill or rewrite.
+- **Exact-head evidence:** PR #463 head `0b573777dff07c899a5581edb9fac182eb8fc352`; dedicated workflow run `53175297141`, job `164666431478`; target test blob `8d5b70bccb45f98d8f4a66a5fee9ab99684eb266`. At line 85, the run reports actual `ValueError: dimension transition target rejected by source admission policy`, while the stale regex expected `illegal dimension lifecycle transition`.
+- **Error-order finding:** `registry.py` applies the source-admission check at lines 654–656 before the lifecycle matrix at lines 661–665. The observed earlier error is therefore source admission. This alignment does not claim that the lifecycle-matrix rejection branch was independently exercised.
+- **Exact change:** change only the expected regex in the existing `pytest.raises(ValueError, match=...)` at line 85 to `dimension transition target rejected by source admission policy`.
+- **Preservation:** retain the REJECTED revision 2 → TRIAL attempt, no-World-write and persisted revision/lifecycle assertions, restart reconstruction and history checks, terminal/current filtering, scheduler exclusion, empty jobs/commits and zero handler calls. All other assertions remain unchanged.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_REJECTED_TERMINAL_ERROR_PRECEDENCE_ASSERTION_ALIGNMENT_001.md`; and `tests/integration/test_v3_dimension_rejected_terminal_restart_scheduler_isolation.py` only. No production, admission, helper, workflow or unrelated test edits.
+- **Baseline append:** task_id 116→117, notes 90→91, task_scopes 74→75. Append one ID, one note and one scope entry; preserve all earlier rows and `pinned_sha`, `allowed_paths`, `protected_paths` and the existing `secret_allowlist` exactly.
+- **Workflow:** reuse existing `.github/workflows/p11-m4-dimension-rejected-terminal-restart-scheduler-isolation.yml`; its PR path filter includes the target test and executes this module. No workflow change.
+- **Acceptance:** target test and dedicated workflow must execute and reach terminal SUCCESS on the final exact head; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED. Overall CI terminal with unrelated failures is not a PASS.
+- **Guardrails:** synthetic test only; no source-admission expansion; no Merge/Split visibility work; no changes to other HOLDs; #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body edits, public comments, reviewer requests, credentials, personal data or paid services.
+- **Required trailer:** `Authorized-Task: PM-M4-REJECTED-TERMINAL-ERROR-PRECEDENCE-ASSERTION-ALIGNMENT-001`.

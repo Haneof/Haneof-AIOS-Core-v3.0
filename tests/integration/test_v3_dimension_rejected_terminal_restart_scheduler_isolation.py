@@ -82,7 +82,7 @@ def test_rejected_dimension_is_terminal_and_excluded_from_summary_after_restart(
     assert rejected.new_lifecycle == DimensionLifecycle.REJECTED.value
 
     before_illegal_transition = store.current_world_revision()
-    with pytest.raises(ValueError, match="illegal dimension lifecycle transition"):
+    with pytest.raises(ValueError, match="dimension transition target rejected by source admission policy"):
         registry.transition(
             DimensionTransitionRequest(
                 dimension_ref=ObjectRef(object_id=proposal.dimension_id, revision=2),
