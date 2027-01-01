@@ -3917,3 +3917,19 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** focused test and applicable exact-head Core Scale workflow must execute and reach terminal SUCCESS on final PR head, followed by independent 二狗 verification. Until then NOT TESTED / NOT VERIFIED; no PASS claim.
 - **Guardrails:** synthetic data only; maintain local device/account isolation; no admission widening, backfill, cloud sharing, protected baseline changes, base/main writes, force push, merge, PR metadata/body updates, comments, reviewers, credentials, personal data or paid services. All prior HOLD / RECONCILE_REQUIRED items remain unchanged.
 - **Required trailer:** `Authorized-Task: PM-M7-CORE-SCALE-AI-SELF-OWNER-PARTITION-ASSERTION-ALIGNMENT-001`.
+
+
+## 2027-01-02 — PM-M7-AI-SELF-SCHEDULER-SUBJECT-OWNER-ASSERTION-ALIGNMENT-001 — AI Self Summary subject / owner assertion alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS COMMIT / NOT TESTED / NOT VERIFIED.
+- **Workstream:** M7 — AI Self dimension Summary scheduling and account-local subject/owner separation.
+- **Exact-head evidence:** PR #463 exact head `c3327d3d4b4c11669f13ce3975dc64fb9251f8e7`; formal-core-gate workflow run `53195148575`, job `164729357701`. `tests/integration/test_v3_audit_bugfixes.py::test_a06_runtime_schedules_ai_self_and_c14_without_other_user` fails at line 250: actual subject is `ai_agent_self`, while the legacy assertion expects `user_1`.
+- **Verified contract:** `AI_SELF_SUBJECT_ID` is the public canonical AI-self subject export (`ai_agent_self`). The Summary subject is distinct from its owning account; persisted Summary metadata must retain `ai_self_owner_id='user_1'`. WAKE remains scoped to subject `user_1`.
+- **Exact correction:** in `tests/integration/test_v3_audit_bugfixes.py::test_a06_runtime_schedules_ai_self_and_c14_without_other_user`, import `AI_SELF_SUBJECT_ID`; align the handler-request and persisted Summary subject assertions to that constant; add the positive persisted `metadata.ai_self_owner_id == 'user_1'` assertion.
+- **Preservation:** retain the AI-self Claim source, exclusion of `private_other`, WAKE subject `user_1`, Summary commit count and unchanged-second-run checks. No production, admission, payload, workflow, helper or unrelated test changes.
+- **Exact scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_SELF_SCHEDULER_SUBJECT_OWNER_ASSERTION_ALIGNMENT_001.md`, and `tests/integration/test_v3_audit_bugfixes.py` only.
+- **Baseline append:** task_id 120→121, notes 94→95, task_scopes 78→79. Append one ID, one note and one scope entry; preserve historic rows and protected fields.
+- **Workflow:** reuse `.github/workflows/core-background-trusted-return-recovery-001.yml`; PR paths include `tests/**`, and `Complete Core regression` runs the full pytest suite. No workflow edit.
+- **Acceptance:** named test execution and applicable exact-head workflow terminal SUCCESS, followed by independent 二狗 verification. Until then NOT TESTED / NOT VERIFIED.
+- **Guardrails:** synthetic-only; no source-admission widening, account/device sharing, backfill, production changes, protected baseline changes, base/main writes, force push, merge, PR metadata/body edits, public comments, reviewers, credentials, personal data or paid services. All prior HOLD / RECONCILE_REQUIRED items remain unchanged.
+- **Required trailer:** `Authorized-Task: PM-M7-AI-SELF-SCHEDULER-SUBJECT-OWNER-ASSERTION-ALIGNMENT-001`.

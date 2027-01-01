@@ -3,7 +3,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event as ThreadEvent
 
-from aios_core.ai_world import AIWorldClaimRequest, AIWorldDomain
+from aios_core.ai_world import AI_SELF_SUBJECT_ID, AIWorldClaimRequest, AIWorldDomain
 from aios_core.contracts.enums import ErrorCode, EventStatus, ObjectType
 from aios_core.dependency.graph import find_dependency_cycle
 from aios_core.events.service import EventDimensionService, EventWriteRequest, EventTransitionRequest
@@ -247,10 +247,12 @@ def test_a06_runtime_schedules_ai_self_and_c14_without_other_user(tmp_path):
     assert 'dim:ai_self' in runtime.dimension_summary_scheduler.active_dimensions()
     result = runtime.run_due_dimension_summaries(now=NOW, scales=('day',), dimensions=('dim:ai_self',))
     assert len(result.commits) == 1
-    assert inputs[0].subject_id == 'user_1'
+    assert inputs[0].subject_id == AI_SELF_SUBJECT_ID
     assert ai.claim.claim_id in {x.object_id for x in inputs[0].sources}
     assert 'private_other' not in {x.object_id for x in inputs[0].sources}
-    assert s.get_payload(result.commits[0].object_id)['subject_id'] == 'user_1'
+    summary_payload = s.get_payload(result.commits[0].object_id)
+    assert summary_payload['subject_id'] == AI_SELF_SUBJECT_ID
+    assert summary_payload['metadata']['ai_self_owner_id'] == 'user_1'
     assert s.list_payloads(object_type=ObjectType.WAKE, subject_id='user_1')
     assert not runtime.run_due_dimension_summaries(now=NOW, scales=('day',),
                                                   dimensions=('dim:ai_self',)).commits
