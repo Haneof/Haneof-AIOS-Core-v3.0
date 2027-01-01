@@ -5,7 +5,8 @@ from datetime import timedelta
 from aios_core.cleaning import GarbageReviewService
 from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ClaimType, KnowledgeState, ObjectType, SourceClass
-from aios_core.contracts.models import Claim, EventAnchor
+from aios_core.contracts.models import EventAnchor
+from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
@@ -89,34 +90,27 @@ def test_summary_event_participant_garbage_closure_survives_restart(tmp_path):
     ) is True
 
     claim_at = DAY + timedelta(hours=11)
-    claim = Claim(
-        object_id="clm_event_participant_garbage_closure",
+    writeback = CognitionWritebackService(
+        store=store,
+        index=index,
         subject_id="user_1",
-        occurred=TemporalExtent.point(claim_at),
-        learned_at=claim_at,
-        recorded_at=claim_at,
-        created_by="synthetic_m4_participant_closure_test",
-        claimant_id="synthetic_test_claimant",
-        claim_type=ClaimType.FACT,
-        content="Synthetic review-only claim grounded in participant noise.",
-        asserted_at=claim_at,
-        knowledge_state=KnowledgeState.REPORTED,
-        confidence=0.9,
-        metadata={"dimension": "dim:events", "synthetic_test_only": True},
     )
-    store.commit(
-        [claim],
-        OperationRequest(
-            operation_name="test.seed.participant_garbage_claim",
-            expected_world_revision=store.current_world_revision(),
-            reason="seed synthetic claim for garbage review",
-            idempotency_key="test:event-participant-garbage-closure:claim",
-            source_class=SourceClass.AI_COGNITION,
+    claim = writeback.commit_claim(
+        ClaimWriteRequest(
+            content="Synthetic review-only claim grounded in participant noise.",
+            evidence_refs=(participant,),
+            confidence=0.9,
+            dimension="dim:events",
+            claim_type=ClaimType.FACT,
+            knowledge_state=KnowledgeState.REPORTED,
+            claimant_id="synthetic_test_claimant",
+            metadata={"synthetic_test_only": True},
         ),
+        learned_at=claim_at,
     )
     review = GarbageReviewService(store=store, index=index, subject_id="user_1")
     candidate = review.submit_candidate(
-        claim_ref=ObjectRef(object_id=claim.object_id, revision=1),
+        claim_ref=ObjectRef(object_id=claim.claim_id, revision=1),
         record_refs=(participant,),
         candidate_reason="synthetic participant noise only",
         submitted_at=DAY + timedelta(hours=12),

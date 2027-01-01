@@ -3624,3 +3624,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Predecessor:** `PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-RESTART-001` append remains unchanged; this successor authorizes only the two UTC instant assertion alignments and helper import.
 - **Acceptance:** target test and dedicated workflow must execute and reach terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED; M1–M7 remains PARTIAL.
 - **Required trailer:** `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-UTC-INSTANT-ASSERTION-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001 — M4 Claim support fixture alignment
+
+- **Status:** REGISTERED / IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head failure:** dedicated workflow `p11-summary-event-participant-closure`, run `53098826435`, job `164426892328`. The test at `tests/integration/test_v3_summary_event_participant_closure.py` fails with `ValueError: garbage candidate source is not pinned support evidence for the target Claim`.
+- **Root cause:** test manually committed a bare synthetic Claim without pinned support EvidenceSet/dependency closure, then submitted its participant Observation as the Claim's garbage-review support evidence.
+- **Exact fix:** use `CognitionWritebackService.commit_claim()` with the exact pinned participant Observation as evidence; the normal writer atomically creates EvidenceSet, Claim and Dependency and enforces existing evidence policy/source admission. Pass `claim.claim_id` to `submit_candidate`. No guard/admission relaxation.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_SUMMARY_EVENT_PARTICIPANT_CLOSURE_CLAIM_SUPPORT_FIXTURE_ALIGNMENT_001.md`, and `tests/integration/test_v3_summary_event_participant_closure.py` only. Reuse `.github/workflows/p11-summary-event-participant-closure.yml`; no workflow/production/helper changes.
+- **Existing assertions preserved:** EventAnchor `participant_refs` identity and empty `evidence_set_refs` assertions remain unchanged. The previously registered `clean_evidence` fixture's lack of connection to EventAnchor evidence refs is recorded for separate follow-up and is not modified here.
+- **Baseline append:** task_id 99→100, notes 73→74, task_scopes 57→58. All previous entries and protected baseline fields remain unchanged.
+- **Acceptance:** execute the target test and require its dedicated workflow SUCCESS on the final exact PR head. Until then NOT TESTED / NOT VERIFIED; no PASS claim.
+- **Architecture and guardrails:** synthetic user-local fixture only; no cross-account/device/cloud sharing, no source-admission expansion, no production edit, no credentials, personal data, paid services, main/base write, merge, force push, PR body change, public comment or reviewer request.
+- **Required trailer:** `Authorized-Task: PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001`.
