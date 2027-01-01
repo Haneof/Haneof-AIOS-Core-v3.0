@@ -3612,3 +3612,15 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Predecessor:** its append record remains unchanged; this is a separate successor and does not retroactively ratify it.
 - **Acceptance:** target test and dedicated workflow must execute and reach terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED; overall M1–M7 remains PARTIAL.
 - **Required trailer:** `Authorized-Task: PM-M4-RELATED-REF-SUBJECT-ISOLATION-TEST-ATOMICITY-SNAPSHOT-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-UTC-INSTANT-ASSERTION-ALIGNMENT-001 — M5 multi-dimension Summary isolation UTC instant assertion alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head failure:** `p11-m5-multi-dimension-summary-isolation-restart`, run `53094515819`, job `164413390127`, failed at `tests/integration/test_v3_summary_multi_dimension_isolation_restart.py:135`. Stored start used trailing `Z`; the expected aware datetime's `isoformat()` used `+00:00`. Both represent the same UTC instant.
+- **Exact fix:** reuse sibling helper `_utc_instant_from_serialized` and compare both parsed `summary_time.start` and `summary_time.end` against the exact aware UTC window boundaries. Test-only; no source or admission changes.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_DIMENSION_SUMMARY_ISOLATION_UTC_INSTANT_ASSERTION_ALIGNMENT_001.md`, and `tests/integration/test_v3_summary_multi_dimension_isolation_restart.py` only. Reuse `.github/workflows/p11-m5-multi-dimension-summary-isolation-restart.yml`; no workflow edit.
+- **Baseline append:** 98/72/56 → 99/73/57. Existing baseline entries and protected values remain unchanged.
+- **Predecessor:** `PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-RESTART-001` append remains unchanged; this successor authorizes only the two UTC instant assertion alignments and helper import.
+- **Acceptance:** target test and dedicated workflow must execute and reach terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED; M1–M7 remains PARTIAL.
+- **Required trailer:** `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-UTC-INSTANT-ASSERTION-ALIGNMENT-001`.

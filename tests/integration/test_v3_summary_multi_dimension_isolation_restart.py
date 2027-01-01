@@ -9,6 +9,7 @@ from aios_core.contracts.time import TemporalExtent
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 from aios_core.summaries import MultiScaleSummaryScheduler, SummaryScale
+from test_v3_summary_multi_dimension_search_precision import _utc_instant_from_serialized
 
 UTC = timezone.utc
 CUTOFF = datetime(2023, 1, 1, tzinfo=UTC)
@@ -132,8 +133,8 @@ def test_same_owner_dimension_summaries_stay_separate_across_budget_restarts(tmp
         assert payload["summary_status"] == "current"
         assert payload["subject_id"] == "user_1"
         assert payload["granularity"] == "year"
-        assert payload["summary_time"]["start"] == WINDOW_START.isoformat()
-        assert payload["summary_time"]["end"] == WINDOW_END.isoformat()
+        assert _utc_instant_from_serialized(payload["summary_time"]["start"]) == WINDOW_START
+        assert _utc_instant_from_serialized(payload["summary_time"]["end"]) == WINDOW_END
         assert payload["source_refs"] == [{
             "object_id": OBSERVATIONS[dimension],
             "revision": 1,
