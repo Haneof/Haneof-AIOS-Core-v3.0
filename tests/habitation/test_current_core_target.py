@@ -28,12 +28,12 @@ def _silent_model(_snapshot):
     return ModelDirective(silence=True)
 
 
-def _target(tmp_path, name: str):
+def _target(tmp_path, name: str, *, model_handler=_silent_model):
     return CurrentCoreHabitationTarget(
         model_id=name,
         subject_id="synthetic-user-1",
         db_path=tmp_path / f"{name}.sqlite",
-        model_handler=_silent_model,
+        model_handler=model_handler,
         source_specs={
             "calendar": SourceAdapterSpec(
                 adapter_id="habitation.calendar.v1",
@@ -166,8 +166,11 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
             ),
         ),
     )
-    a = _target(tmp_path, "model-a")
-    b = _target(tmp_path, "model-b")
+    def responding_model(_snapshot):
+        return ModelDirective(response="已记录。")
+
+    a = _target(tmp_path, "model-a", model_handler=responding_model)
+    b = _target(tmp_path, "model-b", model_handler=responding_model)
 
     result = HabitationRunner().run_models(
         scenario=scenario,
@@ -201,14 +204,38 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
         item for item in result.runs["model-a"].final_snapshot["objects"]
         if item["object_type"] == "observation"
     ]
-    # This test deliberately uses _silent_model: its contract is user-only
-    # persistence, with no assistant transcript or placeholder Observation.
-    assert len(observations) == 1
-    first_user_obs = observations[0]
-    assert first_user_obs.get("metadata", {}).get("role") == "user"
-    assert not any(
-        item.get("metadata", {}).get("role") == "assistant"
-        for item in observations
+    # This isolation test uses an ordinary responding model. Keep the
+    # assistant anti-self-proof assertion separate from the silent-turn tests.
+    assistant_obs = next(
+        item for item in observations
+        if item.get("metadata", {}).get("role") == "assistant"
+    )
+    from aios_core.contracts.refs import ObjectRef
+    from aios_core.ai_world import (
+        AIWorldClaimRequest,
+        AIWorldDomain,
+    )
+
+    with pytest.raises(ValueError, match="leaf-grounded evidence closure rejected"):
+        a.runtime.ai_world.commit(
+            AIWorldClaimRequest(
+                domain=AIWorldDomain.USER_UNDERSTANDING,
+                statement="AI 自述不得作为自身证明。",
+                evidence_refs=(
+                    ObjectRef(
+                        object_id=assistant_obs["object_id"],
+                        revision=assistant_obs["revision"],
+                    ),
+                ),
+                confidence=0.5,
+                scope_key="p16.isolation_test.assistant_self_proof",
+            ),
+            learned_at=NOW + timedelta(minutes=1),
+        )
+
+    first_user_obs = next(
+        item for item in observations
+        if item.get("metadata", {}).get("role") == "user"
     )
     a.runtime.ai_world.commit(
         AIWorldClaimRequest(
