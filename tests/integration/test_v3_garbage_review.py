@@ -246,6 +246,9 @@ def test_confirming_candidate_recovers_after_sqlite_restart_without_reviewer_rep
         def __init__(self, **kwargs):
             self.inner = original_retraction_service(**kwargs)
 
+        def record_confirmation(self, **kwargs):
+            return self.inner.record_confirmation(**kwargs)
+
         def retract(self, **kwargs):
             self.inner.retract(**kwargs)
             raise RuntimeError(
@@ -401,6 +404,9 @@ def test_confirming_candidate_recovers_after_claim_retraction_before_final_recei
     class CrashAfterDurableRetraction:
         def __init__(self, **kwargs):
             self.inner = original_service(**kwargs)
+
+        def record_confirmation(self, **kwargs):
+            return self.inner.record_confirmation(**kwargs)
 
         def retract(self, **kwargs):
             self.inner.retract(**kwargs)
@@ -1156,6 +1162,9 @@ def test_synthetic_two_pass_garbage_confirmation_is_reflected_in_projection(
     class CrashAfterDurableRetraction:
         def __init__(self, **kwargs):
             self.inner = original_service(**kwargs)
+        def record_confirmation(self, **kwargs):
+            return self.inner.record_confirmation(**kwargs)
+
         def retract(self, **kwargs):
             self.inner.retract(**kwargs)
             raise RuntimeError("synthetic_test_only interrupted after retraction")
