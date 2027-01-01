@@ -3638,3 +3638,16 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** execute the target test and require its dedicated workflow SUCCESS on the final exact PR head. Until then NOT TESTED / NOT VERIFIED; no PASS claim.
 - **Architecture and guardrails:** synthetic user-local fixture only; no cross-account/device/cloud sharing, no source-admission expansion, no production edit, no credentials, personal data, paid services, main/base write, merge, force push, PR body change, public comment or reviewer request.
 - **Required trailer:** `Authorized-Task: PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001`.
+
+
+
+## 2027-01-01 — PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001 — M5 multi-owner Summary SourceRef nullable locator alignment
+
+- **Status:** REGISTERED / IMPLEMENTED IN THIS COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head evidence:** `p11-m5-summary-multi-owner-budget-fairness`, run `53102028673`, job `164436936352`, failed at `tests/integration/test_v3_summary_multi_owner_budget_fairness.py:134`: actual source reference contains `source_locator: None`; expected dict omitted it.
+- **Root cause:** `SourceRef.source_locator` is nullable with a default of `None`; SQLite's round-trip model serialization retains that field. This is a test expectation mismatch only.
+- **Exact change:** add `"source_locator": None` to the one exact `source_refs` expected dict in `tests/integration/test_v3_summary_multi_owner_budget_fairness.py`. All other fairness, owner isolation, year-boundary, revision, CURRENT, round-robin, handler, commit, skip and truncation assertions remain unchanged.
+- **Exact scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_OWNER_BUDGET_SOURCE_REF_NULL_LOCATOR_ASSERTION_ALIGNMENT_001.md`, and `tests/integration/test_v3_summary_multi_owner_budget_fairness.py` only. No production/admission/workflow/helper edits.
+- **Baseline append:** task_id 100→101, notes 74→75, task_scopes 58→59. Existing entries and `pinned_sha`, `allowed_paths`, `protected_paths`, `secret_allowlist` remain unchanged.
+- **Acceptance:** exact-head target test plus dedicated workflow terminal SUCCESS on the final PR head. Until then NOT TESTED / NOT VERIFIED.
+- **Required trailer:** `Authorized-Task: PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001`.

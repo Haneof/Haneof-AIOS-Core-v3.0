@@ -134,6 +134,7 @@ def test_summary_scheduler_budget_round_robins_owners_across_restarts(tmp_path):
         assert payload["source_refs"] == [{
             "object_id": f"obs_multi_owner_{owner}_{year}",
             "revision": 1,
+            "source_locator": None,
         }]
         observed.add((owner, year))
     assert observed == expected
