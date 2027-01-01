@@ -133,6 +133,7 @@ def test_multi_dimension_summary_search_returns_exact_revision_after_restart(tmp
         assert expected["source_refs"] == [{
             "object_id": OBSERVATION_BY_DIMENSION[dimension],
             "revision": 1,
+            "source_locator": None,
         }]
 
         source = store.get_payload(OBSERVATION_BY_DIMENSION[dimension], revision=1)

@@ -3709,3 +3709,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** all targeted assertions and the full-core workflow must reach terminal SUCCESS on the final exact PR head; until then NOT TESTED / NOT VERIFIED. Independent verification by 二狗 is required.
 - **Guardrails:** no `world_graph.py` or other production change, no source-admission expansion, no unknown-entity semantic adjudication, no workflow edit, no cross-account/device/cloud sharing, credentials, personal data, paid services, main/base write, merge, force push, public comment, reviewer request, or PR-body change.
 - **Required trailer:** `Authorized-Task: PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001`.
+
+
+## 2027-01-01 — PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001 — M5 Summary search precision nullable SourceRef locator alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head evidence:** `p11-m5-multi-dimension-summary-search-precision`, run `53124153584`, job `164505926328`, failed at `tests/integration/test_v3_summary_multi_dimension_search_precision.py:133`; actual `source_refs[0]` includes `"source_locator": None`, expected dictionary omitted only that field.
+- **Root cause:** the nullable `SourceRef.source_locator` field is present in the serialized exact source reference with value `None`; the expected dictionary shape was incomplete.
+- **Exact change:** add only `"source_locator": None,` to the one expected source-ref dictionary. Keep the exact object ID, revision, list equality, and every other assertion unchanged.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_DIMENSION_SUMMARY_SEARCH_PRECISION_SOURCE_LOCATOR_ASSERTION_ALIGNMENT_001.md`; and `tests/integration/test_v3_summary_multi_dimension_search_precision.py` only. No production, source-admission, workflow, helper, or unrelated test edits.
+- **Baseline append:** task_id 105→106, notes 79→80, task_scopes 63→64. Append one new row to each collection/map; preserve all prior rows and the protected baseline values.
+- **Workflow reuse:** existing `.github/workflows/p11-m5-multi-dimension-summary-search-precision.yml`; the current PR path filter includes the target test file. No workflow modification.
+- **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head; until then NOT TESTED / NOT VERIFIED and independent verification by 二狗 is outstanding.
+- **Guardrails:** test-only; no production/source-admission or semantic changes; account/device separation and local-only architecture preserved; no credentials, personal data, paid service, main/base write, merge, force push, public comment, reviewer request, or PR-body edit.
+- **Required trailer:** `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001`.
