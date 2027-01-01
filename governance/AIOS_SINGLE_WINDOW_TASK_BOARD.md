@@ -3818,3 +3818,16 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** the target test must execute and exact-head CI must reach terminal SUCCESS; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED; code presence or terminal CI with unrelated failures is not a PASS claim.
 - **Guardrails:** synthetic/local test data only; preserve per-account and per-device isolation; no source-admission expansion. #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, credentials, or paid services.
 - **Required trailer:** `Authorized-Task: PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001`.
+
+## 2027-01-02 — PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001 — M4/M5 ActiveRollingWindow synthetic owner fixture alignment
+
+- **Status:** REGISTERED / TEST-ONLY FIXTURE ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Workstream:** Active rolling-window durable overflow staging, restart recovery, and extraction acknowledgement.
+- **Exact-head evidence:** PR #463 head `e9283a7b617135eb5bb70f0cc8a6b974edc53ba7`; `tests/audit/test_pm_audit_remediation.py` constructs `ActiveRollingWindow` at lines 33, 58, and 83 without an explicit subject owner. The production constructor in `src/aios_core/context/active_window.py:66-74` accepts `subject_id: str | None = None` at line 72.
+- **Exact correction:** add only `subject_id="synthetic_pm_audit_owner"` to those three constructors. Preserve all existing overflow, restart recovery, extracted-turn acknowledgement, and fresh-reload assertions.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-AUDIT_REMEDIATION_ACTIVE_WINDOW_SYNTHETIC_OWNER_FIXTURE_ALIGNMENT_001.md`; and `tests/audit/test_pm_audit_remediation.py` only. No production, source admission, workflow, helper, runtime behavior, or unrelated test changes.
+- **Baseline append:** task_id 113→114, notes 87→88, task_scopes 71→72. Append exactly one task ID, one note, and one scope entry; preserve all prior entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and the existing one-entry `secret_allowlist` exactly.
+- **Workflow:** reuse active `.github/workflows/p16-convergence-gate.yml`; its PR path filter includes `tests/**` and its `full-core-regression` job runs `pytest -q`. No workflow edit or new workflow. This is the full-core regression gate, not a newly added task-specific workflow.
+- **Acceptance:** the target test must execute on the final exact PR head and relevant exact-head CI must reach terminal SUCCESS; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED. A terminal overall CI with failures is not a pass.
+- **Guardrails:** synthetic owner fixture only; preserve per-account and per-device isolation and no source-admission expansion. #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, credentials, or paid services.
+- **Required trailer:** `Authorized-Task: PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001`.

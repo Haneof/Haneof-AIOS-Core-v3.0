@@ -34,6 +34,7 @@ def test_overflow_turns_persist_across_restarts(tmp_path):
         max_active_turns=3,
         max_token_budget=1500,
         session_id=session_id,
+        subject_id="synthetic_pm_audit_owner",
         store=store,
     )
 
@@ -59,6 +60,7 @@ def test_overflow_turns_persist_across_restarts(tmp_path):
         max_active_turns=3,
         max_token_budget=1500,
         session_id=session_id,
+        subject_id="synthetic_pm_audit_owner",
         store=store,
     )
 
@@ -84,6 +86,7 @@ def test_overflow_turns_persist_across_restarts(tmp_path):
         max_active_turns=3,
         max_token_budget=1500,
         session_id=session_id,
+        subject_id="synthetic_pm_audit_owner",
         store=store,
     )
     assert len(fresh_window.pending_extract_turns) == 0
