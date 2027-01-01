@@ -12,7 +12,7 @@ from aios_core.contracts.time import TemporalExtent
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
-from tests.integration.test_v3_dimension_summary import (
+from test_v3_dimension_summary import (
     DAY,
     _commit_read_admission_observation,
     _commit_read_admission_summary,

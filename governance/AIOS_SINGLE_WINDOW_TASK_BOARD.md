@@ -3586,3 +3586,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** target test must execute successfully and the existing dedicated workflow must reach terminal SUCCESS on the final exact PR head. Queued, skipped, in-progress, cancelled, absent, or failed checks remain NOT VERIFIED. Overall M1–M7 acceptance remains unchanged.
 - **Architecture / guardrails:** synthetic local SQLite only; devices and accounts remain independent; no cloud/cross-account/device sharing, source-admission expansion, credentials, personal data, raw media, paid services, main writes, merge, force push, PR body changes, public comments, or reviewer requests.
 - **Required trailer:** `Authorized-Task: PM-M2-MEDIA-FAILURE-AUDIT-RESTART-LOCATION-ASSERTION-ALIGNMENT-001`.
+
+## 2027-01-01 — PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-HELPER-IMPORT-ALIGNMENT-001 — M4 Summary Event participant closure helper import alignment
+
+- **Status:** REGISTERED / TEST-ONLY IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Failure evidence:** Exact-head workflow `p11-summary-event-participant-closure`, run `53085643791`, job `164385246675`, failed during collection at `tests/integration/test_v3_summary_event_participant_closure.py:15`: `ModuleNotFoundError: No module named 'tests'`, exit code 2. The test function did not execute.
+- **Root cause:** The target imports through `tests.integration.test_v3_dimension_summary`, but the repository has no `tests/__init__.py` or `tests/integration/__init__.py`. Both required helpers exist in the sibling `tests/integration/test_v3_dimension_summary.py`.
+- **Exact change:** Replace only line 15's import prefix with `from test_v3_dimension_summary import (`. Preserve `DAY`, both helper imports, and every assertion. Test-only; no production, helper-source, or source-admission changes.
+- **Exact scope:** `governance/baseline.json` (one Task ID/note/task_scope append), this Task Board append, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_SUMMARY_EVENT_PARTICIPANT_CLOSURE_HELPER_IMPORT_ALIGNMENT_001.md`, and `tests/integration/test_v3_summary_event_participant_closure.py` (one import-prefix correction).
+- **Workflow reuse:** Existing `.github/workflows/p11-summary-event-participant-closure.yml` (blob `db138c7abd69edb9717613361ea6d96a1a32c2c8`) already filters on the target test path; do not edit it or create another workflow.
+- **Baseline append:** Counts 96/70/54 → 97/71/55. Preserve all prior entries, `pinned_sha`, allowed/protected paths, and the single existing `secret_allowlist` entry.
+- **Acceptance:** Target test and reused workflow must both execute and reach terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED; M1–M7 remains PARTIAL.
+- **Architecture / guardrails:** Local synthetic test only; device/account isolation unchanged; no cloud sharing, source-admission expansion, credentials, personal data, paid services, main writes, merge, force push, PR body changes, public comments, or reviewer requests.
+- **Required trailer:** `Authorized-Task: PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-HELPER-IMPORT-ALIGNMENT-001`.
+
