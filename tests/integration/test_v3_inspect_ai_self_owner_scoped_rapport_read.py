@@ -169,11 +169,12 @@ def test_inspect_world_object_enforces_ai_self_rapport_owner_tag_symmetrically(
 
     def assert_direct_inspection_is_read_only(self, object_id, revision=None):
         before = self.store.current_world_revision()
-        result = original_inspect(self, object_id, revision=revision)
-        after = self.store.current_world_revision()
-        assert after == before
-        guarded_reads.append((object_id, revision, before, after))
-        return result
+        try:
+            return original_inspect(self, object_id, revision=revision)
+        finally:
+            after = self.store.current_world_revision()
+            assert after == before
+            guarded_reads.append((object_id, revision, before, after))
 
     monkeypatch.setattr(
         FusedTurnRuntime,
