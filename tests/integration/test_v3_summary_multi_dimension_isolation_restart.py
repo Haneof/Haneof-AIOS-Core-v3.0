@@ -138,6 +138,7 @@ def test_same_owner_dimension_summaries_stay_separate_across_budget_restarts(tmp
         assert payload["source_refs"] == [{
             "object_id": OBSERVATIONS[dimension],
             "revision": 1,
+            "source_locator": None,
         }]
         source = store3.get_payload(OBSERVATIONS[dimension], revision=1)
         assert source["subject_id"] == "user_1"

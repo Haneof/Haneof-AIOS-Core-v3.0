@@ -3723,3 +3723,16 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head; until then NOT TESTED / NOT VERIFIED and independent verification by 二狗 is outstanding.
 - **Guardrails:** test-only; no production/source-admission or semantic changes; account/device separation and local-only architecture preserved; no credentials, personal data, paid service, main/base write, merge, force push, public comment, reviewer request, or PR-body edit.
 - **Required trailer:** `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001`.
+
+## 2027-01-01 — PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001 — M5 multi-dimension Summary isolation nullable SourceRef locator alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head evidence:** `p11-m5-multi-dimension-summary-isolation-restart`, run `53128574190`, job `164519667600`, failed at `tests/integration/test_v3_summary_multi_dimension_isolation_restart.py:138-141`; the actual serialized source reference contains `"source_locator": None`, while the expected dictionary omitted only that nullable field.
+- **Root cause:** the nullable `SourceRef.source_locator` field is present in the serialized source reference with value `None`; the test expected dictionary shape was incomplete.
+- **Exact change:** add only `"source_locator": None,` to the one expected `source_refs` dictionary. Keep the observation object ID, revision, list equality, owner-local multi-dimension separation, restart, temporal, status, subject, granularity, handler and all other assertions unchanged.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_DIMENSION_SUMMARY_ISOLATION_SOURCE_LOCATOR_ASSERTION_ALIGNMENT_001.md`, and `tests/integration/test_v3_summary_multi_dimension_isolation_restart.py` only. No production, source-admission, helper, workflow, or unrelated test edits.
+- **Baseline append:** task_id 106→107, notes 80→81, task_scopes 64→65. Add one row to each collection/map; preserve all prior rows and the protected baseline values and existing `secret_allowlist` exception.
+- **Workflow reuse:** existing `.github/workflows/p11-m5-multi-dimension-summary-isolation-restart.yml`; the pull-request path filter includes this target test and executes the module. No workflow modification.
+- **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head; until then NOT TESTED / NOT VERIFIED and independent verification by 二狗 is outstanding.
+- **Guardrails:** test-only; no production or source-admission change, no account/device/cloud sharing, no credential or personal-data input, no paid service, no main/base write, merge, force push, public comment, reviewer request, PR-body edit, or unrelated HOLD work.
+- **Required trailer:** `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001`.
