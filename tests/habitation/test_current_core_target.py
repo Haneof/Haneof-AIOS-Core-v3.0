@@ -557,14 +557,24 @@ def test_current_core_silent_turn_persists_user_only_without_blank_assistant(tmp
     assert result["kind"] == "conversation"
     assert result["silenced"] is True
     assert result["response"] is None
+    user_input = "[SYNTHETIC] inbound user message with silent model response"
     _turn_key, user_id, assistant_id = target.runtime.ingestor._turn_identity(
         session_id,
         1,
     )
     user_payload = target.store.get_payload(user_id, revision=1)
-    assert user_payload["value"] == "[SYNTHETIC] inbound user message with silent model response"
+    assert user_payload["value"] == user_input
     with pytest.raises(StoreError):
         target.store.get_payload(assistant_id)
+
+    execution = target.runtime.inspect_turn_execution(
+        session_id=session_id,
+        turn_index=1,
+        user_input=user_input,
+        occurred_at=NOW,
+    )
+    assert execution.state == "completed"
+    assert execution.assistant_ref is None
 
 
 def test_current_core_factory_creates_fresh_private_worlds(tmp_path):
