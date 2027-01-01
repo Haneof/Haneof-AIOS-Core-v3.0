@@ -3666,3 +3666,18 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head. Until then NOT TESTED / NOT VERIFIED; M1–M7 remains PARTIAL.
 - **Guardrails:** no production/source-admission or semantic changes, no workflow changes, account/device isolation preserved, no credentials/personal data/paid services, no main/base write, merge, force push, public comment, or reviewer request.
 - **Required trailer:** `Authorized-Task: PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001 — M4 Event related-refs sibling import alignment
+
+- **Status:** REGISTERED / TEST-ONLY IMPORT ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head failure:** `p11-event-related-refs-type-safety`, run `53111944319`, job `164467630132`; collection failed at `tests/integration/test_v3_event_related_refs.py:16` with `ModuleNotFoundError: No module named 'tests'`. The MERGED/SPLIT test assertions did not execute.
+- **Root cause:** the standalone test uses an absolute `tests.integration` package import for a same-directory helper; that package is not importable in the dedicated workflow invocation.
+- **Exact change:** replace only line 16 with `from test_v3_event_dimension import NOW, _observation`. Keep every assertion, fixture, EventAnchor type check, MERGED/SPLIT path, and subject-scope behavior unchanged.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_TEST_SIBLING_IMPORT_ALIGNMENT_001.md`, and `tests/integration/test_v3_event_related_refs.py` only.
+- **Baseline append:** task_id 102→103, notes 76→77, task_scopes 60→61. Preserve existing rows, `pinned_sha`, `allowed_paths`, `protected_paths`, and the one existing `secret_allowlist` entry.
+- **Successor authorization:** this is limited to the single target import line. No predecessor changes, backfill, trailer supplementation, or retroactive acceptance.
+- **Workflow reuse:** existing `p11-event-related-refs-type-safety` triggers on the target test and executes it. No workflow edit.
+- **Acceptance:** actual target test execution plus dedicated workflow terminal SUCCESS on the final exact PR head. Until then NOT TESTED / NOT VERIFIED.
+- **Guardrails:** test-only; no production/source-admission or semantic change, no cross-account/device/cloud sharing, no credentials, personal data, paid service, main/base write, merge, force push, public comment, or reviewer request.
+- **Required trailer:** `Authorized-Task: PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001`.

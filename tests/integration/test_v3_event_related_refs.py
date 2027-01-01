@@ -13,7 +13,7 @@ from aios_core.events.service import (
     EventWriteRequest,
 )
 from aios_core.storage.sqlite_store import SQLiteWorldStore
-from tests.integration.test_v3_event_dimension import NOW, _observation
+from test_v3_event_dimension import NOW, _observation
 
 
 @pytest.mark.parametrize(
