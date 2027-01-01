@@ -3651,3 +3651,18 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Baseline append:** task_id 100→101, notes 74→75, task_scopes 58→59. Existing entries and `pinned_sha`, `allowed_paths`, `protected_paths`, `secret_allowlist` remain unchanged.
 - **Acceptance:** exact-head target test plus dedicated workflow terminal SUCCESS on the final PR head. Until then NOT TESTED / NOT VERIFIED.
 - **Required trailer:** `Authorized-Task: PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001 — M4 dimension lifecycle exact replay StoreError import alignment
+
+- **Status:** REGISTERED / TEST-ONLY IMPORT ALIGNMENT IMPLEMENTED IN THIS BATCH / NOT TESTED / NOT VERIFIED.
+- **Exact-head failure:** `p11-m4-dimension-lifecycle-exact-replay-after-advancement`, run `53106827792`, job `164451768902`, failed at `tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py:120` with `ImportError: cannot import name 'StoreError' from 'aios_core.contracts.errors'`.
+- **Root cause:** `ErrorCode` belongs to `aios_core.contracts.enums`; `StoreError` belongs to `aios_core.storage.sqlite_store`. The function-local import used the wrong module for both names.
+- **Exact change:** replace only the single import statement at line 120 with separately indented imports for `ErrorCode` and `StoreError`. Preserve the try/except, `ErrorCode.IDEMPOTENCY_CONFLICT`, error type, World revision, object count and lifecycle/revision assertions.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_DIMENSION_LIFECYCLE_EXACT_REPLAY_STOREERROR_IMPORT_ALIGNMENT_001.md`, and `tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py` only.
+- **Registration:** baseline appended one task ID/note/task_scope (101/75/59 → 102/76/60); append file created first. Existing entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and the single `secret_allowlist` entry are preserved.
+- **Successor authorization:** only the single target-test import replacement is authorized. No predecessor append/test changes, backfill, trailer supplementation, or retroactive acceptance.
+- **Workflow reuse:** existing `p11-m4-dimension-lifecycle-exact-replay-after-advancement` already filters on the target test and runs it. No workflow change.
+- **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head. Until then NOT TESTED / NOT VERIFIED; M1–M7 remains PARTIAL.
+- **Guardrails:** no production/source-admission or semantic changes, no workflow changes, account/device isolation preserved, no credentials/personal data/paid services, no main/base write, merge, force push, public comment, or reviewer request.
+- **Required trailer:** `Authorized-Task: PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001`.
