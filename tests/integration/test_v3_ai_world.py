@@ -247,7 +247,7 @@ def test_user_understanding_revision_preserves_counter_evidence_and_history(tmp_
         {"object_id": facts[1].object_id, "revision": 1}
     ]
     latest_counter_sets = latest_payload["counter_evidence_set_refs"]
-    assert len(latest_counter_sets) == 1
+    assert len(latest_counter_sets) == 2
     latest_view = service.current(
         domains=[AIWorldDomain.USER_UNDERSTANDING],
         scope_key="collaboration.response_mode",
@@ -255,9 +255,10 @@ def test_user_understanding_revision_preserves_counter_evidence_and_history(tmp_
     assert len(latest_view) == 1
     assert latest_view[0].object_id == first.claim.claim_id
     assert latest_view[0].revision == 2
-    assert latest_view[0].counter_evidence_summary["count"] == 1
+    assert latest_view[0].counter_evidence_summary["count"] == 2
     assert latest_view[0].counter_evidence_summary["counter_refs"] == [
-        {"object_id": facts[0].object_id, "revision": 1}
+        {"object_id": facts[1].object_id, "revision": 1},
+        {"object_id": facts[0].object_id, "revision": 1},
     ]
 
     old_view = service.current(
