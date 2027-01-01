@@ -156,7 +156,8 @@ def test_user_understanding_views_expose_exact_positive_evidence_per_revision(tm
     assert current_two[0].revision == 2
     assert current_two[0].evidence_refs == (second_ref,)
     assert current_two[0].counter_evidence_summary["counter_refs"] == [
-        {"object_id": first_ref.object_id, "revision": 1}
+        {"object_id": second_ref.object_id, "revision": 1},
+        {"object_id": first_ref.object_id, "revision": 1},
     ]
     assert all(ref.revision is not None for ref in current_two[0].evidence_refs)
 

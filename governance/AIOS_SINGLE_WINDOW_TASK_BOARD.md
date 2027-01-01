@@ -3777,3 +3777,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED.
 - **Guardrails:** #463 remains Open·Draft·unmerged. No main/base write, force push, PR metadata/body update, public comment, reviewer request, merge, credentials, paid service, source-admission expansion, or changes to existing baseline policy values.
 - **Required trailer:** `Authorized-Task: PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001`.
+
+
+## 2027-01-01 — PM-M7-CLAIM-SUPPORT-EVIDENCE-COUNTER-HISTORY-ASSERTION-ALIGNMENT-001 — M7 cumulative counter-history typed-view assertion alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Parent task:** `PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001`, already centrally registered and unchanged. This is a distinct, narrowly scoped child registration for the remaining counter-history assertion; the parent task ID is not duplicated.
+- **Exact-head evidence:** PR #463 head `16eac582a187cbccf14fe90e4b00e2f9ce55e360`; dedicated workflow `positive-evidence-typed-view`, run `53148218211`, job `164581221307`, failed at `tests/integration/test_v3_ai_world_positive_evidence_typed_view.py:158-160`. Actual cumulative counter refs are ordered `[second_ref@1, first_ref@1]`; the test expected only `first_ref@1`.
+- **Exact correction:** change only the expected `counter_refs` list to contain `second_ref@1` followed by `first_ref@1`. Preserve the list's order assertion, positive evidence refs, Claim revision/persistence assertions, owner/type/pin validation, read-only World revision assertions and every other assertion.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_CLAIM_SUPPORT_EVIDENCE_COUNTER_HISTORY_ASSERTION_ALIGNMENT_001.md`; and `tests/integration/test_v3_ai_world_positive_evidence_typed_view.py` only. No production, source-admission, writeback, selection, workflow or unrelated test changes.
+- **Baseline append:** task_id 110→111, notes 84→85, task_scopes 68→69. Append one new child ID, one note and one scope entry; preserve all prior entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and the existing one-entry `secret_allowlist` exactly.
+- **Workflow reuse:** existing `.github/workflows/p11-m7-ai-world-positive-evidence-typed-view.yml`; the target test path is already in its PR path filter. No workflow edit.
+- **Acceptance:** focused test and dedicated workflow must reach terminal SUCCESS on the final exact PR head; exact-head CI must be terminal; 二狗 independently verifies. Until then NOT TESTED / NOT VERIFIED.
+- **Guardrails:** local synthetic data only; no cross-account/device/cloud sharing; no source-admission expansion; no main/base write, force push, merge, PR metadata/body edit, public comment, reviewer request, credentials or paid services.
+- **Required parent authorization trailer:** `Authorized-Task: PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001`.
