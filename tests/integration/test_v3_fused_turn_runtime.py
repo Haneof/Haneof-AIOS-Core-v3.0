@@ -1148,7 +1148,7 @@ def test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users(
         occurred_at=NOW + timedelta(seconds=3),
     )
     assert [item.name for item in user_b_result.runtime.capability_history] == ["read_ai_world"]
-    assert user_b_result.runtime.response == "User B 只读到了共享的 AI Self Calibration。"
+    assert user_b_result.runtime.response == "User B 无法读取 User A 的 User Claim 或 AI Self Calibration。"
 
 
 def test_new_session_loads_only_explicit_core_ai_world_context(tmp_path):
