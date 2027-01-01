@@ -224,7 +224,7 @@ def test_summary_source_cap_marks_current_stale_then_recovers_all_sources_after_
     assert len(matching) == 1
     assert matching[0]["revision"] == 3
     assert matching[0]["source_refs"] == [
-        {"object_id": object_id, "revision": 1}
+        {"object_id": object_id, "revision": 1, "source_locator": None}
         for object_id in (
             "obs_source_cap_initial_a",
             "obs_source_cap_initial_b",

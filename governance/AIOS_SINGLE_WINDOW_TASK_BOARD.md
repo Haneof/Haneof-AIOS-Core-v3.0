@@ -3763,3 +3763,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** exact-head focused test and dedicated workflow must reach terminal SUCCESS; until then NOT VERIFIED. 二狗 must independently verify. No claim of PASS from code presence.
 - **Guardrails:** #463 remains Open·Draft·unmerged. No source-admission expansion, no old source-locator authorization reuse, no main/base write, force push, PR metadata/body update, public comment, reviewer request, merge, credentials or paid services.
 - **Required trailer:** `Authorized-Task: PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-UTC-INSTANT-ASSERTION-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001 — M5 Summary source-cap restart nullable SourceRef locator alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Orphan-registration reconciliation:** the detailed append record dated 2026-12-30 already existed, but its task ID was absent from the central baseline and this Task Board. This owner-directed reconciliation restores that same ID; no duplicate task ID or new workflow is created.
+- **Exact-head evidence:** PR #463 head `5499e2286039e948d5f1e107221ba8fed7adbf0a`; dedicated workflow `p11-m5-summary-source-cap-restart-recovery`, run `53142757395`, job `164564020247`, failed because the three persisted Observation SourceRefs each include `source_locator: None` while the expected dictionary omitted that nullable field.
+- **Exact change:** add only `"source_locator": None` to the one expected source-ref dictionary template in `tests/integration/test_v3_summary_source_cap_restart_recovery.py:226`; its three generated expected dictionaries then match the persisted shape. Keep object IDs, revisions, Summary status, stale/rebuild lifecycle, cap behavior, restart, handler-call count and all other assertions unchanged.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_SOURCE_CAP_INCOMPLETE_SUMMARY_RESTART_RECOVERY_001.md`; and `tests/integration/test_v3_summary_source_cap_restart_recovery.py` only. No production, source-admission, helper, workflow, or unrelated test edits.
+- **Baseline append:** task_id 109→110, notes 83→84, task_scopes 67→68. Existing rows and `pinned_sha`, `allowed_paths`, `protected_paths`, and the one existing `secret_allowlist` entry are preserved.
+- **Workflow reuse:** existing `.github/workflows/p11-m5-summary-source-cap-restart-recovery.yml`; it already watches the append record and target test and runs the focused pytest module. No workflow edit.
+- **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED.
+- **Guardrails:** #463 remains Open·Draft·unmerged. No main/base write, force push, PR metadata/body update, public comment, reviewer request, merge, credentials, paid service, source-admission expansion, or changes to existing baseline policy values.
+- **Required trailer:** `Authorized-Task: PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001`.

@@ -20,3 +20,14 @@
 - Semantic exclusions: no Summary publication lease/replay/idempotency policy, Promise lineage, EventAnchor participant semantics, Merge/Split Dependency graph semantics, historical cognition cutoff, or ALL_DIMENSIONS policy changes.
 - Guardrails: do not edit `governance/baseline.json`, existing baseline rows, `pinned_sha`, or `secret_allowlist`; no main/base write, force push, PR metadata/body changes, public comments, reviewer requests, merge, real credentials, or paid services.
 - Required trailer on every implementation commit: `Authorized-Task: PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001`.
+
+
+## 2027-01-01 — Owner-directed central-registration reconciliation and test-only alignment
+
+- **Authority:** the later explicit owner instruction for PR #463 authorizes reconciling this already-existing append-only task into `governance/baseline.json` and `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`. This narrow governance reconciliation supersedes the earlier append's exclusion of baseline/Task Board edits solely for recording this task centrally; all semantic exclusions and other guardrails remain unchanged.
+- **Identity:** retain the existing ID `PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001`; do not create or substitute another ID. The pre-existing append record remains intact above.
+- **Exact-head failure:** `tests/integration/test_v3_summary_source_cap_restart_recovery.py` at head `5499e2286039e948d5f1e107221ba8fed7adbf0a`; dedicated workflow run `53142757395`, job `164564020247`. The only target assertion difference is that each actual Observation SourceRef has `source_locator: None`.
+- **Authorized test-only correction:** add `"source_locator": None` to the one expected dictionary template, yielding the three expected entries. No other assertion or behavior is changed.
+- **Central baseline append:** append one task ID, one note, and one scope entry; counts 109/83/67→110/84/68. The scope is exactly the baseline, Task Board, this append record, and `tests/integration/test_v3_summary_source_cap_restart_recovery.py`.
+- **Workflow:** reuse the existing `p11-m5-summary-source-cap-restart-recovery`; no workflow modification.
+- **Acceptance:** test and dedicated workflow terminal SUCCESS on the final exact head plus independent verification remain required. This implementation is NOT TESTED / NOT VERIFIED until then.
