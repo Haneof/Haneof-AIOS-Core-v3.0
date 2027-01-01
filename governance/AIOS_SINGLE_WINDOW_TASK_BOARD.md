@@ -3695,3 +3695,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** both parameterized cases pass fully and the dedicated workflow is terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED.
 - **Guardrails:** test-only; no source-admission expansion or account-isolation weakening; no main/base write, merge, force push, public comment, reviewer request, credentials, personal data, paid service or PR-body change.
 - **Required trailer:** `Authorized-Task: PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001 — Entity / Relation resident capability restart and owner isolation
+
+- **Status:** REGISTERED / TEST-ONLY IMPLEMENTED / NOT TESTED / NOT VERIFIED.
+- **Coverage gap:** the registered `propose_entity`, `revise_entity`, and `upsert_relation` capability path lacked one focused integration regression spanning restart durability and owner boundaries.
+- **Capability execution:** the new test invokes the real registered capabilities through `FusedTurnRuntime.run_turn` using a local fake model that emits `ModelDirective` / `CapabilityCall`; it does not call `EntityRelationService` directly and does not use a provider or cloud inference.
+- **Test:** `tests/integration/test_v3_entity_relation_resident_capability_restart_isolation.py`. Synthetic local SQLite seeds pinned Observation evidence for `user_1` and `user_2`; two owner-one Entities and one owner-two Entity are proposed. The same `entity_key` is used across owners, with explicit `canonical_name` supplied in every proposal. The test recreates the store/index, revises an Entity to revision 2, creates a Relation with current endpoints, checks both endpoint Dependency edges and evidence-set/source provenance, recreates the store/index again, then proves a foreign-owner endpoint is rejected as a structured capability failure without a Relation/dependency write.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ENTITY_RELATION_RESIDENT_CAPABILITY_RESTART_ISOLATION_001.md`, and `tests/integration/test_v3_entity_relation_resident_capability_restart_isolation.py` only.
+- **Baseline append:** task_id 104→105, notes 78→79, task_scopes 62→63. Existing entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and the one existing `secret_allowlist` exception remain unchanged.
+- **Workflow:** reuse existing `p16-convergence-gate`; its pull-request `tests/**` path already runs `pytest -q`. No workflow change.
+- **Acceptance:** all targeted assertions and the full-core workflow must reach terminal SUCCESS on the final exact PR head; until then NOT TESTED / NOT VERIFIED. Independent verification by 二狗 is required.
+- **Guardrails:** no `world_graph.py` or other production change, no source-admission expansion, no unknown-entity semantic adjudication, no workflow edit, no cross-account/device/cloud sharing, credentials, personal data, paid services, main/base write, merge, force push, public comment, reviewer request, or PR-body change.
+- **Required trailer:** `Authorized-Task: PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001`.

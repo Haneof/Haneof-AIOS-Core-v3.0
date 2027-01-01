@@ -107,7 +107,8 @@
     "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001",
     "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001",
     "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001",
-    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001"
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001",
+    "PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -216,7 +217,8 @@
     "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001: Test-only correction in tests/integration/test_v3_summary_multi_owner_budget_fairness.py: add only \"source_locator\": None to the one expected source_refs dictionary for each Summary payload. The exact-head p11-m5-summary-multi-owner-budget-fairness run 53102028673/job 164436936352 failed at line 134 because SQLite persisted SourceRef's declared optional source_locator: None field but the expected dict omitted it. SourceRef defines source_locator: str | None = None and SQLite serializes model_dump(mode=\"python\", round_trip=True). Preserve owner/year/revision/CURRENT/window/round-robin/handler/commit/skip/truncation and exact source_refs assertions; no production, source admission, workflow, helper or unrelated test changes. Exact scope is baseline, Task Board, this append, and tests/integration/test_v3_summary_multi_owner_budget_fairness.py.",
     "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001: Test-only correction of the function-local import at line 120 in tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py. Replace the single invalid combined import with separately indented imports: ErrorCode from aios_core.contracts.enums and StoreError from aios_core.storage.sqlite_store. Exact-head evidence: p11-m4-dimension-lifecycle-exact-replay-after-advancement run 53106827792, job 164451768902, ImportError: cannot import name 'StoreError' from 'aios_core.contracts.errors'. Preserve try/except, ErrorCode.IDEMPOTENCY_CONFLICT, exception type, World revision/count/lifecycle assertions and every other test line. No production, Source Admission, workflow, prior append, backfill or retroactive acceptance changes. Scope is baseline, Task Board, this append, and the single target test.",
     "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001: In tests/integration/test_v3_event_related_refs.py, replace only the line-16 import from tests.integration.test_v3_event_dimension with the same-directory sibling import from test_v3_event_dimension. Exact-head workflow p11-event-related-refs-type-safety run 53111944319/job 164467630132 failed during collection with ModuleNotFoundError: No module named 'tests'; MERGED/SPLIT assertions did not execute. Preserve all test behavior and assertions. Test-only; no production, source-admission, workflow or prior-registration changes.",
-    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001: Align only the Event related-reference integration test with the actual SQLiteWorldStore query API. Exact-head p11-event-related-refs-type-safety run 53117323631/job 164484451258: sibling import now collects and both MERGED/SPLIT cases reach dependency closure, then fail at line 93 because list_objects does not exist. Add ObjectType import and query list_payloads(object_type=ObjectType.DEPENDENCY, subject_id=\"user_1\"); preserve all remaining dependency and lifecycle assertions. Test-only; no production, admission, workflow, or semantic changes."
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001: Align only the Event related-reference integration test with the actual SQLiteWorldStore query API. Exact-head p11-event-related-refs-type-safety run 53117323631/job 164484451258: sibling import now collects and both MERGED/SPLIT cases reach dependency closure, then fail at line 93 because list_objects does not exist. Add ObjectType import and query list_payloads(object_type=ObjectType.DEPENDENCY, subject_id=\"user_1\"); preserve all remaining dependency and lifecycle assertions. Test-only; no production, admission, workflow, or semantic changes.",
+    "PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001: Add a focused test-only integration regression for the registered FusedTurnRuntime propose_entity, revise_entity and upsert_relation capability path. Use synthetic local SQLite and pinned owner-local Observation evidence; prove same entity_key yields distinct per-subject IDs, restart durability, revision 1→2, Relation endpoint/evidence Dependency closure and structured rejection of a foreign-owner endpoint. Supply explicit canonical_name so the unresolved unknown-entity paths are not decided. Scope is baseline, Task Board, this append registration and tests/integration/test_v3_entity_relation_resident_capability_restart_isolation.py; reuse p16-convergence-gate. No production, source-admission, workflow or semantic changes. Acceptance remains NOT VERIFIED until the test/full-core workflow reaches terminal SUCCESS on the final exact PR head and is independently checked."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -602,6 +604,12 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_DEPENDENCY_QUERY_API_ALIGNMENT_001.md",
       "tests/integration/test_v3_event_related_refs.py"
+    ],
+    "PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ENTITY_RELATION_RESIDENT_CAPABILITY_RESTART_ISOLATION_001.md",
+      "tests/integration/test_v3_entity_relation_resident_capability_restart_isolation.py"
     ]
   }
 }
