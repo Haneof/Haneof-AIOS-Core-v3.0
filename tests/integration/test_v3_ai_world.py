@@ -170,7 +170,7 @@ def test_user_understanding_preserves_evidence_backed_unknown_hypothesis_in_core
     assert payload["knowledge_state"] == KnowledgeState.UNKNOWN.value
     assert payload["claim_type"] == ClaimType.HYPOTHESIS.value
     assert payload["confidence"] == pytest.approx(0.35)
-    assert payload["evidence_refs"] == [
+    assert _support_evidence_refs(store, payload) == [
         {"object_id": facts[0].object_id, "revision": 1}
     ]
     assert payload["unknown_items"] == [unresolved_question]
@@ -243,7 +243,7 @@ def test_user_understanding_revision_preserves_counter_evidence_and_history(tmp_
     latest_payload = store.get_payload(first.claim.claim_id)
     assert latest_payload["revision"] == 2
     assert latest_payload["status"] == "active"
-    assert latest_payload["evidence_refs"] == [
+    assert _support_evidence_refs(store, latest_payload) == [
         {"object_id": facts[1].object_id, "revision": 1}
     ]
     latest_counter_sets = latest_payload["counter_evidence_set_refs"]
@@ -953,3 +953,13 @@ def test_shared_ai_self_claim_is_hidden_after_its_private_source_is_confirmed_ga
     assert service_b.current(domains=[AIWorldDomain.CALIBRATION]) == ()
     assert store.get_payload(calibration.claim.claim_id)["subject_id"] == AI_SELF_SUBJECT_ID
 
+def _support_evidence_refs(store, claim_payload):
+    """Resolve a Claim's pinned support EvidenceSets to their positive source refs."""
+    support_refs = []
+    for evidence_set_ref in claim_payload["support_evidence_set_refs"]:
+        evidence_set_payload = store.get_payload(
+            evidence_set_ref["object_id"],
+            revision=evidence_set_ref["revision"],
+        )
+        support_refs.extend(evidence_set_payload["support_refs"])
+    return support_refs

@@ -3844,3 +3844,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** target tests execute and pass; relevant exact-head CI is terminal SUCCESS; 二狗 independently verifies. Until then NOT VERIFIED. CI terminal with failures or skipped target tests is not acceptance.
 - **Guardrails:** account/device-local only; no source-admission expansion, no cloud sharing, no credentials, personal data, paid services, main write, force push, merge, PR metadata/body update, public comment, reviewer request, or HOLD changes. J remains HOLD; existing fail-closed reconciliations remain unchanged.
 - **Required trailer:** `Authorized-Task: PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001`.
+
+## 2027-01-02 — PM-M7-LEGACY-AI-WORLD-SUPPORT-EVIDENCE-ASSERTION-ALIGNMENT-001 — M7 legacy AI-world support EvidenceSet payload assertion alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS COMMIT / NOT TESTED / NOT VERIFIED.
+- **Parent contract:** PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001 defines Claim.support_evidence_set_refs → pinned EvidenceSet.support_refs; typed AIWorldClaimView.evidence_refs is expanded from those EvidenceSets.
+- **Sibling scope boundary:** PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001 explicitly excluded the two raw EvidenceSet payload assertions in this same module and assigned them to a separate queued test-only task. This registration is that isolated follow-up; no account-isolation assertions are changed.
+- **Exact-head failure:** head c975d04fc96304c7f56ba81f6cf020336d59e474, cognition-ai-world run 53170987824 / job 164652845351; tests/integration/test_v3_ai_world.py:173 and :246 each fail with KeyError: 'evidence_refs' because raw Claim payloads store support_evidence_set_refs, not evidence_refs.
+- **Exact change:** add test-only _support_evidence_refs(store, claim_payload), resolving each exact pinned Claim support EvidenceSet and concatenating its support_refs; replace only the two stale raw payload assertions at lines 173 and 246. Preserve expected source refs and every other assertion.
+- **Exact scope:** baseline append, this Task Board section, the dedicated append record, and tests/integration/test_v3_ai_world.py only. No production/admission/writeback/typed-view/workflow changes.
+- **Baseline:** task_id 115→116, notes 89→90, task_scopes 73→74. Append only; preserve all existing entries and pinned_sha, allowed_paths, protected_paths, secret_allowlist.
+- **Workflow:** reuse p16-convergence-gate.yml, already covering tests/** and pytest -q. No workflow change.
+- **Acceptance:** full target module plus relevant exact-head CI terminal SUCCESS and 二狗 independent verification. Until then NOT TESTED / NOT VERIFIED; no PASS claim.
+- **Required trailer:** Authorized-Task: PM-M7-LEGACY-AI-WORLD-SUPPORT-EVIDENCE-ASSERTION-ALIGNMENT-001
+
