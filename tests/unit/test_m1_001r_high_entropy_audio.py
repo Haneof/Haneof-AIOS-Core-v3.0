@@ -214,7 +214,10 @@ class TestGate2_24SpeakerLSH:
         assert len(index) == 24
         wrong = 0
         for vp_id, feature in stream:
-            if index.assign_slice(feature) != vp_id:
+            if index.assign_slice(
+                feature,
+                entity_id=index.entity_id(vp_id),
+            ) != vp_id:
                 wrong += 1
         # 24 人同一音频流 480 条切片：聚类指派 100% 正确
         assert wrong == 0
@@ -251,7 +254,11 @@ class TestGate2_24SpeakerLSH:
 
         # 每名核心伙伴的 held-out 切片 top-1 检索命中自己（身份可穿透确认）
         for vp_id, data in speakers.items():
-            top = index.candidate_search(data["slices"][19], k=1)
+            top = index.candidate_search(
+                data["slices"][19],
+                k=1,
+                entity_id=index.entity_id(vp_id),
+            )
             assert top[0][0] == vp_id
 
     def test_feature_dim_and_signature_width(self, index_and_streams):

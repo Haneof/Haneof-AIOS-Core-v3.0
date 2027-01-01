@@ -158,9 +158,50 @@ class TestLshRedTeam:
         wrong = 0
         for vp_id, speaker_slices in slices.items():
             for sl in speaker_slices:
-                if index.assign_slice(sl) != vp_id:
+                if index.assign_slice(
+                    sl,
+                    entity_id=index.entity_id(vp_id),
+                ) != vp_id:
                     wrong += 1
         assert wrong == 0  # 24 × 30 = 720 条交织切片 100% 归位
+
+    def test_entity_scoped_search_never_crosses_binding(self):
+        rng = random.Random(SEED + 31)
+        index = VoiceprintLSHIndex(seed=SEED + 31, lsh_planes=LSH_PLANES)
+
+        a = make_speaker_base(rng)
+        a2 = jitter(a, rng, sigma=0.02)
+        b = make_speaker_base(rng)
+        b2 = jitter(b, rng, sigma=0.02)
+        unbound = make_speaker_base(rng)
+        unbound2 = jitter(unbound, rng, sigma=0.02)
+
+        index.add("a-00", a, entity_id="entity:partner:a")
+        index.add("a-01", a2, entity_id="entity:partner:a")
+        index.add("b-00", b, entity_id="entity:partner:b")
+        index.add("b-01", b2, entity_id="entity:partner:b")
+        index.add("u-00", unbound, entity_id=None)
+        index.add("u-01", unbound2, entity_id=None)
+
+        a_results = index.candidate_search(a, k=10, entity_id="entity:partner:a")
+        assert {item[0] for item in a_results} == {"a-00", "a-01"}
+        assert a_results[0][0] == "a-00"
+        assert all(index.entity_id(item[0]) == "entity:partner:a" for item in a_results)
+
+        b_results = index.candidate_search(b, k=10, entity_id="entity:partner:b")
+        assert {item[0] for item in b_results} == {"b-00", "b-01"}
+        assert all(index.entity_id(item[0]) == "entity:partner:b" for item in b_results)
+
+        unbound_results = index.candidate_search(a, k=10)
+        assert {item[0] for item in unbound_results} == {"u-00", "u-01"}
+        assert all(index.entity_id(item[0]) is None for item in unbound_results)
+
+        assert index.assign_slice(a, entity_id="entity:partner:a") == "a-00"
+        bound_only = VoiceprintLSHIndex(seed=SEED + 31, lsh_planes=LSH_PLANES)
+        bound_only.add("only-bound", a, entity_id="entity:partner:a")
+        assert bound_only.candidate_search(a, k=10) == []
+        with pytest.raises(LookupError, match="no voiceprint candidate"):
+            bound_only.assign_slice(a)
 
     def test_intra_inter_hamming_separation_margin(self, index_and_speakers):
         from aios_core.ingest.multimodal_edge import _normalize, hamming_distance, lsh_signature
@@ -186,7 +227,11 @@ class TestLshRedTeam:
         index, slices = index_and_speakers
         rng = random.Random(SEED + 1)
         return_slice = jitter(slices["spk-05"][0], rng, sigma=0.03)  # 核心伙伴重现
-        top_id, top_dist = index.candidate_search(return_slice, k=1)[0]
+        top_id, top_dist = index.candidate_search(
+            return_slice,
+            k=1,
+            entity_id=index.entity_id("spk-05"),
+        )[0]
         assert top_id == "spk-05"
         assert top_dist <= 3  # 同人重现：极小汉明距离
 
