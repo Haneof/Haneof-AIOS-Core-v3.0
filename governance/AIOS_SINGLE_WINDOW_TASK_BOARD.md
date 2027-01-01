@@ -3805,3 +3805,16 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** focused test execution and relevant exact-head CI terminal SUCCESS, followed by independent verification by 二狗. Until both are evidenced, status remains NOT TESTED / NOT VERIFIED; no PASS claim from code presence.
 - **Guardrails:** synthetic/local test only; preserve per-account and per-device isolation; no source-admission expansion; #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, real credentials, personal data, paid service, or unrelated HOLD work.
 - **Required trailer:** `Authorized-Task: PM-M6-TURN-VECTOR-WIRING-PROMPT-HEADING-ASSERTION-ALIGNMENT-001`.
+
+## 2027-01-01 — PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001 — M6 prompt-guard memory-flow cockpit card dictionary access alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Workstream:** M6 — prompt-time memory recall validation and cockpit guard rejection.
+- **Exact-head evidence:** PR #463 head `27498dbef80d9ce7e33b8e233cfb8ee43de35a61`; `tests/integration/test_v3_prompt_guard_memory_flow.py:71` reads `card.object_id` in the `memory_cards` set comprehension. This is the dictionary-access mismatch in the synthetic prompt-guard flow test.
+- **Exact correction:** replace only `card.object_id` with `card["object_id"]` at line 71. Preserve the `guard_rejections` filtering and its `object_id`, `revision == 1`, and `reason == "superseded_revision"` assertions; preserve the injected concurrent revision and final persisted revision/content checks.
+- **Exact scope:** `governance/baseline.json`; this Task Board; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_PROMPT_GUARD_MEMORY_FLOW_COCKPIT_CARD_DICT_ACCESS_ALIGNMENT_001.md`; and `tests/integration/test_v3_prompt_guard_memory_flow.py` only. No production, prompt/runtime, source-admission, helper, workflow, or unrelated test changes.
+- **Baseline append:** task_id 112→113, notes 86→87, task_scopes 70→71. Append exactly one task ID, one note, and one scope entry; preserve all prior entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and the existing one-entry `secret_allowlist` exactly.
+- **Workflow:** reuse existing exact-head CI; no workflow edit or new workflow.
+- **Acceptance:** the target test must execute and exact-head CI must reach terminal SUCCESS; 二狗 must independently verify. Until then NOT TESTED / NOT VERIFIED; code presence or terminal CI with unrelated failures is not a PASS claim.
+- **Guardrails:** synthetic/local test data only; preserve per-account and per-device isolation; no source-admission expansion. #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, credentials, or paid services.
+- **Required trailer:** `Authorized-Task: PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001`.

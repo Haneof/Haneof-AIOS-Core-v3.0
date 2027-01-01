@@ -68,7 +68,7 @@ def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
 
     def model(snapshot):
         cards = snapshot.cockpit["memory_cards"]
-        assert seeded.user_observation_id not in {card.object_id for card in cards}
+        assert seeded.user_observation_id not in {card["object_id"] for card in cards}
         rejected = [
             item
             for item in snapshot.cockpit["guard_rejections"]
