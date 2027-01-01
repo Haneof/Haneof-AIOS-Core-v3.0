@@ -3600,3 +3600,15 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Architecture / guardrails:** Local synthetic test only; device/account isolation unchanged; no cloud sharing, source-admission expansion, credentials, personal data, paid services, main writes, merge, force push, PR body changes, public comments, or reviewer requests.
 - **Required trailer:** `Authorized-Task: PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-HELPER-IMPORT-ALIGNMENT-001`.
 
+
+
+## 2027-01-01 — PM-M4-RELATED-REF-SUBJECT-ISOLATION-TEST-ATOMICITY-SNAPSHOT-ALIGNMENT-001 — M4 related-ref subject isolation test atomicity snapshot alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head failure:** workflow check `related-dimension-subject-isolation`, run `53089960844`, job `164398981100`, failed at line 141 because it expected `lifecycle_history == []` despite two legal Candidate→Trial and Trial→Active setup transitions. The cross-subject MERGED request was rejected as expected. Earlier World revision, target revision/lifecycle, and foreign revision assertions passed; subsequent EvidenceSet/Dependency/related-ref closure assertions did not execute on that run.
+- **Exact change:** in `tests/integration/test_v3_dimension_related_ref_subject_isolation.py`, snapshot the existing lifecycle history before the cross-subject request and compare the post-rejection value to that snapshot. Preserve all later atomicity assertions. Test-only; no production or source-admission change.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_RELATED_REF_SUBJECT_ISOLATION_TEST_ATOMICITY_SNAPSHOT_ALIGNMENT_001.md`, and `tests/integration/test_v3_dimension_related_ref_subject_isolation.py` only. Reuse `.github/workflows/p11-m4-dimension-related-ref-subject-isolation.yml`; no workflow edit.
+- **Baseline append:** 97/71/55 → 98/72/56. Existing entries and protected fields remain unchanged.
+- **Predecessor:** its append record remains unchanged; this is a separate successor and does not retroactively ratify it.
+- **Acceptance:** target test and dedicated workflow must execute and reach terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED; overall M1–M7 remains PARTIAL.
+- **Required trailer:** `Authorized-Task: PM-M4-RELATED-REF-SUBJECT-ISOLATION-TEST-ATOMICITY-SNAPSHOT-ALIGNMENT-001`.

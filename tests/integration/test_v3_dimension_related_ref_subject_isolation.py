@@ -108,6 +108,9 @@ def test_dimension_transition_rejects_cross_subject_related_dimension_atomically
         proposed_at=NOW,
     )
     before_world_revision = store.current_world_revision()
+    before_lifecycle_history = store.get_payload(target_a.dimension_id)["metadata"].get(
+        "lifecycle_history", []
+    )
     before_evidence_sets = {
         item["object_id"]
         for item in store.list_payloads(object_type=ObjectType.EVIDENCE_SET)
@@ -138,7 +141,10 @@ def test_dimension_transition_rejects_cross_subject_related_dimension_atomically
     assert store.get_payload(target_a.dimension_id)["revision"] == active_a.new_revision
     assert store.get_payload(target_a.dimension_id)["lifecycle"] == DimensionLifecycle.ACTIVE.value
     assert store.get_payload(related_b.dimension_id)["revision"] == 1
-    assert store.get_payload(target_a.dimension_id)["metadata"].get("lifecycle_history", []) == []
+    assert (
+        store.get_payload(target_a.dimension_id)["metadata"].get("lifecycle_history", [])
+        == before_lifecycle_history
+    )
     assert {
         item["object_id"]
         for item in store.list_payloads(object_type=ObjectType.EVIDENCE_SET)
