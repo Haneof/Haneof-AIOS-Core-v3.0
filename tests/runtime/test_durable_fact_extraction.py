@@ -631,3 +631,81 @@ def test_t2_historical_turn_does_not_receive_future_claim_or_evidence(tmp_path: 
     assert future_claim.claim.claim_id not in {
         item["object_id"] for item in seen[0]
     }
+
+
+def test_provider_life_memory_prompt_accepts_explicit_storage_and_recurring_routine() -> None:
+    capture: dict[str, str] = {}
+    provider = GrokStreamingProvider(
+        GrokProviderConfig(api_key="test-key", base_url="http://127.0.0.1:1/v1")
+    )
+
+    def stream_chat(messages, *, model=None, **kwargs):
+        capture["system"] = messages[0]["content"]
+        capture["user"] = messages[1]["content"]
+        return "<AIOS_SILENCE>", None, None
+
+    provider.stream_chat = stream_chat  # type: ignore[method-assign]
+    result = provider.extract_durable_facts(
+        "备用钥匙平时放在玄关抽屉。每周二晚上收垃圾。",
+        "好的。",
+    )
+
+    assert result == []
+    assert "备用钥匙平时放在玄关抽屉" in capture["system"]
+    assert "每周二晚上收垃圾" in capture["system"]
+    assert "ordinary household details" in capture["system"]
+    assert "Never infer a storage location" in capture["system"]
+
+
+def test_provider_life_memory_prompt_rejects_one_off_arrangement_and_guesses() -> None:
+    capture: dict[str, str] = {}
+    provider = GrokStreamingProvider(
+        GrokProviderConfig(api_key="test-key", base_url="http://127.0.0.1:1/v1")
+    )
+
+    def stream_chat(messages, *, model=None, **kwargs):
+        capture["system"] = messages[0]["content"]
+        capture["user"] = messages[1]["content"]
+        return "<AIOS_SILENCE>", None, None
+
+    provider.stream_chat = stream_chat  # type: ignore[method-assign]
+    result = provider.extract_durable_facts(
+        "今天先把钥匙放在门口。",
+        "明白。",
+    )
+
+    assert result == []
+    assert "one-off event or temporary arrangement" in capture["system"]
+    assert "defer rather than guess" in capture["system"]
+    assert "今天先把钥匙放在门口" in capture["user"]
+
+
+def test_provider_life_memory_prompt_requires_revision_for_location_change() -> None:
+    capture: dict[str, str] = {}
+    provider = GrokStreamingProvider(
+        GrokProviderConfig(api_key="test-key", base_url="http://127.0.0.1:1/v1")
+    )
+
+    def stream_chat(messages, *, model=None, **kwargs):
+        capture["system"] = messages[0]["content"]
+        capture["user"] = messages[1]["content"]
+        return "<AIOS_SILENCE>", None, None
+
+    provider.stream_chat = stream_chat  # type: ignore[method-assign]
+    provider.extract_durable_facts(
+        "钥匙现在改放书房柜子。",
+        "收到。",
+        current_claims=({
+            "object_id": "claim-synthetic-key-location",
+            "revision": 1,
+            "domain": "user_understanding",
+            "statement": "备用钥匙平时放在玄关抽屉。",
+            "subject_id": "user_1",
+            "dimension": "dim:ai_user_understanding",
+        },),
+    )
+
+    assert "revise the exact active claim" in capture["system"]
+    assert "old location/routine is no longer current" in capture["system"]
+    assert "备用钥匙平时放在玄关抽屉" in capture["user"]
+    assert "钥匙现在改放书房柜子" in capture["user"]
