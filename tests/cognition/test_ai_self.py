@@ -2100,7 +2100,7 @@ def test_ai_self_promises_and_rapport_are_user_scoped_in_shared_world_after_rest
     assert final_a.store.get_payload(fulfilled_owner_a.promise_id)["metadata"]["promise_status"] == PromiseStatus.FULFILLED.value
     assert final_b.store.get_payload(cancelled_owner_b.promise_id)["metadata"]["promise_status"] == PromiseStatus.CANCELLED.value
 
-def test_legacy_unowned_ai_self_promise_is_visible_only_to_user_1(tmp_path):
+def test_legacy_unowned_ai_self_promise_is_hidden_from_all_users(tmp_path):
     store = SQLiteWorldStore(tmp_path / "legacy-ai-self-promise.sqlite")
     now = datetime.now(timezone.utc)
     legacy = Claim(
@@ -2133,7 +2133,7 @@ def test_legacy_unowned_ai_self_promise_is_visible_only_to_user_1(tmp_path):
     )
     tracker_a = AISelfMindTracker(store=store, user_subject_id="user_1")
     tracker_b = AISelfMindTracker(store=store, user_subject_id="user_2")
-    assert [item.promise_id for item in tracker_a.get_all_promises()] == [legacy.object_id]
+    assert [item.promise_id for item in tracker_a.get_all_promises()] == []
     assert tracker_b.get_all_promises() == []
 
 
