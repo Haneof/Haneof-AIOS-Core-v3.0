@@ -3748,3 +3748,18 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Workflow reuse:** `.github/workflows/p11-m5-summary-backlog-budget-restart.yml`; existing PR workflow runs the target pytest module. No workflow edit.
 - **Acceptance:** target test and dedicated workflow must reach terminal SUCCESS on the final exact PR head; this commit is NOT TESTED / NOT VERIFIED until then and 二狗 independently verifies.
 - **Required trailer:** `Authorized-Task: PM-M5-SUMMARY-BACKLOG-BUDGET-RESTART-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-UTC-INSTANT-ASSERTION-ALIGNMENT-001 M5 — long-horizon Summary UTC-instant assertion alignment
+
+- **Status:** TEST-ONLY IMPLEMENTED / EXACT-HEAD CI PENDING / NOT VERIFIED.
+- **Current-head failure evidence:** head `69d443a7d471c7806540b182856dcdb5ce28bf78`, dedicated workflow `p11-m5-long-horizon-summary-downtime-rebuild`, run `53136592591`, job `164544724323`; the test failed because persisted UTC `Z` timestamps were compared as strings with `datetime.isoformat()` values using `+00:00`.
+- **Authorized correction:** add a test-local parser accepting both UTC spellings, requiring a timezone-aware zero-offset value, and normalizing to UTC. Change exactly four time assertions: annual YEAR start/end and MULTI_YEAR_3Y start/end. Datetime equality preserves exact instant and microsecond precision.
+- **Preservation:** all other status, owner, dimension, source provenance, catch-up, restart, unchanged-retry and handler assertions remain unchanged. No production, serialization, scheduler, source-admission, workflow or unrelated test edits.
+- **Detailed append-only registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_LONG_HORIZON_SUMMARY_DOWNTIME_UTC_INSTANT_ASSERTION_ALIGNMENT_001.md`.
+- **Exact scope:** baseline `task_id`/one note/`task_scopes` append; this Task Board section append; the detailed append record; and the four-assertion-only target test change.
+- **Workflow reuse:** `.github/workflows/p11-m5-long-horizon-summary-downtime-rebuild.yml` already covers the target path and focused pytest command. No workflow edit.
+- **Baseline:** task_id 108→109, notes 82→83, task_scopes 66→67. Preserve all existing entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and `secret_allowlist` exactly.
+- **Acceptance:** exact-head focused test and dedicated workflow must reach terminal SUCCESS; until then NOT VERIFIED. 二狗 must independently verify. No claim of PASS from code presence.
+- **Guardrails:** #463 remains Open·Draft·unmerged. No source-admission expansion, no old source-locator authorization reuse, no main/base write, force push, PR metadata/body update, public comment, reviewer request, merge, credentials or paid services.
+- **Required trailer:** `Authorized-Task: PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-UTC-INSTANT-ASSERTION-ALIGNMENT-001`.

@@ -18,6 +18,14 @@ EXPECTED_3Y_START = datetime(2022, 1, 1, 0, 0, tzinfo=UTC)
 EXPECTED_3Y_END = datetime(2024, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
 
 
+def _utc_instant(serialized: str) -> datetime:
+    """Parse equivalent UTC spellings as the same exact instant."""
+    parsed = datetime.fromisoformat(serialized.replace("Z", "+00:00"))
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == UTC.utcoffset(parsed)
+    return parsed.astimezone(UTC)
+
+
 def _historical_observation(year: int) -> Observation:
     occurred_at = datetime(year, 6, 15, 9, 30, tzinfo=UTC)
     return Observation(
@@ -112,20 +120,20 @@ def test_fresh_scheduler_catches_up_three_year_summary_ladder_after_downtime(tmp
             "source_locator": None,
         }
         assert payload["source_refs"] == [observation_ref]
-        assert payload["summary_time"]["start"] == datetime(
+        assert _utc_instant(payload["summary_time"]["start"]) == datetime(
             year, 1, 1, tzinfo=UTC
-        ).isoformat()
-        assert payload["summary_time"]["end"] == datetime(
+        )
+        assert _utc_instant(payload["summary_time"]["end"]) == datetime(
             year, 12, 31, 23, 59, 59, 999999, tzinfo=UTC
-        ).isoformat()
+        )
     assert set(annual_by_year) == {2022, 2023, 2024}
 
     three_year = by_granularity["multi_year_3y"][0]
     assert three_year["summary_status"] == "current"
     assert three_year["subject_id"] == "user_1"
     assert three_year["metadata"]["dimension"] == DIMENSION
-    assert three_year["summary_time"]["start"] == EXPECTED_3Y_START.isoformat()
-    assert three_year["summary_time"]["end"] == EXPECTED_3Y_END.isoformat()
+    assert _utc_instant(three_year["summary_time"]["start"]) == EXPECTED_3Y_START
+    assert _utc_instant(three_year["summary_time"]["end"]) == EXPECTED_3Y_END
 
     three_year_source_refs = {
         (item["object_id"], item["revision"])
