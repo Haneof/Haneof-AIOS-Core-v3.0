@@ -3681,3 +3681,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** actual target test execution plus dedicated workflow terminal SUCCESS on the final exact PR head. Until then NOT TESTED / NOT VERIFIED.
 - **Guardrails:** test-only; no production/source-admission or semantic change, no cross-account/device/cloud sharing, no credentials, personal data, paid service, main/base write, merge, force push, public comment, or reviewer request.
 - **Required trailer:** `Authorized-Task: PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001`.
+
+
+## 2027-01-01 — PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001 — M4 Event related-reference dependency query API alignment
+
+- **Status:** REGISTERED / TEST-ONLY QUERY API ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head evidence:** `p11-event-related-refs-type-safety`, run `53117323631`, job `164484451258`; sibling import succeeds, then both MERGED/SPLIT cases fail at `tests/integration/test_v3_event_related_refs.py:93` because `SQLiteWorldStore.list_objects` does not exist.
+- **Exact change:** add `ObjectType` to the existing enum import and enumerate owner-local dependency payloads using `store.list_payloads(object_type=ObjectType.DEPENDENCY, subject_id="user_1")`.
+- **Preserve:** the exact related dependency filters, count assertion, all MERGED/SPLIT transition assertions, invalid-reference rejection and no-write rejection semantics.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_DEPENDENCY_QUERY_API_ALIGNMENT_001.md`, and `tests/integration/test_v3_event_related_refs.py` only.
+- **Baseline:** append-only task_id 103→104, notes 77→78, task_scopes 61→62. Existing entries, `pinned_sha`, `allowed_paths`, `protected_paths`, and the one existing `secret_allowlist` exception remain unchanged.
+- **Workflow:** reuse existing `p11-event-related-refs-type-safety`; no workflow or production edits.
+- **Acceptance:** both parameterized cases pass fully and the dedicated workflow is terminal SUCCESS on the final exact PR head. Until then NOT VERIFIED.
+- **Guardrails:** test-only; no source-admission expansion or account-isolation weakening; no main/base write, merge, force push, public comment, reviewer request, credentials, personal data, paid service or PR-body change.
+- **Required trailer:** `Authorized-Task: PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001`.

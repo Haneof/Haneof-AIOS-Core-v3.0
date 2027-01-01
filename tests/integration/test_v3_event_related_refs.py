@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from aios_core.contracts.enums import EventStatus
+from aios_core.contracts.enums import EventStatus, ObjectType
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.events.service import (
@@ -90,7 +90,11 @@ def test_related_transition_refs_require_exact_event_anchor_type(
             valid_event_ref.model_dump(mode="json")
         ]
     related_dependencies = [
-        item for item in store.list_objects(object_type="dependency")
+        item
+        for item in store.list_payloads(
+            object_type=ObjectType.DEPENDENCY,
+            subject_id="user_1",
+        )
         if item.get("dependent_ref", {}).get("object_id") == source_ref.object_id
         and item.get("dependency_ref", {}).get("object_id") == valid_event_ref.object_id
     ]

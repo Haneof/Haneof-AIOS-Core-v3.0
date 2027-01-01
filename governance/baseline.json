@@ -106,7 +106,8 @@
     "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001",
     "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001",
     "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001",
-    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001"
+    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001",
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -214,7 +215,8 @@
     "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001: Test-only fixture repair in tests/integration/test_v3_summary_event_participant_closure.py: create the review Claim through CognitionWritebackService.commit_claim using the exact pinned participant Observation as evidence, allowing the service to atomically create its EvidenceSet and Dependency support closure and apply the existing CognitionEvidencePolicy/source admission; pass claim.claim_id into GarbageReviewService.submit_candidate. The existing EventAnchor participant_refs provenance assertions remain unchanged. Current exact-head workflow p11-summary-event-participant-closure run 53098826435/job 164426892328 fails with ValueError: garbage candidate source is not pinned support evidence for the target Claim because the test manually commits a bare Claim without pinned support_evidence_set_refs. This package does not modify admission/guard/production/workflow or the pre-existing clean_evidence/EventAnchor evidence_set_refs fixture discrepancy (separately deferred).",
     "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001: Test-only correction in tests/integration/test_v3_summary_multi_owner_budget_fairness.py: add only \"source_locator\": None to the one expected source_refs dictionary for each Summary payload. The exact-head p11-m5-summary-multi-owner-budget-fairness run 53102028673/job 164436936352 failed at line 134 because SQLite persisted SourceRef's declared optional source_locator: None field but the expected dict omitted it. SourceRef defines source_locator: str | None = None and SQLite serializes model_dump(mode=\"python\", round_trip=True). Preserve owner/year/revision/CURRENT/window/round-robin/handler/commit/skip/truncation and exact source_refs assertions; no production, source admission, workflow, helper or unrelated test changes. Exact scope is baseline, Task Board, this append, and tests/integration/test_v3_summary_multi_owner_budget_fairness.py.",
     "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001: Test-only correction of the function-local import at line 120 in tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py. Replace the single invalid combined import with separately indented imports: ErrorCode from aios_core.contracts.enums and StoreError from aios_core.storage.sqlite_store. Exact-head evidence: p11-m4-dimension-lifecycle-exact-replay-after-advancement run 53106827792, job 164451768902, ImportError: cannot import name 'StoreError' from 'aios_core.contracts.errors'. Preserve try/except, ErrorCode.IDEMPOTENCY_CONFLICT, exception type, World revision/count/lifecycle assertions and every other test line. No production, Source Admission, workflow, prior append, backfill or retroactive acceptance changes. Scope is baseline, Task Board, this append, and the single target test.",
-    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001: In tests/integration/test_v3_event_related_refs.py, replace only the line-16 import from tests.integration.test_v3_event_dimension with the same-directory sibling import from test_v3_event_dimension. Exact-head workflow p11-event-related-refs-type-safety run 53111944319/job 164467630132 failed during collection with ModuleNotFoundError: No module named 'tests'; MERGED/SPLIT assertions did not execute. Preserve all test behavior and assertions. Test-only; no production, source-admission, workflow or prior-registration changes."
+    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001: In tests/integration/test_v3_event_related_refs.py, replace only the line-16 import from tests.integration.test_v3_event_dimension with the same-directory sibling import from test_v3_event_dimension. Exact-head workflow p11-event-related-refs-type-safety run 53111944319/job 164467630132 failed during collection with ModuleNotFoundError: No module named 'tests'; MERGED/SPLIT assertions did not execute. Preserve all test behavior and assertions. Test-only; no production, source-admission, workflow or prior-registration changes.",
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001: Align only the Event related-reference integration test with the actual SQLiteWorldStore query API. Exact-head p11-event-related-refs-type-safety run 53117323631/job 164484451258: sibling import now collects and both MERGED/SPLIT cases reach dependency closure, then fail at line 93 because list_objects does not exist. Add ObjectType import and query list_payloads(object_type=ObjectType.DEPENDENCY, subject_id=\"user_1\"); preserve all remaining dependency and lifecycle assertions. Test-only; no production, admission, workflow, or semantic changes."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -593,6 +595,12 @@
       "governance/baseline.json",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_TEST_SIBLING_IMPORT_ALIGNMENT_001.md",
+      "tests/integration/test_v3_event_related_refs.py"
+    ],
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_DEPENDENCY_QUERY_API_ALIGNMENT_001.md",
       "tests/integration/test_v3_event_related_refs.py"
     ]
   }
