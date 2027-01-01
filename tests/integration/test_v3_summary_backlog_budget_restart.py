@@ -147,6 +147,7 @@ def test_summary_backlog_budget_resumes_after_restart_without_duplicate_revision
         assert payload["source_refs"] == [{
             "object_id": f"obs_summary_budget_backlog_{year}",
             "revision": 1,
+            "source_locator": None,
         }]
         observed_refs.update(
             (item["object_id"], item["revision"])

@@ -3736,3 +3736,15 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** target test and dedicated workflow must both execute and reach terminal SUCCESS on the final exact PR head; until then NOT TESTED / NOT VERIFIED and independent verification by 二狗 is outstanding.
 - **Guardrails:** test-only; no production or source-admission change, no account/device/cloud sharing, no credential or personal-data input, no paid service, no main/base write, merge, force push, public comment, reviewer request, PR-body edit, or unrelated HOLD work.
 - **Required trailer:** `Authorized-Task: PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001`.
+
+## 2027-01-01 — PM-M5-SUMMARY-BACKLOG-BUDGET-RESTART-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001 — M5 Summary backlog restart nullable SourceRef locator assertion alignment
+
+- **Status:** REGISTERED / TEST-ONLY ASSERTION ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head evidence:** Exact-head dedicated workflow p11-m5-summary-backlog-budget-restart run 53132009677/job 164530458877 failed at tests/integration/test_v3_summary_backlog_budget_restart.py:147. The actual serialized SourceRef contains object_id=obs_summary_budget_backlog_2025, revision=1, and source_locator=None; the expected dictionary omitted only source_locator.
+- **Root cause:** the serialized SourceRef includes nullable `source_locator=None`; the expected dictionary omitted only that field.
+- **Exact change:** add only `"source_locator": None,` to the expected dictionary at `tests/integration/test_v3_summary_backlog_budget_restart.py:147-150`. Preserve all other assertions and behavior.
+- **Scope:** `governance/baseline.json`, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_SUMMARY_BACKLOG_BUDGET_RESTART_SOURCE_LOCATOR_ASSERTION_ALIGNMENT_001.md`, and `tests/integration/test_v3_summary_backlog_budget_restart.py` only. Test-only; no production, source-admission, helper, workflow, or unrelated test edits.
+- **Baseline append:** task_id 107→108, notes 81→82, task_scopes 65→66; protected baseline fields and existing secret exception unchanged.
+- **Workflow reuse:** `.github/workflows/p11-m5-summary-backlog-budget-restart.yml`; existing PR workflow runs the target pytest module. No workflow edit.
+- **Acceptance:** target test and dedicated workflow must reach terminal SUCCESS on the final exact PR head; this commit is NOT TESTED / NOT VERIFIED until then and 二狗 independently verifies.
+- **Required trailer:** `Authorized-Task: PM-M5-SUMMARY-BACKLOG-BUDGET-RESTART-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001`.
