@@ -80,7 +80,7 @@ def test_current_core_target_ingests_visible_life_into_private_world(tmp_path):
 
     snapshot = run.final_snapshot
     assert snapshot["world_revision"] > 0
-    assert snapshot["object_counts"]["observation"] >= 3
+    # One user Observation plus one calendar Observation; the model is silent,\n    # so no assistant transcript Observation is expected.\n    assert snapshot["object_counts"]["observation"] == 2
     assert all(
         item["subject_id"] == "synthetic-user-1"
         for item in snapshot["objects"]
@@ -136,37 +136,14 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
         item for item in result.runs["model-a"].final_snapshot["objects"]
         if item["object_type"] == "observation"
     ]
-    first_obs = next(iter(observations))
-
-    # C15-RCC-EVIDENCE-POLICY-001 — explicit, non-silent behaviour record.
-    #
-    # The first Observation in this snapshot is the assistant-role turn of the
-    # user/AI interaction. Under the unified CognitionEvidencePolicy, AI speech may
-    # never close evidence for durable cognition, so committing a Claim on it is now
-    # rejected. That is the intended C14/C15 anti-self-proof rule, not a regression,
-    # and it is asserted here rather than hidden by quietly re-selecting evidence.
-    assert first_obs.get("metadata", {}).get("role") == "assistant"
-    with pytest.raises(ValueError, match="leaf-grounded evidence closure rejected"):
-        a.runtime.ai_world.commit(
-            AIWorldClaimRequest(
-                domain=AIWorldDomain.USER_UNDERSTANDING,
-                statement="AI 自述不得作为自身证明。",
-                evidence_refs=(
-                    ObjectRef(
-                        object_id=first_obs["object_id"],
-                        revision=first_obs["revision"],
-                    ),
-                ),
-                confidence=0.5,
-                scope_key="p16.isolation_test.assistant_self_proof",
-            ),
-            learned_at=NOW + timedelta(minutes=1),
-        )
-
-    # The isolation property under test is proven with real USER evidence.
-    first_user_obs = next(
-        item for item in observations
-        if item.get("metadata", {}).get("role") == "user"
+    # This test deliberately uses _silent_model: its contract is user-only
+    # persistence, with no assistant transcript or placeholder Observation.
+    assert len(observations) == 1
+    first_user_obs = observations[0]
+    assert first_user_obs.get("metadata", {}).get("role") == "user"
+    assert not any(
+        item.get("metadata", {}).get("role") == "assistant"
+        for item in observations
     )
     a.runtime.ai_world.commit(
         AIWorldClaimRequest(
