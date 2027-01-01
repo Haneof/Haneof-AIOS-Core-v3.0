@@ -2025,6 +2025,66 @@ class GarbageSourceAdmission:
         "retraction_claim_ref",
     )
 
+    def _event_supersedes_lineage_is_valid(
+        self,
+        payload: dict[str, Any],
+        *,
+        knowledge_cutoff: datetime | None,
+    ) -> bool:
+        """Validate Event lineage without treating prior revisions as live source material."""
+        if str(payload.get("object_type") or "") != ObjectType.EVENT.value:
+            return True
+
+        raw_refs = payload.get("supersedes_refs", [])
+        if not isinstance(raw_refs, list):
+            return False
+        event_id = str(payload.get("object_id") or "").strip()
+        subject_id = str(payload.get("subject_id") or "").strip()
+        try:
+            current_revision = int(payload.get("revision") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+        if str(payload.get("event_status") or "") == "revised" and not raw_refs:
+            return False
+        if not raw_refs:
+            return True
+        if not event_id or not subject_id or current_revision < 2:
+            return False
+
+        seen: set[tuple[str, int]] = set()
+        for raw_ref in raw_refs:
+            if isinstance(raw_ref, Mapping) and isinstance(raw_ref.get("revision"), bool):
+                return False
+            try:
+                ref = ObjectRef.model_validate(raw_ref)
+            except Exception:
+                return False
+            if ref.revision is None:
+                return False
+            identity = (ref.object_id, int(ref.revision))
+            if (
+                identity in seen
+                or ref.object_id != event_id
+                or int(ref.revision) >= current_revision
+            ):
+                return False
+            seen.add(identity)
+
+            predecessor = self._read_payload_for_admission(
+                ref.object_id,
+                revision=int(ref.revision),
+                knowledge_cutoff=knowledge_cutoff,
+            )
+            if (
+                predecessor is None
+                or str(predecessor.get("object_type") or "") != ObjectType.EVENT.value
+                or str(predecessor.get("subject_id") or "") != subject_id
+                or predecessor.get("revision") != int(ref.revision)
+            ):
+                return False
+        return True
+
     def _referenced_objects_are_excluded(
         self,
         *,
@@ -2035,6 +2095,12 @@ class GarbageSourceAdmission:
         """Recursively validate first-class pinned references on World containers."""
         raw_refs: list[Any] = []
         for field_name in self._PROVENANCE_REFERENCE_FIELDS:
+            # Event supersession is historical identity lineage, not live source content.
+            if (
+                field_name == "supersedes_refs"
+                and str(payload.get("object_type") or "") == ObjectType.EVENT.value
+            ):
+                continue
             value = payload.get(field_name)
             if isinstance(value, Mapping):
                 raw_refs.append(value)
@@ -2061,6 +2127,14 @@ class GarbageSourceAdmission:
 
             source_type = str(source.get("object_type") or "")
             source_subject = str(source.get("subject_id") or "")
+            if (
+                source_type == ObjectType.EVENT.value
+                and not self._event_supersedes_lineage_is_valid(
+                    source,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            ):
+                return True
             if (
                 source_subject not in self.subject_ids
                 or self._is_mechanical_ingest_failure(source_type, source)
@@ -2159,6 +2233,14 @@ class GarbageSourceAdmission:
                 object_id, source_revision, knowledge_cutoff=cutoff
             ):
                 return False
+        if (
+            str(object_type) == ObjectType.EVENT.value
+            and not self._event_supersedes_lineage_is_valid(
+                payload,
+                knowledge_cutoff=cutoff,
+            )
+        ):
+            return False
         if str(object_type) == ObjectType.SUMMARY.value:
             return not self._summary_is_excluded(
                 object_id=object_id,

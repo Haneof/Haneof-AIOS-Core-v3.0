@@ -6818,6 +6818,33 @@ def test_event_revision_stales_direct_summary_and_rebuilds_from_current_event_re
     assert transitioned.new_revision == 2
     current_event = store.get_payload(event.event_id)
     assert current_event["revision"] == 2
+
+    # A superseded revision remains pinned history, not a current Summary source.
+    # The current REVISED Event is admissible only through its same-owner lineage.
+    event_admission = GarbageSourceAdmission(
+        store=store,
+        subject_ids=("user_1",),
+        summary_subject_ids=("user_1",),
+    )
+    historical_event = store.get_payload(event.event_id, revision=1)
+    assert not event_admission.is_admitted(
+        event.event_id,
+        ObjectType.EVENT.value,
+        historical_event,
+    )
+    assert event_admission.is_admitted(
+        event.event_id,
+        ObjectType.EVENT.value,
+        current_event,
+    )
+    wrong_owner_event = dict(current_event)
+    wrong_owner_event["subject_id"] = "user_2"
+    assert not event_admission.is_admitted(
+        event.event_id,
+        ObjectType.EVENT.value,
+        wrong_owner_event,
+    )
+
     stale_summary = store.get_payload(summary_v1.object_id)
     assert stale_summary["revision"] == 2
     assert stale_summary["summary_status"] == "stale"
