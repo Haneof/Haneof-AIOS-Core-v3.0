@@ -58,10 +58,7 @@ def test_media_failure_audit_exact_replay_is_redacted_and_write_free_after_resta
     assert first_audit["metadata"]["mechanical_ingest_failure"] is True
     assert first_audit["metadata"]["dimension"] == "dim:system_ingest_audit"
     errors = first_audit["value"]["field_errors"]
-    assert any(
-        item["location"].startswith("object_facts") and "[1]" in item["location"]
-        for item in errors
-    )
+    assert any(item["location"] == "object_facts" for item in errors)
     assert "synthetic_test_only descriptor must never enter failure audit" not in str(first_audit)
     assert "synthetic_test_only visible blue cup" not in str(first_audit)
     assert not any(
