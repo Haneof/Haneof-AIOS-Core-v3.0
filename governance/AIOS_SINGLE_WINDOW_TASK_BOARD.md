@@ -4028,3 +4028,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** dedicated exact-head workflow must trigger and finish terminal SUCCESS; inspect focused test and exact-head checks; 二狗 independently verifies. Until then NOT TESTED / NOT VERIFIED. M1-M7 remain PARTIAL; 24 items NOT VERIFIED; PASS 0.
 - **Guardrails:** synthetic local SQLite only; keep device/account isolation; no admission widening, cloud/cross-device/cross-account sharing, baseline history changes, paid services, credentials, personal data, base/main writes, force push, merge, PR body/metadata changes, public comments, or reviewer requests. All unrelated HOLD / RECONCILE_REQUIRED items remain fail-closed.
 - **Required trailer:** `Authorized-Task: PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001`.
+
+
+## 2027-01-02 — PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001 — T2 active-chat knowledge-cutoff EvidenceSet revision fixture alignment
+
+- **Status:** REGISTERED / TEST-ONLY FIXTURE ALIGNMENT INCLUDED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Exact-head evidence:** preparation head `d6652d870c53da3a837503af15b091d76947bae5`; focused test blob `6e79a9bdfb7749ed5276f04c85226314a84d5bb7`. Exact-head CI was terminal: 138 total = 92 success + 45 failure + 1 skipped.
+- **Root cause:** the fixture persisted EvidenceSet revision 1, committed synthetic counter/context Observations, then mutated and resubmitted the original in-memory EvidenceSet still carrying revision 1. SQLite correctly requires revision 2. The second revision's KnowledgeWindow also needs the current World revision to include those role sources.
+- **Exact correction:** load persisted EvidenceSet revision 1; derive a separate revision 2; refresh only KnowledgeWindow.world_revision while preserving knowledge_cutoff; add counter/context refs and commit revision 2. Preserve all historical negative and current positive support/counter/context assertions.
+- **Scope:** baseline, this Task Board, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M6_T2_ACTIVE_CHAT_KNOWLEDGE_CUTOFF_EVIDENCE_REVISION_FIXTURE_ALIGNMENT_001.md`, `tests/runtime/test_provider_memory_maintenance_runtime.py` (single fixture only), and `.github/workflows/p11-m6-t2-active-chat-knowledge-cutoff-evidence.yml`. No production code, sqlite_store.py, admission policy, or source-admission behavior changes. No assertion removed or weakened.
+- **Baseline append:** task_id 127→128, notes 101→102, task_scopes 85→86. Preserve all historic entries and exact pinned_sha, allowed_paths, protected_paths, secret_allowlist.
+- **Workflow:** Python 3.12, install `.[dev]`, run only `pytest -q tests/runtime/test_provider_memory_maintenance_runtime.py::test_t2_evidence_preview_respects_active_chat_knowledge_cutoff` on PR/push paths.
+- **Acceptance:** focused test and dedicated workflow terminal SUCCESS on final exact PR head, exact-head CI reviewed, 二狗 independently verifies. Until then NOT VERIFIED. M1–M7 PARTIAL; 24 NOT VERIFIED; PASS 0.
+- **Guardrails:** synthetic local SQLite; per-device/account isolation; no admission widening, credentials, personal data, paid services, base/main writes, force push, merge, public comments, or unfamiliar reviewers. Prior HOLD / RECONCILE_REQUIRED remain fail-closed.
+- **Required trailer:** `Authorized-Task: PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001`.

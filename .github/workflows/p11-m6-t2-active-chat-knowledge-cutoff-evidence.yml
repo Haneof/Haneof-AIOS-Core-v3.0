@@ -1,0 +1,35 @@
+name: p11-m6-t2-active-chat-knowledge-cutoff-evidence
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M6_T2_ACTIVE_CHAT_KNOWLEDGE_CUTOFF_EVIDENCE_REVISION_FIXTURE_ALIGNMENT_001.md"
+      - "tests/runtime/test_provider_memory_maintenance_runtime.py"
+      - ".github/workflows/p11-m6-t2-active-chat-knowledge-cutoff-evidence.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M6_T2_ACTIVE_CHAT_KNOWLEDGE_CUTOFF_EVIDENCE_REVISION_FIXTURE_ALIGNMENT_001.md"
+      - "tests/runtime/test_provider_memory_maintenance_runtime.py"
+      - ".github/workflows/p11-m6-t2-active-chat-knowledge-cutoff-evidence.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  t2-active-chat-knowledge-cutoff-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify T2 EvidenceSet revision and active-chat cutoff fixture
+        run: pytest -q tests/runtime/test_provider_memory_maintenance_runtime.py::test_t2_evidence_preview_respects_active_chat_knowledge_cutoff

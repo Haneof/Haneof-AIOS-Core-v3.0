@@ -131,6 +131,8 @@
     "PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001",
     "PM-M5-LATE-ARRIVAL-HIERARCHY-KNOWLEDGE-CUTOFF-TEST-ALIGNMENT-001",
     "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001"
+  ,
+    "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -263,6 +265,8 @@
     "PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001: M4 restart-recall search projection cannot retrieve a DimensionDefinition by its explicit metadata.dimension_key. On PR #463 head b3270f0e3c361796334b6190367a819027776a80, the exact-head revised-lifecycle-restart-evidence check fails in tests/integration/test_v3_dimension_revised_lifecycle_restart_evidence.py:163: recall_candidates(KEY, object_types=[dimension_definition]) returns no current dimension hit after restart. Root cause: index_texts_for() projects only the dimension_definition top-level name/description/expected_value whitelist and omits metadata.dimension_key; _index_row() indexes only those returned texts into search_postings/search_doc. In src/aios_core/query/search.py::index_texts_for, add one explicit branch for object_type == \"dimension_definition\" that appends metadata.dimension_key only when it is a non-empty string. Do not project the whole metadata object, do not change derive_dimension(), and do not change any other object type. Preserve all existing lifecycle/restart/history/negative assertions. Extend the synthetic Observation fixture with a dimension_key sentinel to prove metadata.dimension_key is not indexed for non-DimensionDefinition types; make the positive dimension-definition query owner-limited to OWNER, assert the hit is owned by OWNER, assert a different subject sees no hit, and assert the Observation negative query remains empty. Exact six-file scope includes baseline, Task Board, this append record, src/aios_core/query/search.py, the revised lifecycle restart test, and its existing workflow. Reuse the dedicated p11-m4-dimension-revised-lifecycle-restart-evidence workflow and add only src/aios_core/query/search.py to both PR and push path filters. No source-admission expansion, account/device sharing, or lifecycle semantic change. Baseline append only 124/98/82→125/99/83; preserve historical rows, pinned_sha, allowed_paths, protected_paths, and secret_allowlist. Status REGISTERED / IMPLEMENTED / NOT TESTED / NOT VERIFIED until focused test, exact-head workflow, and 二狗 independent verification succeed.",
     "PM-M5-LATE-ARRIVAL-HIERARCHY-KNOWLEDGE-CUTOFF-TEST-ALIGNMENT-001: Align late-arrival hierarchy test knowledge time with source learned_at. Exact-head dedicated job 164810094644 failed while 2025 catch-up attempted to publish YEAR and MULTI_YEAR_3Y summaries citing obs_hierarchy_late_2023@1, whose learned_at was 2026-02-01. Classify as test fixture cutoff mismatch, not production/admission defect. Rename target to test_v3_dimension_late_arrival_hierarchy_evidence.py; separate scheduler identity from one explicit synthetic source_subject_ids owner; add a foreign-owner negative fixture; rebuild after late learned_at; assert prior annual and parent Summary revisions remain STALE with original source_refs, next revisions CURRENT, owner-local exact source closure, learned-time/World revision cutoff consistency, hierarchy ordering and idempotent retry. Preserve every existing assertion. Test-only, no production/source-admission/account-isolation changes; reuse existing dedicated M5 workflow. Status REGISTERED / IMPLEMENTED / NOT TESTED / NOT VERIFIED until exact-head workflow succeeds and 二狗 independently verifies.",
     "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001: authorized source-lifecycle Summary invalidation emits deduplicated stale_summary_preserves_source edges for pinned original Summary source_refs; only revision/propagation.py and dedicated workflow path trigger changed."
+  ,
+    "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001: Test-only T2 cutoff fixture alignment. Rebuild EvidenceSet revision 2 from persisted revision 1 after counter/context sources are committed; refresh KnowledgeWindow.world_revision while preserving knowledge_cutoff. Keep all historical negative and current positive support/counter/context assertions. No production or admission changes. NOT TESTED / NOT VERIFIED until focused exact-head workflow success and 二狗 independent verification."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -794,5 +798,7 @@
       "src/aios_core/revision/propagation.py",
       ".github/workflows/p11-m3-m5-withdrawn-source-summary-invalidation-recovery.yml"
     ]
+  ,
+    "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001": ["governance/baseline.json","governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md","governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M6_T2_ACTIVE_CHAT_KNOWLEDGE_CUTOFF_EVIDENCE_REVISION_FIXTURE_ALIGNMENT_001.md","tests/runtime/test_provider_memory_maintenance_runtime.py",".github/workflows/p11-m6-t2-active-chat-knowledge-cutoff-evidence.yml"]
   }
 }

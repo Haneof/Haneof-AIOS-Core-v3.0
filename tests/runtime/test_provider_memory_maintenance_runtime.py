@@ -179,15 +179,23 @@ def test_t2_evidence_preview_respects_active_chat_knowledge_cutoff(tmp_path):
             source_class=SourceClass.USER,
         ),
     )
-    evidence.member_refs.extend([
+    evidence_v1_payload = store.get_payload(evidence.object_id, revision=1)
+    evidence_v2_payload = dict(evidence_v1_payload)
+    evidence_v2_payload["revision"] = 2
+    evidence_v2_payload["knowledge_window"] = {
+        **evidence_v1_payload["knowledge_window"],
+        "world_revision": store.current_world_revision(),
+    }
+    evidence_v2 = EvidenceSet.model_validate(evidence_v2_payload)
+    evidence_v2.member_refs.extend([
         ObjectRef(object_id=counter_source.object_id, revision=1),
         ObjectRef(object_id=context_source.object_id, revision=1),
     ])
-    evidence.counter_refs = [ObjectRef(object_id=counter_source.object_id, revision=1)]
-    evidence.context_refs = [ObjectRef(object_id=context_source.object_id, revision=1)]
-    evidence.support_refs = [ObjectRef(object_id=source.object_id, revision=1)]
+    evidence_v2.counter_refs = [ObjectRef(object_id=counter_source.object_id, revision=1)]
+    evidence_v2.context_refs = [ObjectRef(object_id=context_source.object_id, revision=1)]
+    evidence_v2.support_refs = [ObjectRef(object_id=source.object_id, revision=1)]
     store.commit(
-        [evidence],
+        [evidence_v2],
         OperationRequest(
             operation_name="test.revise_t2_role_evidence",
             expected_world_revision=store.current_world_revision(),
