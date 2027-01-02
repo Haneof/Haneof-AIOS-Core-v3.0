@@ -13,6 +13,10 @@ on:
       - "src/aios_core/dimensions/**"
       - "tests/integration/test_v3_dimension_registry.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   p11:
     runs-on: ubuntu-latest

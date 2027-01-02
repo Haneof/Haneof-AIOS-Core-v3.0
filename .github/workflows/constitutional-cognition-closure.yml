@@ -13,6 +13,10 @@ on:
       - "hardening/constitutional-cognition-closure-20260920"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   constitutional-cognition-closure:
     runs-on: ubuntu-latest

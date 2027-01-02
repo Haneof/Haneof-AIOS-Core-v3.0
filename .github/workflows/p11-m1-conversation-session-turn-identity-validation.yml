@@ -1,0 +1,37 @@
+name: p11-m1-conversation-session-turn-identity-validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_CONVERSATION_SESSION_TURN_IDENTITY_STRICT_TYPES_001.md"
+      - "src/aios_core/ingest/conversation.py"
+      - "tests/ingest/test_conversation_session_turn_identity_validation.py"
+      - ".github/workflows/p11-m1-conversation-session-turn-identity-validation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_CONVERSATION_SESSION_TURN_IDENTITY_STRICT_TYPES_001.md"
+      - "src/aios_core/ingest/conversation.py"
+      - "tests/ingest/test_conversation_session_turn_identity_validation.py"
+      - ".github/workflows/p11-m1-conversation-session-turn-identity-validation.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conversation-session-turn-identity-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M1 strict conversation identity validation regressions
+        run: pytest -q tests/ingest/test_conversation_session_turn_identity_validation.py

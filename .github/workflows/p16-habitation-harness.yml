@@ -15,6 +15,10 @@ on:
       - "docs/testing/AIOS_v3.0_P16_Habitation_Harness.md"
       - ".github/workflows/p16-habitation-harness.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   habitation-harness:
     runs-on: ubuntu-latest

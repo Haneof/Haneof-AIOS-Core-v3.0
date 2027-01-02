@@ -1,0 +1,37 @@
+name: p11-m6-explicit-search-world-result-trust-boundary
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_EXPLICIT_SEARCH_WORLD_RESULT_TRUST_BOUNDARY_001.md"
+      - "src/aios_core/runtime/grok_provider.py"
+      - "tests/integration/test_v3_explicit_search_world_result_trust_boundary.py"
+      - ".github/workflows/p11-m6-explicit-search-world-result-trust-boundary.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_EXPLICIT_SEARCH_WORLD_RESULT_TRUST_BOUNDARY_001.md"
+      - "src/aios_core/runtime/grok_provider.py"
+      - "tests/integration/test_v3_explicit_search_world_result_trust_boundary.py"
+      - ".github/workflows/p11-m6-explicit-search-world-result-trust-boundary.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  explicit-search-world-result-trust-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify active World search results remain inert and source-pinned
+        run: pytest -q tests/integration/test_v3_explicit_search_world_result_trust_boundary.py

@@ -1,0 +1,37 @@
+name: p11-m2-sensor-strict-numeric-validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M2_SENSOR_STRICT_NUMERIC_VALIDATION_CI_WIRING_001.md"
+      - "tests/ingest/test_sensor_pipeline.py"
+      - ".github/workflows/p11-m2-sensor-strict-numeric-validation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M2_SENSOR_STRICT_NUMERIC_VALIDATION_CI_WIRING_001.md"
+      - "tests/ingest/test_sensor_pipeline.py"
+      - ".github/workflows/p11-m2-sensor-strict-numeric-validation.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sensor-strict-numeric-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Reject malformed IMU and PPG sample types before compression
+        run: >-
+          pytest -q tests/ingest/test_sensor_pipeline.py
+          -k test_wearable_sensor_strict_numeric_guard_rejects_before_compression

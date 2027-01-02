@@ -16,6 +16,10 @@ on:
       - "src/aios_core/runtime/**"
       - "tests/integration/test_v3_periodic_review.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   p15:
     runs-on: ubuntu-latest

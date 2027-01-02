@@ -256,3 +256,62 @@ def test_self_contained_utterances_do_not_claim_a_memory_reference(utterance: st
 
     state = TopicStateService().resolve(user_input=utterance, recent_turns=())
     assert state.memory_directive_reference is False
+
+
+
+def test_historical_turn_cannot_recall_memory_directive_learned_in_the_future(tmp_path) -> None:
+    """Historical replay must not expose a directive outside its as-of knowledge cut."""
+
+    seen: dict[str, object] = {}
+
+    def model(snapshot):
+        seen["topic"] = snapshot.cockpit["task_context"]["topic_state"]
+        seen["cards"] = snapshot.cockpit["memory_cards"]
+        return ModelDirective(response="当前知识截面没有这条记忆指令。")
+
+    runtime, store, index = _runtime(tmp_path, model=model)
+    future_at = _NOW.replace(day=_NOW.day + 1)
+    ingest = ConversationIngestor(store)
+    ingest.commit_turn(
+        session_id="future-session",
+        turn_index=1,
+        user_text=_DIRECTIVE_TEXT,
+        assistant_text="收到，我会记住。",
+        occurred_at=future_at,
+    )
+    index.rebuild()
+
+    result = runtime.run_turn(
+        session_id="historical-session",
+        turn_index=1,
+        user_input=_RECALL_QUESTION,
+        occurred_at=_NOW,
+    )
+
+    assert seen["topic"]["memory_directive_reference"] is True
+    assert all(
+        card["match_reason"] != "explicit_memory_directive_anchor"
+        for card in seen["cards"]
+    )
+    assert not result.recommendation.reason.startswith(
+        "memory_directive_reference_resolved"
+    )
+
+    # Positive control: the same durable anchor is discoverable once the cutoff
+    # moves beyond its learning time, proving the earlier empty result was temporal.
+    from aios_core.recommendation.proactive import ProactiveMemoryRecommender
+
+    recommender = ProactiveMemoryRecommender(index=index, store=store)
+    later = recommender.recommend(
+        current_topic=None,
+        subject_id="user_1",
+        memory_directive_reference=True,
+        current_utterance=_RECALL_QUESTION,
+        as_of=future_at,
+    )
+    assert any(
+        card.object_id
+        and card.match_reason == "explicit_memory_directive_anchor"
+        and _ANCHOR_MARKER in card.excerpt
+        for card in later.cards
+    )

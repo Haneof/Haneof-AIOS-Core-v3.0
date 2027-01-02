@@ -18,6 +18,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
+from aios_core.security.sensitive_input import reject_credential_material
 
 INTERACTION_DIMENSION = "dim:user_ai_interaction"
 
@@ -26,7 +27,7 @@ INTERACTION_DIMENSION = "dim:user_ai_interaction"
 class ConversationCommit:
     world_revision: int
     user_observation_id: str
-    assistant_observation_id: str
+    assistant_observation_id: str | None
     idempotent_replay: bool
     user_world_revision: int | None = None
     assistant_world_revision: int | None = None
@@ -43,6 +44,28 @@ class ConversationMessageCommit:
 def _stable_suffix(*parts: object) -> str:
     payload = canonical_json_dumps(list(parts))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def _require_nonblank_message(value: str, field_name: str) -> None:
+    """Reject empty dialogue before it can become a durable memory Observation."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be non-blank text")
+
+
+def _normalize_session_turn_identity(
+    session_id: object,
+    turn_index: object,
+) -> tuple[str, int]:
+    """Validate exact source-identity types before deriving IDs or writing facts."""
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise ValueError("session_id must be non-blank text")
+    if (
+        isinstance(turn_index, bool)
+        or not isinstance(turn_index, int)
+        or turn_index < 1
+    ):
+        raise ValueError("turn_index must be a positive integer")
+    return session_id.strip(), turn_index
 
 
 class ConversationIngestor:
@@ -92,11 +115,12 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
-        if not session_id.strip():
-            raise ValueError("session_id must not be blank")
-        session_id = session_id.strip()
-        if turn_index < 1:
-            raise ValueError("turn_index must be >= 1")
+        session_id, turn_index = _normalize_session_turn_identity(
+            session_id,
+            turn_index,
+        )
+        _require_nonblank_message(user_text, "user_text")
+        reject_credential_material(user_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -161,11 +185,12 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationMessageCommit:
-        if not session_id.strip():
-            raise ValueError("session_id must not be blank")
-        session_id = session_id.strip()
-        if turn_index < 1:
-            raise ValueError("turn_index must be >= 1")
+        session_id, turn_index = _normalize_session_turn_identity(
+            session_id,
+            turn_index,
+        )
+        _require_nonblank_message(assistant_text, "assistant_text")
+        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -298,8 +323,10 @@ class ConversationIngestor:
         logical delivery identity fails closed in SQLiteWorldStore.
         """
 
+        _require_nonblank_message(assistant_text, "assistant_text")
         if origin_wake_ref.revision is None:
             raise ValueError("origin_wake_ref must pin an exact Wake revision")
+        reject_credential_material(assistant_text)
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")
         if recorded < occurred:
@@ -391,11 +418,14 @@ class ConversationIngestor:
         occurred_at: datetime,
         recorded_at: datetime | None = None,
     ) -> ConversationCommit:
-        if not session_id.strip():
-            raise ValueError("session_id must not be blank")
-        session_id = session_id.strip()
-        if turn_index < 1:
-            raise ValueError("turn_index must be >= 1")
+        session_id, turn_index = _normalize_session_turn_identity(
+            session_id,
+            turn_index,
+        )
+        _require_nonblank_message(user_text, "user_text")
+        _require_nonblank_message(assistant_text, "assistant_text")
+        reject_credential_material(user_text)
+        reject_credential_material(assistant_text)
 
         occurred = as_utc(occurred_at, "occurred_at")
         recorded = as_utc(recorded_at or occurred_at, "recorded_at")

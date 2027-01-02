@@ -1,0 +1,35 @@
+name: p11-m4-dimension-rejected-terminal-restart-scheduler-isolation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_REJECTED_TERMINAL_RESTART_SCHEDULER_ISOLATION_001.md"
+      - "tests/integration/test_v3_dimension_rejected_terminal_restart_scheduler_isolation.py"
+      - ".github/workflows/p11-m4-dimension-rejected-terminal-restart-scheduler-isolation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_REJECTED_TERMINAL_RESTART_SCHEDULER_ISOLATION_001.md"
+      - "tests/integration/test_v3_dimension_rejected_terminal_restart_scheduler_isolation.py"
+      - ".github/workflows/p11-m4-dimension-rejected-terminal-restart-scheduler-isolation.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rejected-terminal-restart-scheduler-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify rejected terminal durability and scheduler isolation
+        run: pytest -q tests/integration/test_v3_dimension_rejected_terminal_restart_scheduler_isolation.py

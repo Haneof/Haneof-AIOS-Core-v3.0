@@ -1,0 +1,35 @@
+name: p11-m1-conversation-session-normalization-identity-consistency
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_CONVERSATION_SESSION_NORMALIZATION_IDENTITY_CONSISTENCY_001.md"
+      - "tests/integration/test_v3_conversation_session_normalization_identity_consistency.py"
+      - ".github/workflows/p11-m1-conversation-session-normalization-identity-consistency.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M1_CONVERSATION_SESSION_NORMALIZATION_IDENTITY_CONSISTENCY_001.md"
+      - "tests/integration/test_v3_conversation_session_normalization_identity_consistency.py"
+      - ".github/workflows/p11-m1-conversation-session-normalization-identity-consistency.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conversation-session-normalization-identity-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M1 normalized conversation identity regression
+        run: pytest -q tests/integration/test_v3_conversation_session_normalization_identity_consistency.py

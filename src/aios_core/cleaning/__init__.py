@@ -1,11 +1,39 @@
-"""数据清洗删除执行层（二次 AI 审核门禁的落地）。
+"""Evidence-grounded semantic cleaning and garbage review.
 
-本包把「第一遍标注 → 护栏 → 第二遍删除门禁」确认出的垃圾，真正执行删除。
-删除走认知层 `CognitionRevisionService.revise(mode="retract")`，符合宪法第六/十条：
-AI 不得静默删原文（ingest 层冻结），删除须带 pinned 证据、可前向追溯。
-
-受 `PM-CLEANING-AB-EXPERIMENT-001` 授权（governance/baseline.json 已登记）。
+The package exports are lazy so importing the lightweight admission module does
+not eagerly import the review pipeline and its revision-service dependency.
 """
-from .pipeline import GarbageRetractionService, current_claim_ref
+from __future__ import annotations
 
-__all__ = ["GarbageRetractionService", "current_claim_ref"]
+from importlib import import_module
+from typing import Any
+
+__all__ = [
+    "GarbageSourceAdmission",
+    "GarbageRetractionService",
+    "GarbageReviewService",
+    "current_claim_ref",
+]
+
+_ADMISSION_EXPORTS = frozenset({"GarbageSourceAdmission"})
+_PIPELINE_EXPORTS = frozenset({
+    "GarbageRetractionService",
+    "GarbageReviewService",
+    "current_claim_ref",
+})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _ADMISSION_EXPORTS:
+        module = import_module(".admission", __name__)
+    elif name in _PIPELINE_EXPORTS:
+        module = import_module(".pipeline", __name__)
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(module, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

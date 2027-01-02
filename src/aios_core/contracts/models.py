@@ -15,6 +15,7 @@ from .enums import (
     DimensionLifecycle,
     EventStatus,
     GoalSourceType,
+    GarbageReviewState,
     GoalStatus,
     KnowledgeState,
     ObjectType,
@@ -929,3 +930,68 @@ def resolve_runtime_profile(name: str) -> RuntimeProfile:
     except ValueError as exc:
         raise ValueError(f"未知 runtime_profile：{name!r}（合法值：virtual / band_v0）") from exc
     return DEFAULT_BAND_V0 if parsed is ProfileName.BAND_V0 else DEFAULT_VIRTUAL
+
+
+class GarbageReviewCandidate(WorldObject):
+    """Evidence-pinned semantic garbage candidate and immutable review audit.
+
+    The source Observation remains canonical and untouched. A CONFIRMED decision
+    records the exact forward Claim retraction revision; REJECTED only advances
+    this audit object and never changes the target Claim.
+    """
+
+    object_type: Literal[ObjectType.GARBAGE_REVIEW_CANDIDATE] = (
+        ObjectType.GARBAGE_REVIEW_CANDIDATE
+    )
+    target_claim_ref: ObjectRef
+    record_refs: list[ObjectRef] = Field(min_length=1)
+    candidate_reason: str = Field(min_length=1)
+    review_state: GarbageReviewState = GarbageReviewState.PENDING
+    review_reason: str | None = None
+    reviewer_id: str | None = None
+    reviewed_at: datetime | None = None
+    retraction_claim_ref: ObjectRef | None = None
+
+    @model_validator(mode="after")
+    def validate_review_contract(self) -> "GarbageReviewCandidate":
+        if self.target_claim_ref.revision is None:
+            raise ValueError("target_claim_ref must pin an exact Claim revision")
+        if any(ref.revision is None for ref in self.record_refs):
+            raise ValueError("record_refs must pin exact source revisions")
+        pinned_records = [ref.model_dump(mode="json") for ref in self.record_refs]
+        unique_records = {
+            (item["object_id"], item["revision"]) for item in pinned_records
+        }
+        if len(unique_records) != len(pinned_records):
+            raise ValueError("record_refs must not contain duplicates")
+        if not self.candidate_reason.strip():
+            raise ValueError("candidate_reason must not be blank")
+
+        decision_fields = (self.review_reason, self.reviewer_id, self.reviewed_at)
+        if self.review_state is GarbageReviewState.PENDING:
+            if any(value is not None for value in decision_fields):
+                raise ValueError("pending candidate must not carry a review decision")
+            if self.retraction_claim_ref is not None:
+                raise ValueError("pending candidate must not carry a retraction ref")
+        else:
+            if self.review_reason is None or not self.review_reason.strip():
+                raise ValueError("reviewed candidate requires review_reason")
+            if self.reviewer_id is None or not self.reviewer_id.strip():
+                raise ValueError("reviewed candidate requires reviewer_id")
+            if self.reviewed_at is None:
+                raise ValueError("reviewed candidate requires reviewed_at")
+            require_aware(self.reviewed_at, "reviewed_at")
+            if self.review_state is GarbageReviewState.CONFIRMED:
+                if self.retraction_claim_ref is None:
+                    raise ValueError("confirmed candidate requires retraction_claim_ref")
+            elif self.retraction_claim_ref is not None:
+                raise ValueError("non-confirmed candidate must not carry retraction_claim_ref")
+
+        if self.retraction_claim_ref is not None:
+            if self.retraction_claim_ref.revision is None:
+                raise ValueError("retraction_claim_ref must pin an exact revision")
+            if self.retraction_claim_ref.object_id != self.target_claim_ref.object_id:
+                raise ValueError("retraction_claim_ref must target the candidate Claim")
+            if self.retraction_claim_ref.revision != self.target_claim_ref.revision + 1:
+                raise ValueError("retraction_claim_ref must be the forward retraction revision")
+        return self

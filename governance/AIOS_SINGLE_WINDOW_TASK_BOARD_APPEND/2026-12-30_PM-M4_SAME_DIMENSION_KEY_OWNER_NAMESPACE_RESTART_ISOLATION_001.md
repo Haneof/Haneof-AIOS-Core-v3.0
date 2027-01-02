@@ -1,0 +1,22 @@
+# PM-M4-SAME-DIMENSION-KEY-OWNER-NAMESPACE-RESTART-ISOLATION-001
+
+- Date: 2026-12-30
+- Workstream: M4 — Dimension Registry owner-scoped identity, lookup, and lifecycle isolation
+- Status: REGISTERED / same-key multi-owner restart regression
+- Related PR: #463
+- Contract basis: DimensionRegistryService is constructed with an explicit runtime subject. Its proposal identity is derived from both `subject_id` and `dimension_key`; current_dimensions/find_by_key are owner-scoped. Two owners may independently use the same dimension key without sharing a DimensionDefinition identity, lifecycle, evidence set, or current-view result.
+- Verified implementation shape: `DimensionRegistryService.propose()` derives `dimension_id = _stable_id("dimdef", self.subject_id, key)`; `current_dimensions()` reads DimensionDefinition rows for `self.subject_id`. Existing M4 owner isolation tests cover a cross-owner related-dimension reference with different keys, but do not exercise the same dimension_key concurrently across two owners or prove independent proposal identity and lifecycle after restart.
+- Required regression: in one temporary SQLite World, seed one synthetic Observation for each of `user_a` and `user_b`; construct two DimensionRegistryService instances and propose the exact same synthetic dimension key for both owners, each backed only by that owner's Observation. Require distinct DimensionDefinition IDs and owner-local EvidenceSet/Dependency closure. Close/reopen the store and rebuild the index; require each service's current_dimensions/find_by_key to resolve only its own Candidate. Then transition only user_a's dimension Candidate → Trial with its own pinned evidence, restart again, and prove user_a sees its Trial revision while user_b remains at its original Candidate revision with untouched history.
+- Required assertions:
+  - Same canonical dimension_key is accepted once for each distinct owner; same-owner duplicate behavior remains unchanged and is not broadened by this test.
+  - The two DimensionDefinition object IDs are distinct; each payload's subject_id and source_refs identify only its owner's Observation revision.
+  - Each proposal's EvidenceSet is owned by the corresponding subject and contains only that subject's pinned Observation ref; its DimensionDefinition derivation/dependency edges target only that owner's DimensionDefinition revision.
+  - Before and after restart, current_dimensions and find_by_key return exactly one owner-local record per service, never the other owner's object.
+  - After user_a advances to Trial, user_b remains Candidate revision 1; user_a history and EvidenceSet/Dependency closure contain no user_b refs, and user_b's payload/history/revision are byte-for-byte semantically unchanged.
+  - Both owner worlds retain their historical revisions and identity across SQLite/index reconstruction.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_same_key_owner_namespace_restart.py`; new `.github/workflows/p11-m4-dimension-same-key-owner-namespace-restart.yml`. No production edits and no modifications to existing tests or workflows.
+- Fixture policy: synthetic owner IDs, dimension key, Observations, and reasons only; deterministic UTC; temporary SQLite; local index rebuild; no real user data, external providers, model/network calls, credentials, secrets, or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test, or workflow; Python 3.12; runs only the new test. Acceptance requires terminal SUCCESS for this workflow on the exact PR head. Queued, skipped, cancelled, absent, or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no interpretation of REVISED lifecycle meaning, no Promise lineage, EventAnchor participant semantics, Merge/Split Dependency graph or source-attribution semantics, historical cognition cutoff, or M5 publication lease/replay policy.
+- Guardrails: no baseline edits, no existing baseline row or `pinned_sha` changes, no `secret_allowlist` edits; no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, real credentials, or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-SAME-DIMENSION-KEY-OWNER-NAMESPACE-RESTART-ISOLATION-001`.

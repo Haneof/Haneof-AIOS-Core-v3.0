@@ -101,11 +101,12 @@ def _summary(
     dimension: str = "dim:test",
     truncated: bool = False,
     at: datetime | None = None,
+    subject_id: str = "user_1",
 ) -> ObjectRef:
     moment = at or (NOW + timedelta(minutes=10 + revision))
     summary = Summary(
         object_id=object_id,
-        subject_id="user_1",
+        subject_id=subject_id,
         revision=revision,
         occurred=TemporalExtent(
             start=NOW,
@@ -145,7 +146,7 @@ def _summary(
                 f"dep_c14_{object_id}_{revision}_"
                 f"{ref.object_id}_{ref.revision}"
             ),
-            subject_id="user_1",
+            subject_id=subject_id,
             learned_at=moment,
             recorded_at=moment,
             created_by="test:c14:dependency",
@@ -177,7 +178,6 @@ def _derivation_wakes(store: SQLiteWorldStore):
         payload
         for payload in store.list_payloads(
             object_type=ObjectType.WAKE,
-            subject_id="user_1",
         )
         if payload.get("wake_source") == WakeSource.COGNITIVE_DERIVATION.value
     ]
@@ -304,12 +304,14 @@ def test_legacy_assistant_raw_is_ai_cognition_only_and_mixed_keeps_sources_separ
         store,
         "sum_ai_only",
         (assistant_ref,),
+        dimension="dim:user_ai_interaction",
         at=NOW + timedelta(minutes=20),
     )
     mixed = _summary(
         store,
         "sum_mixed",
         (user_ref, assistant_ref),
+        dimension="dim:user_ai_interaction",
         at=NOW + timedelta(minutes=30),
     )
     scheduler = CognitiveDerivationScheduler(store=store, index=index)
@@ -555,6 +557,196 @@ def test_commit_crash_gap_is_recovered_after_store_and_scheduler_restart_and_ret
     assert len(_derivation_wakes(reopened)) == 1
 
 
+def test_ai_self_summary_crash_gap_is_recovered_after_multiscale_scheduler_restart(
+    tmp_path,
+) -> None:
+    db, store, index = _world(tmp_path)
+    source = _observation(
+        store,
+        "obs_ai_self_crash_gap",
+        source_class=SourceClass.SENSOR,
+        subject_id="ai_agent_self",
+        dimension="dim:ai_rapport_depth",
+    )
+    committed_summary = _summary(
+        store,
+        "sum_ai_self_crash_gap",
+        (source,),
+        subject_id="ai_agent_self",
+        dimension="dim:ai_rapport_depth",
+    )
+    assert _derivation_wakes(store) == []
+
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    recovered_scheduler = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        summary_handler=lambda _prepared: "unused synthetic handler",
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    assert set(recovered_scheduler._cognitive_derivation_schedulers) == {
+        "user_1",
+        "ai_agent_self",
+    }
+    first_reconcile = recovered_scheduler.reconcile_cognitive_derivation()
+    assert first_reconcile.examined >= 1
+    assert [item.summary_ref for item in first_reconcile.scheduled] == [
+        committed_summary
+    ]
+    assert len(_derivation_wakes(reopened)) == 1
+
+    second_reconcile = recovered_scheduler.reconcile_cognitive_derivation()
+    assert len(second_reconcile.scheduled) == 1
+    assert (
+        second_reconcile.scheduled[0].wake.wake_id
+        == first_reconcile.scheduled[0].wake.wake_id
+    )
+    assert len(_derivation_wakes(reopened)) == 1
+
+
+
+def test_multiscale_summary_budget_round_robins_continuous_backlogs_across_world_owners(
+    tmp_path,
+) -> None:
+    _db, store, index = _world(tmp_path)
+    dimension = "dim:shared_owner_fairness"
+    for offset in (1, 2, 3):
+        _observation(
+            store,
+            f"obs_fairness_ai_{offset}",
+            subject_id="ai_agent_self",
+            dimension=dimension,
+            at=NOW - timedelta(days=offset),
+        )
+    _observation(
+        store,
+        "obs_fairness_user_1",
+        subject_id="user_1",
+        dimension=dimension,
+        at=NOW - timedelta(days=4),
+    )
+    index.rebuild()
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=lambda prepared: (
+            f"fairness:{prepared.subject_id}:{prepared.window_start.isoformat()}"
+        ),
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+
+    first = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=2,
+    )
+    first_owners = {
+        store.get_payload(ref.object_id, revision=ref.revision)["subject_id"]
+        for ref in first.commits
+    }
+    assert first_owners == {"ai_agent_self", "user_1"}
+    assert len(first.commits) == 2
+    assert first.truncated is True
+
+    # Add fresh user work while AI Self still has two older windows queued.
+    _observation(
+        store,
+        "obs_fairness_user_2",
+        subject_id="user_1",
+        dimension=dimension,
+        at=NOW - timedelta(days=5),
+    )
+    second = scheduler.run_due(
+        now=NOW + timedelta(minutes=1),
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=2,
+    )
+    second_owners = {
+        store.get_payload(ref.object_id, revision=ref.revision)["subject_id"]
+        for ref in second.commits
+    }
+    assert second_owners == {"ai_agent_self", "user_1"}
+    assert len(second.commits) == 2
+    assert second.truncated is True
+
+
+def test_multiscale_summary_owner_failure_does_not_block_other_owner_and_recovers_after_restart(
+    tmp_path,
+) -> None:
+    db, store, index = _world(tmp_path)
+    dimension = "dim:shared_owner_failure_recovery"
+    _observation(
+        store,
+        "obs_failure_ai_self",
+        subject_id="ai_agent_self",
+        dimension=dimension,
+        at=NOW - timedelta(days=1),
+    )
+    _observation(
+        store,
+        "obs_failure_user",
+        subject_id="user_1",
+        dimension=dimension,
+        at=NOW - timedelta(days=2),
+    )
+    index.rebuild()
+    ai_attempts = {"count": 0}
+
+    def flaky_handler(prepared):
+        if prepared.subject_id == "ai_agent_self":
+            ai_attempts["count"] += 1
+            raise RuntimeError("synthetic transient AI-self summary failure")
+        return f"recovered:{prepared.subject_id}"
+
+    scheduler = MultiScaleSummaryScheduler(
+        store=store,
+        index=index,
+        summary_handler=flaky_handler,
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    first = scheduler.run_due(
+        now=NOW,
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=1,
+    )
+    assert len(first.failed) == 1
+    assert first.failed[0].job.dimension == dimension
+    assert ai_attempts["count"] == 1
+    assert len(first.commits) == 1
+    assert store.get_payload(first.commits[0].object_id)["subject_id"] == "user_1"
+
+    # Simulate process restart: the failed AI-self window remains discoverable
+    # from durable source data, while the already committed user window is skipped.
+    reopened = SQLiteWorldStore(db)
+    reopened_index = WorldSearchIndex(db, store=reopened)
+    reopened_index.rebuild()
+    recovered = MultiScaleSummaryScheduler(
+        store=reopened,
+        index=reopened_index,
+        summary_handler=lambda prepared: f"recovered:{prepared.subject_id}",
+        subject_id="user_1",
+        source_subject_ids=("ai_agent_self",),
+    )
+    second = recovered.run_due(
+        now=NOW + timedelta(minutes=2),
+        scales=(SummaryScale.DAY,),
+        dimensions=(dimension,),
+        max_jobs=1,
+    )
+    assert second.failed == ()
+    assert len(second.commits) == 1
+    assert reopened.get_payload(second.commits[0].object_id)["subject_id"] == "ai_agent_self"
+    assert second.truncated is False
+
 def test_multiscale_scheduler_auto_schedules_new_summary_and_unchanged_rerun_adds_no_wake(
     tmp_path,
 ) -> None:
@@ -602,13 +794,19 @@ def test_loop_repro_reconcile_builds_support_dependency_graph_once_per_pass(
     monkeypatch,
 ) -> None:
     _db, store, index = _world(tmp_path)
-    source = _observation(store, "obs_c14_loop_scale")
     for offset in range(200):
+        dimension = f"dim:scale:{offset}"
+        source = _observation(
+            store,
+            f"obs_c14_loop_scale_{offset}",
+            dimension=dimension,
+            at=NOW + timedelta(seconds=offset),
+        )
         _summary(
             store,
             f"sum_c14_loop_scale_{offset}",
             (source,),
-            dimension=f"dim:scale:{offset}",
+            dimension=dimension,
             at=NOW + timedelta(minutes=20, seconds=offset),
         )
 
@@ -640,7 +838,7 @@ def test_loop_ai_claim_only_summary_has_no_immediate_derivation_but_mixed_new_re
         store,
         "obs_loop_old_claim_ground",
         source_class=SourceClass.USER,
-        dimension="dim:loop:self_excitation",
+        dimension="dim:ai_cognition",
     )
     old_claim = CognitionWritebackService(
         store=store,
@@ -675,14 +873,14 @@ def test_loop_ai_claim_only_summary_has_no_immediate_derivation_but_mixed_new_re
         store,
         "obs_loop_new_reality_for_mixed",
         source_class=SourceClass.USER,
-        dimension="dim:loop:self_excitation",
+        dimension="dim:ai_cognition",
         at=NOW + timedelta(minutes=11),
     )
     mixed_summary = _summary(
         store,
         "sum_loop_claim_plus_new_reality",
         (old_claim_ref, new_leaf),
-        dimension="dim:loop:self_excitation",
+        dimension="dim:ai_cognition",
         at=NOW + timedelta(minutes=20),
     )
     mixed = scheduler.ensure(mixed_summary)

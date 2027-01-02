@@ -1,0 +1,46 @@
+name: p11-m2-media-failure-audit-restart-replay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_media_failure_audit_restart_replay.py"
+      - "tests/integration/test_v3_reality_ingest.py"
+      - "tests/integration/test_sensor_pipeline.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M2_MEDIA_FAILURE_AUDIT_RESTART_EXACT_REPLAY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_MEDIA_FAILURE_AUDIT_TEST_ALIGNMENT_001.md"
+      - ".github/workflows/p11-m2-media-failure-audit-restart-replay.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/integration/test_v3_media_failure_audit_restart_replay.py"
+      - "tests/integration/test_v3_reality_ingest.py"
+      - "tests/integration/test_sensor_pipeline.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M2_MEDIA_FAILURE_AUDIT_RESTART_EXACT_REPLAY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_MEDIA_FAILURE_AUDIT_TEST_ALIGNMENT_001.md"
+      - ".github/workflows/p11-m2-media-failure-audit-restart-replay.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  media-failure-audit-restart-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M2 aligned media failure audit regressions
+        run: >-
+          pytest -q
+          tests/integration/test_v3_reality_ingest.py::test_invalid_media_descriptor_without_external_id_uses_locator_identity_and_content_digest_conflict
+          tests/integration/test_v3_reality_ingest.py::test_synthetic_media_descriptor_empty_object_fact_is_redacted_and_idempotently_audited
+          tests/integration/test_v3_media_failure_audit_restart_replay.py
+          tests/integration/test_sensor_pipeline.py

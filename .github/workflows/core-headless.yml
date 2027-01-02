@@ -15,6 +15,10 @@ on:
       - "tests/integration/test_core_headless.py"
       - ".github/workflows/core-headless.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   headless-lifecycle:
     runs-on: ubuntu-latest

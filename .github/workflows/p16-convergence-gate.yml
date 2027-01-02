@@ -14,6 +14,10 @@ on:
       - "tests/**"
       - ".github/workflows/p16-convergence-gate.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   full-core-regression:
     runs-on: ubuntu-latest

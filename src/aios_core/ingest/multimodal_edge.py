@@ -2,9 +2,9 @@
 
 落实宪法第 33 条第 5 款与用户最高原则（端侧存储铁律）：
 
-1. **画质退化亚毫秒粉碎**：昏暗 + 走动抖动场景下画质 < 0.4 的垃圾图片由
-   ``RawByteSink.purge`` 物理删除（500 张 < 5ms），主存储与内存中原始字节
-   保留量严格为 0 —— 端侧空间全部留给高价值结构化认知；
+1. **原始媒体不进入长期世界**：画质 < 0.4 的图片不写入主存储；可变 ``bytearray``
+   输入在内存中原地覆写。不可变 ``bytes`` 不能由 Python 原地清零，本管线只保证
+   不将其写入持久库或 RawByteSink。已暂存 blob 仅可由 ``RawByteSink.purge`` 按 ID 删除；
 2. **严禁主库持久化原始二进制大图**：达标图像只产出纯文本 Caption 语义摘要
    （``ImageSemanticObservation.raw_image_bytes_retained = False``）；
 3. **128 维声纹局部敏感哈希（LSH）**：``VoiceprintLSHIndex`` 支持 24 人高密
@@ -94,7 +94,8 @@ class RawByteSink:
     """端侧原始字节暂存池（宪法：只暂存、必粉碎，严禁长留主存储）。
 
     - ``sink`` 接收原始字节并计入保留量；
-    - ``purge`` 物理删除（dict.pop，无删除标记、无墓碑残留）；
+    - ``discard_unretained`` 不暂存输入；对 bytearray 原地覆写，不声称可擦写 bytes；
+    - ``purge`` 仅按已暂存 blob ID 物理删除（dict.pop，无删除标记、无墓碑残留）；
     - ``retained_bytes`` 是"主存储与内存原始字节保留量"的唯一审计口径。
     """
 
@@ -109,6 +110,20 @@ class RawByteSink:
             raise ValueError(f"image {image_id!r} already sunk; raw bytes are single-write")
         self._blobs[image_id] = bytes(raw_bytes)
         self._retained += len(self._blobs[image_id])
+
+    def discard_unretained(self, raw_bytes: bytes | bytearray) -> int:
+        """Discard a transient media buffer without inserting it into the sink.
+
+        A mutable bytearray is overwritten in place. Immutable bytes cannot be
+        zeroed in Python; callers must treat them as transient and never persist
+        or retain another reference after this call.
+        """
+        if not isinstance(raw_bytes, (bytes, bytearray)):
+            raise TypeError("raw media must be bytes or bytearray")
+        size = len(raw_bytes)
+        if isinstance(raw_bytes, bytearray):
+            raw_bytes[:] = b"\x00" * size
+        return size
 
     def purge(self, image_ids: Sequence[str]) -> int:
         """物理删除指定原始字节，返回释放字节数（无标记删除）。"""
@@ -214,10 +229,11 @@ def hamming_distance(signature_a: int, signature_b: int) -> int:
 
 
 def _normalize(feature: Sequence[float]) -> Tuple[float, ...]:
-    norm = math.sqrt(sum(float(v) * float(v) for v in feature))
+    values = tuple(float(value) for value in feature)
+    norm = math.hypot(*values)
     if norm == 0.0:
-        return tuple(0.0 for _ in feature)
-    return tuple(float(v) / norm for v in feature)
+        return tuple(0.0 for _ in values)
+    return tuple(value / norm for value in values)
 
 
 class VoiceprintLSHIndex:
@@ -240,14 +256,29 @@ class VoiceprintLSHIndex:
         self._entity_ids: Dict[str, Optional[str]] = {}
 
     def add(self, voiceprint_id: str, feature: Sequence[float], entity_id: Optional[str] = None) -> None:
-        if len(feature) != FEATURE_DIM:
-            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(feature)}")
+        if not isinstance(voiceprint_id, str) or not voiceprint_id.strip():
+            raise ValueError("voiceprint_id must be a non-blank string")
+        if entity_id is not None and (
+            not isinstance(entity_id, str) or not entity_id.strip()
+        ):
+            raise ValueError("entity_id must be None or a non-blank string")
+        values = tuple(float(value) for value in feature)
+        if len(values) != FEATURE_DIM:
+            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("feature must contain finite values")
+        if math.hypot(*values) == 0.0:
+            raise ValueError("feature must not be the zero vector")
         if voiceprint_id in self._features:
             raise ValueError(f"voiceprint {voiceprint_id!r} already registered")
-        normalized = _normalize(feature)
+        normalized = _normalize(values)
         self._features[voiceprint_id] = normalized
         self._signatures[voiceprint_id] = lsh_signature(normalized, self._planes)
         self._entity_ids[voiceprint_id] = entity_id
+
+    def contains(self, voiceprint_id: str) -> bool:
+        """Return whether the in-memory candidate index has this exact identity."""
+        return voiceprint_id in self._features
 
     def signature(self, voiceprint_id: str) -> int:
         try:
@@ -261,22 +292,53 @@ class VoiceprintLSHIndex:
         except KeyError:
             raise KeyError(f"unknown voiceprint_id: {voiceprint_id!r}") from None
 
-    def candidate_search(self, feature: Sequence[float], k: int = 10) -> List[Tuple[str, int]]:
-        """查询特征 → 汉明距离升序的 top-k 候选 (voiceprint_id, distance)。"""
-        normalized = _normalize(feature)
+    def candidate_search(
+        self,
+        feature: Sequence[float],
+        k: int = 10,
+        *,
+        entity_id: Optional[str] = None,
+    ) -> List[Tuple[str, int]]:
+        """按相似度检索候选，但只允许复用同一实体绑定的声纹。
+
+        未绑定查询只能看到未绑定候选；显式实体查询只能看到绑定到该实体
+        的候选。LSH 是候选召回机制，不得跨实体转移身份。
+        """
+        if entity_id is not None and (
+            not isinstance(entity_id, str) or not entity_id.strip()
+        ):
+            raise ValueError("entity_id must be None or a non-blank string")
+        values = tuple(float(value) for value in feature)
+        if len(values) != FEATURE_DIM:
+            raise ValueError(f"feature must be {FEATURE_DIM}-dim, got {len(values)}")
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("feature must contain finite values")
+        if math.hypot(*values) == 0.0:
+            raise ValueError("feature must not be the zero vector")
+        if isinstance(k, bool) or not isinstance(k, int) or k < 0:
+            raise ValueError("k must be a non-negative integer")
+        normalized = _normalize(values)
         query_signature = lsh_signature(normalized, self._planes)
         ranked = sorted(
             (
                 (vp_id, hamming_distance(query_signature, signature))
                 for vp_id, signature in self._signatures.items()
+                if self._entity_ids.get(vp_id) == entity_id
             ),
             key=lambda pair: (pair[1], pair[0]),
         )
         return ranked[:k]
 
-    def assign_slice(self, feature: Sequence[float]) -> str:
-        """将一条音频切片指派给最近的已注册声纹（聚类分配）。"""
-        top = self.candidate_search(feature, k=1)
+    def assign_slice(
+        self,
+        feature: Sequence[float],
+        *,
+        entity_id: Optional[str] = None,
+    ) -> str:
+        """只在相同实体绑定范围内将音频切片指派给最近声纹。"""
+        top = self.candidate_search(feature, k=1, entity_id=entity_id)
+        if not top:
+            raise LookupError("no voiceprint candidate for the requested entity binding")
         return top[0][0]
 
     def __len__(self) -> int:
@@ -345,10 +407,75 @@ class VoiceprintTTLRegistry:
             raise ValueError(f"voiceprint {profile.voiceprint_id!r} already registered")
         self._profiles[profile.voiceprint_id] = profile
 
+    def restore(self, profile: VoiceprintProfile) -> VoiceprintProfile:
+        """Restore a durable profile, merging observations without losing first/last contact."""
+        existing = self._profiles.get(profile.voiceprint_id)
+        if existing is None:
+            self._profiles[profile.voiceprint_id] = profile
+            return profile
+        if (
+            existing.entity_id != profile.entity_id
+            or existing.feature_hash != profile.feature_hash
+        ):
+            raise ValueError("durable voiceprint identity conflicts with restored profile")
+        first = min(
+            _as_aware(existing.first_detected_at, "first_detected_at"),
+            _as_aware(profile.first_detected_at, "first_detected_at"),
+        )
+        existing_last = _as_aware(existing.last_contact_at, "existing.last_contact_at")
+        incoming_last = _as_aware(profile.last_contact_at, "profile.last_contact_at")
+        last = max(existing_last, incoming_last)
+
+        # Restore is a snapshot merge, not a contact event. A stale ACTIVE
+        # snapshot must never erase a tombstone produced by a due TTL sweep.
+        # Revival is accepted only when the durable active snapshot carries a
+        # contact at or after the exact expiry instant of the tombstoned state.
+        if existing.is_tombstone and profile.is_tombstone:
+            is_tombstone = True
+        elif existing.is_tombstone:
+            existing_expiry = existing_last + timedelta(days=self.ttl_days)
+            is_tombstone = incoming_last < existing_expiry
+            if is_tombstone:
+                last = existing_last
+        elif profile.is_tombstone:
+            incoming_expiry = incoming_last + timedelta(days=self.ttl_days)
+            if existing_last >= incoming_expiry:
+                # A genuinely newer ACTIVE snapshot contains event-time contact
+                # at/after the incoming tombstone's expiry and therefore wins.
+                is_tombstone = False
+                last = existing_last
+            else:
+                # A later timestamp alone is insufficient: a pre-expiry backlog
+                # event must not move the tombstone's expiry window forward.
+                is_tombstone = True
+                last = incoming_last
+        else:
+            is_tombstone = False
+
+        merged = existing.model_copy(
+            update={
+                "first_detected_at": first,
+                "last_contact_at": last,
+                "is_tombstone": is_tombstone,
+            }
+        )
+        self._profiles[profile.voiceprint_id] = merged
+        return merged
+
     def note_contact(self, voiceprint_id: str, at: datetime) -> VoiceprintProfile:
-        """记录一次接触：刷新 last_contact；若已墓碑则复活回热表。"""
+        """Record a contact using event time, without reviving from pre-expiry backlog."""
         profile = self._get(voiceprint_id)
         contact_time = _as_aware(at, "at")
+        previous_contact = _as_aware(profile.last_contact_at, "last_contact_at")
+        # Idempotent/older events never move TTL backwards. Once a sweep has
+        # tombstoned the profile, a delayed event that actually occurred before
+        # the expiry instant is backlog, not renewed contact. A contact at or
+        # after that instant is genuinely new and may revive the profile.
+        if contact_time <= previous_contact:
+            return profile
+        expiry_time = previous_contact + timedelta(days=self.ttl_days)
+        if profile.is_tombstone and contact_time < expiry_time:
+            return profile
         updated = profile.model_copy(
             update={
                 "last_contact_at": contact_time,

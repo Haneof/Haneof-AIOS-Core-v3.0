@@ -11,8 +11,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: core-rc-refreeze-004-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
 
 env:
   FROZEN_SHA: "1cee3c5ad12f4b9098232bae11b51df786c5eb2f"

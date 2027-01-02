@@ -15,6 +15,7 @@ from typing import Any, Mapping, Sequence
 from pydantic import ValidationError
 
 from aios_core.contracts.enums import (
+    ErrorCode,
     ObjectType,
     SourceClass,
 )
@@ -197,10 +198,15 @@ class CognitionEvidencePolicy:
         )
         self.allowed_subject_ids = frozenset(allowed_subjects)
 
-    def _support_dependencies(self) -> dict[tuple[str, int], tuple[ObjectRef, ...]]:
+    def _support_dependencies(
+        self,
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> dict[tuple[str, int], tuple[ObjectRef, ...]]:
         grouped: dict[tuple[str, int], list[ObjectRef]] = {}
         for payload in self.store.list_payloads(
             object_type=ObjectType.DEPENDENCY,
+            knowledge_cutoff=knowledge_cutoff,
         ):
             if str(payload.get("subject_id") or "") not in self.allowed_subject_ids:
                 continue
@@ -323,6 +329,7 @@ class CognitionEvidencePolicy:
         active_stack: set[tuple[str, int]],
         completed: set[tuple[str, int, bool]],
         grounding_blocked: bool,
+        knowledge_cutoff: datetime | None = None,
     ) -> None:
         if ref.revision is None:
             self._record_unresolved(state, ref, "unpinned_ref")
@@ -339,12 +346,22 @@ class CognitionEvidencePolicy:
             record = self.store.object_revision_record(
                 ref.object_id,
                 revision=ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
             )
             payload = self.store.get_payload(
                 ref.object_id,
                 revision=ref.revision,
+                knowledge_cutoff=knowledge_cutoff,
             )
-        except (StoreError, TypeError, ValueError):
+        except StoreError as exc:
+            # A genuinely absent pinned revision is a provenance failure and must
+            # fail closed. Infrastructure/storage faults are not evidence about
+            # lineage and must remain visible to the caller for retry/diagnosis.
+            if exc.code is not ErrorCode.NOT_FOUND:
+                raise
+            self._record_unresolved(state, ref, "missing_or_corrupt_ref")
+            return
+        except (TypeError, ValueError):
             self._record_unresolved(state, ref, "missing_or_corrupt_ref")
             return
 
@@ -360,6 +377,26 @@ class CognitionEvidencePolicy:
             source_class = SourceClass(str(record.get("source_class") or ""))
         except ValueError:
             self._record_unresolved(state, ref, "invalid_durable_provenance")
+            return
+
+        # Mechanical ingest failures are audit records, not accepted reality.
+        # Their adapter's USER/SENSOR source_class is provenance about the failed
+        # source channel, not permission to ground a Claim or a derived Summary.
+        if (
+            object_type is ObjectType.OBSERVATION
+            and (
+                str(payload.get("source_kind") or "") == "ingest_audit"
+                or (
+                    isinstance(payload.get("metadata"), Mapping)
+                    and payload["metadata"].get("mechanical_ingest_failure") is True
+                )
+            )
+        ):
+            self._record_unresolved(
+                state,
+                ref,
+                "mechanical_ingest_failure_not_cognition_evidence",
+            )
             return
 
         blocks_grounding = (
@@ -540,6 +577,7 @@ class CognitionEvidencePolicy:
                     active_stack=active_stack,
                     completed=completed,
                     grounding_blocked=child_grounding_blocked,
+                    knowledge_cutoff=knowledge_cutoff,
                 )
         finally:
             active_stack.discard(key)
@@ -590,6 +628,7 @@ class CognitionEvidencePolicy:
             tuple[str, int],
             tuple[ObjectRef, ...],
         ] | None = None,
+        knowledge_cutoff: datetime | None = None,
     ) -> DerivedLineageView:
         """Resolve exact support closure for arbitrary pinned cognition evidence.
 
@@ -603,7 +642,7 @@ class CognitionEvidencePolicy:
             issues=set(),
         )
         dependencies = (
-            self._support_dependencies()
+            self._support_dependencies(knowledge_cutoff=knowledge_cutoff)
             if support_dependencies is None
             else support_dependencies
         )
@@ -620,6 +659,7 @@ class CognitionEvidencePolicy:
                 active_stack=active_stack,
                 completed=completed,
                 grounding_blocked=False,
+                knowledge_cutoff=knowledge_cutoff,
             )
         return self._lineage_view(state)
 
@@ -628,6 +668,7 @@ class CognitionEvidencePolicy:
         refs: Sequence[ObjectRef],
         *,
         operation: str = "cognition_evidence",
+        knowledge_cutoff: datetime | None = None,
     ) -> DerivedLineageView:
         """Validate that candidate evidence refs satisfy strict reality leaf closure.
 
@@ -640,7 +681,10 @@ class CognitionEvidencePolicy:
                 f"Cognition evidence policy (leaf-grounded evidence closure rejected) {operation}: "
                 "no evidence refs provided; cognition must be grounded in reality evidence"
             )
-        lineage = self.derive_lineage_for_refs(tuple(refs))
+        lineage = self.derive_lineage_for_refs(
+            tuple(refs),
+            knowledge_cutoff=knowledge_cutoff,
+        )
         if (
             lineage.classification
             not in {DerivedLineageClass.REALITY, DerivedLineageClass.MIXED}

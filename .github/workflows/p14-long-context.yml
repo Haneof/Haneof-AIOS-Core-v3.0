@@ -13,6 +13,7 @@ on:
       - "tests/integration/test_v3_conversation_world_ingest.py"
       - "tests/integration/test_v3_dimension_summary.py"
       - "tests/integration/test_v3_fused_turn_runtime.py"
+      - "tests/context/test_active_window.py"
       - ".github/workflows/p14-long-context.yml"
   pull_request:
     paths:
@@ -20,7 +21,12 @@ on:
       - "src/aios_core/ingest/conversation.py"
       - "src/aios_core/runtime/turn_runtime.py"
       - "tests/integration/test_v3_long_context_continuity.py"
+      - "tests/context/test_active_window.py"
       - ".github/workflows/p14-long-context.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   p14:
@@ -37,6 +43,7 @@ jobs:
       - name: Run P14 continuity gate
         run: |
           pytest \
+            tests/context/test_active_window.py \
             tests/integration/test_v3_long_context_continuity.py \
             tests/integration/test_v3_conversation_world_ingest.py \
             tests/integration/test_v3_dimension_summary.py \

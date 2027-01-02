@@ -1,0 +1,23 @@
+# PM-M4-SAME-DIMENSION-KEY-OWNER-NAMESPACE-RESTART-ISOLATION-002
+
+- Date: 2026-12-30
+- Workstream: M4 — Dimension Registry owner-scoped identity and lifecycle provenance
+- Status: REGISTERED / exact same-key namespace + owner-local dependency-closure restart regression
+- Related PR: #463
+- Contract basis: `DimensionRegistryService.propose()` names a dynamic dimension from both the runtime owner (`subject_id`) and `dimension_key`; the service's current view and lookup are owner-scoped. Proposal and transition evidence, derivations, and Dependency edges must preserve that ownership. The same conceptual key may be independently registered by separate owners without sharing IDs, revisions, or lifecycle state.
+- Prior coverage review: the existing `test_dimension_transition_rejects_cross_subject_related_dimension_atomically` covers a cross-owner related-dimension ref with distinct keys. The previous same-key test registration `PM-M4-SAME-DIMENSION-KEY-OWNER-NAMESPACE-RESTART-ISOLATION-001` already covers distinct IDs and current lookup across restarts but does not fully assert proposal Derivation/Dependency closure and exact transition-edge owner isolation. This task adds the missing provenance-closure assertions; it does not duplicate or modify the prior test.
+- Required regression: seed two synthetic owners (`user_a`, `user_b`) with one owner-local Observation each. Propose the same exact synthetic dimension key from both service instances in the same SQLite World. Verify distinct DimensionDefinition, EvidenceSet, and DimensionDerivation identities, owner-local pinned source refs and every proposal Dependency edge. Close/reopen SQLite and rebuild the index; each service must see only its own definition. Transition only owner A Candidate → Trial; verify the new lifecycle EvidenceSet and Dependencies are owned only by A. Reopen again and prove A is Trial while B remains untouched Candidate revision 1.
+- Required assertions:
+  - Both same-key proposals succeed for distinct owners and have distinct DimensionDefinition IDs, EvidenceSet IDs, and DimensionDerivation IDs.
+  - Each Definition, EvidenceSet, Derivation, and its Dependency rows have the matching `subject_id`; no evidence or source ref crosses owners.
+  - Proposal Definition → EvidenceSet, Derivation → EvidenceSet, and EvidenceSet → Observation Dependency edges are exact, pinned, unique, and owner-local.
+  - After restart, `find_by_key` and `current_dimensions` return exactly one same-key definition for the service owner, with no foreign-owner object.
+  - A-only Candidate → Trial creates a separate lifecycle EvidenceSet; its DimensionDefinition revision 2 points to A's lifecycle evidence, and the lifecycle Dependency edge is owned by A.
+  - After another restart, A is Trial revision 2 with its lifecycle history and dependency closure; B is still Candidate revision 1 with no lifecycle history and its original EvidenceSet/Derivation/Dependency closure unchanged.
+  - Historical revision 1 for both definitions remains Candidate and readable. No cross-owner refs appear in either owner's proposal or lifecycle graph.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_same_key_owner_namespace_dependency_restart.py`; new `.github/workflows/p11-m4-dimension-same-key-owner-namespace-dependency-restart.yml`. No production edits, no changes to prior M4 tests or workflows.
+- Fixture policy: synthetic owner IDs, one dimension key, Observations and reasons only; deterministic UTC; temporary SQLite; local index rebuild; no real user data, external services, model/network calls, credentials, secrets or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test or workflow; Python 3.12; runs only the named pytest file. Acceptance requires terminal SUCCESS for this workflow on the exact PR head; queued, skipped, cancelled, absent, or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no Merge/Split lifecycle/Dependency graph semantics, no Promise lineage, no EventAnchor participant semantics, no historical cognition cutoff, no M5 publication lease/replay policy, and no reinterpretation of `REVISED`.
+- Guardrails: no baseline edits, no existing baseline row or `pinned_sha` changes, no `secret_allowlist` edits; no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, credentials, secrets or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-SAME-DIMENSION-KEY-OWNER-NAMESPACE-RESTART-ISOLATION-002`.

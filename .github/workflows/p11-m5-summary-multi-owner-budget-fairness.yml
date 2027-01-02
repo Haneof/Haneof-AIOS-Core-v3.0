@@ -1,0 +1,25 @@
+name: p11-m5-summary-multi-owner-budget-fairness
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  summary-multi-owner-budget-fairness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify fair Summary budget across owners and restarts
+        run: pytest -q tests/integration/test_v3_summary_multi_owner_budget_fairness.py

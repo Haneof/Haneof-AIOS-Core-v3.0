@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import ClaimType, KnowledgeState, ObjectType
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent, as_utc
@@ -115,6 +116,7 @@ class AIWorldClaimView(BaseModel):
     tags: tuple[str, ...] = ()
     valid_time: TemporalExtent = Field(default_factory=TemporalExtent.unknown_time)
     unknown_items: tuple[str, ...] = ()
+    evidence_refs: tuple[ObjectRef, ...] = ()
     counter_evidence_summary: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -156,6 +158,11 @@ class AIWorldCognitionService:
             subject_id=user_id,
             allowed_subject_ids=(user_id, ai_subject_id),
         )
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=(user_id, ai_subject_id),
+            summary_subject_ids=(user_id, ai_subject_id),
+        )
 
     def _subject_for(self, domain: AIWorldDomain) -> str:
         return self.user_id if domain in _USER_SCOPED_DOMAINS else self.ai_subject_id
@@ -180,6 +187,8 @@ class AIWorldCognitionService:
             "ai_domain": domain.value,
             "ai_world": True,
         }
+        if subject_id == self.ai_subject_id:
+            metadata["ai_self_owner_id"] = self.user_id
         if request.scope_key is not None:
             metadata["scope_key"] = request.scope_key.strip()
         if request.tags:
@@ -228,7 +237,23 @@ class AIWorldCognitionService:
         expected_subject = self._subject_for(domain)
         if str(payload.get("subject_id") or "") != expected_subject:
             return None
+        if (
+            expected_subject == self.ai_subject_id
+            and str(metadata.get("ai_self_owner_id") or "") != self.user_id
+        ):
+            # Historical shared AI-self Claims without an exact owner remain
+            # stored for audit but are never exposed to an account's model view.
+            return None
         if str(payload.get("status") or "active") != "active":
+            return None
+        # AI-world claims are model-facing memory, not an alternate trust domain.
+        # Reuse the durable evidence-closure admission policy so a surviving
+        # active Claim cannot outlive a confirmed garbage source in either World.
+        if not self.source_admission.is_admitted(
+            str(payload.get("object_id") or ""),
+            ObjectType.CLAIM.value,
+            dict(payload),
+        ):
             return None
         if clean_scope is not None and metadata.get("scope_key") != clean_scope:
             return None
@@ -244,6 +269,32 @@ class AIWorldCognitionService:
         )
         raw_unknown = payload.get("unknown_items")
         unknown_items = tuple(str(x) for x in (raw_unknown or ()))
+        raw_support_set_refs = payload.get("support_evidence_set_refs")
+        if not isinstance(raw_support_set_refs, list) or not raw_support_set_refs:
+            raise ValueError("AI-world Claim is missing support EvidenceSet refs")
+        support_set_refs = tuple(ObjectRef.model_validate(item) for item in raw_support_set_refs)
+        if any(ref.revision is None for ref in support_set_refs):
+            raise ValueError("AI-world Claim support EvidenceSet refs must be pinned")
+        evidence_refs_list: list[ObjectRef] = []
+        seen_support_refs: set[tuple[str, int]] = set()
+        for evidence_set_ref in support_set_refs:
+            evidence_payload = self.store.get_payload(evidence_set_ref.object_id, revision=evidence_set_ref.revision)
+            if str(evidence_payload.get("object_type") or "") != ObjectType.EVIDENCE_SET.value or str(evidence_payload.get("subject_id") or "") != expected_subject:
+                raise ValueError("AI-world Claim support EvidenceSet crosses owner or type boundary")
+            raw_support_refs = evidence_payload.get("support_refs")
+            if not isinstance(raw_support_refs, list) or not raw_support_refs:
+                raise ValueError("AI-world support EvidenceSet is missing support refs")
+            for raw_ref in raw_support_refs:
+                ref = ObjectRef.model_validate(raw_ref)
+                if ref.revision is None:
+                    raise ValueError("AI-world support EvidenceSet refs must be pinned")
+                key = (ref.object_id, int(ref.revision))
+                if key not in seen_support_refs:
+                    seen_support_refs.add(key)
+                    evidence_refs_list.append(ref)
+        if not evidence_refs_list:
+            raise ValueError("AI-world Claim is missing positive evidence refs")
+        evidence_refs = tuple(evidence_refs_list)
 
         counter_set_refs = payload.get("counter_evidence_set_refs") or []
         counter_refs_collected: list[dict[str, Any]] = []
@@ -259,28 +310,24 @@ class AIWorldCognitionService:
             if not s_id:
                 continue
             counter_set_ids.append(f"{s_id}@{s_rev}")
-            try:
-                ev_payload = self.store.get_payload(s_id, revision=s_rev)
-                raw_refs = (
-                    ev_payload.get("counter_refs")
-                    or ev_payload.get("member_refs")
-                    or []
-                )
-                for c_ref in raw_refs:
-                    if isinstance(c_ref, dict):
-                        c_id = str(c_ref.get("object_id") or "")
-                        c_rev = int(c_ref.get("revision") or 1)
-                    else:
-                        c_id = str(getattr(c_ref, "object_id", ""))
-                        c_rev = int(getattr(c_ref, "revision", 1) or 1)
-                    if c_id and (c_id, c_rev) not in seen_refs:
-                        seen_refs.add((c_id, c_rev))
-                        counter_refs_collected.append(
-                            {"object_id": c_id, "revision": c_rev}
-                        )
-            except Exception:
-                pass
-
+            ev_payload = self.store.get_payload(s_id, revision=s_rev)
+            raw_refs = (
+                ev_payload.get("counter_refs")
+                or ev_payload.get("member_refs")
+                or []
+            )
+            for c_ref in raw_refs:
+                if isinstance(c_ref, dict):
+                    c_id = str(c_ref.get("object_id") or "")
+                    c_rev = int(c_ref.get("revision") or 1)
+                else:
+                    c_id = str(getattr(c_ref, "object_id", ""))
+                    c_rev = int(getattr(c_ref, "revision", 1) or 1)
+                if c_id and (c_id, c_rev) not in seen_refs:
+                    seen_refs.add((c_id, c_rev))
+                    counter_refs_collected.append(
+                        {"object_id": c_id, "revision": c_rev}
+                    )
         counter_evidence_summary = {
             "count": len(counter_refs_collected),
             "counter_evidence_set_refs": counter_set_ids,
@@ -306,6 +353,7 @@ class AIWorldCognitionService:
             tags=tags,
             valid_time=valid_time,
             unknown_items=unknown_items,
+            evidence_refs=evidence_refs,
             counter_evidence_summary=counter_evidence_summary,
         )
 
@@ -453,11 +501,10 @@ class AIWorldCognitionService:
         result: dict[str, list[dict[str, Any]]] = {}
         for domain in domains:
             selected = partitioned.get(domain, ())
-            if selected:
-                result[domain.value] = [
-                    item.model_dump(mode="json")
-                    for item in selected
-                ]
+            result[domain.value] = [
+                item.model_dump(mode="json")
+                for item in selected
+            ]
         return result
 
     def snapshot(
@@ -496,6 +543,15 @@ class AIWorldCognitionService:
                 "target_ref AI-world subject mismatch: "
                 f"{actual_subject!r} != {expected_subject!r}"
             )
+        if expected_subject == self.ai_subject_id:
+            metadata = payload.get("metadata")
+            if (
+                not isinstance(metadata, dict)
+                or str(metadata.get("ai_self_owner_id") or "") != self.user_id
+            ):
+                raise ValueError(
+                    "target_ref AI-self owner mismatch or missing owner marker"
+                )
         return expected_subject
 
     def revise(

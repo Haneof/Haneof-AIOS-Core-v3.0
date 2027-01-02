@@ -1,0 +1,26 @@
+# PM-M5-CONSTITUTIONAL-UPPER-SCALE-LADDER-ANCHOR-RESTART-001
+
+- Date: 2026-12-30
+- Workstream: M5 — constitutional multi-scale Summary ladder and original-world-anchor closure
+- Status: REGISTERED / upper-scale Month → Quarter → Half-Year → Year → Five-Year hierarchy restart regression
+- Related PR: #463
+- Constitutional basis: AIOS v3.0 Dimension Summary Constitution §III defines the temporal Summary ladder as Day → Week → Month → Quarter → Half-Year → Year → Multi-Year, and says longer scales may summarize shorter scales while retaining the ability to return to original World anchors. §§IV–V require AI-generated Summary objects with source pointers; a Summary does not replace original facts.
+- Existing coverage review:
+  - `test_long_horizon_summary_window_bounds_are_exact_and_contiguous` checks Quarter/Half-Year/Year/Multi-Year/Decade window boundaries, but is a window arithmetic test, not a persisted hierarchy test.
+  - `test_fresh_scheduler_catches_up_three_year_summary_ladder_after_downtime` covers Year → Multi-Year-3Y after downtime, but not the Quarter/Half-Year/Year/Five-Year chain.
+  - Existing focused nested-summary tests cover Day/Week/Month containment and retry paths. No focused persisted integration test covers Month → Quarter → Half-Year → Year → Multi-Year-5Y, with Store/Index restart between each link and recursive proof to the original Observation anchor.
+- Required regression: use one synthetic owner, one synthetic dimension, and one synthetic Observation in June 2021. Persist, in order, a June Month Summary; Q2 2021 Quarter Summary that can cite the Month Summary; H1 2021 Half-Year Summary that can cite the Quarter Summary; 2021 Year Summary that can cite the Half-Year Summary; and 2020–2024 Multi-Year-5Y Summary that can cite the Year Summary. Reconstruct SQLiteWorldStore, rebuild WorldSearchIndex and reconstruct DimensionSummaryService between every scale publication. Use exact closed UTC windows and model-handler stand-ins returning synthetic summary text; no provider/model/network calls.
+- Required assertions:
+  - Each of the five persisted Summaries is CURRENT, not truncated, owned by the synthetic owner, dimension-scoped, and has its exact expected UTC start/end.
+  - Each successive parent prepared at scale R+1 contains the immediately preceding child Summary's exact object ID and revision among its sources; every parent-to-child extent is fully contained and rank strictly increases toward the parent.
+  - Every current Summary has exactly one `summary_uses_source` Dependency per persisted `source_ref`; no missing, extra, or duplicate edge; each edge is owner-local and revision-pinned.
+  - After each fresh Store/Index reconstruction, `prepare(include_summary_sources=True)` still discovers the prior current child Summary and does not mark the parent truncated or admission-filtered.
+  - Recursively traversing the final five-year Summary's source_refs through any nested Summary reaches the exact original Observation revision 1. No source edge points to an unknown, stale, superseded, same/higher-scale, or out-of-window Summary.
+  - Every intermediate Month/Quarter/Half-Year/Year Summary remains CURRENT and retains its original pinned source revisions; rebuilding the Index does not mutate World revision or replace the authoritative anchor.
+  - Re-running the final five-year prepare after another restart produces an unchanged source set; committing the same deterministic synthetic output does not create a duplicate revision.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_summary_upper_scale_ladder_anchor_restart.py`; new `.github/workflows/p11-m5-summary-upper-scale-ladder-anchor-restart.yml`. No production edits and no changes to existing tests or workflows.
+- Fixture policy: synthetic owner `user_1`, synthetic dimension `dim:work`, one synthetic Observation ID/value, deterministic UTC windows, temporary SQLite and local Index rebuild. No real user data, external provider/model/network calls, credentials, secrets, or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test or workflow; Python 3.12; runs only the named pytest file. Acceptance requires terminal SUCCESS on the exact PR head. Queued, skipped, cancelled, absent, or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no cross-dimension ALL_DIMENSIONS projection, no causal inference, no Promise lineage, no EventAnchor participant semantics, no historical cognition cutoff, no M5 publication lease/replay policy, no Merge/Split Dependency graph semantics, no runner allocation or governance-drift changes.
+- Guardrails: no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, baseline or `pinned_sha` edits, `secret_allowlist` edits, credentials, secrets, or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M5-CONSTITUTIONAL-UPPER-SCALE-LADDER-ANCHOR-RESTART-001`.

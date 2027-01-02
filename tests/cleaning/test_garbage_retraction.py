@@ -11,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from aios_core.cleaning import GarbageRetractionService, current_claim_ref  # noqa: E402
-from aios_core.contracts.enums import SourceClass  # noqa: E402
+from aios_core.cleaning import GarbageReviewService, current_claim_ref  # noqa: E402
+from aios_core.contracts.enums import GarbageReviewState, SourceClass  # noqa: E402
 from aios_core.contracts.refs import ObjectRef  # noqa: E402
 from aios_core.ingest import RealityIngestService, RealityRecord, SourceAdapterSpec  # noqa: E402
 from aios_core.query.search import WorldSearchIndex  # noqa: E402
@@ -60,14 +60,23 @@ def test_confirmed_garbage_is_retracted():
     )
     claim_ref = ObjectRef(object_id=claim.claim_id, revision=1)
 
-    # 二次门禁 confirm 删除，理由来自真实模型调用（此处以常量模拟）
-    rs = GarbageRetractionService(store=store, index=index, subject_id=SUBJECT)
-    receipt = rs.retract(
-        claim_ref=claim_ref, record_ref=record_ref,
-        reason="二次门禁确认：商城广告，无价值噪声", changed_at=datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc),
+    # First pass persists a pinned candidate; the explicit second pass confirms it.
+    review = GarbageReviewService(store=store, index=index, subject_id=SUBJECT)
+    candidate_ref = review.submit_candidate(
+        claim_ref=claim_ref,
+        record_refs=(record_ref,),
+        candidate_reason="初审标记：商城广告噪声",
+        submitted_at=WHEN.replace(minute=1),
     )
-    assert receipt.mode == "retract"
-    assert receipt.new_revision == 2
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="二次门禁确认：商城广告，无价值噪声",
+        reviewed_at=datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc),
+        reviewer_id="synthetic_test_only_reviewer",
+    )
+    assert confirmed.review_state is GarbageReviewState.CONFIRMED
+    assert confirmed.retraction_claim_ref == ObjectRef(object_id=claim.claim_id, revision=2)
 
     payload = store.get_payload(claim.claim_id)
     assert payload["status"] == "retracted", payload["status"]
@@ -88,9 +97,22 @@ def test_retract_is_idempotent_on_already_retracted():
         learned_at=WHEN,
     )
     claim_ref = ObjectRef(object_id=claim.claim_id, revision=1)
-    rs = GarbageRetractionService(store=store, index=index, subject_id=SUBJECT)
-    rs.retract(claim_ref=claim_ref, record_ref=record_ref,
-               reason="门禁确认广告", changed_at=datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc))
+    review = GarbageReviewService(store=store, index=index, subject_id=SUBJECT)
+    candidate_ref = review.submit_candidate(
+        claim_ref=claim_ref,
+        record_refs=(record_ref,),
+        candidate_reason="初审标记：广告噪声",
+        submitted_at=WHEN.replace(minute=1),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="门禁确认广告",
+        reviewed_at=datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc),
+        reviewer_id="synthetic_test_only_reviewer",
+    )
+    assert confirmed.review_state is GarbageReviewState.CONFIRMED
+    assert confirmed.retraction_claim_ref == ObjectRef(object_id=claim.claim_id, revision=2)
     # 第二次 retract 必须被服务拒绝（前向不可变）
     from aios_core.revision.service import ClaimRevisionRequest, CognitionRevisionService
     bad = CognitionRevisionService(store=store, index=index, subject_id=SUBJECT)

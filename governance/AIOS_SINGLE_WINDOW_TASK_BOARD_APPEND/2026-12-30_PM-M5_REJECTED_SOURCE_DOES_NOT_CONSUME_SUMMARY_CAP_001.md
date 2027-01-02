@@ -1,0 +1,22 @@
+# PM-M5-REJECTED-SOURCE-DOES-NOT-CONSUME-SUMMARY-CAP-001
+
+- Date: 2026-12-30
+- Workstream: M5 — Summary source admission and completeness-cap correctness
+- Status: REGISTERED / rejected-candidate exclusion from effective source-cap regression
+- Related PR: #463
+- Constitutional basis: persisted CURRENT dimension summaries must be based on complete, admitted, revision-pinned source sets. A candidate rejected by the source-admission policy is not part of the effective source set and must not consume its configured source-object cap.
+- Verified implementation contract: `DimensionSummaryService.prepare()` filters owner-invalid, stale, garbage-rejected, and caller-policy-rejected source candidates before calculating `truncated` from the eligible set. A source cap of N permits exactly N admitted sources even if raw indexed candidates exceed N because some candidates are rejected.
+- Verified coverage gap: existing source-admission tests verify garbage exclusion, recursive provenance closure, and write-time admission rechecks; the new source-cap recovery regression verifies behavior when admitted sources exceed the cap. Neither pins the complementary boundary where raw indexed candidates exceed the cap but the admitted set is exactly at the cap, including scheduler behavior after a fresh-process restart.
+- Required regression: seed two synthetic admissible Observations for one closed annual window, then use a scheduler with `dimension_source_caps={dimension: 2}` and publish the annual Summary. Add a third synthetic Observation in the same window that the injected deterministic source-admission predicate explicitly rejects. Reconstruct SQLite store/index/scheduler with the same cap and same predicate; run the same annual window. The raw candidate set now contains three objects, but exactly two remain admitted. Scheduler must keep the existing Summary CURRENT and classify it unchanged, not mark it STALE or call the model handler.
+- Required assertions:
+  - Initial scheduler run has no failures/truncation and publishes exactly one CURRENT Summary with the two admitted pinned refs.
+  - After adding the rejected synthetic source and rebuilding the index in a fresh scheduler process, the predicate observes/rejects that candidate; prepared effective sources remain exactly the original two refs.
+  - The second run has no failures, `truncated is False`, no commits, exactly one `skipped_unchanged`, no additional model-handler invocation, and no new Summary revision.
+  - Current Summary remains revision 1 / CURRENT with exactly the original two pinned source refs; the rejected source is absent from `source_refs` and cannot change Summary freshness.
+  - No candidate rejection is treated as an admission error or a successful source.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_summary_rejected_source_cap_accounting.py`; new `.github/workflows/p11-m5-summary-rejected-source-cap-accounting.yml`. No production changes and no edits to existing tests or workflows.
+- Fixture policy: synthetic owner/dimension/Observation IDs; deterministic UTC; temporary SQLite; local index rebuild; explicit in-memory admission predicate; no real user data, provider/model/network calls, credentials, secrets, or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test, or workflow; Python 3.12; only the new test is run. Acceptance requires terminal SUCCESS for this workflow on the exact PR head. Queued, skipped, cancelled, absent, or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no publication lease/replay/idempotency semantics, Promise lineage, EventAnchor participant semantics, Merge/Split Dependency graph semantics, historical cognition cutoff, or changes to ALL_DIMENSIONS behavior.
+- Guardrails: no baseline edits, no changes to existing baseline rows, `pinned_sha`, or `secret_allowlist`; no main/base write, force push, PR metadata/body changes, public comments, reviewer requests, merge, real credentials, or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M5-REJECTED-SOURCE-DOES-NOT-CONSUME-SUMMARY-CAP-001`.

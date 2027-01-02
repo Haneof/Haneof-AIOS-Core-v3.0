@@ -12,12 +12,13 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aios_core.contracts.enums import (
     AttentionClass,
+    ErrorCode,
     MaintenanceClass,
     ObjectType,
     SourceClass,
@@ -33,7 +34,7 @@ from aios_core.contracts.time import TemporalExtent, as_utc
 from aios_core.execution import GoalTaskActionService, TaskCreateRequest
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.idempotency import canonical_json_dumps
-from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
 from .service import WakeBus, WakeSignalReceipt, WakeSignalRequest
 
@@ -175,12 +176,14 @@ class AttentionWatchService:
         execution_world: GoalTaskActionService,
         wake_bus: WakeBus,
         subject_id: str = "user_1",
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
     ) -> None:
         self.store = store
         self.index = index
         self.execution_world = execution_world
         self.wake_bus = wake_bus
         self.subject_id = subject_id.strip()
+        self.source_admission = source_admission
 
     def create(
         self,
@@ -193,6 +196,29 @@ class AttentionWatchService:
             request.expires_at, "expires_at"
         ) <= created:
             raise ValueError("attention watch expires_at must be after created_at")
+
+        # A watch is a durable instruction to monitor future reality.
+        # Its pinned justification is validated at creation and rechecked every
+        # time the active watch set is read or evaluated.
+        if self.source_admission is not None:
+            refs = (
+                *request.reason_refs,
+                *((request.goal_ref,) if request.goal_ref is not None else ()),
+            )
+            for ref in refs:
+                payload = self.store.get_payload(
+                    ref.object_id,
+                    revision=ref.revision,
+                )
+                if not self.source_admission(
+                    ref.object_id,
+                    str(payload.get("object_type") or ""),
+                    payload,
+                ):
+                    raise ValueError(
+                        "attention watch source rejected by source admission policy: "
+                        f"{ref.object_id}@{ref.revision}"
+                    )
 
         condition = {
             "kind": self.CONDITION_KIND,
@@ -378,6 +404,22 @@ class AttentionWatchService:
             condition = task.completion_condition
             if condition.get("kind") != self.CONDITION_KIND:
                 continue
+            if self.source_admission is not None:
+                try:
+                    payload = self.store.get_payload(
+                        task.object_id,
+                        revision=task.revision,
+                    )
+                except StoreError as exc:
+                    if exc.code is ErrorCode.NOT_FOUND:
+                        continue
+                    raise
+                if not self.source_admission(
+                    task.object_id,
+                    ObjectType.TASK.value,
+                    payload,
+                ):
+                    continue
             watches.append(task)
         watches.sort(key=lambda item: (-item.priority, item.object_id))
         return tuple(watches)
@@ -428,10 +470,23 @@ class AttentionWatchService:
         observation = Observation.model_validate(payload)
         if observation.subject_id != self.subject_id:
             raise ValueError("Observation belongs to another subject")
+        if self.source_admission is not None and not self.source_admission(
+            observation_ref.object_id,
+            ObjectType.OBSERVATION.value,
+            payload,
+        ):
+            raise ValueError("attention observation rejected by source admission policy")
 
         self.expire_due(now=observation.recorded_at)
         receipts: list[WakeSignalReceipt] = []
         for task in self.current():
+            # A watch is prospective: late ingestion or replay of an older
+            # fact must not make a newly-created watch fire retroactively.
+            occurred_start = observation.occurred.start
+            if occurred_start is None or as_utc(
+                occurred_start, "observation.occurred.start"
+            ) <= as_utc(task.recorded_at, "watch.recorded_at"):
+                continue
             if task.deadline is not None and as_utc(
                 task.deadline, "deadline"
             ) < as_utc(observation.recorded_at, "recorded_at"):

@@ -1,0 +1,35 @@
+name: p11-m4-dimension-same-key-owner-namespace-dependency-restart
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_SAME_DIMENSION_KEY_OWNER_NAMESPACE_RESTART_ISOLATION_002.md"
+      - "tests/integration/test_v3_dimension_same_key_owner_namespace_dependency_restart.py"
+      - ".github/workflows/p11-m4-dimension-same-key-owner-namespace-dependency-restart.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_SAME_DIMENSION_KEY_OWNER_NAMESPACE_RESTART_ISOLATION_002.md"
+      - "tests/integration/test_v3_dimension_same_key_owner_namespace_dependency_restart.py"
+      - ".github/workflows/p11-m4-dimension-same-key-owner-namespace-dependency-restart.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dimension-same-key-owner-dependency-restart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify same-key owner dependency closure and restart isolation
+        run: pytest -q tests/integration/test_v3_dimension_same_key_owner_namespace_dependency_restart.py

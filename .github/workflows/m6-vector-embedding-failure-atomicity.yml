@@ -1,0 +1,37 @@
+name: m6-vector-embedding-failure-atomicity
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/unit/test_vector_index_embedding_failure_atomicity.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_CATCHUP_EMBED_FAILURE_ATOMICITY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_CATCHUP_EMBED_FAILURE_ATOMICITY_CI_001.md"
+      - ".github/workflows/m6-vector-embedding-failure-atomicity.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/unit/test_vector_index_embedding_failure_atomicity.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_CATCHUP_EMBED_FAILURE_ATOMICITY_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_VECTOR_CATCHUP_EMBED_FAILURE_ATOMICITY_CI_001.md"
+      - ".github/workflows/m6-vector-embedding-failure-atomicity.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vector-embedding-failure-atomicity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M6 embedding failure atomicity regression
+        run: pytest -q tests/unit/test_vector_index_embedding_failure_atomicity.py

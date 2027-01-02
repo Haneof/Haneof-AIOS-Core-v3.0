@@ -204,21 +204,277 @@ class DimensionRegistryService:
         store: SQLiteWorldStore,
         index: WorldSearchIndex | None = None,
         subject_id: str = "user_1",
+        source_admission: Any | None = None,
     ) -> None:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        if source_admission is None:
+            # Lazy import avoids a package initialization cycle through cleaning
+            # pipeline -> cognition revision -> dimension registry.
+            from aios_core.cleaning.admission import GarbageSourceAdmission
+
+            source_admission = GarbageSourceAdmission(
+                store=store,
+                subject_ids=(self.subject_id,),
+                summary_subject_ids=(self.subject_id,),
+            )
+        self.source_admission = source_admission
+
+    def _is_admitted(
+        self,
+        object_id: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> bool:
+        return self.source_admission.is_admitted(
+            object_id,
+            str(payload.get("object_type") or ""),
+            dict(payload),
+            knowledge_cutoff=knowledge_cutoff,
+        )
+
+    def _is_archived_terminal_registry_readable(
+        self,
+        object_id: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> bool:
+        """Allow explicit registry inspection of an owner-local current Archived record.
+
+        This is deliberately not a source-admission exception: the archived
+        DimensionDefinition itself remains inadmissible as ordinary memory.
+        Its pinned source refs must still be current, active, admitted, and
+        owned by the same account.
+        """
+        lifecycle = DimensionLifecycle.ARCHIVED.value
+        revision = payload.get("revision")
+        if (
+            str(payload.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value
+            or str(payload.get("object_id") or "") != object_id
+            or str(payload.get("subject_id") or "") != self.subject_id
+            or str(payload.get("lifecycle") or "") != lifecycle
+            or str(payload.get("status") or "").strip().lower() != lifecycle
+            or isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 1
+        ):
+            return False
+
+        # is_admitted() has already rebuilt this cache for the same cutoff.
+        # Do not turn a confirmed-garbage exclusion or mechanical ingest failure
+        # into a registry visibility exception.
+        excluded = getattr(self.source_admission, "_excluded", None)
+        mechanical_failure = getattr(
+            self.source_admission, "_is_mechanical_ingest_failure", None
+        )
+        if (
+            not isinstance(excluded, (set, frozenset))
+            or (object_id, revision) in excluded
+            or not callable(mechanical_failure)
+            or mechanical_failure(ObjectType.DIMENSION_DEFINITION.value, dict(payload))
+        ):
+            return False
+
+        try:
+            latest = self.store.get_payload(
+                object_id,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return False
+            raise
+        if (
+            str(latest.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value
+            or str(latest.get("object_id") or "") != object_id
+            or str(latest.get("subject_id") or "") != self.subject_id
+            or latest.get("revision") != revision
+            or str(latest.get("lifecycle") or "") != lifecycle
+            or str(latest.get("status") or "").strip().lower() != lifecycle
+        ):
+            return False
+
+        source_refs = payload.get("source_refs")
+        if not isinstance(source_refs, list) or not source_refs:
+            return False
+        for source_ref in source_refs:
+            if not isinstance(source_ref, Mapping):
+                return False
+            source_id = str(source_ref.get("object_id") or "").strip()
+            source_revision = source_ref.get("revision")
+            if (
+                not source_id
+                or isinstance(source_revision, bool)
+                or not isinstance(source_revision, int)
+                or source_revision < 1
+            ):
+                return False
+            try:
+                source_payload = self.store.get_payload(
+                    source_id,
+                    revision=source_revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    return False
+                raise
+            if (
+                str(source_payload.get("subject_id") or "") != self.subject_id
+                or source_payload.get("revision") != source_revision
+                or not self._is_admitted(
+                    source_id,
+                    source_payload,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            ):
+                return False
+        return True
+
+    def _is_merge_split_terminal_registry_readable(
+        self,
+        object_id: str,
+        payload: Mapping[str, Any],
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> bool:
+        """Allow explicit registry inspection of an owner-local current Merge/Split record.
+
+        This is deliberately not a source-admission exception: a terminal
+        DimensionDefinition remains inadmissible as ordinary memory. Its
+        pinned source refs must still be same-owner and admitted.
+        """
+        lifecycle = str(payload.get("lifecycle") or "")
+        terminal_lifecycles = {
+            DimensionLifecycle.MERGED.value,
+            DimensionLifecycle.SPLIT.value,
+        }
+        revision = payload.get("revision")
+        if (
+            str(payload.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value
+            or str(payload.get("object_id") or "") != object_id
+            or str(payload.get("subject_id") or "") != self.subject_id
+            or lifecycle not in terminal_lifecycles
+            or str(payload.get("status") or "").strip().lower() != lifecycle
+            or isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 1
+        ):
+            return False
+
+        # is_admitted() has already rebuilt this cache for the same cutoff.
+        # Do not turn confirmed garbage or mechanical ingest failure into a
+        # registry visibility exception.
+        excluded = getattr(self.source_admission, "_excluded", None)
+        mechanical_failure = getattr(
+            self.source_admission, "_is_mechanical_ingest_failure", None
+        )
+        if (
+            not isinstance(excluded, (set, frozenset))
+            or (object_id, revision) in excluded
+            or not callable(mechanical_failure)
+            or mechanical_failure(ObjectType.DIMENSION_DEFINITION.value, dict(payload))
+        ):
+            return False
+
+        try:
+            latest = self.store.get_payload(
+                object_id,
+                knowledge_cutoff=knowledge_cutoff,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return False
+            raise
+        if (
+            str(latest.get("object_type") or "") != ObjectType.DIMENSION_DEFINITION.value
+            or str(latest.get("object_id") or "") != object_id
+            or str(latest.get("subject_id") or "") != self.subject_id
+            or latest.get("revision") != revision
+            or str(latest.get("lifecycle") or "") != lifecycle
+            or str(latest.get("status") or "").strip().lower() != lifecycle
+        ):
+            return False
+
+        source_refs = payload.get("source_refs")
+        if not isinstance(source_refs, list) or not source_refs:
+            return False
+        for source_ref in source_refs:
+            if not isinstance(source_ref, Mapping):
+                return False
+            source_id = str(source_ref.get("object_id") or "").strip()
+            source_revision = source_ref.get("revision")
+            if (
+                not source_id
+                or isinstance(source_revision, bool)
+                or not isinstance(source_revision, int)
+                or source_revision < 1
+            ):
+                return False
+            try:
+                source_payload = self.store.get_payload(
+                    source_id,
+                    revision=source_revision,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    return False
+                raise
+            if (
+                str(source_payload.get("subject_id") or "") != self.subject_id
+                or source_payload.get("revision") != source_revision
+                or not self._is_admitted(
+                    source_id,
+                    source_payload,
+                    knowledge_cutoff=knowledge_cutoff,
+                )
+            ):
+                return False
+        return True
 
     def current_dimensions(
         self,
         *,
-        include_terminal: bool = True,
+        include_terminal: bool = False,
+        knowledge_cutoff: datetime | None = None,
     ) -> tuple[DimensionDefinition, ...]:
         items: list[DimensionDefinition] = []
+        cutoff = (
+            None
+            if knowledge_cutoff is None
+            else as_utc(knowledge_cutoff, "dimension.knowledge_cutoff")
+        )
         for payload in self.store.list_payloads(
             object_type=ObjectType.DIMENSION_DEFINITION,
             subject_id=self.subject_id,
+            knowledge_cutoff=cutoff,
         ):
+            object_id = str(payload.get("object_id") or "")
+            admitted = self._is_admitted(
+                object_id,
+                payload,
+                knowledge_cutoff=cutoff,
+            )
+            if not admitted and not (
+                include_terminal
+                and (
+                    self._is_archived_terminal_registry_readable(
+                        object_id,
+                        payload,
+                        knowledge_cutoff=cutoff,
+                    )
+                    or self._is_merge_split_terminal_registry_readable(
+                        object_id,
+                        payload,
+                        knowledge_cutoff=cutoff,
+                    )
+                )
+            ):
+                continue
             item = DimensionDefinition.model_validate(payload)
             if not include_terminal and item.lifecycle in _TERMINAL:
                 continue
@@ -231,21 +487,59 @@ class DimensionRegistryService:
         )
         return tuple(items)
 
-    def find_by_key(self, dimension_key: str) -> DimensionDefinition | None:
+    def find_by_key(
+        self,
+        dimension_key: str,
+        *,
+        knowledge_cutoff: datetime | None = None,
+    ) -> DimensionDefinition | None:
         clean = dimension_key.strip()
-        for item in self.current_dimensions(include_terminal=True):
+        for item in self.current_dimensions(
+            include_terminal=True,
+            knowledge_cutoff=knowledge_cutoff,
+        ):
             if item.metadata.get("dimension_key") == clean:
                 return item
         return None
 
-    def _validate_refs_exist(self, refs: Sequence[ObjectRef]) -> None:
+    def _validate_refs_exist(
+        self,
+        refs: Sequence[ObjectRef],
+        *,
+        known_at: datetime,
+    ) -> None:
+        cutoff = as_utc(known_at, "dimension_evidence.known_at")
         for ref in refs:
-            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            try:
+                # Resolve the exact pinned revision through the same learned-at
+                # cutoff that the resulting EvidenceSet will claim. Today's
+                # existence is not proof it was knowable at the decision time.
+                payload = self.store.get_payload(
+                    ref.object_id,
+                    revision=ref.revision,
+                    knowledge_cutoff=cutoff,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    raise ValueError(
+                        "dimension evidence/reference was not yet known at the "
+                        f"requested knowledge time: {ref.object_id}@{ref.revision}"
+                    ) from exc
+                raise
             ref_subject = str(payload.get("subject_id") or "")
             if ref_subject != self.subject_id:
                 raise ValueError(
                     "dimension evidence/reference crosses the runtime subject scope: "
                     f"{ref.object_id}@{ref.revision} belongs to {ref_subject!r}"
+                )
+            if not self._is_admitted(
+                ref.object_id,
+                payload,
+                knowledge_cutoff=cutoff,
+            ):
+                raise ValueError(
+                    "dimension evidence/reference rejected by source admission policy: "
+                    f"{ref.object_id}@{ref.revision}"
                 )
 
     def _evidence_set(
@@ -257,7 +551,7 @@ class DimensionRegistryService:
         dimension_key: str,
         mode: str,
     ) -> EvidenceSet:
-        current_world_revision = int(self.store.current_world_revision())
+        current_world_revision = self.store.world_revision_at_knowledge_cutoff(learned_at)
         evidence_id = _stable_id(
             "evs_dim",
             purpose,
@@ -345,10 +639,10 @@ class DimensionRegistryService:
                 derivation_id=_stable_id("dimder", dimension_id, 1),
                 world_revision=replay.world_revision,
             )
-        if self.find_by_key(key) is not None:
+        if self.find_by_key(key, knowledge_cutoff=proposed) is not None:
             raise ValueError(f"dimension_key already exists: {key}")
 
-        self._validate_refs_exist(request.evidence_refs)
+        self._validate_refs_exist(request.evidence_refs, known_at=proposed)
 
         evidence = self._evidence_set(
             purpose=f"support dimension proposal {key}",
@@ -485,12 +779,31 @@ class DimensionRegistryService:
         changed_at: datetime,
     ) -> DimensionTransitionReceipt:
         changed = as_utc(changed_at, "changed_at")
-        payload = self.store.get_payload(
-            request.dimension_ref.object_id,
-            revision=request.dimension_ref.revision,
-        )
+        try:
+            payload = self.store.get_payload(
+                request.dimension_ref.object_id,
+                revision=request.dimension_ref.revision,
+                knowledge_cutoff=changed,
+            )
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                raise ValueError(
+                    "dimension transition target was not yet known at the requested "
+                    f"knowledge time: {request.dimension_ref.object_id}@"
+                    f"{request.dimension_ref.revision}"
+                ) from exc
+            raise
         if payload.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
             raise ValueError("dimension_ref must point to DimensionDefinition")
+        if str(payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError(
+                "dimension transition target crosses the runtime subject scope"
+            )
+        current_payload = self.store.get_payload(request.dimension_ref.object_id)
+        if str(current_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError(
+                "dimension transition target crosses the runtime subject scope"
+            )
 
         # Resolve the durable operation identity from the PINNED revision only,
         # so an identical recovered replay keeps the original identity even
@@ -546,30 +859,66 @@ class DimensionRegistryService:
                 ),
                 world_revision=replay.world_revision,
             )
-        current_payload = self.store.get_payload(request.dimension_ref.object_id)
         if int(current_payload["revision"]) != int(request.dimension_ref.revision):
             raise ValueError("only the current DimensionDefinition revision may transition")
 
         current = DimensionDefinition.model_validate(payload)
-        if current.subject_id != self.subject_id:
-            raise ValueError(
-                "dimension transition target crosses the runtime subject scope"
-            )
         target = DimensionLifecycle(request.new_lifecycle)
+        # Check lifecycle legality before ordinary-source admission. This keeps
+        # terminal-state rejections deterministic without changing the global
+        # source-admission policy. Exact replay is still returned above.
         if target not in _ALLOWED_TRANSITIONS.get(current.lifecycle, frozenset()):
             raise ValueError(
                 f"illegal dimension lifecycle transition: "
                 f"{current.lifecycle.value} -> {target.value}"
             )
 
-        self._validate_refs_exist(request.evidence_refs)
-        for related_ref in request.related_dimension_refs:
-            related = self.store.get_payload(
-                related_ref.object_id,
-                revision=related_ref.revision,
+        # Legal transitions retain the existing admission boundary. A
+        # source-invalid definition may only be repaired through an
+        # evidence-backed terminal rejection; all other promotions require
+        # an admitted existing definition, and every transition still needs
+        # admitted new refs.
+        if (
+            not self._is_admitted(
+                request.dimension_ref.object_id,
+                payload,
+                knowledge_cutoff=changed,
             )
+            and target is not DimensionLifecycle.REJECTED
+        ):
+            raise ValueError(
+                "dimension transition target rejected by source admission policy"
+            )
+
+        self._validate_refs_exist(request.evidence_refs, known_at=changed)
+        for related_ref in request.related_dimension_refs:
+            try:
+                related = self.store.get_payload(
+                    related_ref.object_id,
+                    revision=related_ref.revision,
+                    knowledge_cutoff=changed,
+                )
+            except StoreError as exc:
+                if exc.code is ErrorCode.NOT_FOUND:
+                    raise ValueError(
+                        "related dimension was not yet known at the requested "
+                        f"knowledge time: {related_ref.object_id}@{related_ref.revision}"
+                    ) from exc
+                raise
             if related.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
                 raise ValueError("related_dimension_refs must point to dimensions")
+            if str(related.get("subject_id") or "") != self.subject_id:
+                raise ValueError(
+                    "related dimension reference crosses the runtime subject scope"
+                )
+            if not self._is_admitted(
+                related_ref.object_id,
+                related,
+                knowledge_cutoff=changed,
+            ):
+                raise ValueError(
+                    "related dimension rejected by source admission policy"
+                )
 
         key = str(current.metadata.get("dimension_key") or "").strip()
         if not key:

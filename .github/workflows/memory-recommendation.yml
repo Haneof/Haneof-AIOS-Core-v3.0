@@ -14,6 +14,10 @@ on:
       - "src/aios_core/recommendation/**"
       - "tests/integration/test_v3_memory_recommendation.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

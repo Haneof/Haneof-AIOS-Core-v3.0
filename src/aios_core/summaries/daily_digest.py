@@ -17,7 +17,9 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable, Sequence
+
+from aios_core.cleaning.admission import GarbageSourceAdmission
 
 from aios_core.contracts.enums import ErrorCode, MaintenanceClass, ObjectType, SourceClass, SummaryStatus
 from aios_core.contracts.models import Dependency, Summary
@@ -47,7 +49,7 @@ def _stable_id(*parts: object) -> str:
 
 
 class DailyDigestService:
-    """Prepare and persist the cross-dimension digest for one closed DAY window."""
+    """Read legacy digest windows and retire their latest revisions safely."""
 
     def __init__(
         self,
@@ -55,6 +57,8 @@ class DailyDigestService:
         store: SQLiteWorldStore,
         index: Any,
         subject_id: str = "user_1",
+        source_subject_ids: Sequence[str] | None = None,
+        source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
         max_source_objects: int = 64,
     ) -> None:
         if max_source_objects < 1:
@@ -62,7 +66,78 @@ class DailyDigestService:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        self.source_subject_ids = tuple(dict.fromkeys(
+            (subject_id, *(source_subject_ids or ()))
+        ))
         self.max_source_objects = max_source_objects
+        # A digest is not an alternate route around the mandatory garbage
+        # provenance gate used by single-dimension summaries. Its inputs are
+        # summaries, so admission must recursively verify their exact source
+        # references and dependency lineage across User and AI Self subjects.
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.source_subject_ids,
+        )
+        self.source_admission = source_admission
+
+    def _source_is_admitted(
+        self,
+        object_id: str,
+        payload: dict[str, Any],
+        *,
+        visiting: set[tuple[str, int]] | None = None,
+    ) -> bool:
+        object_type = str(payload.get("object_type") or "")
+        revision = int(payload.get("revision") or 0)
+        key = (object_id, revision)
+        path = set() if visiting is None else visiting
+        if key in path:
+            return False
+        if not self._durable_source_admission.is_admitted(
+            object_id,
+            object_type,
+            payload,
+        ):
+            return False
+        if (
+            self.source_admission is not None
+            and not self.source_admission(object_id, object_type, payload)
+        ):
+            return False
+        if object_type != ObjectType.SUMMARY.value:
+            return True
+
+        # Apply external admission to the complete provenance tree. A previously
+        # published lower-level summary must not become a tunnel around a narrowed
+        # policy. Recursive cycles, missing refs and cross-subject sources fail closed.
+        raw_refs = payload.get("source_refs")
+        if not isinstance(raw_refs, list):
+            return False
+
+        path.add(key)
+        try:
+            for raw_ref in raw_refs:
+                try:
+                    ref = SourceRef.model_validate(raw_ref)
+                    if ref.revision is None:
+                        return False
+                    source = self.store.get_payload(
+                        ref.object_id,
+                        revision=ref.revision,
+                    )
+                except Exception:
+                    return False
+                if str(source.get("subject_id") or "") not in self.source_subject_ids:
+                    return False
+                if not self._source_is_admitted(
+                    ref.object_id,
+                    source,
+                    visiting=path,
+                ):
+                    return False
+        finally:
+            path.discard(key)
+        return True
 
     # ------------------------------------------------------------------ ids
 
@@ -99,47 +174,59 @@ class DailyDigestService:
         target_id = self._summary_id(start, end)
 
         sources: list[DimensionSummarySource] = []
-        for payload in self.store.list_payloads(
-            object_type=ObjectType.SUMMARY, subject_id=self.subject_id,
-        ):
-            if str(payload.get("granularity") or "") != "day":
-                continue
-            metadata = payload.get("metadata") or {}
-            dimension = metadata.get("dimension")
-            if not isinstance(dimension, str) or not dimension or dimension == DIGEST_DIMENSION:
-                continue
-            if payload.get("status", "active") != "active":
-                continue
-            if payload.get("summary_status") != "current":
-                continue
-            extent = payload.get("summary_time")
-            if not isinstance(extent, dict):
-                continue
-            try:
-                summary_start = as_utc(
-                    datetime.fromisoformat(str(extent.get("start")).replace("Z", "+00:00")),
-                    "summary_time.start",
+        for source_subject_id in self.source_subject_ids:
+            for payload in self.store.list_payloads(
+                object_type=ObjectType.SUMMARY,
+                subject_id=source_subject_id,
+            ):
+                if str(payload.get("granularity") or "") != "day":
+                    continue
+                metadata = payload.get("metadata") or {}
+                dimension = metadata.get("dimension")
+                if (
+                    not isinstance(dimension, str)
+                    or not dimension
+                    or dimension == DIGEST_DIMENSION
+                ):
+                    continue
+                if payload.get("status", "active") != "active":
+                    continue
+                if payload.get("summary_status") != "current":
+                    continue
+                if not self._source_is_admitted(str(payload["object_id"]), payload):
+                    continue
+                extent = payload.get("summary_time")
+                if not isinstance(extent, dict):
+                    continue
+                try:
+                    summary_start = as_utc(
+                        datetime.fromisoformat(
+                            str(extent.get("start")).replace("Z", "+00:00")
+                        ),
+                        "summary_time.start",
+                    )
+                    summary_end = as_utc(
+                        datetime.fromisoformat(
+                            str(extent.get("end")).replace("Z", "+00:00")
+                        ),
+                        "summary_time.end",
+                    )
+                except ValueError:
+                    continue
+                if summary_start < start or summary_end > end:
+                    continue
+                if payload.get("object_id") == target_id:
+                    continue
+                sources.append(
+                    DimensionSummarySource(
+                        object_id=str(payload["object_id"]),
+                        revision=int(payload["revision"]),
+                        object_type=ObjectType.SUMMARY.value,
+                        occurred_at=summary_start,
+                        text=str(payload.get("content") or ""),
+                        metadata=dict(metadata),
+                    )
                 )
-                summary_end = as_utc(
-                    datetime.fromisoformat(str(extent.get("end")).replace("Z", "+00:00")),
-                    "summary_time.end",
-                )
-            except ValueError:
-                continue
-            if summary_start < start or summary_end > end:
-                continue
-            if payload.get("object_id") == target_id:
-                continue
-            sources.append(
-                DimensionSummarySource(
-                    object_id=str(payload["object_id"]),
-                    revision=int(payload["revision"]),
-                    object_type=ObjectType.SUMMARY.value,
-                    occurred_at=summary_start,
-                    text=str(payload.get("content") or ""),
-                    metadata=dict(metadata),
-                )
-            )
         if len(sources) > self.max_source_objects:
             raise ValueError(
                 "daily digest source count exceeds cap; refusing a truncated digest"
@@ -172,22 +259,32 @@ class DailyDigestService:
             raise ValueError("digest source count exceeds cap")
         seen = set()
         for source in prepared.sources:
-            raw = self.store.get_payload(
+            snapshot = self.store.get_payload(
                 source.object_id,
                 revision=source.revision,
                 as_of_world_revision=prepared.source_world_revision,
             )
             current = self.store.get_payload(source.object_id)
-            if (current["subject_id"] != self.subject_id
-                    or int(current["revision"]) != source.revision
-                    or current.get("object_type") != ObjectType.SUMMARY.value):
-                raise ValueError("digest source must be a current summary of this subject")
+            if (
+                snapshot.get("subject_id") not in self.source_subject_ids
+                or snapshot.get("object_type") != ObjectType.SUMMARY.value
+                or int(snapshot.get("revision") or 0) != source.revision
+            ):
+                raise ValueError("digest source was not visible as a pinned summary in the prepared World cut")
+            if (
+                current["subject_id"] not in self.source_subject_ids
+                or int(current["revision"]) != source.revision
+                or current.get("object_type") != ObjectType.SUMMARY.value
+            ):
+                raise ValueError("digest source must be a current summary within configured source subjects")
             metadata = current.get("metadata") or {}
             if (metadata.get("dimension") == DIGEST_DIMENSION
                     or str(current.get("granularity") or "") != "day"
                     or current.get("status", "active") != "active"
                     or current.get("summary_status") != "current"):
                 raise ValueError("digest source is not a current single-dimension day summary")
+            if not self._source_is_admitted(source.object_id, current):
+                raise ValueError("digest source rejected by source admission policy")
             extent = current.get("summary_time") or {}
             if (extent.get("start") != prepared.window_start.isoformat()
                     or extent.get("end") != prepared.window_end.isoformat()):
@@ -201,12 +298,161 @@ class DailyDigestService:
                     raise ValueError("digest source has malformed summary_time")
                 if s != prepared.window_start or e != prepared.window_end:
                     raise ValueError("digest source window mismatch")
-            if source.text != str(current.get("content") or ""):
+            expected_metadata = current.get("metadata") or {}
+            if (
+                source.object_type != ObjectType.SUMMARY.value
+                or source.text != str(current.get("content") or "")
+                or source.metadata != expected_metadata
+            ):
                 raise ValueError("digest source does not match its pinned revision")
+            expected_occurred_at = as_utc(
+                datetime.fromisoformat(
+                    str(extent.get("start")).replace("Z", "+00:00")
+                ),
+                "summary_time.start",
+            )
+            if source.occurred_at != expected_occurred_at:
+                raise ValueError("digest source time does not match its pinned revision")
             key = (source.object_id, source.revision)
             if key in seen:
                 raise ValueError("duplicate digest source")
             seen.add(key)
+
+        # Completeness is a publication invariant, not just an item-by-item
+        # validity check. Re-select after generation so a late-arriving
+        # same-window DAY summary (or a newly excluded source) cannot leave a
+        # stale but CURRENT cross-dimension digest.
+        current = self.prepare(
+            window_start=prepared.window_start,
+            window_end=prepared.window_end,
+        )
+        current_refs = tuple(sorted(
+            (item.object_id, item.revision) for item in current.sources
+        ))
+        prepared_refs = tuple(sorted(
+            (item.object_id, item.revision) for item in prepared.sources
+        ))
+        if current_refs != prepared_refs:
+            raise ValueError("daily digest source window changed or is incomplete")
+
+    def mark_stale_if_present(
+        self,
+        prepared: DimensionSummaryInput,
+        *,
+        changed_at: datetime,
+        reason: str,
+    ) -> DigestCommit | None:
+        """Forward-mark a previous digest stale when its source set is no longer complete."""
+
+        if prepared.subject_id != self.subject_id:
+            raise ValueError("digest input must be bound to this subject; prepare again")
+        if prepared.dimension != DIGEST_DIMENSION or prepared.granularity != "day":
+            raise ValueError("legacy digest retirement requires dim:daily_digest at day scale")
+        expected_world_revision = int(self.store.current_world_revision())
+        changed = as_utc(changed_at, "changed_at")
+        object_id = self._summary_id(prepared.window_start, prepared.window_end)
+        try:
+            latest_payload = self.store.get_payload(object_id)
+        except StoreError as exc:
+            if exc.code is ErrorCode.NOT_FOUND:
+                return None
+            raise
+
+        latest = Summary.model_validate(latest_payload)
+        if latest.summary_status is SummaryStatus.STALE:
+            return DigestCommit(
+                object_id=latest.object_id,
+                revision=latest.revision,
+                world_revision=int(self.store.current_world_revision()),
+                reused_existing=True,
+            )
+
+        revision = latest.revision + 1
+        stale_reason = reason.strip()
+        metadata = {
+            **dict(latest.metadata),
+            "dimension": DIGEST_DIMENSION,
+            "summary_kind": DIGEST_SUMMARY_KIND,
+            "stale_reason": stale_reason,
+            "stale_at": changed.isoformat(),
+            "stale_due_to_incomplete_source_window": True,
+        }
+        stale = Summary.model_validate(
+            {
+                **latest.model_dump(mode="python", round_trip=True),
+                "revision": revision,
+                "learned_at": changed,
+                "recorded_at": changed,
+                "source_world_revision": expected_world_revision,
+                "summary_status": SummaryStatus.STALE,
+                "coverage": {
+                    **dict(latest.coverage),
+                    "truncated": True,
+                    "stale_reason": stale_reason,
+                },
+                "metadata": metadata,
+            }
+        )
+
+        dependencies: list[Dependency] = []
+        for ref in stale.source_refs:
+            dependencies.append(
+                Dependency(
+                    object_id="dep_" + _stable_id(
+                        stale.object_id,
+                        revision,
+                        ref.object_id,
+                        ref.revision,
+                        "stale_source",
+                    ),
+                    subject_id=self.subject_id,
+                    learned_at=changed,
+                    recorded_at=changed,
+                    created_by="daily_digest:stale_dependency",
+                    dependent_ref=ObjectRef(
+                        object_id=stale.object_id,
+                        revision=revision,
+                    ),
+                    dependency_ref=ObjectRef(
+                        object_id=ref.object_id,
+                        revision=ref.revision,
+                    ),
+                    dependency_type="stale_summary_preserves_source",
+                )
+            )
+
+        op_key = _stable_id(
+            "stale",
+            object_id,
+            revision,
+            expected_world_revision,
+            stale_reason,
+        )
+        result = self.store.commit(
+            [stale, *dependencies],
+            OperationRequest(
+                operation_id=f"op_digest_stale_{op_key}",
+                operation_name="summary.mark_daily_digest_stale",
+                arguments={
+                    "summary_id": object_id,
+                    "revision": revision,
+                    "dimension": DIGEST_DIMENSION,
+                    "granularity": "day",
+                },
+                expected_world_revision=expected_world_revision,
+                reason=stale_reason,
+                idempotency_key=f"digest-stale:{op_key}",
+                source_class=SourceClass.MAINTENANCE,
+                maintenance_class=MaintenanceClass.SUMMARY_REBUILD,
+            ),
+        )
+        self.index.catch_up()
+        return DigestCommit(
+            object_id=object_id,
+            revision=revision,
+            world_revision=result.world_revision,
+            reused_existing=result.idempotent_replay,
+        )
 
     # ---------------------------------------------------------------- commit
 
@@ -217,6 +463,11 @@ class DailyDigestService:
         content: str,
         generated_at: datetime,
     ) -> DigestCommit:
+        raise ValueError(
+            "cross-dimension daily digest publication is retired; use the read-only ALL_DIMENSIONS projection"
+        )
+        if not prepared.sources:
+            raise ValueError("cannot publish a daily digest without admissible dimension summaries")
         expected_world_revision = int(self.store.current_world_revision())
         self._validate_sources(prepared)
         text = content.strip()

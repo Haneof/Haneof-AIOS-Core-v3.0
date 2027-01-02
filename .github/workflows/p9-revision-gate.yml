@@ -28,6 +28,10 @@ on:
       - "tests/integration/test_v3_fused_turn_runtime.py"
       - "tests/integration/test_v3_dimension_summary.py"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   p9:
     runs-on: ubuntu-latest

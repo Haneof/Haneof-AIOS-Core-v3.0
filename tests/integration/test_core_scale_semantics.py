@@ -112,6 +112,11 @@ def _legacy_current_ids(
         expected_subject = user_id if domain in USER_SCOPED else AI_SELF_SUBJECT_ID
         if str(payload.get("subject_id") or "") != expected_subject:
             continue
+        if (
+            expected_subject == AI_SELF_SUBJECT_ID
+            and str(metadata.get("ai_self_owner_id") or "") != user_id
+        ):
+            continue
         if str(payload.get("status") or "active") != "active":
             continue
         tags = tuple(str(tag) for tag in metadata.get("tags") or ())
@@ -269,10 +274,20 @@ def test_ai_world_streaming_preserves_legacy_cutoff_subject_revision_and_partiti
         ]
         for domain, items in actual_core.items()
     }
-    assert actual_core_ids == {key: value for key, value in expected_core.items() if value}
+    assert actual_core_ids == expected_core
     assert (a_user.claim.claim_id, 1) not in actual_core_ids["user_understanding"]
     assert (b_relationship.claim.claim_id, 1) in actual_core_ids["relationship"]
-    assert (shared_self.claim.claim_id, 1) in actual_core_ids["self"]
+    assert (shared_self.claim.claim_id, 1) not in actual_core_ids["self"]
+    cutoff_service_a = AIWorldCognitionService(
+        store=_KnowledgeCutoffStoreView(store, cutoff),
+        index=index,
+        user_id="user_A",
+    )
+    owner_a_self_ids = [
+        (str(item["object_id"]), int(item["revision"]))
+        for item in cutoff_service_a.core_context(per_domain=3)["self"]
+    ]
+    assert (shared_self.claim.claim_id, 1) in owner_a_self_ids
 
     snapshot = cutoff_service.snapshot(per_domain=10)
     for domain in AIWorldDomain:

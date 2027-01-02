@@ -21,6 +21,10 @@ on:
       - "tests/integration/test_v3_c14_cognitive_derivation_runtime.py"
       - ".github/workflows/c14-cognitive-derivation-runtime.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   c14-runtime-targeted:
     runs-on: ubuntu-latest

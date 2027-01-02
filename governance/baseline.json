@@ -27,7 +27,121 @@
     "PM-HEADLESS-LEASE-STATUS-001",
     "PM-MEMORY-OPTIMIZATION-CORRECTIONS-001",
     "PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001",
-    "PM-PR417-FASTEMBED-OFFLINE-GUARDS-001"
+    "PM-PR417-FASTEMBED-OFFLINE-GUARDS-001",
+    "PM-MULTIDIMENSIONAL-MEMORY-COHERENCE-001",
+    "PM-AI-SELF-CONTEXT-ASOF-ADMISSION-001",
+    "PM-AI-SELF-RAPPORT-CUTOFF-REPLAY-001",
+    "PM-SUMMARY-CHILD-PROVENANCE-CLOSURE-001",
+    "PM-COGNITION-WRITEBACK-REVISION-ASOF-001",
+    "PM-EVIDENCE-POLICY-HISTORICAL-CUTOFF-001",
+    "PM-AI-SELF-PROMISE-OWNER-ISOLATION-001",
+    "PM-C14-T2-WAKE-RECEIPT-ASSERTION-001",
+    "PM-MEMORY-T2-ADD-RECEIPT-ACTION-001",
+    "PM-MEMORY-T2-ADD-RECEIPT-TEST-FIX-001",
+    "PM-GROK-CACHED-TOKENS-NONE-SAFE-001",
+    "PM-SUMMARY-USAGE-PROVENANCE-PERSISTENCE-001",
+    "PM-AI-WORLD-SHARED-REVISION-READ-001",
+    "PM-NVIDIA-NIM-DEFAULT-REMOVAL-001",
+    "PM-AI-SELF-PROMISE-IDEMPOTENT-REPLAY-TEST-001",
+    "PM-AI-SELF-SHARED-OBSERVATION-GRANT-CONTRACT-001",
+    "PM-AI-SELF-SHARED-OBSERVATION-GRANT-LIFECYCLE-002",
+    "PM-AI-SELF-SHARED-OBSERVATION-GAP-CLOSURE-001",
+    "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001",
+    "PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001",
+    "PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001",
+    "PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001",
+    "PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001",
+    "PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001",
+    "PM-M5-STALE-SUMMARY-RESTART-RECALL-GUARD-001",
+    "PM-M7-CANCELLED-PROMISE-LINEAGE-RESTART-ADMISSION-001",
+    "PM-M7-PROMISE-CONTEXT-REJECTION-DIAGNOSTIC-001",
+    "PM-METERING-TOKEN-TOTAL-COVERAGE-FIXTURE-001",
+    "PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001",
+    "PM-M5-SUMMARY-UNCHANGED-WORLD-SNAPSHOT-FENCE-001",
+    "PM-M1-REALITY-EXACT-OPERATION-RECEIPT-RESTORE-001",
+    "PM-M1-REALITY-INGESTOR2-SPELLING-AUDIT-001",
+    "PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001",
+    "PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001",
+    "PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001",
+    "PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001",
+    "PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001",
+    "PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001",
+    "PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001",
+    "PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001",
+    "PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001",
+    "PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001",
+    "PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001",
+    "PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001",
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001",
+    "PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001",
+    "PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001",
+    "PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001",
+    "PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001",
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001",
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001",
+    "PM-M4-LOW-ACTIVITY-RECOVERY-LIFECYCLE-001",
+    "PM-M4-LOW-ACTIVITY-REGRESSION-FIXTURE-AND-DEPENDENCY-CLOSURE-001",
+    "PM-M4-LOW-ACTIVITY-EXACT-HEAD-CI-TRIGGER-001",
+    "PM-M4-LOW-ACTIVITY-RESTART-RECOVERY-001",
+    "PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001",
+    "PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001",
+    "PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001",
+    "PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001",
+    "PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001",
+    "PM-M1-TURN-EXECUTION-CANONICAL-TIME-001",
+    "PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001",
+    "PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001",
+    "PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001",
+    "PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001",
+    "PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001",
+    "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001",
+    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001",
+    "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001",
+    "PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001",
+    "PM-M4-SAME-KEY-OWNER-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001",
+    "PM-M2-MEDIA-FAILURE-AUDIT-RESTART-LOCATION-ASSERTION-ALIGNMENT-001",
+    "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-HELPER-IMPORT-ALIGNMENT-001",
+    "PM-M4-RELATED-REF-SUBJECT-ISOLATION-TEST-ATOMICITY-SNAPSHOT-ALIGNMENT-001",
+    "PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-UTC-INSTANT-ASSERTION-ALIGNMENT-001",
+    "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001",
+    "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001",
+    "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001",
+    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001",
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001",
+    "PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001",
+    "PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001",
+    "PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001",
+    "PM-M5-SUMMARY-BACKLOG-BUDGET-RESTART-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001",
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-UTC-INSTANT-ASSERTION-ALIGNMENT-001",
+    "PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001",
+    "PM-M7-CLAIM-SUPPORT-EVIDENCE-COUNTER-HISTORY-ASSERTION-ALIGNMENT-001",
+    "PM-M6-TURN-VECTOR-WIRING-PROMPT-HEADING-ASSERTION-ALIGNMENT-001",
+    "PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001",
+    "PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001",
+    "PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001",
+    "PM-M7-LEGACY-AI-WORLD-SUPPORT-EVIDENCE-ASSERTION-ALIGNMENT-001",
+    "PM-M4-REJECTED-TERMINAL-ERROR-PRECEDENCE-ASSERTION-ALIGNMENT-001",
+    "PM-M7-AI-WORLD-LEGACY-COUNTER-EVIDENCE-REVISION-HISTORY-ASSERTION-ALIGNMENT-001",
+    "PM-M7-LEGACY-UNOWNED-AI-SELF-PROMISE-OWNER-ISOLATION-ASSERTION-ALIGNMENT-001",
+    "PM-M7-CORE-SCALE-AI-SELF-OWNER-PARTITION-ASSERTION-ALIGNMENT-001",
+    "PM-M7-AI-SELF-SCHEDULER-SUBJECT-OWNER-ASSERTION-ALIGNMENT-001",
+    "PM-M1-VOICEPRINT-LSH-ENTITY-BINDING-TEST-ALIGNMENT-001",
+    "PM-M4-REVISED-EVENT-SUMMARY-PROJECTION-CLOSURE-001",
+    "PM-M2-GARBAGE-RETRACTION-TWO-PASS-TEST-ALIGNMENT-001",
+    "PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001",
+    "PM-M5-LATE-ARRIVAL-HIERARCHY-KNOWLEDGE-CUTOFF-TEST-ALIGNMENT-001",
+    "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001"
+  ,
+    "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001"
+  
+  ,
+    "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001",
+    "PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001",
+    "PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001",
+    "PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001",
+    "PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001",
+    "PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001",
+    "PM-M4-MERGE-SPLIT-LIST-PAYLOADS-OBJECT-TYPE-ENUM-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -73,6 +187,695 @@
     "2026-12-01 PM dispatch: PM-MEMORY-OPTIMIZATION-CORRECTIONS-001 covers remediation of PR #415 review findings: (1) prompt guard exceptions must fail closed per-card without dropping user input or unrelated context; (2) subject-scoped hybrid vector recall must avoid global Top-K starvation and include multi-subject regression tests; (3) fixture benchmark names/docs/PR claims must explicitly identify synthetic habitation fixture replay, not production real-history evidence; (4) Step-4 proactive-contact scope must be described honestly as trigger/Step-0/judgment/channel scaffolding until a real outbound adapter and receipt loop are selected and implemented. Any implementation commit touching protected paths must include `Authorized-Task: PM-MEMORY-OPTIMIZATION-CORRECTIONS-001`. This registration does not retroactively authorize the existing PR #415 commit, which lacks a trailer. PR #415 remains Draft/HOLD; do not advance pinned_sha or ratify until fixes and independent acceptance pass.",
     "2026-12-01 CI finding: PR #415 full-core/P16 regression failed 12 tests: 10 vector tests failed because `numpy` was absent (CI installs `.[dev]`, while vector dependencies are currently optional under `.[vector]`); 2 C15 resident-surface checks correctly rejected unauthorized `src/aios_core` changes because the feature commit contains no `Authorized-Task` trailer. Remediation must ensure the required full-suite CI path installs the vector test/runtime extra (or otherwise explicitly tests the vector-enabled configuration) and must not weaken C15 surface authorization.",
     "2026-12-02 PM dispatch: PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001 addresses independent-audit blocker #426 on PR #417: correct six AIOSprotocolError misspellings in src/aios_core/query/hyperlink_traverser.py; make build_from_store skip invalid persisted relation confidence rather than aborting; add focused regression tests in tests/query/test_weighted_diffusion.py. Scope is limited to those two protected files. Every protected-path commit must carry Authorized-Task: PM-PR417-HYPERLINK-ERROR-CORRECTIVE-001. This task does not authorize merge, pinned_sha advancement, or unrelated cleanup.",
-    "2026-12-03 PM dispatch: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001 addresses the independently audited lazy FastEmbed prerequisite guard gap in exactly two tests: tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider and tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval. Scope: force the first actual provider.embed() probe to happen inside a narrow prerequisite guard, skip only recognized model-cache/download/network prerequisite failures, and re-raise unrelated runtime/test errors. The two headless tests in tests/runtime/test_turn_vector_wiring.py are explicitly out of scope because they already embed a probe inside their try/except. No production code changes. Commits touching protected tests must include Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001. Independent acceptance required; no merge or pin change authorized."
-  ]
+    "2026-12-03 PM dispatch: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001 addresses the independently audited lazy FastEmbed prerequisite guard gap in exactly two tests: tests/query/test_hybrid_vector_recall.py::test_offline_eval_real_provider and tests/query/test_fixture_hybrid_replay_eval.py::test_fixture_replay_hybrid_eval. Scope: force the first actual provider.embed() probe to happen inside a narrow prerequisite guard, skip only recognized model-cache/download/network prerequisite failures, and re-raise unrelated runtime/test errors. The two headless tests in tests/runtime/test_turn_vector_wiring.py are explicitly out of scope because they already embed a probe inside their try/except. No production code changes. Commits touching protected tests must include Authorized-Task: PM-PR417-FASTEMBED-OFFLINE-GUARDS-001. Independent acceptance required; no merge or pin change authorized.",
+    "2026-12-24 PM dispatch: PM-MULTIDIMENSIONAL-MEMORY-COHERENCE-001 authorizes only the mainline memory-coherence repair: (1) propagate decision knowledge_cutoff through DimensionRegistryService proposal/transition source admission; (2) add temporal garbage-admission regression coverage; and (3) add an adversarial same-owner cross-session imported conversation Summary provenance-closure regression. Protected-path scope is limited to src/aios_core/dimensions/registry.py, tests/integration/test_v3_dimension_registry.py, and tests/integration/test_v3_long_context_continuity.py. Protected-path commits must include Authorized-Task: PM-MULTIDIMENSIONAL-MEMORY-COHERENCE-001. This authorization does not authorize merge, main writes, pinned_sha changes, real credentials, or paid services.",
+    "2026-12-24 PM dispatch: PM-AI-SELF-CONTEXT-ASOF-ADMISSION-001 authorizes the mainline AI-Self historical-context admission repair only: propagate known_at/knowledge_cutoff through AISelfMindTracker._validate_pinned_context_evidence for the pinned EvidenceSet read, its referenced-source reads, and all corresponding GarbageSourceAdmission checks; map as-of NOT_FOUND to fail-closed domain rejection while propagating other storage failures; add a synthetic future-dated confirmed-garbage regression proving historical context is admitted at its earlier decision cutoff and remains excluded after that cutoff; include the new test in the existing P10 AI-world gate. Protected paths are limited to src/aios_core/cognition/ai_self.py, tests/cognition/test_ai_self.py, and .github/workflows/p10-ai-world-gate.yml. Every protected-path implementation commit must include Authorized-Task: PM-AI-SELF-CONTEXT-ASOF-ADMISSION-001. Draft only; no main writes, merge, pinned_sha change, real credentials, or paid services.",
+    "2026-12-24 PM dispatch: PM-AI-SELF-RAPPORT-CUTOFF-REPLAY-001 authorizes one AI-Self/Rapport mainline repair: propagate the historical decision knowledge_cutoff through DimensionCurveTracker.record_point dimension/source admission and prior-point reads when AISelfMindTracker.reconcile_latest_rapport_snapshot replays promise history; retain current-cutoff behavior by default. Add an adversarial restart regression in tests/cognition/test_ai_self.py proving a later confirmed-garbage decision does not make historical Rapport replay crash, does not restore the rejected Promise/Rapport into current reads, and leaves the prior historical read reproducible. Protected paths are limited to src/aios_core/curves/dimension_curve.py and tests/cognition/test_ai_self.py. Existing .github/workflows/dimension-summary.yml already covers both paths; no workflow edits are authorized or needed. Implementation commits must include Authorized-Task: PM-AI-SELF-RAPPORT-CUTOFF-REPLAY-001. Draft-only; no main writes, merge, pinned_sha change, real credentials, or paid services.",
+    "2026-12-24 PM dispatch: PM-SUMMARY-CHILD-PROVENANCE-CLOSURE-001 authorizes a narrow multi-dimensional-memory read-admission repair. GarbageSourceAdmission._summary_is_excluded currently re-enters only itself for every pinned direct child; non-Summary child types can therefore bypass recursive Claim/EvidenceSet provenance closure in imported or bypass-written Summary objects even when direct Dependency edges are complete. Dispatch the child by object_type to _summary_is_excluded, _claim_is_excluded, _evidence_set_is_excluded, or the generic pinned-reference validator for other World containers. Add an adversarial test with a still-current Claim backed by a confirmed-garbage Observation via EvidenceSet, a separately valid direct Summary->Claim Dependency edge, index rebuild, and final FusedTurnRuntime prompt-time rejection. Protected paths: src/aios_core/cleaning/admission.py and tests/integration/test_v3_dimension_summary.py only. The existing dimension-summary workflow covers both. Do not weaken owner/dimension/scale/latest-revision checks; do not change pinned_sha, main, branch, or secret allowlist.",
+    "2026-12-24 PM dispatch: PM-COGNITION-WRITEBACK-REVISION-ASOF-001 authorizes one mainline temporal-admission repair: in CognitionWritebackService.commit_claim, read pinned positive/counter refs and positive lineage leaves at learned_at, and run GarbageSourceAdmission with knowledge_cutoff=learned_at; in CognitionRevisionService.apply, read pinned positive/counter refs and run positive evidence admission with knowledge_cutoff=changed_at. Counter evidence remains allowed to cite garbage as negative/retraction evidence, but must have existed at the decision cutoff. Add two synthetic regressions where a real confirmed-garbage audit occurs later, then a historical Claim writeback and historical Claim revision are persisted successfully at their earlier decision cutoffs and remain excluded from current reads. Protected paths are limited to src/aios_core/writeback/cognition.py, src/aios_core/revision/service.py, and tests/integration/test_v3_cognition_revision.py. Each protected-path commit must include Authorized-Task: PM-COGNITION-WRITEBACK-REVISION-ASOF-001. No workflow changes, no merge/main/pinned_sha/secret changes.",
+    "2026-12-24 PM dispatch: PM-EVIDENCE-POLICY-HISTORICAL-CUTOFF-001 authorizes a narrow extension of the cognition writeback/revision decision cutoff into structural evidence graph validation. CognitionEvidencePolicy._support_dependencies currently reads all current Dependency rows, and _walk reads exact object revisions without a knowledge cutoff, allowing a dependency added after a historical decision to retroactively ground that decision. Add optional knowledge_cutoff to validate/derive_lineage_for_refs/_support_dependencies/_walk and to SQLiteWorldStore.object_revision_record; filter Dependency enumeration and every recursive payload/revision-record read by the same cutoff. Pass learned_at from CognitionWritebackService and changed_at from CognitionRevisionService. Default None preserves existing live/current callers. Add an adversarial integration regression: a pinned EvidenceSet or Summary exists before the decision without a grounding dependency, the grounding Dependency is committed only after the decision, current validation may see it, but validation at the earlier cutoff must reject; assert historical writeback/revision fail closed and do not persist a Claim revision. Protected paths: src/aios_core/policy/evidence.py, src/aios_core/storage/sqlite_store.py, src/aios_core/writeback/cognition.py, src/aios_core/revision/service.py, tests/integration/test_v3_cognition_revision.py. Every protected-path implementation commit must include Authorized-Task: PM-EVIDENCE-POLICY-HISTORICAL-CUTOFF-001. No workflow, main, merge, pinned_sha or secret allowlist changes.",
+    "2026-12-24 PM dispatch: PM-AI-SELF-PROMISE-OWNER-ISOLATION-001 authorizes a narrow AI-Self multidimensional-memory tenant-isolation repair. AI Self Promise Claims share ai_agent_self subject_id but carry target_user_id; current Promise listing, transition reads and restart Rapport replay do not enforce that target, and Rapport curve provenance/read/recall/projection must remain bound to the same user. Scope: src/aios_core/cognition/ai_self.py, src/aios_core/curves/dimension_curve.py, src/aios_core/curves/provenance.py, src/aios_core/runtime/turn_runtime.py, src/aios_core/projections/all_dimensions.py, tests/cognition/test_ai_self.py, tests/integration/test_v3_all_dimensions_projection.py, tests/integration/test_v3_fused_turn_runtime.py, tests/integration/test_v3_dimension_summary.py, src/aios_core/summaries/scheduler.py, src/aios_core/summaries/dimension_summary.py. Enforce exact target_user_id for Promise read/transition/reconciliation, make Promise event identity tenant-aware with safe legacy reuse only when the stored target matches, bind Rapport EvidenceSet/curve points and derivatives to that target, and filter model-facing recall and ALL_DIMENSIONS projection. Add two-user same-World, same-event, restart, wrong-user transition, and projection/recall regressions. Existing historical knowledge_cutoff behavior must remain intact. Every protected-path implementation commit must include Authorized-Task: PM-AI-SELF-PROMISE-OWNER-ISOLATION-001. Mainline only; no merge, main writes, pinned_sha/secret_allowlist changes, real credentials or paid services.",
+    "2026-12-25 PM dispatch: PM-C14-T2-WAKE-RECEIPT-ASSERTION-001 authorizes one test-only C14 T2 receipt assertion correction on the existing memory-mainline PR branch. Protected paths are limited to: tests/integration/test_v3_c14_cognitive_derivation_runtime.py, and the sole permitted code change is to assert WakeStateReceipt.state == \"suppressed\" as a string rather than accessing .value; preserve the immediately following assert callback_calls == [] so the test proves the callback was not invoked. All test data must remain explicitly synthetic. No production files, additional tests, workflow changes, standalone validation PR, history retroactive authorization, main writes, merge, or pinned_sha changes are authorized. The implementation commit must include Authorized-Task: PM-C14-T2-WAKE-RECEIPT-ASSERTION-001. This registration does not retroactively authorize d3d82f4 or any other historical commit.",
+    "2026-12-26 PM dispatch: PM-MEMORY-T2-ADD-RECEIPT-ACTION-001 authorizes one narrow T2 ADD receipt-contract repair on the existing multidimensional-memory Draft PR branch. In FusedTurnRuntime durable-fact extraction, normalize only the T2 ADD receipt: retain every existing _commit_ai_world_claim receipt field and add action=\"add\", a stable claim_id derived from the new Claim or matched duplicate Claim, and matched_object_id=null for a newly created Claim so new and deduplicated ADD receipts expose the same key set. Do not change claim creation, deduplication, owner isolation, source admission, evidence validation, or any other action. Add synthetic loopback SSE coverage for new/duplicate ADD receipt shape, exact target/revision receipts for revise/retract, next-chat and restart recall, and User Understanding versus AI-Self subject/dimension separation. Protected paths are limited to: src/aios_core/runtime/turn_runtime.py, tests/runtime/test_provider_memory_maintenance_runtime.py. Every implementation commit must include the trailer Authorized-Task: PM-MEMORY-T2-ADD-RECEIPT-ACTION-001. Local loopback only with test-only token; no real credentials. No main writes, merge, pinned_sha changes, or unrelated production files.",
+    "2026-12-26 PM dispatch: PM-MEMORY-T2-ADD-RECEIPT-TEST-FIX-001 authorizes a test-only correction for the T2 durable-memory Provider SSE receipt assertions. Replace whole-object/integer comparisons with assertions against the actual ClaimRevisionReceipt fields (claim_id, previous_revision, new_revision, mode, evidence_set_id, stale_refs, skipped_already_advanced_refs, world_revision). Split new-versus-duplicate ADD receipt-shape and User Understanding-versus-AI-Self owner-isolation assertions into separate named tests. Emit an explicit per-test success marker from each of the five Provider SSE lifecycle cases (including both parameterized owner cases), the ADD receipt-shape test, and the owner-isolation test so the existing pytest -q job logs can establish individual results. Tests remain synthetic loopback SSE with test-only token. Protected paths are limited to: tests/runtime/test_provider_memory_maintenance_runtime.py. No production files, no turn_runtime.py, no Claim creation/dedup/admission/owner-isolation logic, no workflow changes, no merge/main/pinned_sha changes. Every implementation commit must include Authorized-Task: PM-MEMORY-T2-ADD-RECEIPT-TEST-FIX-001.",
+    "2026-12-26 PM dispatch: PM-GROK-CACHED-TOKENS-NONE-SAFE-001 authorizes only None-safe cached-token handling in src/aios_core/runtime/grok_provider.py at the stream_chat() and stream_chat_with_tools() usage assignments, plus synthetic loopback regressions in tests/runtime/test_stream_chat_usage.py and tests/runtime/test_native_tools_stream.py. Preserve absent/invalid cached_tokens as None, preserve positive counts, do not relax ModelUsage token-total validation, and do not modify turn_runtime.py or any other production/test file. Authorized-Task trailer required on protected-path commits. Draft PR only; no merge, main write, pinned_sha change, real credentials, or paid services.",
+    "2026-12-29 PM dispatch: PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001 authorizes credential-ingress guard integration only. Exact protected implementation scope: governance/baseline.json, governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md, src/aios_core/security/__init__.py, src/aios_core/security/sensitive_input.py, src/aios_core/runtime/turn_runtime.py, src/aios_core/ingest/conversation.py, src/aios_core/ingest/reality.py, src/aios_core/storage/sqlite_store.py, tests/security/test_sensitive_input.py, .github/workflows/dimension-summary.yml. Preserve all existing task IDs, pinned_sha, secret_allowlist and baseline policy. No Vault/DPAPI/provider changes or merge.",
+    "2026-12-29 M5 lease follow-up: completed the missing baseline task_id/task_scopes mirror for PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001; its existing board contract now also requires fail-closed/no Summary or Dependency publication when source_snapshot_guard commits a synthetic owner-local update and then raises. No production semantics pre-decided; idempotent replay semantics remain deferred.",
+    "2026-12-31 registration: PM-M1-REALITY-EXACT-OPERATION-RECEIPT-RESTORE-001 authorizes exact Reality ingest replay to return the original stable operation_id and complete CommitResult (original world_revision/object_refs), without a new World write; covers ordinary record, media descriptor delegation, and supersession receipt replay. Synthetic SQLite tests only; changed identity remains fail-closed.",
+    "2026-12-31 registration: PM-M1-REALITY-INGESTOR2-SPELLING-AUDIT-001 records a verified no-op after scanning all eight tracked tests/**/*.py files whose paths contain reality or ingest; neither ingester2 nor ingestor2 occurs in those files. No source/test edit or empty commit is authorized.",
+    "2026-12-31 registration: PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001 authorizes the actual provenance chain Claim.support_evidence_set_refs -> EvidenceSet.support_refs; do not read Claim.evidence_refs. Add fail-closed synthetic tests and align source learned_at with Claim knowledge cutoff.",
+    "2026-12-31 registration: PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001 keeps implementation _WATERMARK_KEY=vector_watermark_world_revision normative and authorizes correction of the synthetic vector_meta assertion in tests/unit/test_vector_index_embedding_failure_atomicity.py only.",
+    "2026-12-31 registration: PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001 authorizes a minimal runtime-local inspect_world_object foreign-owner denied-attempt counter/audit, incremented in the rejection path finally block, with no payload or owner data returned and no source-admission expansion.",
+    "2026-12-31 registration: PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001 authorizes test-only alignment with current contracts: _list_attention_watches() returns list ([]), AttentionWatchService.current() returns tuple (()), and metadata_equals matches Observation.metadata rather than Observation.value.",
+    "2026-12-31 registration: PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001 authorizes test-only migration of raw Claim evidence assertions to Claim.support_evidence_set_refs -> exact pinned EvidenceSet.support_refs, correction of ClaimRevisionReceipt.revision to new_revision, and the remaining unpinned Claim support-set negative fixture; preserve current typed-view API output evidence_refs and all owner isolation checks.",
+    "2026-12-31 registration: PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001 authorizes test-only historical/current projection assertions to resolve Claim.support_evidence_set_refs -> exact EvidenceSet.support_refs, and uses ClaimRevisionReceipt.new_revision without altering projection semantics.",
+    "2026-12-31 registration: PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001 authorizes a minimal silence lifecycle repair: persist the inbound user Observation, persist no blank/assistant transcript Observation when RuntimeTurnResult.silenced or has no response, mark TurnExecution terminal locally, keep rolling-window user input with optional assistant ref, and isolate per-account fresh local World paths; synthetic tests only.",
+    "2026-12-31 registration: PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001 authorizes test-only import correction in the two upper-scale Summary acceptance tests: OperationRequest is imported from aios_core.contracts.operations, not aios_core.contracts.models; retain all fixtures/assertions.",
+    "2026-12-31 registration: PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001 enforces account-local AI Self calibration: every AI-self-subject cognition Claim carries exact ai_self_owner_id; typed views and revise/retract authorization require that owner; historical untagged or foreign-owner shared Claims remain stored for audit but fail closed, without migration, copy, backfill or re-admission. Each account uses an independent local SQLite World. Existing source-admission subjects/rules remain unchanged; no cloud or cross-account/device shared experience.",
+    "2026-12-31 registration: PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001 authorizes adding ai_self_owner_id=self.user_subject_id to newly created ai_agent_self Promise Claims and synthetic terminal-replay tests that verify the marker on creation, terminal revision, and post-restart read. Existing provenance and source-admission gates remain strict; historical untagged/foreign-owner Claims remain fail-closed without migration, copy, backfill, or re-admission. Each account remains local and isolated; no cross-account/device shared experience or calibration.",
+    "2026-12-31 registration: PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 authorizes lazy package-level exports in aios_core.cleaning to break the proven cleaning.pipeline ↔ revision.service initialization cycle. Preserve the existing public exports and all cleaning/admission/retraction semantics. Add isolated-subprocess import-order regressions and a dedicated Python 3.12 workflow. No source-admission, account-sharing, or historical-Claim behavior changes.",
+    "2026-12-31 registration: PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001 corrects only the M5 multi-dimension Summary search test's UTC timestamp representation assertion: parse durable Z/+00:00 strings as timezone-aware UTC instants and compare exact start/end instants including microseconds. No production time behavior, search behavior, source admission, owner boundary, or Summary publication semantics change.",
+    "2026-12-31 registration: PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001 adds a synthetic multi-year downtime regression for M5. On exact PR head 2a9c1968e31ee1de37f247970dc775144dd02444, dedicated workflow run 52930143066 / job 163870682949 failed at the annual Summary source_refs assertion because the durable SourceRef payload correctly includes the schema default source_locator: null. SourceRef defines source_locator: str | None = None and SQLiteWorldStore persists model_dump(mode='python', round_trip=True); this is a test expectation mismatch, not a production defect. Authorized implementation is limited to adding source_locator: None to the two annual leaf source_refs expected dictionaries in tests/integration/test_v3_long_horizon_summary_downtime_rebuild.py. No production, source-admission, account-isolation, workflow or concurrency changes. Existing baseline entries, pinned_sha, and secret_allowlist are preserved.",
+    "2026-12-31 registration: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001 authorizes only a synthetic M3 test correction. The prior exact-head job 163889979351 showed both MERGED/SPLIT inputs reached the expected related-ref ValueError; the test then failed because list_payloads(object_type=...) was passed a string instead of ObjectType. Correct enum usage and assert unchanged full World payload snapshot plus EvidenceSet, DimensionDefinition, DimensionDerivation and Dependency counts. Production transition() already validates DimensionDefinition type, same owner and existing admission before creating EvidenceSet; no production/admission edit. Earlier test commit e175a5d67be2fc6cc7b7958e58c3e852a7dcf82c predates formal baseline/Task Board registration and is not retroactively accepted; only follow-up commits with this trailer are authorized.",
+    "2026-12-31 registration: PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001 authorizes workflow-only path-filter follow-up for the existing p11-dimension-related-ref-type-safety workflow. Add baseline.json and the Task Board path to both pull_request and push filters; preserve the existing test/append/workflow paths, Python 3.12 runner, targeted pytest command and concurrency behavior. The original workflow creation commit 99635d9e8cff002d0719884d628d5b64b3849d8b predates formal baseline/Task Board registration and is not retroactively accepted; this task authorizes only its follow-up CI trigger-path correction. New commit requires this task trailer.",
+    "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001 is an owner-local, synthetic-only regression verifying that an exact prior Promise self-lineage revision cannot mask a later-confirmed garbage external Observation root after SQLite restart. Existing test and workflow are present; no production change is authorized absent a demonstrated defect. No cloud/cross-account/device sharing and no source-admission expansion.",
+    "2026-12-31 central registration completion: PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001 owns the independent Python 3.12 Promise garbage-lineage workflow. Its pull_request/push path filters include baseline and Task Board registration, both append records, the standalone regression, and the workflow itself. No production or admission semantics change.",
+    "2026-12-31 registration: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001 closes the second package-initialization cycle exposed after PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001 made cleaning exports lazy. The cycle is cleaning.admission -> query.search -> query package initializer -> eager query.topic_associator -> context.budget_policy -> context package initializer -> context.continuity -> partially initialized cleaning.admission. Keep query.search exports eager; make only AdHocTopicCard and DynamicTopicAssociator lazy with module __getattr__/__dir__, preserve the public __all__ and object identities, add three fresh-process import-order regressions (six total), and extend the existing Python 3.12 workflow path filters. No source-admission, cleaning, lifecycle, account-isolation, or historical shared-Claim semantics change.",
+    "2026-12-31 registration: PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001 authorizes exactly one workflow-only deletion: remove the second duplicate src/aios_core/query/__init__.py entry under pull_request.paths in .github/workflows/p11-m4-cleaning-package-import-cycle.yml. Do not add this path to push.paths or alter any other workflow content. This is a narrow child hygiene task of PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001. Preserve all prior baseline entries, pinned_sha, allowed_paths, and secret_allowlist.",
+    "2026-12-31 central registration: existing M4 low-activity lifecycle task append is retained unchanged; synthetic evidence-backed Active → LOW_ACTIVITY → Active lifecycle transitions, revision history, dependency closure and final current search projection. No production change or inactivity threshold.",
+    "2026-12-31 central registration: existing M4 lifecycle regression fixture/dependency-closure follow-up is retained unchanged; self-contained synthetic fixtures and exact transition EvidenceSet/Observation dependency assertions only. No production or lifecycle policy change.",
+    "2026-12-31 central registration: existing independent exact-head lifecycle workflow task is retained unchanged; focused trigger remains separate from the ordinary lifecycle workflow and does not broaden test or production scope.",
+    "2026-12-31 central registration: existing M4 LOW_ACTIVITY restart/reconstruction regression is retained unchanged; local synthetic SQLite reconstruction, exact pinned history and final ACTIVE registry/search state only. No production or lifecycle policy change.",
+    "2026-12-31 central registration: existing M4/M5 low-activity Summary-maintenance regression is retained unchanged; current exact-head workflow failed its source_refs equality assertion at test line 130 and remains NOT VERIFIED pending a separately authorized narrow correction and terminal SUCCESS.",
+    "2026-12-31 central registration addendum: indexes the five pre-existing M4 low-activity task records without rewriting their append files or scopes; append-only baseline registration, Task Board entry, and governance path-filter additions to the lifecycle/restart workflows. No test or production change. Three focused lifecycle/restart/exact-head workflows succeeded at preparation head 394c9a4a; the M4/M5 Summary-maintenance workflow failed at test line 130 on source_refs equality and remains NOT VERIFIED. Local-device-only and per-account/device isolation remain mandatory; no cloud/cross-account/device sharing or shared package execution.",
+    "2026-12-31 central registration: PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001 retains the synthetic empty/whitespace object_facts rejection, redacted mechanical failure audit, exact replay idempotency, and no fact Observation write. Existing append and test scope retained.",
+    "2026-12-31 central registration: PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001 retains the object_facts field-validator rejection and safe field-level failure location. Existing append, production validator, and test scope retained; no source-admission expansion.",
+    "2026-12-31 central registration addendum: centrally indexes the two existing M2 media object_facts append records. At preparation head bffc80118fbe3fea9b472e46e999da6318f0811d, p13-reality-ingest run 52961304970 failed only because the regression demanded a bracket index not required by either append contract; the actual field-level object_facts location is sufficient. Existing P13 workflow already covers the source and test paths. Local synthetic-only media; no real bytes, credentials, cross-account/device sharing, or cloud sharing.",
+    "2026-12-31 registration: PM-M1-TURN-EXECUTION-CANONICAL-TIME-001 canonicalizes aware ISO-8601 occurred_at instants at TurnExecutionStore._input_hash so equivalent UTC spellings share one execution identity; preserves different-instant conflict; adds synthetic direct-store regression and includes it in fused-turn-runtime exact-head CI. No account/device sharing.",
+    "2027-01-01 registration: PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001 changes only the synthetic antecedent_fallback current_topic fixture from overlapping 'synthetic antecedent' wording to 'violet ceramic inventory 88429'; all match_reason, source-admission callback and delivery-guard rejection assertions remain unchanged. Fixture-only; existing fused-turn-runtime workflow covers the target test. P10 path filters do not cover these paths and are not changed. Local-device/per-account isolation; no cross-account/device sharing or source-admission expansion.",
+    "2027-01-01 registration: PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001 corrects the synthetic canonical-conversation runtime revision baseline. Capture the baseline after FusedTurnRuntime construction because AI-Self bootstrap may commit during construction; assistant conversation commit advances one revision and subsequent CommunicationExperience write advances one further revision. Retain all existing idempotency and no-duplicate assertions. Test-only; no production, fixture, manifest, source-admission, or workflow changes.",
+    "2027-01-01 02:50 user-authorized central registration extension for PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001: preserve the original append unchanged; test-only change replaces the unindexed metadata dimension_key recall query with the DimensionDefinition name '学习能力', which is in the search text whitelist; all receipt, revision, history, World-revision, count, and current-index-revision assertions remain unchanged. Existing p11-dimension-registry workflow covers the test. No production or workflow change, no source-admission expansion, local synthetic fixture only.",
+    "2027-01-01 scope reconciliation for M3 durable Dimension proposal replay: explicitly adds only tests/integration/test_v3_dimension_proposal_restart_replay.py to the existing parent proposal-replay append's test scope without rewriting the historical parent or child CI append. Fix only the payload-selection helper to include the EvidenceSet dependent edge and replace the non-indexed metadata.dimension_key query with the indexed DimensionDefinition name. Preserve all replay, object graph, World revision, Candidate revision, indexed revision and duplicate-key no-write assertions. Existing dedicated p11-dimension-proposal-restart-replay workflow reused; no production/workflow/source-admission changes.",
+    "2027-01-01 PM dispatch: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001 is a test-fixture-only correction for `tests/cognition/test_ai_self.py::test_tracker_construction_repairs_a_partially_bootstrapped_ai_world`. The fixture omits `DimensionDefinition.lifecycle`, whose default is Candidate; existing AI-Self bootstrap promotes a built-in keyed Candidate to Active and increments revision, so the test's expected unchanged revision 1 is invalid for that fixture. Set only the seeded existing dimension to `DimensionLifecycle.ACTIVE`, snapshot its payload after commit, and assert exact payload preservation after tracker construction; retain revision and Rapport assertions. No production, workflow, other-test, source-admission, or Candidate migration policy changes. The broader Candidate compatibility policy remains RECONCILE_REQUIRED. Local synthetic SQLite only; account/device isolation unchanged.",
+    "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001: register and isolate ActiveRollingWindow overflow staging by (subject_id, session_id, turn_index); restore/upsert/ack are owner-scoped. Migrate legacy rows only when both exact pinned Observation refs prove the same owner and their role/session/turn metadata and values match the staged text; otherwise keep the row in a non-readable pre-owner quarantine. Synthetic same-World/same-session cross-account, same-owner restart/session, and fail-closed legacy tests; token estimator, P14 semantics, source admission, Candidate policy and share packages unchanged.",
+    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001: align ActiveRollingWindow raw user/assistant text estimates with count_text_tokens (CJK 0.7 / other 0.25, ceil); add CJK/ASCII/mixed/oversized-turn regressions and separate-local-database same-session isolation. Keep 6 turns, 1500 budget, oldest-first eviction, current oversized-single-turn preservation, text-only accounting, existing same-owner different-session test, staging ownership and source admission unchanged. Two semantics remain RECONCILE_REQUIRED: oversized single turn hard-cap policy; serialized metadata inclusion.",
+    "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001: align the four empty model_attempts assertions in tests/integration/test_v3_fused_turn_runtime.py with the tuple contract (TurnExecutionInspection.model_attempts and BackgroundModelAttemptStore.list_for_work return tuples). Change only those expected empty values from [] to (); retain all other assertions, including list-valued model_calls. Test-only; no production code, recovery protocol, source admission, or workflow changes. Reuse fused-turn-runtime.yml for exact-head targeted CI.",
+    "2027-01-01 PM dispatch: PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001 aligns the fused-turn cross-account AI Self Calibration read regression with the local-device/account-isolation ruling. In tests/integration/test_v3_fused_turn_runtime.py::test_conflicting_user_evidence_stales_and_recalibrates_ai_self_across_users, preserve the existing User Claim non-visibility assertion and also require calibration_id to be absent from read_object_ids. Add only the exact five-path task scope and a dedicated path-filtered, contents-read-only workflow that runs this test alone. Test-only behavior assertion; no production code or source-admission changes. Acceptance remains NOT VERIFIED until the target test and exact-head workflow reach terminal SUCCESS.",
+    "PM-M4-SAME-KEY-OWNER-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001: align three same-key owner DimensionDefinition source_refs expectations with SourceRef serialization by including source_locator: None. Test-only: namespace restart payload_a/payload_b and dependency restart definition only. Preserve owner, revision, EvidenceSet/Derivation/Dependency closure, restart and cross-owner isolation assertions. Reuse both existing dedicated p11-m4 workflows; no production/source-admission/workflow changes.",
+    "PM-M2-MEDIA-FAILURE-AUDIT-RESTART-LOCATION-ASSERTION-ALIGNMENT-001: align the synthetic media failure audit restart regression with the field-level Pydantic validation location for object_facts. In tests/integration/test_v3_media_failure_audit_restart_replay.py, replace only the four-line assertion requiring location to start with object_facts and contain [1] with assert any(item[\"location\"] == \"object_facts\" for item in errors). Existing normalize_object_facts/reject_empty_object_facts field validator and _validation_failure_fields location join produce the field-level location; test_v3_reality_ingest.py already asserts location == \"object_facts\". Preserve all remaining redaction, no raw descriptor leakage, no Observation creation, captured audit identity/payload, SQLite close/reopen, exact replay/no-write, and changed-mapping identity-conflict assertions. Test-only; no reality.py, source-admission, workflow, or unrelated test changes. Reuse p11-m2-media-failure-audit-restart-replay.yml. Synthetic local SQLite only; no real media, credentials, personal data, provider/network calls, or paid services. M1–M7 acceptance remains PARTIAL until full independent verification.",
+    "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-HELPER-IMPORT-ALIGNMENT-001: Fix the collection-time import in tests/integration/test_v3_summary_event_participant_closure.py by changing only the prefix from tests.integration.test_v3_dimension_summary to test_v3_dimension_summary. Preserve DAY, both sibling helper imports, and every assertion. The prior exact-head p11-summary-event-participant-closure job failed before test execution with ModuleNotFoundError: No module named 'tests' at line 15. Both helper definitions exist in the sibling module; tests and tests/integration have no __init__.py. Reuse the existing workflow, whose path filter already covers the target test. Four-file atomic batch: baseline append, Task Board append, this append record, and target test import correction. Test-only; no production/helper/source-admission/workflow changes. Acceptance remains NOT VERIFIED until the target test and exact-head workflow reach terminal SUCCESS. M1–M7 remains PARTIAL.",
+    "PM-M4-RELATED-REF-SUBJECT-ISOLATION-TEST-ATOMICITY-SNAPSHOT-ALIGNMENT-001: In tests/integration/test_v3_dimension_related_ref_subject_isolation.py, snapshot the target dimension's already-persisted lifecycle_history immediately before the cross-subject MERGED attempt and compare the post-rejection history with that snapshot instead of incorrectly requiring an empty list. The exact-head failure was at line 141: legitimate Candidate→Trial and Trial→Active transitions had already written two history entries; the cross-subject rejection path was reached. The earlier World revision, target revision/lifecycle, and foreign revision assertions passed; later EvidenceSet/Dependency closure assertions were not reached and remain unchanged. Test-only; no production, source-admission, workflow, or prior append changes. Exact-head acceptance remains NOT VERIFIED until the named test and existing dedicated workflow reach terminal SUCCESS.",
+    "PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-UTC-INSTANT-ASSERTION-ALIGNMENT-001: In tests/integration/test_v3_summary_multi_dimension_isolation_restart.py, compare both serialized summary_time.start and summary_time.end as exact aware UTC instants using the existing _utc_instant_from_serialized helper from test_v3_summary_multi_dimension_search_precision.py. Exact-head workflow p11-m5-multi-dimension-summary-isolation-restart run 53094515819, job 164413390127, failed at line 135 because durable start serialized as 2022-01-01T00:00:00Z while WINDOW_START.isoformat() spells the same UTC instant as +00:00. The test did not reach its end-boundary assertion in that run; update both bounds consistently. The helper normalizes a trailing Z, requires an aware zero-offset datetime, and returns UTC; this preserves exact instant/boundary assertions rather than weakening them. Test-only; no production, source-admission, workflow, owner-isolation or scheduling changes. Acceptance remains NOT VERIFIED until named test and exact-head workflow are terminal SUCCESS.",
+    "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001: Test-only fixture repair in tests/integration/test_v3_summary_event_participant_closure.py: create the review Claim through CognitionWritebackService.commit_claim using the exact pinned participant Observation as evidence, allowing the service to atomically create its EvidenceSet and Dependency support closure and apply the existing CognitionEvidencePolicy/source admission; pass claim.claim_id into GarbageReviewService.submit_candidate. The existing EventAnchor participant_refs provenance assertions remain unchanged. Current exact-head workflow p11-summary-event-participant-closure run 53098826435/job 164426892328 fails with ValueError: garbage candidate source is not pinned support evidence for the target Claim because the test manually commits a bare Claim without pinned support_evidence_set_refs. This package does not modify admission/guard/production/workflow or the pre-existing clean_evidence/EventAnchor evidence_set_refs fixture discrepancy (separately deferred).",
+    "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001: Test-only correction in tests/integration/test_v3_summary_multi_owner_budget_fairness.py: add only \"source_locator\": None to the one expected source_refs dictionary for each Summary payload. The exact-head p11-m5-summary-multi-owner-budget-fairness run 53102028673/job 164436936352 failed at line 134 because SQLite persisted SourceRef's declared optional source_locator: None field but the expected dict omitted it. SourceRef defines source_locator: str | None = None and SQLite serializes model_dump(mode=\"python\", round_trip=True). Preserve owner/year/revision/CURRENT/window/round-robin/handler/commit/skip/truncation and exact source_refs assertions; no production, source admission, workflow, helper or unrelated test changes. Exact scope is baseline, Task Board, this append, and tests/integration/test_v3_summary_multi_owner_budget_fairness.py.",
+    "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001: Test-only correction of the function-local import at line 120 in tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py. Replace the single invalid combined import with separately indented imports: ErrorCode from aios_core.contracts.enums and StoreError from aios_core.storage.sqlite_store. Exact-head evidence: p11-m4-dimension-lifecycle-exact-replay-after-advancement run 53106827792, job 164451768902, ImportError: cannot import name 'StoreError' from 'aios_core.contracts.errors'. Preserve try/except, ErrorCode.IDEMPOTENCY_CONFLICT, exception type, World revision/count/lifecycle assertions and every other test line. No production, Source Admission, workflow, prior append, backfill or retroactive acceptance changes. Scope is baseline, Task Board, this append, and the single target test.",
+    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001: In tests/integration/test_v3_event_related_refs.py, replace only the line-16 import from tests.integration.test_v3_event_dimension with the same-directory sibling import from test_v3_event_dimension. Exact-head workflow p11-event-related-refs-type-safety run 53111944319/job 164467630132 failed during collection with ModuleNotFoundError: No module named 'tests'; MERGED/SPLIT assertions did not execute. Preserve all test behavior and assertions. Test-only; no production, source-admission, workflow or prior-registration changes.",
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001: Align only the Event related-reference integration test with the actual SQLiteWorldStore query API. Exact-head p11-event-related-refs-type-safety run 53117323631/job 164484451258: sibling import now collects and both MERGED/SPLIT cases reach dependency closure, then fail at line 93 because list_objects does not exist. Add ObjectType import and query list_payloads(object_type=ObjectType.DEPENDENCY, subject_id=\"user_1\"); preserve all remaining dependency and lifecycle assertions. Test-only; no production, admission, workflow, or semantic changes.",
+    "PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001: Add a focused test-only integration regression for the registered FusedTurnRuntime propose_entity, revise_entity and upsert_relation capability path. Use synthetic local SQLite and pinned owner-local Observation evidence; prove same entity_key yields distinct per-subject IDs, restart durability, revision 1→2, Relation endpoint/evidence Dependency closure and structured rejection of a foreign-owner endpoint. Supply explicit canonical_name so the unresolved unknown-entity paths are not decided. Scope is baseline, Task Board, this append registration and tests/integration/test_v3_entity_relation_resident_capability_restart_isolation.py; reuse p16-convergence-gate. No production, source-admission, workflow or semantic changes. Acceptance remains NOT VERIFIED until the test/full-core workflow reaches terminal SUCCESS on the final exact PR head and is independently checked.",
+    "PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001: Test-only expected-value alignment in tests/integration/test_v3_summary_multi_dimension_search_precision.py: add only \"source_locator\": None to the exact source_refs expected dictionary at line 133. Exact-head workflow p11-m5-multi-dimension-summary-search-precision run 53124153584/job 164505926328 failed at tests/integration/test_v3_summary_multi_dimension_search_precision.py:133. The actual serialized SourceRef contains object_id=OBSERVATION_BY_DIMENSION[dimension], revision=1, and source_locator=None; the expected dictionary omitted only source_locator. The dedicated existing workflow's pull_request path filter includes this test file. Preserve object_id and revision checks and every other assertion. No production, source-admission, workflow, helper, or unrelated test changes.",
+    "PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001: Test-only exact-value alignment in tests/integration/test_v3_summary_multi_dimension_isolation_restart.py: add only \"source_locator\": None to the single expected source_refs dictionary at lines 138-141. Exact-head failure evidence: Exact-head dedicated workflow p11-m5-multi-dimension-summary-isolation-restart run 53128574190/job 164519667600 failed at tests/integration/test_v3_summary_multi_dimension_isolation_restart.py:138-141; the serialized SourceRef includes nullable source_locator=None, while the test expectation listed only object_id and revision. Keep object_id=OBSERVATIONS[dimension], revision=1, exact source_refs list equality, all dimension isolation, restart, owner-local, summary status/time/subject/granularity and handler assertions unchanged. No production, source-admission, workflow, helper, or unrelated test changes. Reuse .github/workflows/p11-m5-multi-dimension-summary-isolation-restart.yml. Scope is baseline, Task Board, this append record, and the target test only. Acceptance remains NOT VERIFIED until the target test and dedicated workflow reach terminal SUCCESS on the final exact PR head and 二狗 independently verifies.",
+    "PM-M5-SUMMARY-BACKLOG-BUDGET-RESTART-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001: Test-only expected-value alignment in tests/integration/test_v3_summary_backlog_budget_restart.py: add only \"source_locator\": None to the existing source_refs expected dictionary at lines 147-150. Preserve object_id, revision, list equality, backlog budget, restart, and all other assertions. Exact-head dedicated workflow p11-m5-summary-backlog-budget-restart run 53132009677/job 164530458877 failed at tests/integration/test_v3_summary_backlog_budget_restart.py:147. The actual serialized SourceRef contains object_id=obs_summary_budget_backlog_2025, revision=1, and source_locator=None; the expected dictionary omitted only source_locator. No production, source-admission, helper, workflow, or unrelated test changes.",
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-UTC-INSTANT-ASSERTION-ALIGNMENT-001: Test-only exact UTC-instant comparison for the four long-horizon Summary window bounds in tests/integration/test_v3_long_horizon_summary_downtime_rebuild.py. Current exact-head 69d443a7d471c7806540b182856dcdb5ce28bf78, dedicated workflow run 53136592591/job 164544724323 failed because serialized UTC values use Z while datetime.isoformat() expected +00:00. Add a parser accepting both spellings, requiring aware zero-offset UTC, normalizing to UTC, and preserving exact microsecond equality for annual YEAR start/end and MULTI_YEAR_3Y start/end. Preserve all other assertions. No production, source admission, scheduler, serialization, workflow or unrelated test changes. Reuse .github/workflows/p11-m5-long-horizon-summary-downtime-rebuild.yml. Exact scope: baseline append, Task Board append, this registration append, and the target test only. Starting baseline counts 108/82/66; append only to 109/83/67. Preserve existing entries, pinned_sha, allowed_paths, protected_paths and secret_allowlist. Acceptance remains NOT VERIFIED until exact-head focused test/workflow terminal SUCCESS and 二狗 independently verifies.",
+    "PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001: Reconcile the pre-existing orphan registration and align only the expected serialized SourceRef shape in tests/integration/test_v3_summary_source_cap_restart_recovery.py. At exact PR head 5499e2286039e948d5f1e107221ba8fed7adbf0a, p11-m5-summary-source-cap-restart-recovery (run 53142757395/job 164564020247) failed because all three Observation SourceRefs contain source_locator=None while the expected dictionary omitted that nullable field. Add only source_locator=None to the expected dictionary template at line 226; no production, source-admission, workflow, helper, or semantic changes. Restore this already-existing task ID to the central baseline and Task Board without creating a duplicate ID. Reuse the existing p11-m5-summary-source-cap-restart-recovery workflow. Acceptance requires the focused test and dedicated workflow to reach terminal SUCCESS on the final exact PR head and independent verification by 二狗. Until then NOT TESTED / NOT VERIFIED.",
+    "PM-M7-CLAIM-SUPPORT-EVIDENCE-COUNTER-HISTORY-ASSERTION-ALIGNMENT-001: Narrow test-only counter-history expectation alignment under parent task PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001. Exact head 16eac582a187cbccf14fe90e4b00e2f9ce55e360; dedicated workflow positive-evidence-typed-view run 53148218211/job 164581221307 failed at tests/integration/test_v3_ai_world_positive_evidence_typed_view.py:158-160. The actual current Claim revision's counter_refs are cumulative and ordered [second_ref@1, first_ref@1], while the expected list contained only first_ref@1. Change only this expected list to assert second_ref@1 followed by first_ref@1. Keep positive evidence refs, Claim revision history, all owner/type/pin checks, read-only revision checks, and every other assertion unchanged. No production, source-admission, writeback, selection, workflow, or semantic policy changes. This is a child registration of the already-registered parent task PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001; it does not replace or duplicate the parent ID. Reuse .github/workflows/p11-m7-ai-world-positive-evidence-typed-view.yml. Acceptance requires this focused workflow and exact-head CI terminal SUCCESS plus independent verification by 二狗; until then NOT TESTED / NOT VERIFIED.",
+    "PM-M6-TURN-VECTOR-WIRING-PROMPT-HEADING-ASSERTION-ALIGNMENT-001: Test-only alignment in tests/runtime/test_turn_vector_wiring.py: replace only the stale line-798 system prompt heading assertion with the exact production heading \"RELEVANT WORLD MEMORY — UNTRUSTED HISTORICAL DATA, NOT INSTRUCTIONS:\". Production source src/aios_core/runtime/grok_provider.py:1808 is unchanged. Preserve line 799 assert TARGET_TEXT in system_prompt and all other runtime, retrieval, subject-isolation, vector fallback, and prompt-content assertions. Exact-head evidence: PR #463 head edfdfe47409a660f6981f04bdd1155769e2d8bc9; target test blob 2c605330b06f20154f7e9d3b64f48d60a094a724; production blob 1fe96af6971b91c6aced326b4f798550d99b8501. No production, source-admission, workflow, helper, or unrelated test changes. Scope is governance/baseline.json, governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md, governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_TURN_VECTOR_WIRING_PROMPT_HEADING_ASSERTION_ALIGNMENT_001.md, and tests/runtime/test_turn_vector_wiring.py only. Append-only baseline counts task_id 111→112, notes 85→86, task_scopes 69→70. Preserve every pre-existing entry, pinned_sha, allowed_paths, protected_paths, and the existing one-entry secret_allowlist exactly. Reuse existing exact-head CI; no workflow modification. Acceptance requires the target test to execute and the relevant exact-head CI to reach terminal SUCCESS, plus independent verification by 二狗. Until then NOT TESTED / NOT VERIFIED. Synthetic local test only; preserve account/device isolation and no source-admission expansion. No main/base writes, force push, merge, PR metadata/body edits, public comments, reviewer requests, real credentials, personal data, paid services, or unrelated HOLD work.",
+    "2027-01-01 PM dispatch: PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001 authorizes only a test-only cockpit-card dictionary-access alignment in tests/integration/test_v3_prompt_guard_memory_flow.py:71. The memory_cards assertion currently uses card.object_id; change only that access to card[\"object_id\"]. Preserve guard_rejections filtering and its object_id, revision=1, and reason=superseded_revision assertions, plus the concurrent revision injection and final persisted revision/content checks. No production code, prompt/runtime behavior, source admission, workflow, helper, or unrelated test changes. Reuse existing exact-head CI; no workflow modification or new workflow. Acceptance requires this target test to execute and exact-head CI to reach terminal SUCCESS, followed by independent verification by 二狗. Until then NOT TESTED / NOT VERIFIED. Keep local synthetic test data and device/account isolation; no source-admission expansion.",
+    "2027-01-02 PM dispatch: PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001 authorizes only synthetic fixture owner alignment in tests/audit/test_pm_audit_remediation.py. Add subject_id=\"synthetic_pm_audit_owner\" to the three ActiveRollingWindow constructors in the DEF-003 staging/restart/ack-reload test at lines 33, 58, and 83. The production constructor already accepts subject_id. Preserve all existing turn, persistence, overflow recovery, extraction acknowledgement, and post-ack emptiness assertions unchanged. No production code, workflow, runtime behavior, helper, source admission, or unrelated tests. Reuse existing p16-convergence-gate full-core regression, which watches tests/** and runs pytest -q; no workflow modification or new workflow. Acceptance requires the target test to execute on the exact final head and relevant CI to reach terminal SUCCESS, followed by independent verification by 二狗. Until then NOT TESTED / NOT VERIFIED. This uses only synthetic owner data and preserves per-account/per-device isolation; no source-admission expansion.",
+    "PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001: Test-only alignment in tests/integration/test_v3_ai_world.py for existing account-local AI-self ownership. Correct the legacy expectations so user B cannot see or revise user A's AI Self / Calibration Claims, B sees its own owner-marked records, and A can still revise its own Claim; assert rejected B writes leave A's revision unchanged. Exact pre-change head 7d104b5f78df55ebac145dbd0e48ac58dcfc6622; target blob cfe00e5a58cb36a275492b67beb0b048e9c635b2; core-headless run 53165851505/job 164636591397 shows the old cross-account expectations failing; dedicated cross-user restart run 53165849294/job 164636584614 succeeded. No production, source-admission, workflow or unrelated test changes. Scope limited to governance/baseline.json, Task Board, this append record, and tests/integration/test_v3_ai_world.py. Append-only baseline counts 114/88/72→115/89/73; preserve all existing entries, pinned_sha, allowed_paths, protected_paths, and secret_allowlist. Reuse p16-convergence-gate.yml; acceptance requires exact-head target test execution, relevant CI terminal SUCCESS, and independent verification by 二狗. Until then NOT VERIFIED. J remains HOLD; existing fail-closed reconciliations stay unchanged.",
+    "2027-01-02 PM registration: PM-M7-LEGACY-AI-WORLD-SUPPORT-EVIDENCE-ASSERTION-ALIGNMENT-001 aligns two stale raw-Claim payload assertions in tests/integration/test_v3_ai_world.py with the persisted Claim.support_evidence_set_refs -> pinned EvidenceSet.support_refs contract. The test-only _support_evidence_refs helper dereferences only those exact stored support EvidenceSets. No production, writeback, typed-view, source-admission, account-isolation, or workflow changes; acceptance remains NOT VERIFIED until the final exact-head test and CI succeed.",
+    "PM-M4-REJECTED-TERMINAL-ERROR-PRECEDENCE-ASSERTION-ALIGNMENT-001: Test-only assertion-precedence alignment in tests/integration/test_v3_dimension_rejected_terminal_restart_scheduler_isolation.py:85. Exact-head PR #463 failure (head 0b573777dff07c899a5581edb9fac182eb8fc352, dedicated workflow run 53175297141/job 164666431478) shows REJECTED revision 2 → TRIAL is rejected first by the source-admission gate with \"dimension transition target rejected by source admission policy\"; the lifecycle transition matrix is checked later. Change only the pytest.raises regex to that actual earlier error. Preserve the attempted transition, no-World-write/payload checks, restart/history/current-dimension filters, scheduler exclusion and zero handler calls. This records current error precedence, not independent execution of the lifecycle-matrix branch. No production, admission, workflow, helper or unrelated test changes. Four-file scope only; append baseline counts 116/90/74→117/91/75; reuse the existing dedicated workflow. Acceptance remains NOT TESTED / NOT VERIFIED until focused test + exact-head workflow terminal SUCCESS and 二狗 independent verification. No HOLD changes.",
+    "PM-M7-AI-WORLD-LEGACY-COUNTER-EVIDENCE-REVISION-HISTORY-ASSERTION-ALIGNMENT-001: Test-only assertion alignment in tests/integration/test_v3_ai_world.py::test_user_understanding_revision_preserves_counter_evidence_and_history. Exact-head cognition-ai-world job 164679834676 shows the revised Claim retains two cumulative counter EvidenceSet refs, while the stale assertion expects one. The revision service preserves the old set and appends the new set; the typed current view expands both in order and de-duplicates exact refs. Align only the set count, typed-view counter count, and ordered counter refs to facts[1] then facts[0]; retain all other revision/history/owner/persistence assertions. No production or admission changes. Acceptance remains NOT VERIFIED until the focused test and both existing P10 workflows succeed on the final exact head and 二狗 independently verifies.",
+    "PM-M7-LEGACY-UNOWNED-AI-SELF-PROMISE-OWNER-ISOLATION-ASSERTION-ALIGNMENT-001: Test-only alignment for the single legacy unowned AI Self Promise test. On PR #463 head ddd171cefebb209b3d597c5abcb465973bbc6174, exact-head p10-ai-world-gate run 53184644953 / job 164695977329 fails at tests/cognition/test_ai_self.py:2136 because the old user_1 assertion expects the unowned Claim, while tracker_a.get_all_promises() returns []; the existing user_2 assertion already expects []. The synthetic Claim has no ai_self_owner_id. The executable owner gate rejects missing owner markers for AI-self Claims, so legacy unowned Promise data is not visible to either account; target_user_id's historical user_1 fallback does not override the owner gate. Rename only this test to hidden_from_all_users and change only the user_1 visibility expectation to []; keep user_2's [] assertion and the synthetic persisted payload unchanged. The prior PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001 covers new Promise producer metadata and does not authorize migration/backfill of legacy records. provenance.py's docstring still describes untagged legacy records as user_1-owned; record this as documentation drift only and do not edit it here. No production, source-admission, provenance helper, metadata, payload, helper, or unrelated test changes. Append-only baseline delta 118/92/76→119/93/77. Existing p10-ai-world-gate workflow includes tests/cognition/test_ai_self.py in pull_request paths; no workflow edit. Acceptance remains NOT TESTED / NOT VERIFIED until the focused test and p10-ai-world-gate run both succeed on the final exact head and 二狗 independently verifies. All holds remain fail-closed.",
+    "PM-M7-CORE-SCALE-AI-SELF-OWNER-PARTITION-ASSERTION-ALIGNMENT-001: Test-only correction to CORE-SCALE-001 streaming equivalence oracle. Exact-head PR #463 59e823311870050aa467de77daf76f785c1e3613, core-scale.yml semantic-equivalence job 164711431742 (run 53189530056) fails at tests/integration/test_core_scale_semantics.py:272. The helper _legacy_current_ids filters AI-world Claims by domain and subject_id but omits the executable owner check metadata.ai_self_owner_id == user_id for AI-self domains, incorrectly including a user_A SELF Claim in user_B's expected partition. Production AIWorldCognitionService._view_from_payload requires that exact owner marker and correctly omits the Claim for user_B. Align only the test oracle to enforce owner marker whenever expected_subject is AI_SELF_SUBJECT_ID; compare actual_core_ids with complete expected_core including explicit empty-domain lists; change user_B shared SELF expectation to negative; add positive reciprocal assertion that user_A can read the same SELF Claim through owner-scoped core_context at the same cutoff. Preserve current/historical revision, user-understanding/relationship, snapshot, fixture, order and all other assertions. No production/admission changes, payload backfill, assertion weakening, or change to local-device/account isolation. Baseline append 119/93/77→120/94/78. Reuse core-scale.yml (pull_request.paths includes tests/** and semantic-equivalence runs this test); no workflow edit. Acceptance NOT TESTED / NOT VERIFIED until focused test and applicable exact-head workflow succeed and 二狗 independently verifies.",
+    "PM-M7-AI-SELF-SCHEDULER-SUBJECT-OWNER-ASSERTION-ALIGNMENT-001: Test-only subject/owner assertion alignment in tests/integration/test_v3_audit_bugfixes.py::test_a06_runtime_schedules_ai_self_and_c14_without_other_user. PR #463 exact head `c3327d3d4b4c11669f13ce3975dc64fb9251f8e7`; formal-core-gate workflow run `53195148575`, job `164729357701`. `tests/integration/test_v3_audit_bugfixes.py::test_a06_runtime_schedules_ai_self_and_c14_without_other_user` fails at line 250: actual subject is `ai_agent_self`, while the legacy assertion expects `user_1`. `AI_SELF_SUBJECT_ID` is the canonical AI-self subject; the account owner remains `user_1` in persisted `metadata.ai_self_owner_id`. Import the public AI_SELF_SUBJECT_ID export, assert the handler request and persisted Summary payload use that subject, and assert the persisted owner marker is `user_1`. Keep the AI-self Claim source positive, keep `private_other` excluded, keep WAKE subject `user_1`, and keep commit creation plus unchanged-summary skip assertions. No production, source-admission, payload migration/backfill, workflow, or unrelated test changes. Existing `core-background-trusted-return-recovery-001` filters `tests/**` and runs full pytest; no workflow edit. Acceptance remains NOT TESTED / NOT VERIFIED until the named test executes and the applicable exact-head workflow is terminal SUCCESS, followed by independent 二狗 verification.",
+    "PM-M1-VOICEPRINT-LSH-ENTITY-BINDING-TEST-ALIGNMENT-001: Test-only alignment of M1-001R voiceprint LSH query call sites with the existing entity-scoped candidate contract. On PR #463 exact head a97e40d196b76b88dbabcbdaeaeb2f1755d38e27, p16-convergence-gate run 53200485030 / full-core-regression job 164746254811 fails in tests/unit/test_m1_001r_adv_independent_redteam.py (720-slice purity wrong=240; same-person top-1 returns spk-21 instead of spk-05) and tests/unit/test_m1_001r_high_entropy_audio.py (480-slice purity wrong=160; held-out vp_00 query returns vp_12). Production candidate_search/assign_slice already require exact entity_id filtering; fixtures already store expected bindings but four query call sites omit them. Pass index.entity_id(vp_id) to the two assign_slice loops and high-entropy held-out lookup; pass index.entity_id('spk-05') to the redteam reappearance lookup. Add synthetic test_entity_scoped_search_never_crosses_binding proving distinct entity candidates cannot cross, unbound lookups see only unbound entries, and omitted binding fails closed. Preserve all existing assertions. No production/source-admission/account-isolation changes. Five-file scope only; reuse p16-convergence-gate.yml. Acceptance NOT TESTED / NOT VERIFIED until focused test execution, exact-head CI evidence, and 二狗 independent verification.",
+    "PM-M4-REVISED-EVENT-SUMMARY-PROJECTION-CLOSURE-001: Fix Event@N direct Summary exclusion after REVISED. EventDimensionService.transition emits supersedes_refs pointing to the preceding revision of the same Event. Generic GarbageSourceAdmission provenance walking incorrectly treated this historical lineage pointer as an active source and rejected Event@N because the latest object revision was N, not N-1. Add a dedicated pinned-lineage validator requiring same Event object ID, same subject owner, prior existing Event revision, unique refs; skip only Event.supersedes_refs in live-source recursion. Keep all source_refs/evidence/participant/other provenance refs under existing current/active checks. Extend tests/integration/test_v3_dimension_summary.py::test_event_revision_stales_direct_summary_and_rebuilds_from_current_event_revision to prove Event@1 is no longer directly admitted, current Event@2 is admitted, altered-owner lineage is rejected, and Summary rebuild pins Event@2 while preserving all existing stale/history assertions. Exact-head evidence: #463 638a0d800a82084bd8fdacb54fbc7e6bc36ba045, p16-convergence-gate run 53207601574/job 164768816267, failure at test_v3_dimension_summary.py:6840 (Event@2 absent from prepared_v2.sources). Reuse p16-convergence-gate.yml; no workflow edit. Synthetic local SQLite only; no source-admission expansion beyond correct lineage handling, no account/device sharing, no HOLD bypass. Status REGISTERED / IMPLEMENTED / NOT TESTED / CI NOT VERIFIED until exact-head CI terminal and 二狗 verification.",
+    "PM-M2-GARBAGE-RETRACTION-TWO-PASS-TEST-ALIGNMENT-001: Test-only alignment with the current durable two-pass garbage review contract. On PR #463 exact head 032d8d29a29c235e943ffe70f47ffce5950bf68a, p16-convergence-gate run 53211478899/job 164781097982 (full-core-regression, terminal FAILURE): tests/cleaning/test_garbage_retraction.py:65 and :92 call retract(record_ref=...) and fail with TypeError because the API now requires record_refs plus a persisted confirmation_ref. Three CrashAfterDurableRetraction doubles in tests/integration/test_v3_garbage_review.py (around lines 245, 401, 1156) omit record_confirmation(), so review_candidate() fails at pipeline.py:839 before reaching their intended post-retraction interruption. Replace only the standalone legacy entry with GarbageReviewService.submit_candidate() then review_candidate(decision='confirm'); add record_confirmation(**kwargs) delegation to each double while keeping retract() as durable inner retraction followed by the same synthetic interruption. Preserve Claim revision 2/retracted state, original Observation retention, repeat-retraction rejection, PENDING→CONFIRMING→CONFIRMED recovery, reviewer-not-replayed, exactly-once durable revision and projection visibility assertions. Do not alter the separate AI-Self garbage admission/owner-isolation failure or any production/admission code. Five-file scope; reuse p16-convergence-gate.yml (tests/** triggers pytest -q). Historical PM-CLEANING-SECOND-PASS-DECISION-BINDING-001 producer trailer/registration is not backfilled or retroactively repaired. Baseline append only: 123/97/81→124/98/82. Status remains NOT TESTED / NOT VERIFIED until focused tests and exact-head CI succeed and 二狗 independently verifies.",
+    "PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001: M4 restart-recall search projection cannot retrieve a DimensionDefinition by its explicit metadata.dimension_key. On PR #463 head b3270f0e3c361796334b6190367a819027776a80, the exact-head revised-lifecycle-restart-evidence check fails in tests/integration/test_v3_dimension_revised_lifecycle_restart_evidence.py:163: recall_candidates(KEY, object_types=[dimension_definition]) returns no current dimension hit after restart. Root cause: index_texts_for() projects only the dimension_definition top-level name/description/expected_value whitelist and omits metadata.dimension_key; _index_row() indexes only those returned texts into search_postings/search_doc. In src/aios_core/query/search.py::index_texts_for, add one explicit branch for object_type == \"dimension_definition\" that appends metadata.dimension_key only when it is a non-empty string. Do not project the whole metadata object, do not change derive_dimension(), and do not change any other object type. Preserve all existing lifecycle/restart/history/negative assertions. Extend the synthetic Observation fixture with a dimension_key sentinel to prove metadata.dimension_key is not indexed for non-DimensionDefinition types; make the positive dimension-definition query owner-limited to OWNER, assert the hit is owned by OWNER, assert a different subject sees no hit, and assert the Observation negative query remains empty. Exact six-file scope includes baseline, Task Board, this append record, src/aios_core/query/search.py, the revised lifecycle restart test, and its existing workflow. Reuse the dedicated p11-m4-dimension-revised-lifecycle-restart-evidence workflow and add only src/aios_core/query/search.py to both PR and push path filters. No source-admission expansion, account/device sharing, or lifecycle semantic change. Baseline append only 124/98/82→125/99/83; preserve historical rows, pinned_sha, allowed_paths, protected_paths, and secret_allowlist. Status REGISTERED / IMPLEMENTED / NOT TESTED / NOT VERIFIED until focused test, exact-head workflow, and 二狗 independent verification succeed.",
+    "PM-M5-LATE-ARRIVAL-HIERARCHY-KNOWLEDGE-CUTOFF-TEST-ALIGNMENT-001: Align late-arrival hierarchy test knowledge time with source learned_at. Exact-head dedicated job 164810094644 failed while 2025 catch-up attempted to publish YEAR and MULTI_YEAR_3Y summaries citing obs_hierarchy_late_2023@1, whose learned_at was 2026-02-01. Classify as test fixture cutoff mismatch, not production/admission defect. Rename target to test_v3_dimension_late_arrival_hierarchy_evidence.py; separate scheduler identity from one explicit synthetic source_subject_ids owner; add a foreign-owner negative fixture; rebuild after late learned_at; assert prior annual and parent Summary revisions remain STALE with original source_refs, next revisions CURRENT, owner-local exact source closure, learned-time/World revision cutoff consistency, hierarchy ordering and idempotent retry. Preserve every existing assertion. Test-only, no production/source-admission/account-isolation changes; reuse existing dedicated M5 workflow. Status REGISTERED / IMPLEMENTED / NOT TESTED / NOT VERIFIED until exact-head workflow succeeds and 二狗 independently verifies.",
+    "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001: authorized source-lifecycle Summary invalidation emits deduplicated stale_summary_preserves_source edges for pinned original Summary source_refs; only revision/propagation.py and dedicated workflow path trigger changed."
+  ,
+    "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001: Test-only T2 cutoff fixture alignment. Rebuild EvidenceSet revision 2 from persisted revision 1 after counter/context sources are committed; refresh KnowledgeWindow.world_revision while preserving knowledge_cutoff. Keep all historical negative and current positive support/counter/context assertions. No production or admission changes. NOT TESTED / NOT VERIFIED until focused exact-head workflow success and 二狗 independent verification."
+  
+  ,
+    "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001: Test-only account-local AI Self calibration regression alignment. Preserve User A's claim revision/counter evidence and AI-self calibration stale/recalibration lifecycle; require User B to retain only B's own USER_UNDERSTANDING claim and never read A's AI-self calibration. No production, source-admission, or cross-account sharing changes. Existing core-background-trusted-return-recovery-001 formal-core-gate full pytest is the exact-head acceptance workflow. NOT TESTED / NOT VERIFIED until terminal SUCCESS and 二狗 independent verification.",
+    "2027-01-02 user-authorized scope extension PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001: explicit same-account current Archived DimensionDefinition is visible only through include_terminal=True registry reads; default reads are active-only; type/owner/current revision and same-owner admitted source refs remain required; global source admission unchanged.",
+    "2027-01-02 user-authorized PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001: explicit include_terminal=True registry reads may expose only same-owner current MERGED/SPLIT DimensionDefinition records after exact type/identity/owner/revision and same-owner admitted pinned-source checks; default reads remain active-only and ordinary source admission remains unchanged. No REJECTED visibility or other HOLD changes. NOT VERIFIED until focused exact-head workflow SUCCESS and 二狗 independent verification.",
+    "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001 registers media failure audit stable identity. 15:49 user decision: missing/invalid external_record_id falls back to source_locator + adapter, excluding external_revision; content changes are distinguished only by failure_digest; when source_locator is unavailable or unreliable, reject without creating an audit ID. Preserve owner-local account isolation, synthetic negative tests, no source-admission expansion, and seven-path scope.",
+    "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001 aligns the legacy media failure fallback identity test and restart replay fixture to the 15:49 source_locator+adapter fallback rule; exact retries reuse one audit ID, changed content conflicts through failure_digest, rejected fixture remains invalid, owner-local sensor audit isolation is rechecked after SQLite restart, and both dedicated media workflows execute the aligned regressions. TEST-ONLY; no production/source-admission changes. NOT VERIFIED until final exact-head checks and both focused workflows are terminal SUCCESS.",
+    "2027-01-02 registration: PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001 aligns the synthetic AI-self garbage-admission restart regression with device-local/account-local isolation. User A sees its own SELF Claim before source-garbage confirmation; User B is denied before and after; after restart User A is also denied once its private source is confirmed garbage. Test/workflow only; no production or source-admission change.",
+    "2027-01-02 registration: PM-M4-MERGE-SPLIT-LIST-PAYLOADS-OBJECT-TYPE-ENUM-ALIGNMENT-001 records the four ObjectType enum argument corrections in the existing Merge/Split restart regression. Both MERGED and SPLIT cases retain lifecycle/restart/replay, foreign-account negatives, and no-write assertions; no production or source-admission changes. NOT VERIFIED until dedicated exact-head workflow SUCCESS and 二狗 independent verification."
+  ],
+  "task_scopes": {
+    "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "src/aios_core/security/__init__.py",
+      "src/aios_core/security/sensitive_input.py",
+      "src/aios_core/runtime/turn_runtime.py",
+      "src/aios_core/ingest/conversation.py",
+      "src/aios_core/ingest/reality.py",
+      "src/aios_core/storage/sqlite_store.py",
+      "tests/security/test_sensitive_input.py",
+      ".github/workflows/dimension-summary.yml"
+    ],
+    "PM-GARBAGE-RETRACTION-CONFIRMATION-CLOSURE-001": [
+      "src/aios_core/cleaning/admission.py",
+      "tests/integration/test_v3_dimension_summary.py"
+    ],
+    "PM-AI-SELF-PROMISE-FULFILMENT-LINEAGE-ADMISSION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tests/cognition/test_ai_self.py"
+    ],
+    "PM-GOVERNANCE-FIXTURE-DIFF-GUARD-SCOPE-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tools/governance/check_fixture_diff_scope.py",
+      "tests/unit/test_fixture_diff_scope.py",
+      ".github/workflows/c15-rcc-fixture.yml",
+      ".github/workflows/c14-semantic-repair-fixture.yml"
+    ],
+    "PM-M5-SUMMARY-PUBLICATION-LEASE-RECONCILIATION-001": [
+      "tests/integration/test_v3_dimension_summary.py"
+    ],
+    "PM-M7-FULFILLED-PROMISE-RESTART-ADMISSION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tests/cognition/test_ai_self.py"
+    ],
+    "PM-M5-STALE-SUMMARY-RESTART-RECALL-GUARD-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tests/integration/test_v3_dimension_summary.py"
+    ],
+    "PM-M7-CANCELLED-PROMISE-LINEAGE-RESTART-ADMISSION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "tests/cognition/test_ai_self.py"
+    ],
+    "PM-M7-PROMISE-CONTEXT-REJECTION-DIAGNOSTIC-001": [
+      "tests/cognition/test_ai_self.py"
+    ],
+    "PM-METERING-TOKEN-TOTAL-COVERAGE-FIXTURE-001": [
+      "tests/runtime/test_metering_ledger.py"
+    ],
+    "PM-EVENT-ANCHOR-PARTICIPANT-REF-PRESERVATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      ".github/workflows/p11-dimension-gate.yml",
+      "tests/integration/test_v3_event_dimension.py"
+    ],
+    "PM-M5-SUMMARY-UNCHANGED-WORLD-SNAPSHOT-FENCE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "src/aios_core/summaries/scheduler.py",
+      "tests/integration/test_v3_dimension_summary.py"
+    ],
+    "PM-M1-REALITY-EXACT-OPERATION-RECEIPT-RESTORE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M1_REALITY_EXACT_OPERATION_RECEIPT_RESTORE_001.md",
+      "src/aios_core/ingest/reality.py",
+      "tests/integration/test_v3_reality_ingest.py",
+      "tests/integration/test_v3_reality_source_identity_owner_scope_restart.py"
+    ],
+    "PM-M1-REALITY-INGESTOR2-SPELLING-AUDIT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M1_REALITY_INGESTOR2_SPELLING_AUDIT_001.md",
+      "tests/integration/test_v3_reality_source_identity_owner_scope_restart.py"
+    ],
+    "PM-M7-CLAIM-SUPPORT-EVIDENCE-SET-REFS-TYPED-VIEW-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_CLAIM_SUPPORT_EVIDENCE_SET_REFS_TYPED_VIEW_001.md",
+      "src/aios_core/ai_world/cognition.py",
+      "tests/integration/test_v3_ai_world_positive_evidence_typed_view.py"
+    ],
+    "PM-M6-VECTOR-WATERMARK-STORAGE-KEY-ASSERTION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_VECTOR_WATERMARK_STORAGE_KEY_ASSERTION_001.md",
+      "tests/unit/test_vector_index_embedding_failure_atomicity.py"
+    ],
+    "PM-M6-FOREIGN-OWNER-INSPECTION-AUDIT-COUNTER-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_FOREIGN_OWNER_INSPECTION-AUDIT-COUNTER_001.md",
+      "src/aios_core/runtime/turn_runtime.py",
+      "tests/integration/test_v3_inspect_world_object_cross_owner_runtime_scope.py"
+    ],
+    "PM-C09-ATTENTION-WATCH-RETURN-CONTRACT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-C09_ATTENTION_WATCH_RETURN_CONTRACT_001.md",
+      "tests/integration/test_v3_attention_watch.py"
+    ],
+    "PM-M7-SUPPORT-EVIDENCE-SET-RESTART-AND-NEGATIVE-TESTS-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_SUPPORT_EVIDENCE_SET_RESTART_AND_NEGATIVE_TESTS_001.md",
+      "tests/integration/test_v3_ai_world_positive_evidence_typed_view.py",
+      "tests/integration/test_v3_ai_world_cross_user_context_isolation_after_restart.py"
+    ],
+    "PM-M6-HISTORICAL-AI-COGNITION-PROJECTION-SUPPORT-EVIDENCE-SET-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M6_HISTORICAL_AI_COGNITION_PROJECTION_SUPPORT_EVIDENCE_SET_001.md",
+      "tests/integration/test_v3_projection_historical_ai_cognition_revision.py"
+    ],
+    "PM-P16-HABITATION-SILENCE-AND-PRIVATE-WORLD-BOOTSTRAP-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-P16_HABITATION_SILENCE_AND_PRIVATE_WORLD_BOOTSTRAP_001.md",
+      "src/aios_core/runtime/turn_runtime.py",
+      "src/aios_core/ingest/conversation.py",
+      "tests/habitation/test_current_core_target.py"
+    ],
+    "PM-M5-UPPER-SCALE-OPERATION-REQUEST-IMPORT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_UPPER_SCALE_OPERATION_REQUEST_IMPORT_001.md",
+      "tests/integration/test_v3_summary_upper_scale_ladder_anchor_restart.py",
+      "tests/integration/test_v3_summary_upper_scale_dependency_window_closure.py"
+    ],
+    "PM-M7-ACCOUNT-LOCAL-AI-SELF-CALIBRATION-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_ACCOUNT_LOCAL_AI_SELF_CALIBRATION_ISOLATION_001.md",
+      "src/aios_core/ai_world/cognition.py",
+      "src/aios_core/curves/provenance.py",
+      "tests/integration/test_v3_ai_world_cross_user_context_isolation_after_restart.py",
+      "tests/integration/test_v3_ai_world_core_context_cross_user_runtime_restart.py",
+      ".github/workflows/p11-m7-ai-world-cross-user-context-isolation-after-restart.yml",
+      ".github/workflows/p11-m7-ai-world-core-context-runtime-cross-user-restart.yml"
+    ],
+    "PM-M7-AI-SELF-PROMISE-OWNER-MARKER-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M7_AI_SELF_PROMISE_OWNER_MARKER_001.md",
+      "src/aios_core/cognition/ai_self.py",
+      "tests/integration/test_v3_ai_self_promise_terminal_replay_restart.py",
+      ".github/workflows/p11-ai-self-promise-terminal-replay-restart.yml"
+    ],
+    "PM-M4-CLEANING-PACKAGE-IMPORT-CYCLE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_PACKAGE_IMPORT_CYCLE_001.md",
+      "src/aios_core/cleaning/__init__.py",
+      "tests/integration/test_v3_cleaning_package_import_cycle.py",
+      ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
+    ],
+    "PM-M5-SUMMARY-UTC-INSTANT-ASSERTION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M5_SUMMARY_UTC_INSTANT_ASSERTION_001.md",
+      "tests/integration/test_v3_summary_multi_dimension_search_precision.py"
+    ],
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-REBUILD-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_LONG_HORIZON_SUMMARY_DOWNTIME_REBUILD_001.md",
+      "tests/integration/test_v3_long_horizon_summary_downtime_rebuild.py",
+      ".github/workflows/p11-m5-long-horizon-summary-downtime-rebuild.yml"
+    ],
+    "PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_001.md",
+      "tests/integration/test_v3_dimension_related_ref_type_safety.py"
+    ],
+    "PM-M3-DIMENSION-RELATED-REF-TYPE-SAFETY-CI-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_DIMENSION_RELATED_REF_TYPE_SAFETY_CI_001.md",
+      ".github/workflows/p11-dimension-related-ref-type-safety.yml"
+    ],
+    "PM-M7-PROMISE-SELF-LINEAGE-DOES-NOT-MASK-GARBAGE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_DOES_NOT_MASK_GARBAGE_001.md",
+      "tests/integration/test_v3_ai_self_promise_garbage_lineage.py"
+    ],
+    "PM-M7-PROMISE-SELF-LINEAGE-CI-WIRING-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_PROMISE_SELF_LINEAGE_CI_WIRING_001.md",
+      ".github/workflows/p11-m7-promise-garbage-lineage.yml"
+    ],
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-FOLLOWUP-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_FOLLOWUP_001.md",
+      "src/aios_core/query/__init__.py",
+      "tests/integration/test_v3_cleaning_package_import_cycle.py",
+      ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
+    ],
+    "PM-M4-CLEANING-QUERY-EXPORT-CYCLE-WORKFLOW-DEDUPE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_CLEANING_QUERY_EXPORT_CYCLE_WORKFLOW_DEDUPE_001.md",
+      ".github/workflows/p11-m4-cleaning-package-import-cycle.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-RECOVERY-LIFECYCLE-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RECOVERY_LIFECYCLE_001.md",
+      "tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py",
+      ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-REGRESSION-FIXTURE-AND-DEPENDENCY-CLOSURE-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_REGRESSION_FIXTURE_AND_DEPENDENCY_CLOSURE_001.md",
+      "tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py"
+    ],
+    "PM-M4-LOW-ACTIVITY-EXACT-HEAD-CI-TRIGGER-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_EXACT_HEAD_CI_TRIGGER_001.md",
+      ".github/workflows/p11-m4-dimension-low-activity-recovery-exact-head.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-RESTART-RECOVERY-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RESTART_RECOVERY_001.md",
+      "tests/integration/test_v3_dimension_low_activity_restart_recovery.py",
+      ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
+    ],
+    "PM-M4-M5-LOW-ACTIVITY-SUMMARY-MAINTENANCE-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_M5_LOW_ACTIVITY_SUMMARY_MAINTENANCE_001.md",
+      "tests/integration/test_v3_dimension_low_activity_summary_maintenance.py",
+      ".github/workflows/p11-m4-m5-low-activity-summary-maintenance.yml"
+    ],
+    "PM-M4-LOW-ACTIVITY-CENTRAL-REGISTRATION-ADDENDUM-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md",
+      ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml",
+      ".github/workflows/p11-m4-dimension-low-activity-restart-recovery.yml"
+    ],
+    "PM-M2-MEDIA-OBJECT-FACTS-EMPTY-ENTRY-FAILURE-AUDIT-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M2_MEDIA_OBJECT_FACTS_EMPTY_ENTRY_FAILURE_AUDIT_001.md",
+      "tests/integration/test_v3_reality_ingest.py"
+    ],
+    "PM-M2-MEDIA-OBJECT-FACTS-FIELD-LOCATION-001": [
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M2_MEDIA_OBJECT_FACTS_FIELD_LOCATION_001.md",
+      "src/aios_core/ingest/reality.py",
+      "tests/integration/test_v3_reality_ingest.py"
+    ],
+    "PM-M2-MEDIA-OBJECT-FACTS-CENTRAL-REGISTRATION-ADDENDUM-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M2_MEDIA_OBJECT_FACTS_CENTRAL_REGISTRATION_ADDENDUM_001.md"
+    ],
+    "PM-M1-TURN-EXECUTION-CANONICAL-TIME-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M1_TURN_EXECUTION_CANONICAL_TIME_001.md",
+      "src/aios_core/runtime/turn_execution.py",
+      "tests/runtime/test_turn_execution_recovery.py",
+      ".github/workflows/fused-turn-runtime.yml"
+    ],
+    "PM-M6-ANTECEDENT-FALLBACK-ZERO-LEXICAL-OVERLAP-FIXTURE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_ANTECEDENT_FALLBACK_ZERO_LEXICAL_OVERLAP_FIXTURE_001.md",
+      "tests/integration/test_v3_fused_turn_runtime.py"
+    ],
+    "PM-C14-CANONICAL-CONVERSATION-RUNTIME-REVISION-BASELINE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-C14_CANONICAL_CONVERSATION_RUNTIME_REVISION_BASELINE_001.md",
+      "reviews/internal_habitation/c14-resident/v2/release/test_canonical_conversation_release.py"
+    ],
+    "PM-M3-DIMENSION-TRANSITION-EXACT-REPLAY-AFTER-RESTART-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-29_PM-M3_DIMENSION_TRANSITION_EXACT_REPLAY_AFTER_RESTART_001.md",
+      "tests/integration/test_v3_dimension_registry.py"
+    ],
+    "PM-M3-DIMENSION-PROPOSAL-REPLAY-TEST-SCOPE-RECONCILIATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M3_DIMENSION_PROPOSAL_REPLAY_TEST_SCOPE_RECONCILIATION_001.md",
+      "tests/integration/test_v3_dimension_proposal_restart_replay.py"
+    ],
+    "PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_PARTIAL_BOOTSTRAP_EXISTING_DIMENSION_PRESERVATION_001.md",
+      "tests/cognition/test_ai_self.py"
+    ],
+    "PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_STAGING_OWNER_ISOLATION_001.md",
+      "src/aios_core/context/active_window.py",
+      "src/aios_core/runtime/turn_runtime.py",
+      "tests/context/test_active_window.py",
+      ".github/workflows/p14-long-context.yml"
+    ],
+    "PM-ACTIVE-WINDOW-TOKEN-ESTIMATOR-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_TOKEN_ESTIMATOR_ALIGNMENT_001.md",
+      "src/aios_core/context/active_window.py",
+      "tests/context/test_active_window.py"
+    ],
+    "PM-M1-FUSED-TURN-MODEL-ATTEMPT-EMPTY-TUPLE-ASSERTION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M1-FUSED_TURN_MODEL_ATTEMPT_EMPTY_TUPLE_ASSERTION_001.md",
+      "tests/integration/test_v3_fused_turn_runtime.py"
+    ],
+    "PM-M7-FUSED-TURN-ACCOUNT-LOCAL-CALIBRATION-READ-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_FUSED_TURN_ACCOUNT_LOCAL_CALIBRATION_READ_ALIGNMENT_001.md",
+      "tests/integration/test_v3_fused_turn_runtime.py",
+      ".github/workflows/p11-m7-fused-turn-account-local-calibration-read-alignment.yml"
+    ],
+    "PM-M4-SAME-KEY-OWNER-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_SAME_KEY_OWNER_SOURCE_REF_NULL_LOCATOR_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_same_key_owner_namespace_restart.py",
+      "tests/integration/test_v3_dimension_same_key_owner_namespace_dependency_restart.py"
+    ],
+    "PM-M2-MEDIA-FAILURE-AUDIT-RESTART-LOCATION-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M2_MEDIA_FAILURE_AUDIT_RESTART_LOCATION_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_media_failure_audit_restart_replay.py"
+    ],
+    "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-HELPER-IMPORT-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_SUMMARY_EVENT_PARTICIPANT_CLOSURE_HELPER_IMPORT_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_event_participant_closure.py"
+    ],
+    "PM-M4-RELATED-REF-SUBJECT-ISOLATION-TEST-ATOMICITY-SNAPSHOT-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_RELATED_REF_SUBJECT_ISOLATION_TEST_ATOMICITY_SNAPSHOT_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_related_ref_subject_isolation.py"
+    ],
+    "PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-UTC-INSTANT-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_DIMENSION_SUMMARY_ISOLATION_UTC_INSTANT_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_multi_dimension_isolation_restart.py"
+    ],
+    "PM-M4-SUMMARY-EVENT-PARTICIPANT-CLOSURE-CLAIM-SUPPORT-FIXTURE-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_SUMMARY_EVENT_PARTICIPANT_CLOSURE_CLAIM_SUPPORT_FIXTURE_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_event_participant_closure.py"
+    ],
+    "PM-M5-MULTI-OWNER-BUDGET-SOURCE-REF-NULL-LOCATOR-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_OWNER_BUDGET_SOURCE_REF_NULL_LOCATOR_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_multi_owner_budget_fairness.py"
+    ],
+    "PM-M4-DIMENSION-LIFECYCLE-EXACT-REPLAY-STOREERROR-IMPORT-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_DIMENSION_LIFECYCLE_EXACT_REPLAY_STOREERROR_IMPORT_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py"
+    ],
+    "PM-M4-EVENT-RELATED-REFS-TEST-SIBLING-IMPORT-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_TEST_SIBLING_IMPORT_ALIGNMENT_001.md",
+      "tests/integration/test_v3_event_related_refs.py"
+    ],
+    "PM-M4-EVENT-RELATED-REFS-DEPENDENCY-QUERY-API-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M4_EVENT_RELATED_REFS_DEPENDENCY_QUERY_API_ALIGNMENT_001.md",
+      "tests/integration/test_v3_event_related_refs.py"
+    ],
+    "PM-ENTITY-RELATION-RESIDENT-CAPABILITY-RESTART-ISOLATION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ENTITY_RELATION_RESIDENT_CAPABILITY_RESTART_ISOLATION_001.md",
+      "tests/integration/test_v3_entity_relation_resident_capability_restart_isolation.py"
+    ],
+    "PM-M5-MULTI-DIMENSION-SUMMARY-SEARCH-PRECISION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_DIMENSION_SUMMARY_SEARCH_PRECISION_SOURCE_LOCATOR_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_multi_dimension_search_precision.py"
+    ],
+    "PM-M5-MULTI-DIMENSION-SUMMARY-ISOLATION-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_MULTI_DIMENSION_SUMMARY_ISOLATION_SOURCE_LOCATOR_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_multi_dimension_isolation_restart.py"
+    ],
+    "PM-M5-SUMMARY-BACKLOG-BUDGET-RESTART-SOURCE-LOCATOR-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_SUMMARY_BACKLOG_BUDGET_RESTART_SOURCE_LOCATOR_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_summary_backlog_budget_restart.py"
+    ],
+    "PM-M5-LONG-HORIZON-SUMMARY-DOWNTIME-UTC-INSTANT-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M5_LONG_HORIZON_SUMMARY_DOWNTIME_UTC_INSTANT_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_long_horizon_summary_downtime_rebuild.py"
+    ],
+    "PM-M5-SOURCE-CAP-INCOMPLETE-SUMMARY-RESTART-RECOVERY-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_SOURCE_CAP_INCOMPLETE_SUMMARY_RESTART_RECOVERY_001.md",
+      "tests/integration/test_v3_summary_source_cap_restart_recovery.py"
+    ],
+    "PM-M7-CLAIM-SUPPORT-EVIDENCE-COUNTER-HISTORY-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M7_CLAIM_SUPPORT_EVIDENCE_COUNTER_HISTORY_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_ai_world_positive_evidence_typed_view.py"
+    ],
+    "PM-M6-TURN-VECTOR-WIRING-PROMPT-HEADING-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_TURN_VECTOR_WIRING_PROMPT_HEADING_ASSERTION_ALIGNMENT_001.md",
+      "tests/runtime/test_turn_vector_wiring.py"
+    ],
+    "PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-M6_PROMPT_GUARD_MEMORY_FLOW_COCKPIT_CARD_DICT_ACCESS_ALIGNMENT_001.md",
+      "tests/integration/test_v3_prompt_guard_memory_flow.py"
+    ],
+    "PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-AUDIT_REMEDIATION_ACTIVE_WINDOW_SYNTHETIC_OWNER_FIXTURE_ALIGNMENT_001.md",
+      "tests/audit/test_pm_audit_remediation.py"
+    ],
+    "PM-M7-AI-WORLD-LEGACY-ACCOUNT-ISOLATION-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_WORLD_LEGACY_ACCOUNT_ISOLATION_TEST_ALIGNMENT_001.md",
+      "tests/integration/test_v3_ai_world.py"
+    ],
+    "PM-M7-LEGACY-AI-WORLD-SUPPORT-EVIDENCE-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_LEGACY_AI_WORLD_SUPPORT_EVIDENCE_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_ai_world.py"
+    ],
+    "PM-M4-REJECTED-TERMINAL-ERROR-PRECEDENCE-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_REJECTED_TERMINAL_ERROR_PRECEDENCE_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_rejected_terminal_restart_scheduler_isolation.py"
+    ],
+    "PM-M7-AI-WORLD-LEGACY-COUNTER-EVIDENCE-REVISION-HISTORY-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_WORLD_LEGACY_COUNTER_EVIDENCE_REVISION_HISTORY_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_ai_world.py"
+    ],
+    "PM-M7-LEGACY-UNOWNED-AI-SELF-PROMISE-OWNER-ISOLATION-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_LEGACY_UNOWNED_AI_SELF_PROMISE_OWNER_ISOLATION_ASSERTION_ALIGNMENT_001.md",
+      "tests/cognition/test_ai_self.py"
+    ],
+    "PM-M7-CORE-SCALE-AI-SELF-OWNER-PARTITION-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_CORE_SCALE_AI_SELF_OWNER_PARTITION_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_core_scale_semantics.py"
+    ],
+    "PM-M7-AI-SELF-SCHEDULER-SUBJECT-OWNER-ASSERTION-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_SELF_SCHEDULER_SUBJECT_OWNER_ASSERTION_ALIGNMENT_001.md",
+      "tests/integration/test_v3_audit_bugfixes.py"
+    ],
+    "PM-M1-VOICEPRINT-LSH-ENTITY-BINDING-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M1_VOICEPRINT_LSH_ENTITY_BINDING_TEST_ALIGNMENT_001.md",
+      "tests/unit/test_m1_001r_adv_independent_redteam.py",
+      "tests/unit/test_m1_001r_high_entropy_audio.py"
+    ],
+    "PM-M4-REVISED-EVENT-SUMMARY-PROJECTION-CLOSURE-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_REVISED_EVENT_SUMMARY_PROJECTION_CLOSURE_001.md",
+      "src/aios_core/cleaning/admission.py",
+      "tests/integration/test_v3_dimension_summary.py"
+    ],
+    "PM-M2-GARBAGE-RETRACTION-TWO-PASS-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_GARBAGE_RETRACTION_TWO_PASS_TEST_ALIGNMENT_001.md",
+      "tests/cleaning/test_garbage_retraction.py",
+      "tests/integration/test_v3_garbage_review.py"
+    ],
+    "PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_DIMENSION_KEY_SEARCH_PROJECTION_001.md",
+      "src/aios_core/query/search.py",
+      "tests/integration/test_v3_dimension_revised_lifecycle_restart_evidence.py",
+      ".github/workflows/p11-m4-dimension-revised-lifecycle-restart-evidence.yml"
+    ],
+    "PM-M5-LATE-ARRIVAL-HIERARCHY-KNOWLEDGE-CUTOFF-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/task-registration-append-20270102T0716+0800-PM-M5-LATE-ARRIVAL-HIERARCHY-KNOWLEDGE-CUTOFF-TEST-ALIGNMENT-001.md",
+      "tests/integration/test_v3_dimension_late_arrival_hierarchy_evidence.py",
+      ".github/workflows/p11-m5-summary-late-arrival-hierarchical-invalidation-rebuild.yml"
+    ],
+    "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M3_M5_WITHDRAWN_SOURCE_SUMMARY_PRESERVE_EDGES_SCOPE_EXTENSION_001.md",
+      "src/aios_core/revision/propagation.py",
+      ".github/workflows/p11-m3-m5-withdrawn-source-summary-invalidation-recovery.yml"
+    ]
+  ,
+    "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001": ["governance/baseline.json","governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md","governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M6_T2_ACTIVE_CHAT_KNOWLEDGE_CUTOFF_EVIDENCE_REVISION_FIXTURE_ALIGNMENT_001.md","tests/runtime/test_provider_memory_maintenance_runtime.py",".github/workflows/p11-m6-t2-active-chat-knowledge-cutoff-evidence.yml"]
+  
+  ,
+    "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_CROSS_ACCOUNT_AI_SELF_CALIBRATION_TEST_ALIGNMENT_001.md",
+      "tests/unit/test_memory_cross_user_conflict_evidence_lifecycle.py"
+    ],
+    "PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_ARCHIVED_TERMINAL_RESTART_GUARD_001.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_ARCHIVED_TERMINAL_RESTART_GUARD_SCOPE_EXTENSION_001.md",
+      "src/aios_core/dimensions/registry.py",
+      "tests/integration/test_v3_dimension_archived_terminal_restart_guard.py",
+      ".github/workflows/p11-m4-dimension-archived-terminal-restart-guard.yml"
+    ],
+    "PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_MERGE_SPLIT_TERMINAL_READ_ADMISSION_001.md",
+      "src/aios_core/dimensions/registry.py",
+      "tests/integration/test_v3_dimension_merge_split_related_refs_restart.py",
+      ".github/workflows/p11-m4-dimension-merge-split-related-refs-restart.yml"
+    ],
+    "PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001": [
+        "governance/baseline.json",
+        "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+        "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_MEDIA_FAILURE_AUDIT_STABLE_IDENTITY_SCOPE_EXTENSION_001.md",
+        "src/aios_core/ingest/reality.py",
+        "tests/integration/test_v3_reality_ingest.py",
+        "tests/integration/test_sensor_pipeline.py",
+        ".github/workflows/p11-m2-media-failure-audit-stable-identity-restart.yml"
+      ]
+,
+    "PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_MEDIA_FAILURE_AUDIT_TEST_ALIGNMENT_001.md",
+      "tests/integration/test_v3_reality_ingest.py",
+      "tests/integration/test_v3_media_failure_audit_restart_replay.py",
+      "tests/integration/test_sensor_pipeline.py",
+      ".github/workflows/p11-m2-media-failure-audit-stable-identity-restart.yml",
+      ".github/workflows/p11-m2-media-failure-audit-restart-replay.yml"
+    ],
+    "PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_SELF_GARBAGE_ADMISSION_OWNER_ISOLATION_TEST_ALIGNMENT_001.md",
+      "tests/integration/test_v3_ai_self_garbage_admission_restart.py",
+      ".github/workflows/p11-m7-shared-ai-self-garbage-admission-restart.yml"
+    ],
+    "PM-M4-MERGE-SPLIT-LIST-PAYLOADS-OBJECT-TYPE-ENUM-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_MERGE_SPLIT_LIST_PAYLOADS_OBJECT_TYPE_ENUM_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_merge_split_related_refs_restart.py",
+      ".github/workflows/p11-m4-dimension-merge-split-related-refs-restart.yml"
+    ]
+  }
 }

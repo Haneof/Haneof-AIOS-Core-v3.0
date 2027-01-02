@@ -7,6 +7,7 @@ from aios_core.ingest import SourceAdapterSpec
 from aios_core.runtime.capabilities import CapabilityCall
 from aios_core.runtime.cognitive_runtime import ModelDirective
 from aios_core.wake import ObservationWakeRule
+from aios_core.storage.sqlite_store import StoreError
 
 from .current_core import (
     CurrentCoreHabitationTarget,
@@ -27,12 +28,12 @@ def _silent_model(_snapshot):
     return ModelDirective(silence=True)
 
 
-def _target(tmp_path, name: str):
+def _target(tmp_path, name: str, *, model_handler=_silent_model):
     return CurrentCoreHabitationTarget(
         model_id=name,
         subject_id="synthetic-user-1",
         db_path=tmp_path / f"{name}.sqlite",
-        model_handler=_silent_model,
+        model_handler=model_handler,
         source_specs={
             "calendar": SourceAdapterSpec(
                 adapter_id="habitation.calendar.v1",
@@ -79,11 +80,76 @@ def test_current_core_target_ingests_visible_life_into_private_world(tmp_path):
 
     snapshot = run.final_snapshot
     assert snapshot["world_revision"] > 0
-    assert snapshot["object_counts"]["observation"] >= 3
+    # One user Observation plus one calendar Observation; the model is silent,
+    # so no assistant transcript Observation is expected.
+    assert snapshot["object_counts"]["observation"] == 2
     assert all(
         item["subject_id"] == "synthetic-user-1"
         for item in snapshot["objects"]
     )
+
+
+def test_silent_account_worlds_are_private_and_reject_existing_path(tmp_path):
+    device_root = tmp_path / "synthetic-device"
+    account_a = CurrentCoreHabitationTarget(
+        model_id="model-account-a",
+        subject_id="synthetic-account-a",
+        db_path=device_root / "account-a" / "world.sqlite",
+        model_handler=_silent_model,
+    )
+    account_b = CurrentCoreHabitationTarget(
+        model_id="model-account-b",
+        subject_id="synthetic-account-b",
+        db_path=device_root / "account-b" / "world.sqlite",
+        model_handler=_silent_model,
+    )
+    assert account_a.isolation_key != account_b.isolation_key
+
+    account_a.advance_to(NOW)
+    account_b.advance_to(NOW)
+    delivered = account_a.handle_event(
+        LifeEvent(
+            event_id="account-a-only-chat",
+            occurred_at=NOW,
+            channel="conversation",
+            payload="备用钥匙平时放在玄关抽屉。",
+            metadata={"session": "account-a-session"},
+        ).resident_view()
+    )
+
+    assert delivered["silenced"] is True
+    assert delivered["response"] is None
+    snapshot_a = account_a.audit_snapshot()
+    snapshot_b = account_b.audit_snapshot()
+    account_a_observations = [
+        item for item in snapshot_a["objects"]
+        if item["object_type"] == ObjectType.OBSERVATION.value
+    ]
+    account_b_observations = [
+        item for item in snapshot_b["objects"]
+        if item["object_type"] == ObjectType.OBSERVATION.value
+    ]
+    assert len(account_a_observations) == 1
+    user_observation = account_a_observations[0]
+    assert user_observation["subject_id"] == "synthetic-account-a"
+    assert user_observation.get("metadata", {}).get("role") == "user"
+    assert account_b_observations == []
+    assert user_observation["object_id"] not in {
+        item["object_id"] for item in snapshot_b["objects"]
+    }
+    with pytest.raises(StoreError):
+        account_b.store.get_payload(
+            user_observation["object_id"],
+            revision=user_observation["revision"],
+        )
+
+    with pytest.raises(ValueError, match="fresh private world"):
+        CurrentCoreHabitationTarget(
+            model_id="model-account-a-reopened",
+            subject_id="synthetic-account-a",
+            db_path=account_a.db_path,
+            model_handler=_silent_model,
+        )
 
 
 def test_current_core_targets_are_real_world_isolated(tmp_path):
@@ -100,8 +166,11 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
             ),
         ),
     )
-    a = _target(tmp_path, "model-a")
-    b = _target(tmp_path, "model-b")
+    def responding_model(_snapshot):
+        return ModelDirective(response="已记录。")
+
+    a = _target(tmp_path, "model-a", model_handler=responding_model)
+    b = _target(tmp_path, "model-b", model_handler=responding_model)
 
     result = HabitationRunner().run_models(
         scenario=scenario,
@@ -135,16 +204,18 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
         item for item in result.runs["model-a"].final_snapshot["objects"]
         if item["object_type"] == "observation"
     ]
-    first_obs = next(iter(observations))
+    # This isolation test uses an ordinary responding model. Keep the
+    # assistant anti-self-proof assertion separate from the silent-turn tests.
+    assistant_obs = next(
+        item for item in observations
+        if item.get("metadata", {}).get("role") == "assistant"
+    )
+    from aios_core.contracts.refs import ObjectRef
+    from aios_core.ai_world import (
+        AIWorldClaimRequest,
+        AIWorldDomain,
+    )
 
-    # C15-RCC-EVIDENCE-POLICY-001 — explicit, non-silent behaviour record.
-    #
-    # The first Observation in this snapshot is the assistant-role turn of the
-    # user/AI interaction. Under the unified CognitionEvidencePolicy, AI speech may
-    # never close evidence for durable cognition, so committing a Claim on it is now
-    # rejected. That is the intended C14/C15 anti-self-proof rule, not a regression,
-    # and it is asserted here rather than hidden by quietly re-selecting evidence.
-    assert first_obs.get("metadata", {}).get("role") == "assistant"
     with pytest.raises(ValueError, match="leaf-grounded evidence closure rejected"):
         a.runtime.ai_world.commit(
             AIWorldClaimRequest(
@@ -152,8 +223,8 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
                 statement="AI 自述不得作为自身证明。",
                 evidence_refs=(
                     ObjectRef(
-                        object_id=first_obs["object_id"],
-                        revision=first_obs["revision"],
+                        object_id=assistant_obs["object_id"],
+                        revision=assistant_obs["revision"],
                     ),
                 ),
                 confidence=0.5,
@@ -162,7 +233,6 @@ def test_current_core_targets_are_real_world_isolated(tmp_path):
             learned_at=NOW + timedelta(minutes=1),
         )
 
-    # The isolation property under test is proven with real USER evidence.
     first_user_obs = next(
         item for item in observations
         if item.get("metadata", {}).get("role") == "user"
@@ -496,6 +566,44 @@ def test_photo_description_uses_media_descriptor_boundary(tmp_path):
     assert payload["metadata"]["provenance"]["raw_media_retained"] is False
 
 
+def test_current_core_silent_turn_persists_user_only_without_blank_assistant(tmp_path):
+    target = _target(tmp_path, "model-silent")
+    session_id = "synthetic-silent-session"
+    target.advance_to(NOW)
+
+    result = target.handle_event(
+        LifeEvent(
+            event_id="synthetic-silent-turn",
+            occurred_at=NOW,
+            channel="conversation",
+            payload="[SYNTHETIC] inbound user message with silent model response",
+            metadata={"session": session_id},
+        ).resident_view()
+    )
+
+    assert result["kind"] == "conversation"
+    assert result["silenced"] is True
+    assert result["response"] is None
+    user_input = "[SYNTHETIC] inbound user message with silent model response"
+    _turn_key, user_id, assistant_id = target.runtime.ingestor._turn_identity(
+        session_id,
+        1,
+    )
+    user_payload = target.store.get_payload(user_id, revision=1)
+    assert user_payload["value"] == user_input
+    with pytest.raises(StoreError):
+        target.store.get_payload(assistant_id)
+
+    execution = target.runtime.inspect_turn_execution(
+        session_id=session_id,
+        turn_index=1,
+        user_input=user_input,
+        occurred_at=NOW,
+    )
+    assert execution.state == "completed"
+    assert execution.assistant_ref is None
+
+
 def test_current_core_factory_creates_fresh_private_worlds(tmp_path):
     def handler_factory(model_id: str):
         def model(_snapshot):
@@ -511,8 +619,9 @@ def test_current_core_factory_creates_fresh_private_worlds(tmp_path):
     second = factory(model_id="provider/model-b", scenario=descriptor)
 
     assert first.isolation_key != second.isolation_key
-    assert first.store.current_world_revision() == 0
-    assert second.store.current_world_revision() == 0
+    # Each private World receives the local AI-Self bootstrap ledger.
+    assert first.store.current_world_revision() == 1
+    assert second.store.current_world_revision() == 1
 
 
 def test_current_core_can_resume_same_world_with_replacement_model(tmp_path):

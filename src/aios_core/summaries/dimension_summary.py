@@ -11,16 +11,44 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aios_core.contracts.enums import ErrorCode, MaintenanceClass, SourceClass, SummaryStatus
-from aios_core.contracts.models import Dependency, Summary
+from aios_core.contracts.enums import (
+    ClaimType,
+    DimensionLifecycle,
+    ErrorCode,
+    MaintenanceClass,
+    ObjectType,
+    SourceClass,
+    SummaryStatus,
+)
+from aios_core.contracts.models import (
+    Claim,
+    Dependency,
+    DimensionCurvePoint,
+    DimensionDefinition,
+    EvidenceSet,
+    Summary,
+)
 from aios_core.contracts.operations import OperationRequest
+from aios_core.curves.provenance import (
+    AI_PROMISES_DIMENSION,
+    AI_RAPPORT_DIMENSION,
+    AI_SELF_SUBJECT_ID,
+    AI_SELF_OWNER_SCOPED_DIMENSIONS,
+    ai_self_memory_is_owned_by_user,
+    dimension_curve_point_is_admissible,
+)
 from aios_core.contracts.refs import ObjectRef, SourceRef
 from aios_core.contracts.time import TemporalExtent, TimePrecision, as_utc
-from aios_core.query.search import WorldSearchIndex, derive_dimension
+from aios_core.query.search import MindSearchHit, WorldSearchIndex, derive_dimension
+from aios_core.cleaning.admission import (
+    AI_SELF_MAINTENANCE_DIMENSION,
+    AI_SELF_SUBJECT_ID,
+    GarbageSourceAdmission,
+)
 from aios_core.storage.idempotency import canonical_json_dumps
 from aios_core.storage.sqlite_store import SQLiteWorldStore, StoreError
 
@@ -102,6 +130,31 @@ def _text_from_payload(payload: dict[str, Any]) -> str:
     if object_type == "entity":
         names = [payload.get("canonical_name"), *(payload.get("aliases") or [])]
         return " / ".join(str(x) for x in names if x)
+    if object_type == "dimension_curve_point":
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        dimension = metadata.get("dimension")
+        value = payload.get("value")
+        granularity = payload.get("granularity")
+        parts = []
+        if isinstance(dimension, str) and dimension.strip():
+            parts.append(dimension.strip())
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            parts.append(f"value={float(value):.6g}")
+        if isinstance(granularity, str) and granularity.strip():
+            parts.append(f"granularity={granularity.strip()}")
+        for key in (
+            "rapport_tier",
+            "active_promises",
+            "fulfilled_promises",
+            "fulfilment_rate",
+        ):
+            selected = metadata.get(key)
+            if isinstance(selected, str) and selected.strip():
+                parts.append(f"{key}={selected.strip()}")
+            elif isinstance(selected, (int, float)) and not isinstance(selected, bool):
+                parts.append(f"{key}={float(selected):.6g}")
+        return " | ".join(parts)
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)[:2000]
 
 
@@ -136,6 +189,35 @@ _SUMMARY_SCALE_RANK = {
     "decade": 8,
 }
 
+def summary_window_is_within(
+    summary_payload: Mapping[str, Any],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+) -> bool:
+    """Return whether a child Summary's complete extent fits its parent window."""
+    extent = summary_payload.get("summary_time")
+    if not isinstance(extent, Mapping):
+        return False
+    raw_start, raw_end = extent.get("start"), extent.get("end")
+    if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+        return False
+    try:
+        child_start = as_utc(
+            datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+            "child_summary.start",
+        )
+        child_end = as_utc(
+            datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+            "child_summary.end",
+        )
+        parent_start = as_utc(window_start, "parent_summary.start")
+        parent_end = as_utc(window_end, "parent_summary.end")
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return parent_start <= child_start <= child_end <= parent_end
+
+
 _PRECISION = {
     "day": TimePrecision.DAY,
     "week": TimePrecision.WEEK,
@@ -161,7 +243,10 @@ class DimensionSummaryService:
         subject_id: str = "user_1",
         max_source_objects: int = 500,
         source_subject_ids: Sequence[str] | None = None,
+        admission_subject_ids: Sequence[str] | None = None,
         source_admission: Callable[[str, str, dict[str, Any]], bool] | None = None,
+        ai_self_owner_id: str | None = None,
+        source_snapshot_guard: Callable[[], object] | None = None,
     ) -> None:
         """``source_admission(object_id, object_type, payload) -> bool`` decides
         whether a candidate source may feed a summary. It is injected at
@@ -174,16 +259,47 @@ class DimensionSummaryService:
         self.store = store
         self.index = index
         self.subject_id = subject_id
+        default_ai_self_owner = "user_1" if subject_id == AI_SELF_SUBJECT_ID else subject_id
+        self.ai_self_owner_id = str(ai_self_owner_id or default_ai_self_owner).strip()
+        if not self.ai_self_owner_id:
+            raise ValueError("ai_self_owner_id must not be blank")
         self.source_subject_ids = tuple(dict.fromkeys((subject_id, *(source_subject_ids or ()))))
+        configured_admission_subjects = (
+            self.source_subject_ids
+            if admission_subject_ids is None
+            else tuple(dict.fromkeys((subject_id, *admission_subject_ids)))
+        )
+        self.admission_subject_ids = configured_admission_subjects
+        if not set(self.source_subject_ids).issubset(self.admission_subject_ids):
+            raise ValueError("summary source owners must be included in the admission audit scope")
         self.max_source_objects = max_source_objects
+        # Summary material is strictly owner-scoped, while its durable garbage
+        # audit may be authored by another explicitly authorized owner whose
+        # candidate cites this owner's Observation as evidence.
+        self._durable_source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.admission_subject_ids,
+            summary_subject_ids=self.source_subject_ids,
+        )
         self.source_admission = source_admission
+        # Runtime-owned live memory projections can provide a final owner-local
+        # reconciliation fence before a Summary publication CAS.
+        self.source_snapshot_guard = source_snapshot_guard
 
     def _summary_id(self, dimension: str, granularity: str,
                     start: datetime, end: datetime) -> str:
         parts = (dimension, granularity, start.isoformat(), end.isoformat())
-        scoped = "sum_" + _stable_id(self.subject_id, *parts)
-        legacy = "sum_" + _stable_id(*parts)
-        for candidate in (scoped, legacy):
+        if self.subject_id == AI_SELF_SUBJECT_ID:
+            scoped = "sum_" + _stable_id(self.subject_id, self.ai_self_owner_id, *parts)
+            legacy_candidates = (
+                ["sum_" + _stable_id(self.subject_id, *parts)]
+                if self.ai_self_owner_id == "user_1"
+                else []
+            )
+        else:
+            scoped = "sum_" + _stable_id(self.subject_id, *parts)
+            legacy_candidates = ["sum_" + _stable_id(*parts)]
+        for candidate in (scoped, *legacy_candidates):
             try:
                 raw = self.store.get_payload(candidate)
             except StoreError as exc:
@@ -196,6 +312,12 @@ class DimensionSummaryService:
                     raise ValueError("summary ID belongs to another subject")
                 continue
             summary = Summary.model_validate(raw)
+            if self.subject_id == AI_SELF_SUBJECT_ID:
+                stored_owner = str(summary.metadata.get("ai_self_owner_id") or "user_1")
+                if stored_owner != self.ai_self_owner_id:
+                    if candidate == scoped:
+                        raise ValueError("AI-self summary ID belongs to another user owner")
+                    continue
             if (summary.metadata.get("dimension") != dimension
                     or summary.granularity != granularity
                     or summary.summary_time.start != start
@@ -208,7 +330,198 @@ class DimensionSummaryService:
         if prepared.subject_id != self.subject_id:
             raise ValueError("summary input must be bound to this subject; prepare again")
 
+    def _validate_dimension_lifecycle(self, dimension: str) -> None:
+        """Permit new summaries only for registered operational dimensions."""
+        matches: list[DimensionDefinition] = []
+        for payload in self.store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION,
+            subject_id=self.subject_id,
+        ):
+            metadata = payload.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("dimension_key") != dimension:
+                continue
+            matches.append(DimensionDefinition.model_validate(payload))
+
+        if len(matches) > 1:
+            raise ValueError(
+                f"registered dimension key is ambiguous for Summary: {dimension}"
+            )
+        if not matches:
+            # Built-in/source dimensions have no dynamic DimensionDefinition.
+            return
+
+        lifecycle = matches[0].lifecycle
+        if lifecycle not in {
+            DimensionLifecycle.TRIAL,
+            DimensionLifecycle.ACTIVE,
+            DimensionLifecycle.LOW_ACTIVITY,
+        }:
+            raise ValueError(
+                "Summary maintenance requires a registered dimension in "
+                "trial/active/low_activity lifecycle: "
+                f"{dimension} is {lifecycle.value}"
+            )
+
+    def _allowed_source_subjects(self, dimension: str) -> tuple[str, ...]:
+        # The one registered AI-self maintenance dimension is intentionally
+        # readable through a User-owned summary, but only from AI_SELF sources.
+        if (
+            dimension == AI_SELF_MAINTENANCE_DIMENSION
+            and AI_SELF_SUBJECT_ID in self.source_subject_ids
+        ):
+            return (AI_SELF_SUBJECT_ID,)
+        return (self.subject_id,)
+
+    def _source_is_admitted(
+        self,
+        object_id: str,
+        object_type: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        if not self._durable_source_admission(object_id, object_type, payload):
+            return False
+        if not ai_self_memory_is_owned_by_user(
+            self.store,
+            object_id,
+            object_type,
+            payload,
+            owner_user_id=self.ai_self_owner_id,
+        ):
+            return False
+        return (
+            self.source_admission is None
+            or bool(self.source_admission(object_id, object_type, payload))
+        )
+
+    def _summary_source_snapshot_is_fresh(
+        self,
+        summary_payload: dict[str, Any],
+        *,
+        ancestry: tuple[str, ...] = (),
+    ) -> bool:
+        """Recursively reject CURRENT child Summaries whose pinned source set drifted."""
+        summary_id = str(summary_payload.get("object_id") or "")
+        if (
+            not summary_id
+            or summary_id in ancestry
+            or len(ancestry) >= 12
+            or summary_payload.get("object_type") != ObjectType.SUMMARY.value
+            or summary_payload.get("summary_status") != SummaryStatus.CURRENT
+            or summary_payload.get("status", "active") != "active"
+            or summary_payload.get("stale", False)
+        ):
+            return False
+        dimension = derive_dimension(
+            summary_payload,
+            ObjectType.SUMMARY.value,
+        ).strip()
+        if not dimension or dimension == "dim_unclassified":
+            return False
+        summary_owner = str(summary_payload.get("subject_id") or "")
+        if not summary_owner or summary_owner not in self._allowed_source_subjects(dimension):
+            return False
+        extent = summary_payload.get("summary_time")
+        if not isinstance(extent, dict):
+            return False
+        raw_start, raw_end = extent.get("start"), extent.get("end")
+        if not isinstance(raw_start, str) or not isinstance(raw_end, str):
+            return False
+        try:
+            window_start = as_utc(
+                datetime.fromisoformat(raw_start.replace("Z", "+00:00")),
+                "summary_time.start",
+            )
+            window_end = as_utc(
+                datetime.fromisoformat(raw_end.replace("Z", "+00:00")),
+                "summary_time.end",
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+        granularity = str(summary_payload.get("granularity") or "")
+        scale_rank = _SUMMARY_SCALE_RANK.get(granularity)
+        if scale_rank is None:
+            return False
+        coverage = summary_payload.get("coverage")
+        coverage = coverage if isinstance(coverage, dict) else {}
+        try:
+            source_cap = int(coverage.get("max_source_objects") or self.max_source_objects)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if source_cap < 1:
+            return False
+        raw_refs = summary_payload.get("source_refs")
+        if not isinstance(raw_refs, list) or not raw_refs:
+            return False
+        expected_refs: set[tuple[str, int]] = set()
+        for ref in raw_refs:
+            if not isinstance(ref, dict):
+                return False
+            object_id = ref.get("object_id")
+            revision = ref.get("revision")
+            if (
+                not isinstance(object_id, str)
+                or not object_id.strip()
+                or isinstance(revision, bool)
+                or not isinstance(revision, int)
+                or revision < 1
+            ):
+                return False
+            identity = (object_id, revision)
+            if identity in expected_refs:
+                return False
+            expected_refs.add(identity)
+
+        prepared = self.prepare(
+            dimension=dimension,
+            granularity=granularity,
+            window_start=window_start,
+            window_end=window_end,
+            include_summary_sources=(scale_rank > _SUMMARY_SCALE_RANK["day"]),
+            max_source_objects=source_cap,
+            _validate_nested_summaries=False,
+        )
+        selected_refs = {
+            (source.object_id, source.revision)
+            for source in prepared.sources
+        }
+        if prepared.truncated or not prepared.sources or selected_refs != expected_refs:
+            return False
+
+        next_ancestry = (*ancestry, summary_id)
+        for source in prepared.sources:
+            if source.object_type != ObjectType.SUMMARY.value:
+                continue
+            try:
+                child_payload = self.store.get_payload(
+                    source.object_id,
+                    revision=source.revision,
+                )
+            except StoreError:
+                return False
+            if not self._summary_source_snapshot_is_fresh(
+                child_payload,
+                ancestry=next_ancestry,
+            ):
+                return False
+        return True
+
+    def _curve_point_is_admissible(
+        self,
+        payload: dict[str, Any],
+        *,
+        expected_dimension: str,
+    ) -> bool:
+        """Use the shared provenance gate for every dimension-curve consumer."""
+        return dimension_curve_point_is_admissible(
+            self.store,
+            payload,
+            expected_dimension=expected_dimension,
+            expected_owner_id=self.ai_self_owner_id,
+        )
+
     def _validate_sources(self, prepared: DimensionSummaryInput) -> None:
+        if not prepared.sources:
+            raise ValueError("cannot publish a dimension summary without admitted sources")
         self._check_owner(prepared)
         if prepared.truncated:
             raise ValueError("cannot publish a truncated summary as CURRENT")
@@ -223,10 +536,10 @@ class DimensionSummaryService:
                 source.object_id, revision=source.revision,
                 as_of_world_revision=prepared.source_world_revision,
             )
-            if (raw["subject_id"] not in self.source_subject_ids
+            if (raw["subject_id"] not in self._allowed_source_subjects(prepared.dimension)
                     or raw["revision"] != source.revision
                     or raw["object_type"] != source.object_type):
-                raise ValueError("summary source must be current, typed and within scope")
+                raise ValueError("summary source must be current, typed and within its dimension owner policy")
             if (raw.get("status", "active") in WorldSearchIndex._INACTIVE_CURRENT_STATUSES
                     or raw.get("summary_status", "current") != "current"
                     or raw.get("event_status") in {"rejected", "merged", "split"}
@@ -234,8 +547,17 @@ class DimensionSummaryService:
                 raise ValueError("summary source is not current/admissible")
             if derive_dimension(raw, source.object_type) != prepared.dimension:
                 raise ValueError("summary source belongs to a different dimension")
-            if (self.source_admission is not None
-                    and not self.source_admission(source.object_id, source.object_type, raw)):
+            if (
+                source.object_type == ObjectType.DIMENSION_CURVE_POINT.value
+                and not self._curve_point_is_admissible(
+                    raw,
+                    expected_dimension=prepared.dimension,
+                )
+            ):
+                raise ValueError("dimension curve source lacks valid pinned evidence provenance")
+            if not self._source_is_admitted(
+                source.object_id, source.object_type, raw
+            ):
                 raise ValueError("summary source rejected by source admission policy")
             if source.object_type == "summary":
                 rank = _SUMMARY_SCALE_RANK.get(raw.get("granularity"))
@@ -273,7 +595,9 @@ class DimensionSummaryService:
         window_end: datetime,
         include_summary_sources: bool = False,
         max_source_objects: int | None = None,
+        _validate_nested_summaries: bool = True,
     ) -> DimensionSummaryInput:
+        self._validate_dimension_lifecycle(dimension)
         start = as_utc(window_start, "window_start")
         end = as_utc(window_end, "window_end")
         if end < start:
@@ -291,6 +615,7 @@ class DimensionSummaryService:
             end,
         )
         target_rank = _SUMMARY_SCALE_RANK.get(granularity)
+        allowed_source_subjects = self._allowed_source_subjects(dimension)
 
         # Fetch a bounded superset because same/higher-level Summary objects are
         # intentionally excluded below. Computing truncation before this filter can
@@ -315,6 +640,9 @@ class DimensionSummaryService:
             if hit.object_id == target_summary_id:
                 continue
             payload = self.store.get_payload(hit.object_id, revision=hit.revision)
+            if str(payload.get("subject_id") or "") not in allowed_source_subjects:
+                admission_filtered = True
+                continue
             if hit.object_type == "summary":
                 if not include_summary_sources:
                     continue
@@ -326,13 +654,92 @@ class DimensionSummaryService:
                     target_rank is None
                     or source_rank is None
                     or source_rank >= target_rank
+                    or not summary_window_is_within(
+                        payload,
+                        window_start=start,
+                        window_end=end,
+                    )
                 ):
                     continue
-            if (self.source_admission is not None
-                    and not self.source_admission(hit.object_id, hit.object_type, payload)):
+                if _validate_nested_summaries and not self._summary_source_snapshot_is_fresh(
+                    payload
+                ):
+                    admission_filtered = True
+                    continue
+            if (
+                hit.object_type == ObjectType.DIMENSION_CURVE_POINT.value
+                and not self._curve_point_is_admissible(
+                    payload,
+                    expected_dimension=dimension,
+                )
+            ):
+                admission_filtered = True
+                continue
+            if not self._source_is_admitted(
+                hit.object_id, hit.object_type, payload
+            ):
                 admission_filtered = True
                 continue
             eligible.append((hit, payload))
+
+        # A summary is already a bounded, canonical World object. When building a
+        # higher-scale summary, recover any current lower-scale summaries omitted
+        # by a lagging/rebuilt search projection directly from WorldStore. Raw
+        # Reality selection remains index-based; this is only a completeness repair
+        # for the bottom-up summary ladder and still passes the same admission gate.
+        if include_summary_sources and target_rank is not None:
+            indexed_refs = {
+                (str(hit.object_id), int(hit.revision))
+                for hit, _payload in eligible
+            }
+            for source_subject in self.source_subject_ids:
+                for payload in self.store.iter_latest_payloads(
+                    object_type=ObjectType.SUMMARY,
+                    subject_id=source_subject,
+                ):
+                    summary_id = str(payload.get("object_id") or "")
+                    summary_revision = int(payload.get("revision") or 0)
+                    identity = (summary_id, summary_revision)
+                    if not summary_id or summary_revision < 1 or identity in indexed_refs:
+                        continue
+                    if (
+                        payload.get("subject_id") not in allowed_source_subjects
+                        or payload.get("summary_status") != SummaryStatus.CURRENT
+                        or payload.get("status", "active") != "active"
+                        or derive_dimension(payload, ObjectType.SUMMARY.value) != dimension
+                    ):
+                        continue
+                    source_granularity = str(payload.get("granularity") or "")
+                    source_rank = _SUMMARY_SCALE_RANK.get(source_granularity)
+                    if source_rank is None or source_rank >= target_rank:
+                        continue
+                    if not summary_window_is_within(
+                        payload,
+                        window_start=start,
+                        window_end=end,
+                    ):
+                        continue
+                    if _validate_nested_summaries and not self._summary_source_snapshot_is_fresh(
+                        payload
+                    ):
+                        admission_filtered = True
+                        continue
+                    if not self._source_is_admitted(
+                        summary_id, ObjectType.SUMMARY.value, payload
+                    ):
+                        admission_filtered = True
+                        continue
+                    synthetic_hit = MindSearchHit(
+                        object_id=summary_id,
+                        revision=summary_revision,
+                        object_type=ObjectType.SUMMARY.value,
+                        subject_id=source_subject,
+                        score=0,
+                        dimension=dimension,
+                        excerpt=str(payload.get("content") or "")[:200],
+                    )
+                    eligible.append((synthetic_hit, payload))
+                    indexed_refs.add(identity)
 
         truncated = (saturated or len(eligible) > effective_cap
                      or source_world_revision != self.store.current_world_revision())
@@ -498,6 +905,13 @@ class DimensionSummaryService:
         generated_at: datetime,
     ) -> SummaryCommit:
         expected_world_revision = int(self.store.current_world_revision())
+        # Capture the publication lease before reconciliation. If the Promise
+        # ledger advanced since source preparation, recovery writes its current
+        # Rapport projection and invalidates this lease; if it advances after the
+        # guard, the concurrent write invalidates the same CAS.
+        if self.source_snapshot_guard is not None:
+            self.source_snapshot_guard()
+        self._validate_dimension_lifecycle(prepared.dimension)
         self._validate_sources(prepared)
         text = content.strip()
         if not text:
@@ -565,6 +979,12 @@ class DimensionSummaryService:
             metadata={
                 "dimension": prepared.dimension,
                 "summary_kind": "single_dimension_temporal",
+                **(
+                    {"ai_self_owner_id": self.ai_self_owner_id}
+                    if self.subject_id == AI_SELF_SUBJECT_ID
+                    or prepared.dimension in AI_SELF_OWNER_SCOPED_DIMENSIONS
+                    else {}
+                ),
             },
         )
 

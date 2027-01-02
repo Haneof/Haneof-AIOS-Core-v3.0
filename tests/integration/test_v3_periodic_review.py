@@ -7,6 +7,7 @@ from aios_core.ai_world import (
     AIWorldCognitionService,
     AIWorldDomain,
 )
+from aios_core.cleaning import GarbageReviewService
 
 from aios_core.contracts.enums import ActionStatus, ObjectType, SourceClass, WakeState
 from aios_core.contracts.models import Action, Observation, Outcome, Wake
@@ -929,3 +930,97 @@ def test_cg001_resumed_periodic_review_uses_original_start_as_read_cut(tmp_path)
     assert datetime.fromisoformat(
         str(written_payload["learned_at"]).replace("Z", "+00:00")
     ) == t1
+
+def test_periodic_review_rechecks_garbage_admission_before_anchor_read_and_resume(tmp_path):
+    db = tmp_path / "periodic-review-source-admission.db"
+    store = SQLiteWorldStore(db)
+    index = WorldSearchIndex(db, store=store)
+    index.rebuild()
+    observation = Observation(
+        object_id="obs_periodic_review_later_confirmed_garbage",
+        subject_id="user_1",
+        occurred=TemporalExtent.point(NOW - timedelta(minutes=10)),
+        learned_at=NOW - timedelta(minutes=10),
+        recorded_at=NOW - timedelta(minutes=10),
+        created_by="test:periodic-review-source-admission",
+        source_kind="conversation",
+        modality="text",
+        value="Synthetic one-off advertising feedback that must not influence review.",
+        metadata={"dimension": "dim:test_periodic_review", "role": "user"},
+    )
+    store.commit(
+        [observation],
+        OperationRequest(
+            operation_name="test.seed.periodic_review_source_admission",
+            expected_world_revision=int(store.current_world_revision()),
+            reason="seed one synthetic periodic review anchor",
+            idempotency_key="test:seed_periodic_review_source_admission",
+            source_class=SourceClass.USER,
+        ),
+    )
+    index.catch_up()
+    source_ref = ObjectRef(object_id=observation.object_id, revision=1)
+    periodic = PeriodicReviewService(store=store, index=index, subject_id="user_1")
+    request = periodic.prepare_due_review(now=NOW)
+    assert request is not None
+    assert [item.object_ref for item in request.anchors] == [source_ref]
+
+    runtime = FusedTurnRuntime(
+        store=store,
+        index=index,
+        model_handler=lambda _snapshot: ModelDirective(response="unused"),
+    )
+    runtime._active_review_request = request
+    runtime._active_turn_time = NOW + timedelta(minutes=1)
+    before_review = runtime._read_periodic_review_anchors(offset=0, limit=20)
+    assert [item["object_ref"] for item in before_review] == [
+        {"object_id": observation.object_id, "revision": 1}
+    ]
+
+    claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_1",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="A synthetic claim used only to establish the garbage audit chain.",
+            evidence_refs=(source_ref,),
+            confidence=0.9,
+            dimension="dim:test_periodic_review",
+        ),
+        learned_at=NOW + timedelta(minutes=2),
+    )
+    review = GarbageReviewService(store=store,index=index,subject_id="user_1")
+    candidate = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=claim.claim_id,revision=1),
+        record_refs=(source_ref,),
+        candidate_reason="synthetic one-off advertisement has no durable review value",
+        submitted_at=NOW + timedelta(minutes=3),
+    )
+    confirmation = review.review_candidate(
+        candidate_ref=candidate,
+        decision="confirm",
+        reason="independent second pass confirms the source is transient garbage",
+        reviewed_at=NOW + timedelta(minutes=4),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmation.review_state.value == "confirmed"
+
+    # A review may have been scheduled earlier or resumed after a crash. The
+    # model-facing capability rechecks current admission, not the original write cut.
+    runtime._active_turn_time = NOW + timedelta(minutes=5)
+    assert runtime._read_periodic_review_anchors(offset=0,limit=20) == []
+    runtime._active_review_request = None
+    runtime._active_turn_time = None
+
+    # Recovery must not reconstruct a non-empty request from the stale pinned Wake.
+    recovered = periodic.prepare_due_review(now=NOW + timedelta(minutes=6))
+    assert recovered is None
+    latest_wake = store.get_payload(request.wake_ref.object_id)
+    assert latest_wake["wake_state"] == WakeState.SUPPRESSED.value
+    assert latest_wake["metadata"]["source_admission_suppressed_at"]
+    assert any(
+        "source_not_admitted" in reason
+        for reason in latest_wake["metadata"]["source_admission_suppress_reasons"]
+    )
+

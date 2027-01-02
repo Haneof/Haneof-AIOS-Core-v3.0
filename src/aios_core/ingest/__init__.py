@@ -16,6 +16,7 @@ from .reality import (
     NumericSample,
     RealityIngestService,
     RealityRecord,
+    SourceIdentityConflict,
     SourceAdapterSpec,
 )
 from .multimodal_edge import (
@@ -49,6 +50,7 @@ __all__ = [
     "RawByteSink",
     "RealityIngestService",
     "RealityRecord",
+    "SourceIdentityConflict",
     "SourceAdapterSpec",
     "VoiceprintLSHIndex",
     "VoiceprintLifecycleManager",

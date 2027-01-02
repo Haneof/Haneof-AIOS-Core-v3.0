@@ -378,7 +378,18 @@ def test_summary_scheduler_drains_missed_windows_and_reopens_late_data(tmp_path)
         scales=(SummaryScale.DAY,),
         dimensions=(INTERACTION_DIMENSION,),
     )
-    assert any(item.revision == 2 for item in third.commits)
+    reopened = [
+        item for item in third.commits
+        if item.object_id in {prior.object_id for prior in first.commits}
+    ]
+    assert len(reopened) == 1
+    # The old CURRENT revision is first marked STALE (revision 2), then replaced
+    # by the new complete CURRENT source set (revision 3).
+    assert reopened[0].revision == 3
+    stale = store.get_payload(reopened[0].object_id, revision=2)
+    latest = store.get_payload(reopened[0].object_id)
+    assert stale["summary_status"] == "stale"
+    assert latest["summary_status"] == "current"
 
 
 def test_summary_source_cap_fails_closed_instead_of_publishing_partial_current(tmp_path):

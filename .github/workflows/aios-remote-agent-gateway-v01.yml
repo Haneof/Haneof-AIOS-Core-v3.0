@@ -28,8 +28,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: aios-agent-gateway-v01-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 
 jobs:
   public-readonly-checks:

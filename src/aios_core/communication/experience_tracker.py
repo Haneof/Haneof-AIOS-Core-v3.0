@@ -109,19 +109,9 @@ class ExperienceTracker:
         return self.service.record(req, recorded_at=rec)
 
     def _load_experiences(self, scenario: str | None = None) -> list[CommunicationExperience]:
-        payloads = self.store.list_payloads(
-            object_type=ObjectType.COMMUNICATION_EXPERIENCE,
-            subject_id=self.subject_id,
-        )
-        items: list[CommunicationExperience] = []
-        for p in payloads:
-            if p.get("deleted_at") is not None:
-                continue
-            exp = CommunicationExperience.model_validate(p)
-            if scenario is not None and exp.scenario != scenario.strip():
-                continue
-            items.append(exp)
-        return items
+        # Style recommendations and avoidance lists are live model context. They
+        # must never bypass the durable provenance/garbage gate used by World reads.
+        return list(self.service.current(scenario=scenario, limit=None))
 
     def get_style_stats(self, scenario: str | None = None) -> list[StyleScore]:
         """Aggregate statistical performance for each style/tone combination."""

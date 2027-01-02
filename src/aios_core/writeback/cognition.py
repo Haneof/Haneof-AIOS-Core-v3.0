@@ -14,8 +14,22 @@ from typing import Any, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aios_core.contracts.enums import ClaimType, ErrorCode, KnowledgeState, ObjectType, SourceClass
-from aios_core.contracts.models import Claim, Dependency, EvidenceCoverage, EvidenceSet
+from aios_core.cleaning.admission import GarbageSourceAdmission
+from aios_core.contracts.enums import (
+    ClaimType,
+    DimensionLifecycle,
+    ErrorCode,
+    KnowledgeState,
+    ObjectType,
+    SourceClass,
+)
+from aios_core.contracts.models import (
+    Claim,
+    Dependency,
+    DimensionDefinition,
+    EvidenceCoverage,
+    EvidenceSet,
+)
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import KnowledgeWindow, TemporalExtent, as_utc
@@ -100,6 +114,53 @@ class CognitionWritebackService:
             subject_id=self.subject_id,
             allowed_subject_ids=tuple(self.evidence_subject_ids),
         )
+        # The same durable admission rule used by chat recall is mandatory
+        # before new cognition is written. Historical replay may choose an old
+        # learned_at, but it must never resurrect a source already excluded by
+        # a later, confirmed garbage review in the current World.
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.evidence_subject_ids,
+            summary_subject_ids=self.evidence_subject_ids,
+        )
+
+    def _validate_registered_dimension_lifecycle(self, dimension: str) -> None:
+        """Prevent cognition from writing into an unready or retired dynamic axis.
+
+        Base/source dimensions are intentionally not forced through the dynamic
+        registry. When a DimensionDefinition exists for this owner and exact key,
+        only operational trial/active states accept new Claim writeback. Candidate
+        proposals, unresolved lifecycle transitions, dormant axes, and terminal
+        histories remain read-only until the AI advances/reactivates the definition.
+        """
+        matches: list[DimensionDefinition] = []
+        for payload in self.store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION,
+            subject_id=self.subject_id,
+        ):
+            metadata = payload.get("metadata")
+            if not isinstance(metadata, dict) or metadata.get("dimension_key") != dimension:
+                continue
+            matches.append(DimensionDefinition.model_validate(payload))
+
+        if len(matches) > 1:
+            raise ValueError(
+                f"registered dimension key is ambiguous for Claim writeback: {dimension}"
+            )
+        if not matches:
+            return
+
+        lifecycle = matches[0].lifecycle
+        writable = {
+            DimensionLifecycle.TRIAL,
+            DimensionLifecycle.ACTIVE,
+            DimensionLifecycle.LOW_ACTIVITY,
+        }
+        if lifecycle not in writable:
+            raise ValueError(
+                "Claim writeback requires a registered dimension in trial/active/"
+                f"low_activity lifecycle: {dimension} is {lifecycle.value}"
+            )
 
     def _existing_revision(self, object_id: str) -> int | None:
         """Return the current durable revision for an object id, or None if absent."""
@@ -170,7 +231,11 @@ class CognitionWritebackService:
         # keep reporting the precise isolation violation rather than a generic
         # closure failure.
         for ref in pinned:
-            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            payload = self.store.get_payload(
+                ref.object_id,
+                revision=ref.revision,
+                knowledge_cutoff=learned,
+            )
             evidence_subject = str(payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
                 raise ValueError(
@@ -185,7 +250,11 @@ class CognitionWritebackService:
             )
         )
         for ref in counter_pinned:
-            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            payload = self.store.get_payload(
+                ref.object_id,
+                revision=ref.revision,
+                knowledge_cutoff=learned,
+            )
             evidence_subject = str(payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
                 raise ValueError(
@@ -193,15 +262,48 @@ class CognitionWritebackService:
                     f"{ref.object_id}@{ref.revision} belongs to {evidence_subject!r}"
                 )
 
-        self.evidence_policy.validate(
+        support_lineage = self.evidence_policy.validate(
             pinned,
             operation="cognition_writeback.commit_claim",
+            knowledge_cutoff=learned,
         )
+        counter_lineage = None
         if counter_pinned:
-            self.evidence_policy.validate(
+            counter_lineage = self.evidence_policy.validate(
                 counter_pinned,
                 operation="cognition_writeback.commit_claim:counter_evidence",
+                knowledge_cutoff=learned,
             )
+
+        # EvidencePolicy proves structural grounding; it does not decide whether
+        # an exact positive support revision was later confirmed as garbage.
+        # Recheck support roots and support leaves against the durable audit chain.
+        # Counter evidence remains a separately labeled negative/audit channel.
+        admission_refs = {
+            (ref.object_id, int(ref.revision)): ref
+            for ref in (
+                *pinned,
+                *support_lineage.leaf_refs,
+            )
+            if ref.revision is not None
+        }
+        for object_id, revision in sorted(admission_refs):
+            payload = self.store.get_payload(
+                object_id,
+                revision=revision,
+                knowledge_cutoff=learned,
+            )
+            object_type = str(payload.get("object_type") or "")
+            if not self.source_admission.is_admitted(
+                object_id,
+                object_type,
+                payload,
+                knowledge_cutoff=learned,
+            ):
+                raise ValueError(
+                    "cognition writeback evidence rejected by source admission policy: "
+                    f"{object_id}@{revision}"
+                )
 
         evidence_key = tuple((ref.object_id, ref.revision) for ref in pinned)
         evidence_set_id = _stable_id(
@@ -269,6 +371,9 @@ class CognitionWritebackService:
                 reused_existing=True,
             )
 
+        # Exact committed retries remain readable even if the dimension lifecycle
+        # advanced later. Only a genuinely new Claim is gated by the current state.
+        self._validate_registered_dimension_lifecycle(request.dimension)
         current_world_revision = int(self.store.current_world_revision())
         evidence_set = EvidenceSet(
             object_id=evidence_set_id,

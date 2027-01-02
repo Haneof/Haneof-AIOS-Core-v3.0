@@ -12,13 +12,15 @@ from typing import Any, Mapping, Sequence
 
 from pydantic import ValidationError
 
+from aios_core.cleaning.admission import GarbageSourceAdmission
 from aios_core.contracts.enums import (
     AttentionClass,
+    DimensionLifecycle,
     ObjectType,
     SummaryStatus,
     WakeSource,
 )
-from aios_core.contracts.models import Summary
+from aios_core.contracts.models import DimensionDefinition, Summary
 from aios_core.contracts.refs import ObjectRef
 from aios_core.policy.evidence import (
     CognitionEvidencePolicy,
@@ -81,6 +83,14 @@ class CognitiveDerivationScheduler:
             if str(item).strip()
         )
         self.allowed_subject_ids = frozenset(allowed_subjects)
+        # C14 must not schedule cognition from a Summary that chat retrieval would
+        # exclude after durable garbage confirmation. Keep the exact same
+        # World-backed admission contract at the scheduler and dispatch boundary.
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.allowed_subject_ids,
+            summary_subject_ids=self.allowed_subject_ids,
+        )
         self.wake_bus = wake_bus or WakeBus(
             store=store,
             index=index,
@@ -157,6 +167,36 @@ class CognitiveDerivationScheduler:
         dimension = summary.metadata.get("dimension") or summary.coverage.get("dimension")
         if not isinstance(dimension, str) or not dimension.strip():
             return None, "summary_dimension_missing"
+
+        if not self.source_admission.is_admitted(
+            summary_ref.object_id,
+            ObjectType.SUMMARY.value,
+            payload,
+        ):
+            return None, "summary_source_not_admitted"
+
+        # Legacy/source dimensions remain eligible without a dynamic definition.
+        # Once an owner registers a dynamic axis, only operational lifecycle states
+        # may schedule new cognitive derivation. Historical Summary objects remain
+        # readable; this gate only controls new Resident-AI Wake creation.
+        definitions: list[DimensionDefinition] = []
+        for raw_definition in self.store.list_payloads(
+            object_type=ObjectType.DIMENSION_DEFINITION,
+            subject_id=self.subject_id,
+        ):
+            metadata = raw_definition.get("metadata")
+            if not isinstance(metadata, Mapping):
+                continue
+            if metadata.get("dimension_key") == dimension:
+                definitions.append(DimensionDefinition.model_validate(raw_definition))
+        if len(definitions) > 1:
+            return None, "summary_dimension_definition_ambiguous"
+        if definitions and definitions[0].lifecycle not in {
+            DimensionLifecycle.TRIAL,
+            DimensionLifecycle.ACTIVE,
+            DimensionLifecycle.LOW_ACTIVITY,
+        }:
+            return None, "summary_dimension_not_operational"
         return summary, "eligible_state"
 
     def ensure(

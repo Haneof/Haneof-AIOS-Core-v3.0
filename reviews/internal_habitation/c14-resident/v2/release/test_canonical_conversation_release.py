@@ -462,7 +462,6 @@ class CanonicalConversationReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(ack.stdout)["next_sequence"], 27)
 
         store = SQLiteWorldStore(self.world_db)
-        before_runtime_revision = store.current_world_revision()
         index = WorldSearchIndex(self.world_db, store=store)
         index.rebuild()
 
@@ -474,6 +473,8 @@ class CanonicalConversationReleaseTests(unittest.TestCase):
                 response="mechanical transport response"
             ),
         )
+        # Runtime construction may bootstrap built-in AI-Self dimensions.
+        before_turn_revision = store.current_world_revision()
         captured_user_commits = []
         real_commit_user_input = runtime.ingestor.commit_user_input
 
@@ -507,9 +508,9 @@ class CanonicalConversationReleaseTests(unittest.TestCase):
         )
         self.assertEqual(
             result.conversation_commit.assistant_world_revision,
-            before_runtime_revision + 1,
+            before_turn_revision + 1,
         )
-        self.assertEqual(store.current_world_revision(), before_runtime_revision + 1)
+        self.assertEqual(store.current_world_revision(), before_turn_revision + 2)
 
         observations = store.list_payloads(
             object_type=ObjectType.OBSERVATION,

@@ -1,0 +1,15 @@
+# PM-M4-HISTORICAL-REPLAY-CHANGED-TIMESTAMP-CONFLICT-001
+
+- Date: 2026-12-30
+- Workstream: M4 — exact historical Dimension lifecycle operation replay
+- Status: REGISTERED / synthetic test-only idempotency identity regression
+- Related PR: #463
+- Constitutional basis: a lifecycle transition is a durable, revisioned operation. Exact replay must return the original receipt without reapplying effects; a request that changes any identity-bearing input must fail closed and must not mutate World state.
+- Observed coverage gap: `tests/integration/test_v3_dimension_lifecycle_exact_replay_after_advancement.py` creates Candidate → Trial → Active, reopens SQLite, exact-replays the first historical transition, and rejects a changed reason. The task's identity contract includes `changed_at`, but no adjacent regression directly proves that changing only the timestamp on the same historical request yields an idempotency conflict after later advancement and restart.
+- Required regression: create synthetic Candidate@1; commit Candidate → Trial@2 with request R1 and fixed UTC changed_at; commit Trial → Active@3 with request R2; reconstruct Store/Index/Registry. Replay R1 with exactly the same pinned refs and request but a changed `changed_at` and require `ErrorCode.IDEMPOTENCY_CONFLICT`. Assert World revision, current lifecycle/revision, Definition history, object counts, EvidenceSet IDs and Dependency IDs are unchanged. Then replay original R1 byte-for-byte and require its original receipt with no write; replay R2 and require its original receipt with no write.
+- Fixture policy: synthetic owner, dimension key, Observation IDs/values, reasons and UTC timestamps only; temporary SQLite and local Index rebuild. No real user data, credentials, provider/model/network calls or paid services.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_lifecycle_timestamp_identity_after_advancement.py`; new `.github/workflows/p11-m4-dimension-lifecycle-timestamp-identity-after-advancement.yml`. No production edits and no modifications to existing tests/workflows.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test and workflow; Python 3.12; runs only the standalone pytest file. Exact-head terminal SUCCESS is required; queued, skipped, in_progress, cancelled, absent or failure remains NOT VERIFIED.
+- Semantic exclusions: no Merge/Split Dependency graph semantics, Promise lineage, EventAnchor participant semantics, historical cognition cutoff, production lifecycle meaning changes, M5 publication lease policy, runner allocation or governance-drift changes.
+- Guardrails: no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, baseline or `pinned_sha` edits, `secret_allowlist` edits, credentials, secrets or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-HISTORICAL-REPLAY-CHANGED-TIMESTAMP-CONFLICT-001`.

@@ -1,0 +1,41 @@
+# PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001 — ActiveRollingWindow staging owner isolation
+
+- Date: 2027-01-01
+- Workstream: local ActiveRollingWindow overflow staging / per-account isolation
+- Status: REGISTERED / IMPLEMENTED IN THIS BATCH / TEST NOT YET EXECUTED / CI NOT YET VERIFIED.
+- User ruling: each device is local and independent; every account on one device is fully isolated. No cross-account or cross-device sharing of experience or calibration.
+- Verified defect at pre-change #463 head `5ce7de307304684b75b5eccfbbff203ac6efec3b`: the legacy staging table primary key was `(session_id, turn_index)`; restore, conflict handling and acknowledgement filtered only by session. `FusedTurnRuntime` constructed the window without `subject_id`, although the runtime itself has a fixed subject.
+- Exact scope:
+  - `governance/baseline.json`
+  - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`
+  - `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-01_PM-ACTIVE_WINDOW_STAGING_OWNER_ISOLATION_001.md`
+  - `src/aios_core/context/active_window.py`
+  - `src/aios_core/runtime/turn_runtime.py`
+  - `tests/context/test_active_window.py`
+  - `.github/workflows/p14-long-context.yml`
+- Implementation contract:
+  - Require an explicit `subject_id` whenever an ActiveRollingWindow is backed by a store.
+  - New staging primary key is `(subject_id, session_id, turn_index)`; restore, upsert and ack all carry the same owner/session/turn key.
+  - The fixed runtime subject is passed into ActiveRollingWindow at construction.
+  - Upgrade the ownerless table transactionally. A legacy row is migrated only when both pinned refs resolve to exact Observation revisions with the same nonblank owner, matching role/session/turn metadata, and values equal to the staged text. The text equality guard detects the old upsert defect that changed text without changing refs.
+  - Unresolved, missing, mismatched, malformed, or incomplete legacy rows remain in `active_window_overflow_staging_legacy_pre_owner_v1`; they are never restored to any account. No account is inferred.
+  - Synthetic tests cover shared World SQLite + same session/turn + distinct accounts (read, overwrite, ack isolation), same-owner restart, same-owner distinct sessions, valid legacy migration, mixed-owner legacy refs, overwritten-text legacy collision, and missing assistant ref quarantine.
+- Overlap / HOLD reconciliation:
+- C14 guard 与 C14 dimension：不改 C14 fixture/guard、dimension contract、相关 source-admission 或 C14 语义。
+- M5 两项 HOLD：不改 Summary scheduler、publication/lease、provenance、multi-dimension Summary、backlog 或恢复代码。
+- direct-inspect：`turn_runtime.py` 仅在 ActiveRollingWindow 构造处注入 `self.subject_id`；不改 `_inspect_world_object`、inspect 授权/过滤或 direct-inspect 语义。
+- 旧 sibling repair：不改 sibling repair 文件、测试或 provenance。
+- M6 tuple：不改 tuple 结构、key、历史 tuple append 或 recall。
+- 旧 M7 两个 cross-user append：不执行、不改写、不复用；本任务是独立的本地 staging owner key。
+- 内置 Candidate 迁移政策：不改 DimensionLifecycle / Candidate→Active 行为。
+- M6 CurvePoint recall：不改 CurvePoint、dimension curve 或相关 recall/filter。
+- P14 阶段/会话 Summary lifecycle：不改 Continuity/Summary lifecycle、stage/session 状态转换。
+- P14 时间区间三项：不改时间范围解析、cutoff、历史窗口或时间语义。
+- P14 token-pressure 两项：不改 `continuity.py`、`tokenization.py`、ContextController 或 provider token 预算。
+- ActiveWindow token estimation 三项语义搁置：与本任务同属 `active_window.py`，但仅变更 owner 字段/SQL/迁移；`_estimate_tokens`、1500 token budget、6-turn bound、eviction 顺序及单轮超预算保留行为不变。
+- Share package 与旧 shared append：永不执行；本批只新增 staging-owner 专项记录，不载入任何 share payload。
+- Explicit non-scope: no token-estimator/budget/eviction changes; no P14 Summary/time/token-pressure semantic changes; no source-admission expansion; no Candidate policy changes; no share package or old shared append.
+- Baseline append expectation: `task_id` 90→91, `notes` 64→65, `task_scopes` 48→49. Preserve `pinned_sha`, `allowed_paths`, `protected_paths`, `secret_allowlist` and all prior entries.
+- Required commit trailer: `Authorized-Task: PM-ACTIVE-WINDOW-STAGING-OWNER-ISOLATION-001`.
+- Acceptance: named tests must execute in the P14 long-context workflow on the final exact head and reach terminal SUCCESS; then independently verify same-owner restore and cross-account read/write/ack isolation. Until both evidence sources are terminal and independently checked: NOT VERIFIED.
+- Guardrails: #463 stays Open·Draft·unmerged; no base/main write, merge, force push, PR body/metadata update, public comment, reviewer request, credentials, personal data, paid service or existing baseline-row mutation.

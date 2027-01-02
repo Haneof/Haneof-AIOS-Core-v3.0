@@ -1,0 +1,35 @@
+name: p11-m5-reactivated-dimension-summary-maintenance-gate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_REACTIVATED_DIMENSION_SUMMARY_MAINTENANCE_GATE_001.md"
+      - "tests/integration/test_v3_reactivated_dimension_summary_maintenance_gate.py"
+      - ".github/workflows/p11-m5-reactivated-dimension-summary-maintenance-gate.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_REACTIVATED_DIMENSION_SUMMARY_MAINTENANCE_GATE_001.md"
+      - "tests/integration/test_v3_reactivated_dimension_summary_maintenance_gate.py"
+      - ".github/workflows/p11-m5-reactivated-dimension-summary-maintenance-gate.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reactivated-dimension-summary-maintenance-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify Summary pause and restart across Dimension lifecycle
+        run: pytest -q tests/integration/test_v3_reactivated_dimension_summary_maintenance_gate.py

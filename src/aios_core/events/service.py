@@ -14,7 +14,7 @@ from typing import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aios_core.contracts.enums import EventStatus, SourceClass
+from aios_core.contracts.enums import EventStatus, ObjectType, SourceClass
 from aios_core.contracts.models import Dependency, EventAnchor, EvidenceCoverage, EvidenceSet
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef, SourceRef
@@ -167,6 +167,16 @@ class EventDimensionService:
                 raise ValueError(
                     "event reference crosses the runtime subject scope: "
                     f"{ref.object_id}@{ref.revision} belongs to {ref_subject!r}"
+                )
+
+    def _validate_related_event_refs(self, refs: Sequence[ObjectRef]) -> None:
+        """Require MERGED/SPLIT lineage targets to be exact EventAnchor revisions."""
+        for ref in refs:
+            payload = self.store.get_payload(ref.object_id, revision=ref.revision)
+            if str(payload.get("object_type") or "") != ObjectType.EVENT.value:
+                raise ValueError(
+                    "related event reference must target an EventAnchor: "
+                    f"{ref.object_id}@{ref.revision}"
                 )
 
     def _evidence(
@@ -370,6 +380,7 @@ class EventDimensionService:
                 f"{current.event_status.value}->{request.new_status.value}"
             )
         self._validate_refs((*request.evidence_refs, *request.related_event_refs))
+        self._validate_related_event_refs(request.related_event_refs)
         new_revision = current.revision + 1
         dimension = str(current.metadata.get("dimension") or EVENT_DIMENSION)
         evidence = self._evidence(

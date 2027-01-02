@@ -1,0 +1,37 @@
+name: p11-m3-m5-withdrawn-source-summary-invalidation-recovery
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_M5_WITHDRAWN_SOURCE_SUMMARY_INVALIDATION_RECOVERY_001.md"
+      - "tests/integration/test_v3_withdrawn_source_stales_and_recovers_summary.py"
+      - "src/aios_core/revision/propagation.py"
+      - ".github/workflows/p11-m3-m5-withdrawn-source-summary-invalidation-recovery.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_M5_WITHDRAWN_SOURCE_SUMMARY_INVALIDATION_RECOVERY_001.md"
+      - "tests/integration/test_v3_withdrawn_source_stales_and_recovers_summary.py"
+      - "src/aios_core/revision/propagation.py"
+      - ".github/workflows/p11-m3-m5-withdrawn-source-summary-invalidation-recovery.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  withdrawn-source-summary-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify withdrawn-source Summary invalidation and recovery
+        run: pytest -q tests/integration/test_v3_withdrawn_source_stales_and_recovers_summary.py

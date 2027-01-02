@@ -1,0 +1,16 @@
+# PM-M2-IMU-FRACTIONAL-TIMESTAMP-COLLISION-GUARD-001
+
+- Date: 2026-12-30
+- Workstream: M2 input validation + M1 wearable IMU source-ingest contract
+- Status: REGISTERED / minimal production guard + standalone synthetic regression
+- Related PR: #463
+- Constitutional basis: Data Acquisition requires deterministic, ordered source timestamps and mechanically valid source records before durable ingestion; Data Cleaning requires malformed source batches to be rejected before compression or World publication.
+- Observed gap: `WearableSensorPipeline.ingest_imu_stream` accepts integer or float relative offsets in microseconds. It checks the raw float offsets are strictly increasing, then converts each offset using `int(offset)`. Distinct offsets such as 10.1µs and 10.2µs both truncate to 10µs, so an apparently ordered batch can reach the compressor with duplicate datetime timestamps. Existing tests cover raw ordering and non-finite offsets but do not cover collisions introduced by conversion to datetime's microsecond precision.
+- Required behavior: convert relative offsets using Python `timedelta` microsecond precision (nearest microsecond) and enforce strict ordering on the normalized datetimes, not only on the pre-conversion float values. Reject any batch whose distinct raw offsets collapse to the same or earlier normalized timestamp. Rejection must happen before the compressor is called and before any World write. Preserve integer-offset behavior.
+- Required regression: create standalone `tests/ingest/test_imu_fractional_timestamp_precision.py`. (1) A valid fractional pair that rounds to distinct representable microseconds must arrive at the compressor as strictly increasing datetimes with the expected microsecond offsets. (2) A strictly increasing fractional pair that rounds to the same microsecond must raise a clear ValueError before compressor invocation, leave the World revision unchanged, and create no Observation.
+- Fixture policy: fixed synthetic timestamps, numeric offsets and values, local temporary SQLite only; no hardware, provider/network/model calls, credentials, real user data or paid services.
+- Minimal implementation: limit changes to numeric-offset normalization/order validation in `src/aios_core/ingest/sensor_pipeline.py`. No compressor algorithm, PPG behavior, timestamp units, schema, or source identity semantics changes.
+- Exact scope: this append-only task record, the one production file above, the new standalone test file, and a new dedicated workflow `.github/workflows/p11-m2-imu-fractional-timestamp-precision.yml`. Do not edit existing workflows, existing test files, task-board root, baseline or unrelated modules.
+- CI contract: the dedicated workflow triggers on pull_request and push changes to this task record, production file, standalone test file or workflow, and runs only the standalone test file. Acceptance requires its exact-head job to execute and report SUCCESS; queued/skipped/in-progress/absent remains NOT VERIFIED.
+- Guardrails: do not edit `governance/baseline.json`, existing baseline rows, `pinned_sha`, or `secret_allowlist`; no main/base writes, force push, PR metadata/body changes, comments, reviewers, merge, credentials or paid services.
+- Required trailer: `Authorized-Task: PM-M2-IMU-FRACTIONAL-TIMESTAMP-COLLISION-GUARD-001` on each implementation/test/workflow commit.

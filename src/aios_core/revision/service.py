@@ -20,6 +20,7 @@ from aios_core.contracts.enums import (
     KnowledgeState,
     ObjectType,
     SourceClass,
+    ErrorCode,
 )
 from aios_core.contracts.models import Claim, Dependency, EvidenceCoverage, EvidenceSet
 from aios_core.contracts.operations import OperationRequest
@@ -131,6 +132,15 @@ class CognitionRevisionService:
             subject_id=self.subject_id,
             allowed_subject_ids=tuple(self.evidence_subject_ids),
         )
+        # Lazy import avoids a package-init cycle: aios_core.cleaning imports
+        # its review pipeline, which itself imports this revision service.
+        from aios_core.cleaning.admission import GarbageSourceAdmission
+
+        self.source_admission = GarbageSourceAdmission(
+            store=store,
+            subject_ids=self.evidence_subject_ids,
+            summary_subject_ids=self.evidence_subject_ids,
+        )
 
     def apply(
         self,
@@ -141,9 +151,12 @@ class CognitionRevisionService:
         changed = as_utc(changed_at, "changed_at")
         current_world_revision = int(self.store.current_world_revision())
         target = request.target_ref
+        # A revision decision cannot target a Claim that was not yet known
+        # at that decision's historical knowledge cutoff.
         old_payload = self.store.get_payload(
             target.object_id,
             revision=target.revision,
+            knowledge_cutoff=changed,
         )
         if old_payload.get("object_type") != ObjectType.CLAIM.value:
             raise ValueError("target_ref must point to a Claim")
@@ -197,7 +210,9 @@ class CognitionRevisionService:
                     continue
                 try:
                     raw = self.store.get_payload(str(object_id), revision=int(revision))
-                except StoreError:
+                except StoreError as exc:
+                    if exc.code is not ErrorCode.NOT_FOUND:
+                        raise
                     continue
                 markers = list((raw.get("metadata") or {}).get("stale_due_to_refs") or [])
                 if marker in markers:
@@ -249,6 +264,7 @@ class CognitionRevisionService:
             evidence_payload = self.store.get_payload(
                 ref.object_id,
                 revision=ref.revision,
+                knowledge_cutoff=changed,
             )
             evidence_subject = str(evidence_payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
@@ -261,6 +277,7 @@ class CognitionRevisionService:
             evidence_payload = self.store.get_payload(
                 ref.object_id,
                 revision=ref.revision,
+                knowledge_cutoff=changed,
             )
             evidence_subject = str(evidence_payload.get("subject_id") or "")
             if evidence_subject not in self.evidence_subject_ids:
@@ -272,12 +289,37 @@ class CognitionRevisionService:
         self.evidence_policy.validate(
             request.evidence_refs,
             operation=f"cognition_revision.{request.mode}",
+            knowledge_cutoff=changed,
         )
         if request.counter_evidence_refs:
             self.evidence_policy.validate(
                 request.counter_evidence_refs,
                 operation=f"cognition_revision.{request.mode}:counter_evidence",
+                knowledge_cutoff=changed,
             )
+
+        # Only revise.evidence_refs become positive support for the new Claim.
+        # counter_evidence_refs remain a separately labeled negative channel.
+        # For retract, evidence_refs themselves become counter evidence, including
+        # confirmed garbage records used by GarbageReviewService; gating those
+        # would make the garbage-retraction operation self-blocking.
+        if request.mode == "revise":
+            for ref in request.evidence_refs:
+                payload = self.store.get_payload(
+                    ref.object_id,
+                    revision=ref.revision,
+                    knowledge_cutoff=changed,
+                )
+                if not self.source_admission.is_admitted(
+                    ref.object_id,
+                    str(payload.get("object_type") or ""),
+                    payload,
+                    knowledge_cutoff=changed,
+                ):
+                    raise ValueError(
+                        "revision positive evidence rejected by source admission policy: "
+                        f"{ref.object_id}@{ref.revision}"
+                    )
 
         evidence_set_id = _stable_id(
             "evs_revision",
@@ -309,6 +351,11 @@ class CognitionRevisionService:
             ),
             metadata={
                 "dimension": old_claim.metadata.get("dimension"),
+                **{
+                    key: old_claim.metadata[key]
+                    for key in ("ai_world", "ai_domain")
+                    if key in old_claim.metadata
+                },
                 "revision_mode": request.mode,
                 "target_ref": {
                     "object_id": target.object_id,
@@ -351,6 +398,11 @@ class CognitionRevisionService:
                 ),
                 metadata={
                     "dimension": old_claim.metadata.get("dimension"),
+                    **{
+                        key: old_claim.metadata[key]
+                        for key in ("ai_world", "ai_domain")
+                        if key in old_claim.metadata
+                    },
                     "revision_mode": request.mode,
                     "target_ref": {
                         "object_id": target.object_id,

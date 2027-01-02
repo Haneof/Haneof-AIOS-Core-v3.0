@@ -1,0 +1,35 @@
+name: p11-m5-upper-scale-summary-dependency-window-closure
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_UPPER_SCALE_SUMMARY_DEPENDENCY_WINDOW_CLOSURE_001.md"
+      - "tests/integration/test_v3_summary_upper_scale_dependency_window_closure.py"
+      - ".github/workflows/p11-m5-upper-scale-summary-dependency-window-closure.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M5_UPPER_SCALE_SUMMARY_DEPENDENCY_WINDOW_CLOSURE_001.md"
+      - "tests/integration/test_v3_summary_upper_scale_dependency_window_closure.py"
+      - ".github/workflows/p11-m5-upper-scale-summary-dependency-window-closure.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upper-scale-summary-dependency-window-closure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify upper-scale Summary dependency and window closure after restarts
+        run: pytest -q tests/integration/test_v3_summary_upper_scale_dependency_window_closure.py

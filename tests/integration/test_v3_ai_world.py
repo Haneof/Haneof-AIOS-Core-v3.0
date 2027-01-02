@@ -16,6 +16,7 @@ from aios_core.contracts.refs import ObjectRef
 from aios_core.contracts.time import TemporalExtent
 from aios_core.query.search import WorldSearchIndex
 from aios_core.storage.sqlite_store import SQLiteWorldStore
+from aios_core.cleaning import GarbageReviewService
 from aios_core.writeback.cognition import ClaimWriteRequest, CognitionWritebackService
 
 
@@ -143,6 +144,128 @@ def test_cognitive_boundary_can_preserve_unknown_and_hypothesis(tmp_path):
     assert payload["claim_type"] == "hypothesis"
     assert payload["metadata"]["ai_domain"] == "cognitive_boundary"
 
+
+def test_user_understanding_preserves_evidence_backed_unknown_hypothesis_in_core_context(tmp_path):
+    store, index, facts = _seed(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+
+    unresolved_question = "是否希望系统在任务完成后主动提醒？"
+    hypothesis = service.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="目前只能假设用户可能希望任务完成后收到主动提醒，尚无足够反馈确认。",
+            evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+            confidence=0.35,
+            knowledge_state=KnowledgeState.UNKNOWN,
+            claim_type=ClaimType.HYPOTHESIS,
+            scope_key="notification.proactive_completion",
+            tags=("core_context",),
+            unknown_items=(unresolved_question,),
+        ),
+        learned_at=NOW,
+    )
+
+    payload = store.get_payload(hypothesis.claim.claim_id, revision=1)
+    assert payload["subject_id"] == "user_1"
+    assert payload["knowledge_state"] == KnowledgeState.UNKNOWN.value
+    assert payload["claim_type"] == ClaimType.HYPOTHESIS.value
+    assert payload["confidence"] == pytest.approx(0.35)
+    assert _support_evidence_refs(store, payload) == [
+        {"object_id": facts[0].object_id, "revision": 1}
+    ]
+    assert payload["unknown_items"] == [unresolved_question]
+    assert payload["metadata"]["ai_domain"] == AIWorldDomain.USER_UNDERSTANDING.value
+
+    current = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="notification.proactive_completion",
+    )
+    assert len(current) == 1
+    assert current[0].object_id == hypothesis.claim.claim_id
+    assert current[0].revision == 1
+    assert current[0].knowledge_state is KnowledgeState.UNKNOWN
+    assert current[0].claim_type is ClaimType.HYPOTHESIS
+    assert current[0].confidence == pytest.approx(0.35)
+    assert current[0].unknown_items == (unresolved_question,)
+
+    core_context = service.core_context(per_domain=5)
+    assert len(core_context[AIWorldDomain.USER_UNDERSTANDING.value]) == 1
+    projected = core_context[AIWorldDomain.USER_UNDERSTANDING.value][0]
+    assert projected["object_id"] == hypothesis.claim.claim_id
+    assert projected["knowledge_state"] == KnowledgeState.UNKNOWN.value
+    assert projected["claim_type"] == ClaimType.HYPOTHESIS.value
+    assert projected["unknown_items"] == [unresolved_question]
+    assert projected["confidence"] == pytest.approx(0.35)
+
+
+def test_user_understanding_revision_preserves_counter_evidence_and_history(tmp_path):
+    store, index, facts = _seed(tmp_path)
+    service = AIWorldCognitionService(store=store, index=index)
+    first = service.commit(
+        AIWorldClaimRequest(
+            domain=AIWorldDomain.USER_UNDERSTANDING,
+            statement="用户当前可能更偏好异步协作，但仍有相反反馈需要核对。",
+            evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+            counter_evidence_refs=(ObjectRef(object_id=facts[1].object_id, revision=1),),
+            confidence=0.62,
+            scope_key="collaboration.response_mode",
+        ),
+        learned_at=NOW,
+    )
+
+    first_payload = store.get_payload(first.claim.claim_id, revision=1)
+    first_counter_sets = first_payload["counter_evidence_set_refs"]
+    assert len(first_counter_sets) == 1
+    first_counter = first_counter_sets[0]
+    assert first_counter["object_id"]
+    first_view = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="collaboration.response_mode",
+    )
+    assert len(first_view) == 1
+    assert first_view[0].revision == 1
+    assert first_view[0].counter_evidence_summary["count"] == 1
+    assert first_view[0].counter_evidence_summary["counter_refs"] == [
+        {"object_id": facts[1].object_id, "revision": 1}
+    ]
+
+    service.revise(
+        target_ref=ObjectRef(object_id=first.claim.claim_id, revision=1),
+        evidence_refs=(ObjectRef(object_id=facts[1].object_id, revision=1),),
+        counter_evidence_refs=(ObjectRef(object_id=facts[0].object_id, revision=1),),
+        replacement_statement="新反馈表明用户当前更需要明确的主动回应。",
+        reason="新的用户反馈修正了此前对响应方式的理解。",
+        changed_at=NOW + timedelta(seconds=1),
+        confidence=0.88,
+    )
+
+    assert store.get_payload(first.claim.claim_id, revision=1) == first_payload
+    latest_payload = store.get_payload(first.claim.claim_id)
+    assert latest_payload["revision"] == 2
+    assert latest_payload["status"] == "active"
+    assert _support_evidence_refs(store, latest_payload) == [
+        {"object_id": facts[1].object_id, "revision": 1}
+    ]
+    latest_counter_sets = latest_payload["counter_evidence_set_refs"]
+    assert len(latest_counter_sets) == 2
+    latest_view = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="collaboration.response_mode",
+    )
+    assert len(latest_view) == 1
+    assert latest_view[0].object_id == first.claim.claim_id
+    assert latest_view[0].revision == 2
+    assert latest_view[0].counter_evidence_summary["count"] == 2
+    assert latest_view[0].counter_evidence_summary["counter_refs"] == [
+        {"object_id": facts[1].object_id, "revision": 1},
+        {"object_id": facts[0].object_id, "revision": 1},
+    ]
+
+    old_view = service.current(
+        domains=[AIWorldDomain.USER_UNDERSTANDING],
+        scope_key="collaboration.response_mode",
+    )
+    assert all(item.revision == 2 for item in old_view)
 
 def test_calibration_can_record_real_correction_evidence(tmp_path):
     store, index, facts = _seed(tmp_path)
@@ -294,11 +417,11 @@ def _seed_subject_isolation_world(tmp_path):
             occurred=TemporalExtent.point(NOW - timedelta(days=2)),
             learned_at=NOW - timedelta(days=2),
             recorded_at=NOW - timedelta(days=2),
-            created_by="c15-subject-isolation",
+            created_by="synthetic_test_only:c15-subject-isolation",
             source_kind="conversation",
             modality="text",
             value="User A evidence",
-            metadata={"dimension": "dim:user_ai_interaction"},
+            metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
         ),
         "user_B": Observation(
             object_id="obs_subject_isolation_b",
@@ -306,11 +429,11 @@ def _seed_subject_isolation_world(tmp_path):
             occurred=TemporalExtent.point(NOW - timedelta(days=1)),
             learned_at=NOW - timedelta(days=1),
             recorded_at=NOW - timedelta(days=1),
-            created_by="c15-subject-isolation",
+            created_by="synthetic_test_only:c15-subject-isolation",
             source_kind="conversation",
             modality="text",
             value="User B evidence",
-            metadata={"dimension": "dim:user_ai_interaction"},
+            metadata={"dimension": "dim:user_ai_interaction", "synthetic_test_only": True},
         ),
     }
     store.commit(
@@ -441,21 +564,43 @@ def test_core_context_does_not_cross_user_but_keeps_ai_self(tmp_path):
         service_a,
         domain=AIWorldDomain.SELF,
         evidence=facts["user_A"],
-        statement="Resident self cognition shared across users.",
+        statement="Resident self cognition owned by user A.",
+        scope_key="core.self",
+        tags=("core_context",),
+    )
+    user_b_self_claim = _commit_for_subject(
+        service_b,
+        domain=AIWorldDomain.SELF,
+        evidence=facts["user_B"],
+        statement="Resident self cognition owned by user B.",
         scope_key="core.self",
         tags=("core_context",),
     )
 
-    context = service_b.core_context()
-    flattened = {
+    context_a = service_a.core_context()
+    flattened_a = {
         item["object_id"]
-        for items in context.values()
+        for items in context_a.values()
+        for item in items
+    }
+    context_b = service_b.core_context()
+    flattened_b = {
+        item["object_id"]
+        for items in context_b.values()
         for item in items
     }
 
-    assert user_claim.claim.claim_id not in flattened
-    assert relationship_claim.claim.claim_id not in flattened
-    assert self_claim.claim.claim_id in flattened
+    assert flattened_a == {
+        user_claim.claim.claim_id,
+        relationship_claim.claim.claim_id,
+        self_claim.claim.claim_id,
+    }
+    assert user_b_self_claim.claim.claim_id not in flattened_a
+    assert flattened_b == {user_b_self_claim.claim.claim_id}
+    assert self_claim.claim.claim_id not in flattened_b
+    # Each account's private Observation is only a hidden derivation leaf, never a view item.
+    assert facts["user_A"].object_id not in flattened_b
+    assert facts["user_B"].object_id not in flattened_b
 
 
 
@@ -527,40 +672,56 @@ def test_self_continuity_preserved_across_user_services(tmp_path):
     store, index, facts = _seed_subject_isolation_world(tmp_path)
     service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
     service_b = AIWorldCognitionService(store=store, index=index, user_id="user_B")
-    self_claim = _commit_for_subject(
+    self_claim_a = _commit_for_subject(
         service_a,
         domain=AIWorldDomain.SELF,
         evidence=facts["user_A"],
-        statement="Resident durable self cognition.",
+        statement="Resident durable self cognition owned by user A.",
+        scope_key="self.identity",
+    )
+    self_claim_b = _commit_for_subject(
+        service_b,
+        domain=AIWorldDomain.SELF,
+        evidence=facts["user_B"],
+        statement="Resident durable self cognition owned by user B.",
         scope_key="self.identity",
     )
 
     assert {item.object_id for item in service_a.current(domains=[AIWorldDomain.SELF])} == {
-        self_claim.claim.claim_id
+        self_claim_a.claim.claim_id
     }
     assert {item.object_id for item in service_b.current(domains=[AIWorldDomain.SELF])} == {
-        self_claim.claim.claim_id
+        self_claim_b.claim.claim_id
     }
+    assert self_claim_a.claim.claim_id != self_claim_b.claim.claim_id
 
 
 def test_calibration_continuity_preserved_across_user_services(tmp_path):
     store, index, facts = _seed_subject_isolation_world(tmp_path)
     service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
     service_b = AIWorldCognitionService(store=store, index=index, user_id="user_B")
-    calibration = _commit_for_subject(
+    calibration_a = _commit_for_subject(
         service_a,
         domain=AIWorldDomain.CALIBRATION,
         evidence=facts["user_A"],
-        statement="Resident durable calibration cognition.",
+        statement="Resident durable calibration cognition owned by user A.",
+        scope_key="calibration.fact_state",
+    )
+    calibration_b = _commit_for_subject(
+        service_b,
+        domain=AIWorldDomain.CALIBRATION,
+        evidence=facts["user_B"],
+        statement="Resident durable calibration cognition owned by user B.",
         scope_key="calibration.fact_state",
     )
 
     assert {item.object_id for item in service_a.current(domains=[AIWorldDomain.CALIBRATION])} == {
-        calibration.claim.claim_id
+        calibration_a.claim.claim_id
     }
     assert {item.object_id for item in service_b.current(domains=[AIWorldDomain.CALIBRATION])} == {
-        calibration.claim.claim_id
+        calibration_b.claim.claim_id
     }
+    assert calibration_a.claim.claim_id != calibration_b.claim.claim_id
 
 
 def test_cross_user_typed_revise_is_rejected_for_user_scoped_domains(tmp_path):
@@ -638,18 +799,35 @@ def test_legitimate_ai_self_revision_still_works_across_current_user(tmp_path, d
         scope_key=f"resident.{domain.value}",
     )
 
-    revised = service_b.revise(
+    with pytest.raises(ValueError, match="AI-self owner mismatch"):
+        service_b.revise(
+            target_ref=ObjectRef(object_id=initial.claim.claim_id, revision=1),
+            evidence_refs=(ObjectRef(object_id=facts["user_B"].object_id, revision=1),),
+            replacement_statement=f"Illegal cross-user revision of {domain.value}.",
+            reason="user B must not revise user A AI-self cognition",
+            confidence=0.92,
+            changed_at=NOW + timedelta(seconds=1),
+        )
+
+    # The rejected cross-account write leaves A's current revision untouched.
+    assert store.get_payload(initial.claim.claim_id)["revision"] == 1
+    assert service_b.current(domains=[domain]) == ()
+
+    revised = service_a.revise(
         target_ref=ObjectRef(object_id=initial.claim.claim_id, revision=1),
-        evidence_refs=(ObjectRef(object_id=facts["user_B"].object_id, revision=1),),
-        replacement_statement=f"Revised resident {domain.value}.",
-        reason="new current-user evidence updates valid AI-self cognition",
+        evidence_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
+        replacement_statement=f"Revised resident {domain.value} by its owner.",
+        reason="the owning account may revise its own AI-self cognition",
         confidence=0.92,
-        changed_at=NOW + timedelta(seconds=1),
+        changed_at=NOW + timedelta(seconds=2),
     )
 
     assert revised.new_revision == 2
     assert store.get_payload(initial.claim.claim_id)["subject_id"] == AI_SELF_SUBJECT_ID
     assert store.get_payload(initial.claim.claim_id)["revision"] == 2
+    assert {item.object_id for item in service_a.current(domains=[domain])} == {
+        initial.claim.claim_id
+    }
 
 
 @pytest.mark.parametrize(
@@ -703,3 +881,86 @@ def test_typed_mutation_rejects_malformed_ai_world_metadata(tmp_path, metadata, 
                 changed_at=NOW + timedelta(seconds=1),
             )
     assert store.get_payload(malformed.claim_id)["revision"] == 1
+
+def test_shared_ai_self_derivation_boundary_does_not_extend_to_intent(tmp_path):
+    store, index, facts = _seed_subject_isolation_world(tmp_path)
+    service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
+    service_b = AIWorldCognitionService(store=store, index=index, user_id="user_B")
+    intent_claim = _commit_for_subject(
+        service_a,
+        domain=AIWorldDomain.INTENT,
+        evidence=facts["user_A"],
+        statement="synthetic_test_only: User A's private evidence must not become a globally shared AI intent.",
+        scope_key="intent.private_source",
+        tags=("synthetic_test_only",),
+    )
+
+    assert intent_claim.subject_id == AI_SELF_SUBJECT_ID
+    assert {
+        item.object_id for item in service_a.current(domains=[AIWorldDomain.INTENT])
+    } == {intent_claim.claim.claim_id}
+    assert service_b.current(domains=[AIWorldDomain.INTENT]) == ()
+
+
+def test_shared_ai_self_claim_is_hidden_after_its_private_source_is_confirmed_garbage(
+    tmp_path,
+):
+    store, index, facts = _seed_subject_isolation_world(tmp_path)
+    service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
+    calibration = _commit_for_subject(
+        service_a,
+        domain=AIWorldDomain.CALIBRATION,
+        evidence=facts["user_A"],
+        statement="synthetic_test_only: shared calibration derived from a private source.",
+        scope_key="calibration.garbage_boundary",
+        tags=("synthetic_test_only",),
+    )
+
+    source_claim = CognitionWritebackService(
+        store=store,
+        index=index,
+        subject_id="user_A",
+    ).commit_claim(
+        ClaimWriteRequest(
+            content="synthetic_test_only: one-off source claim for garbage admission regression.",
+            evidence_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
+            confidence=1.0,
+            dimension="dim:user_ai_interaction",
+            metadata={"synthetic_test_only": True},
+        ),
+        learned_at=NOW + timedelta(seconds=1),
+    )
+    review = GarbageReviewService(
+        store=store,
+        index=index,
+        subject_id="user_A",
+    )
+    candidate_ref = review.submit_candidate(
+        claim_ref=ObjectRef(object_id=source_claim.claim_id, revision=1),
+        record_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
+        candidate_reason="synthetic private source is deliberately marked as garbage",
+        submitted_at=NOW + timedelta(seconds=2),
+    )
+    confirmed = review.review_candidate(
+        candidate_ref=candidate_ref,
+        decision="confirm",
+        reason="synthetic test confirms this exact user-owned source is garbage",
+        reviewed_at=NOW + timedelta(seconds=3),
+        reviewer_id="synthetic-independent-reviewer",
+    )
+    assert confirmed.review_state.value == "confirmed"
+
+    service_b = AIWorldCognitionService(store=store, index=index, user_id="user_B")
+    assert service_b.current(domains=[AIWorldDomain.CALIBRATION]) == ()
+    assert store.get_payload(calibration.claim.claim_id)["subject_id"] == AI_SELF_SUBJECT_ID
+
+def _support_evidence_refs(store, claim_payload):
+    """Resolve a Claim's pinned support EvidenceSets to their positive source refs."""
+    support_refs = []
+    for evidence_set_ref in claim_payload["support_evidence_set_refs"]:
+        evidence_set_payload = store.get_payload(
+            evidence_set_ref["object_id"],
+            revision=evidence_set_ref["revision"],
+        )
+        support_refs.extend(evidence_set_payload["support_refs"])
+    return support_refs

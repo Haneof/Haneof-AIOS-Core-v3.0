@@ -1,0 +1,41 @@
+name: p11-m4-dimension-low-activity-recovery-lifecycle
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RECOVERY_LIFECYCLE_001.md"
+      - "tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py"
+      - ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-31_PM-M4_LOW_ACTIVITY_CENTRAL_REGISTRATION_ADDENDUM_001.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_LOW_ACTIVITY_RECOVERY_LIFECYCLE_001.md"
+      - "tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py"
+      - ".github/workflows/p11-m4-dimension-low-activity-recovery-lifecycle.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  low-activity-recovery-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Verify low-activity recovery lifecycle
+        run: pytest -q tests/integration/test_v3_dimension_low_activity_recovery_lifecycle.py

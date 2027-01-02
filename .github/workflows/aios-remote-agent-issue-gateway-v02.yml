@@ -17,8 +17,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: aios-issue-gateway-v02-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 
 jobs:
   owner-only-public-audit:

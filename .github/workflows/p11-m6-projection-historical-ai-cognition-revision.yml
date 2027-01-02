@@ -1,0 +1,35 @@
+name: p11-m6-projection-historical-ai-cognition-revision
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_PROJECTION_HISTORICAL_AI_COGNITION_REVISION_001.md"
+      - "tests/integration/test_v3_projection_historical_ai_cognition_revision.py"
+      - ".github/workflows/p11-m6-projection-historical-ai-cognition-revision.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M6_PROJECTION_HISTORICAL_AI_COGNITION_REVISION_001.md"
+      - "tests/integration/test_v3_projection_historical_ai_cognition_revision.py"
+      - ".github/workflows/p11-m6-projection-historical-ai-cognition-revision.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  historical-ai-cognition-projection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run historical AI cognition projection regression
+        run: pytest -q tests/integration/test_v3_projection_historical_ai_cognition_revision.py

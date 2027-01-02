@@ -1,0 +1,37 @@
+name: p11-m7-ai-world-positive-evidence-typed-view
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_USER_UNDERSTANDING_POSITIVE_EVIDENCE_TYPED_VIEW_001.md"
+      - "src/aios_core/ai_world/cognition.py"
+      - "tests/integration/test_v3_ai_world_positive_evidence_typed_view.py"
+      - ".github/workflows/p11-m7-ai-world-positive-evidence-typed-view.yml"
+  push:
+    branches: [main]
+    paths:
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M7_USER_UNDERSTANDING_POSITIVE_EVIDENCE_TYPED_VIEW_001.md"
+      - "src/aios_core/ai_world/cognition.py"
+      - "tests/integration/test_v3_ai_world_positive_evidence_typed_view.py"
+      - ".github/workflows/p11-m7-ai-world-positive-evidence-typed-view.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  positive-evidence-typed-view:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M7 positive evidence typed view regression
+        run: pytest -q tests/integration/test_v3_ai_world_positive_evidence_typed_view.py

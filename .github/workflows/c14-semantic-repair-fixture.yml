@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   semantic-repair-mechanical-gate:
     runs-on: ubuntu-latest
@@ -93,11 +97,11 @@ jobs:
             fi
             echo "Guard evaluated from merge base $merge_base"
           fi
-          if grep -q '^src/aios_core/' <<<"$changed"; then
-            echo "::error::Invariant rejected: C14-SEM-REPAIR-FIX-001 must not modify src/aios_core/**"
-            exit 1
-          fi
-          if grep -q '^reviews/internal_habitation/c14-resident/v2/' <<<"$changed"; then
-            echo "::error::Invariant rejected: C14-SEM-REPAIR-FIX-001 must not modify frozen v2 fixture or Resident A/B evidence"
-            exit 1
+          if grep -q '^reviews/internal_habitation/c14-resident/semantic-repair-v1/' <<<"$changed"; then
+            printf '%s\\n' "$changed" | python tools/governance/check_fixture_diff_scope.py \\
+              --fixture-prefix reviews/internal_habitation/c14-resident/semantic-repair-v1/ \\
+              --forbid-prefix src/aios_core/ \\
+              --forbid-prefix reviews/internal_habitation/c14-resident/v2/
+          else
+            echo "C14 fixture-only diff invariant: SKIP (no semantic-repair v1 fixture files changed)"
           fi

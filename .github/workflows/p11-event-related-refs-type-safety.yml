@@ -1,0 +1,37 @@
+name: p11-event-related-refs-type-safety
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/aios_core/events/service.py"
+      - "tests/integration/test_v3_event_related_refs.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_EVENT_RELATED_REFS_CI_WIRING_001.md"
+      - ".github/workflows/p11-event-related-refs-type-safety.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/aios_core/events/service.py"
+      - "tests/integration/test_v3_event_related_refs.py"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_EVENT_RELATED_REFS_CI_WIRING_001.md"
+      - ".github/workflows/p11-event-related-refs-type-safety.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  event-related-refs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - name: Run M4 EventAnchor related-reference regression
+        run: pytest -q tests/integration/test_v3_event_related_refs.py

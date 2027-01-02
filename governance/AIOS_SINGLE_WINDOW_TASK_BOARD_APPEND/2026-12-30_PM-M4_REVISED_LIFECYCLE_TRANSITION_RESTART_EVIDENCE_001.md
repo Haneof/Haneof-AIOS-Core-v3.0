@@ -1,0 +1,24 @@
+# PM-M4-REVISED-LIFECYCLE-TRANSITION-RESTART-EVIDENCE-001
+
+- Date: 2026-12-30
+- Workstream: M4 — DimensionDefinition lifecycle completeness and restart durability
+- Status: REGISTERED / explicit REVISED state-machine path regression
+- Related PR: #463
+- Constitutional basis: the Dimension Registration Constitution §VI explicitly includes Revised among the supported Dimension lifecycle states, and §VII requires every important lifecycle transition to record previous/new state, reason, pinned Evidence and time while retaining old revisions.
+- Existing state-machine evidence: `src/aios_core/dimensions/registry.py` declares `ACTIVE -> REVISED` and `REVISED -> TRIAL | ACTIVE | DORMANT | ARCHIVED`; no existing `tests/integration/test_v3_dimension_*.py` test exercises an actual transition into and out of `REVISED`. Existing lifecycle restart tests cover Candidate/Trial/Active/Dormant/Reactivated/Archived/Rejected but not this explicit Revised branch.
+- Scope interpretation: this regression tests only the already-declared transition edges `Candidate -> Trial -> Active -> Revised -> Trial`. It does not assign new product meaning to Revised, define a new lifecycle edge, decide whether Revised should be terminal, or change the transition table.
+- Required regression: create a fully synthetic Candidate for one owner with one pinned Observation. Execute Candidate -> Trial -> Active -> Revised, reconstruct SQLiteWorldStore and WorldSearchIndex after each transition, then after the restart from Revised execute Revised -> Trial. Verify exact state/revision sequence, immutable prior revisions, per-transition EvidenceSet and Dependency closure, ordered lifecycle_history, and current lookup/index visibility.
+- Required assertions:
+  - Lifecycle sequence is exactly Candidate revision 1, Trial revision 2, Active revision 3, Revised revision 4, Trial revision 5.
+  - Each transition uses a unique EvidenceSet ID, owned by the same subject and pinned to the exact synthetic Observation revision 1.
+  - Each transition has one exact `dimension_lifecycle_uses_evidence_set` Dependency from the new DimensionDefinition revision to that transition's EvidenceSet, plus EvidenceSet-to-Observation closure; all rows remain owner-local.
+  - Lifecycle history has four ordered entries with exact from/to, reason, changed_at, EvidenceSet ref and empty related_dimension_refs.
+  - After the first three transitions, a fresh store/index/service can read the current Revised revision and then continue the declared Revised -> Trial transition.
+  - Revisions 1–5 remain readable with their original lifecycle values; current_dimensions/find_by_key and the rebuilt index expose only revision 5 as the current Trial definition.
+  - An attempted Revised -> Candidate edge remains rejected by the already-declared transition table and creates no World revision, EvidenceSet or Dependency.
+- Exact scope: this append-only registration; new `tests/integration/test_v3_dimension_revised_lifecycle_restart_evidence.py`; new `.github/workflows/p11-m4-dimension-revised-lifecycle-restart-evidence.yml`. No production edits and no modifications to existing tests or workflows.
+- Fixture policy: synthetic subject, dimension key, Observation and reasons only; deterministic UTC; temporary SQLite; local index rebuild; no real user data, providers, model/network calls, credentials, secrets or paid services.
+- CI contract: dedicated workflow triggers on pull_request and push changes to this registration, standalone test, or workflow; Python 3.12; runs only the named pytest file. Acceptance requires terminal SUCCESS for this workflow on the exact PR head. Queued, skipped, cancelled, absent or in-progress remains NOT VERIFIED.
+- Semantic exclusions: no interpretation or redesign of Revised beyond the explicit allowed transition table; no Promise lineage, EventAnchor participant semantics, historical cognition cutoff, M5 publication lease/replay, Merge/Split Dependency graph semantics, runner allocation or governance-drift changes.
+- Guardrails: no baseline edits, no existing baseline rows or `pinned_sha` changes, no `secret_allowlist` edits; no main/base writes, force push, PR metadata/body changes, public comments, reviewer requests, merge, real credentials/secrets or paid services.
+- Required trailer on every implementation commit: `Authorized-Task: PM-M4-REVISED-LIFECYCLE-TRANSITION-RESTART-EVIDENCE-001`.
