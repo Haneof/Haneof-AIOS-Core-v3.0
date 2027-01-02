@@ -123,6 +123,11 @@ def test_archived_dimension_remains_terminal_and_historical_after_restart(tmp_pa
     assert current_terminal[0].revision == 4
     assert current_terminal[0].lifecycle is DimensionLifecycle.ARCHIVED
 
+    # Terminal history is opt-in for registry reads; ordinary/default reads stay active-only.
+    assert not [
+        item for item in service.current_dimensions()
+        if item.object_id == proposed.dimension_id
+    ]
     nonterminal = [
         item for item in service.current_dimensions(include_terminal=False)
         if item.object_id == proposed.dimension_id
@@ -134,6 +139,41 @@ def test_archived_dimension_remains_terminal_and_historical_after_restart(tmp_pa
     assert found.object_id == proposed.dimension_id
     assert found.revision == 4
     assert found.lifecycle is DimensionLifecycle.ARCHIVED
+
+    archived_payload = store.get_payload(proposed.dimension_id)
+    assert service.source_admission.is_admitted(
+        proposed.dimension_id,
+        ObjectType.DIMENSION_DEFINITION.value,
+        archived_payload,
+    ) is False
+    assert service._is_archived_terminal_registry_readable(
+        proposed.dimension_id,
+        archived_payload,
+    )
+    prior_payload = store.get_payload(proposed.dimension_id, revision=3)
+    assert not service._is_archived_terminal_registry_readable(
+        proposed.dimension_id,
+        prior_payload,
+    )
+    wrong_type_payload = {**archived_payload, "object_type": ObjectType.OBSERVATION.value}
+    assert not service._is_archived_terminal_registry_readable(
+        proposed.dimension_id,
+        wrong_type_payload,
+    )
+
+    other_owner = DimensionRegistryService(
+        store=store,
+        index=index,
+        subject_id="user_2",
+    )
+    assert not [
+        item for item in other_owner.current_dimensions(include_terminal=True)
+        if item.object_id == proposed.dimension_id
+    ]
+    assert not other_owner._is_archived_terminal_registry_readable(
+        proposed.dimension_id,
+        archived_payload,
+    )
 
     recalled = index.recall_candidates(
         "Synthetic Archived Terminal Guard",

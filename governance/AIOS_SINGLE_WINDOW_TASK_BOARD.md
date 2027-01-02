@@ -4064,3 +4064,15 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** the existing `formal-core-gate` full pytest on the final exact PR head must reach terminal SUCCESS; pending, skipped, cancelled, absent or failure remains NOT VERIFIED. 二狗 independently verifies exact head, job output, and the target test.
 - **Guardrails:** #463 remains Open·Draft·unmerged; no main/base writes, force push, PR body/metadata changes, public comments, reviewers, credentials, paid services, production changes, or source-admission expansion.
 - **Required trailer:** `Authorized-Task: PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001`.
+
+
+## 2027-01-02 — PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001 — Archived terminal registry-read scope extension
+
+- **Existing registration:** `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_ARCHIVED_TERMINAL_RESTART_GUARD_001.md`; prior lifecycle/restart assertions remain unchanged.
+- **User authorization:** explicit `include_terminal=True` may read the same-account current Archived record; default registry reads remain active-only. Production scope extension is limited to `src/aios_core/dimensions/registry.py`.
+- **Failure:** exact-head dedicated job `164885745434` failed at the terminal enumeration assertion because global source admission correctly rejects Archived as ordinary memory before registry audit visibility is evaluated.
+- **Narrow fix:** enforce object type, object identity, same-account owner, current revision/cutoff, no garbage exclusion or mechanical-ingest failure, and current same-owner admitted source refs. Do not change global source admission; the Archived object remains inadmissible as ordinary memory.
+- **Tests:** retain all existing assertions; add default active-only read, stale/wrong-type rejection, ordinary-source rejection, and synthetic cross-account negatives.
+- **Extension scope:** baseline, this Task Board, original Archived append, `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_ARCHIVED_TERMINAL_RESTART_GUARD_SCOPE_EXTENSION_001.md`, `registry.py`, existing Archived restart test, and existing Archived workflow trigger extension only.
+- **Baseline append only:** task_id 129→130; notes 103→104; task_scopes 87→88. No historical value or pinned/allowed/protected/secret_allowlist change.
+- **Required trailer:** `Authorized-Task: PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001`.
