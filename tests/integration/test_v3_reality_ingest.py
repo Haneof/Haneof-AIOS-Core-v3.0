@@ -2734,7 +2734,9 @@ def test_synthetic_media_descriptor_empty_object_fact_is_redacted_and_idempotent
             "   ",
         ),
     }
-    distinct_failure = service.ingest_media_descriptor(camera, changed_rejected_value)
-    assert distinct_failure.audit_observation_id != first.audit_observation_id
-    distinct_audit = store.get_payload(distinct_failure.audit_observation_id, revision=1)
-    assert "synthetic_test_only different red mug sentinel" not in str(distinct_audit)
+    with pytest.raises(ValueError, match="ingest failure identity conflict"):
+        service.ingest_media_descriptor(camera, changed_rejected_value)
+    assert store.current_world_revision() == revision_after_failure
+    assert "synthetic_test_only different red mug sentinel" not in str(
+        store.get_payload(first.audit_observation_id, revision=1)
+    )

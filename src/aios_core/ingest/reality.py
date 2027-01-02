@@ -1655,55 +1655,76 @@ class RealityIngestService:
         self,
         spec: SourceAdapterSpec,
         *,
-        external_record_id: str,
+        external_record_id: str | None,
         occurred_at: datetime,
         source_locator: str | None,
         error_type: str,
         external_revision: str = "1",
         field_errors: Sequence[Mapping[str, str]] = (),
+        failure_content_digest: str | None = None,
     ) -> IngestFailureReceipt:
         reject_credential_material_in_value(
             (external_record_id, external_revision, source_locator, error_type, field_errors)
         )
         spec = self._validated_spec(spec)
         occurred = as_utc(occurred_at, "occurred_at")
-        external_record_id = str(external_record_id).strip()
-        external_revision = str(external_revision).strip()
-        if not external_record_id:
-            raise ValueError("external_record_id must not be blank")
-        if not external_revision:
-            raise ValueError("external_revision must not be blank")
-        locator = self._locator(
-            spec,
-            external_record_id=external_record_id,
-            source_locator=source_locator,
+        normalized_external_id = (
+            external_record_id.strip()
+            if _is_valid_utf8_text(external_record_id) and external_record_id.strip()
+            else None
         )
+        revision_text = str(external_revision).strip()
+        if normalized_external_id is not None and not revision_text:
+            raise ValueError("external_revision must not be blank")
+        normalized_revision = revision_text if normalized_external_id is not None else None
+        if normalized_external_id is None:
+            if not _is_valid_utf8_text(source_locator) or not source_locator.strip():
+                raise ValueError(
+                    "source_locator is required for fallback ingest failure identity"
+                )
+            locator = source_locator.strip()
+        else:
+            locator = self._locator(
+                spec,
+                external_record_id=normalized_external_id,
+                source_locator=source_locator,
+            )
         adapter_identity = self._adapter_identity(spec)
         normalized_errors = tuple(
             (str(item.get("location", "")), str(item.get("type", "")))
             for item in field_errors
         )
-        failure_digest = _digest_payload(
-            {
-                "subject_id": self.subject_id,
-                "adapter": adapter_identity,
-                "external_record_id": external_record_id,
-                "external_revision": external_revision,
-                "source_locator": locator,
-                "error_type": error_type,
-                "field_errors": normalized_errors,
-            }
-        )
-        audit_id = _stable_id(
-            "obs_ingest_failure",
-            self.subject_id,
-            adapter_identity,
-            external_record_id,
-            external_revision,
-            locator,
-            error_type,
-            normalized_errors,
-        )
+        failure_digest_payload = {
+            "subject_id": self.subject_id,
+            "adapter": adapter_identity,
+            "external_record_id": normalized_external_id,
+            "external_revision": normalized_revision,
+            "source_locator": locator,
+            "error_type": error_type,
+            "field_errors": normalized_errors,
+        }
+        if failure_content_digest is not None:
+            failure_digest_payload["content_digest"] = failure_content_digest
+        failure_digest = _digest_payload(failure_digest_payload)
+        if normalized_external_id is None:
+            audit_id = _stable_id(
+                "obs_ingest_failure",
+                self.subject_id,
+                adapter_identity,
+                "source_locator",
+                locator,
+            )
+        else:
+            audit_id = _stable_id(
+                "obs_ingest_failure",
+                self.subject_id,
+                adapter_identity,
+                normalized_external_id,
+                normalized_revision,
+                locator,
+                error_type,
+                normalized_errors,
+            )
         existing = self._get_payload_if_exists(audit_id)
         if existing is not None:
             existing_digest = (
@@ -1733,8 +1754,8 @@ class RealityIngestService:
             value={
                 "adapter_id": spec.adapter_id,
                 "source_kind": spec.source_kind,
-                "external_record_id": external_record_id,
-                "external_revision": external_revision,
+                "external_record_id": normalized_external_id,
+                "external_revision": normalized_revision,
                 "error_type": error_type,
                 "field_errors": [
                     {"location": location, "type": error_kind}
@@ -1760,8 +1781,8 @@ class RealityIngestService:
                 operation_name="ingest.reality.failure",
                 arguments={
                     "adapter_id": spec.adapter_id,
-                    "external_record_id": external_record_id,
-                    "external_revision": external_revision,
+                    "external_record_id": normalized_external_id,
+                    "external_revision": normalized_revision,
                     "error_type": error_type,
                 },
                 expected_world_revision=self._expected_revision_for_retry(operation_id),
@@ -1824,13 +1845,14 @@ class RealityIngestService:
         self,
         spec: SourceAdapterSpec,
         *,
-        external_record_id: str,
+        external_record_id: str | None,
         external_revision: str,
         source_locator: str | None,
         failure_time: datetime,
         error: Exception,
         fallback_location: str,
         identity_digest: str | None = None,
+        failure_content_digest: str | None = None,
     ) -> IngestFailureReceipt:
         """Persist a rejected typed-adapter input without creating a fact Observation."""
         field_errors = list(self._validation_failure_fields(
@@ -1850,6 +1872,7 @@ class RealityIngestService:
             source_locator=source_locator,
             error_type=type(error).__name__,
             field_errors=field_errors,
+            failure_content_digest=failure_content_digest,
         )
 
     def ingest_media_descriptor(
@@ -1866,7 +1889,6 @@ class RealityIngestService:
         try:
             record = self._validated_media_record(raw_record)
         except (ValidationError, TypeError, ValueError) as exc:
-            identity_digest = _failure_identity_digest(raw_record)
             raw_id = (
                 raw_record.get("external_record_id")
                 if isinstance(raw_record, Mapping)
@@ -1875,12 +1897,14 @@ class RealityIngestService:
             external_id = (
                 raw_id.strip()
                 if _is_valid_utf8_text(raw_id) and raw_id.strip()
-                else _stable_id(
-                    "invalid_media_descriptor",
-                    spec.adapter_id,
-                    identity_digest,
-                )
+                else None
             )
+            failure_digest_input = (
+                dict(raw_record) if isinstance(raw_record, Mapping) else {}
+            )
+            if external_id is None:
+                failure_digest_input.pop("external_revision", None)
+            failure_content_digest = _failure_identity_digest(failure_digest_input)
             raw_revision = (
                 raw_record.get("external_revision", "1")
                 if isinstance(raw_record, Mapping)
@@ -1922,7 +1946,7 @@ class RealityIngestService:
                 failure_time=failure_at,
                 error=exc,
                 fallback_location="media_descriptor",
-                identity_digest=identity_digest,
+                failure_content_digest=failure_content_digest,
             )
         value = record.descriptor.strip()
         if record.object_facts:

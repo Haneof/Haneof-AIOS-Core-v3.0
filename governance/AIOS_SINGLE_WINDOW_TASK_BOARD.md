@@ -4091,3 +4091,17 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Acceptance:** the two targeted parameterized cases and this dedicated workflow must be terminal SUCCESS on the final exact PR head; otherwise NOT VERIFIED. 二狗 independently verifies.
 - **Guardrails:** synthetic local SQLite; device/account isolation; no admission widening, REJECTED terminal visibility, cloud/cross-device sharing, credentials, personal data, paid services, base/main writes, force push, merge, PR metadata/body changes, comments or reviewer requests. All unrelated HOLD / RECONCILE_REQUIRED items remain fail-closed.
 - **Required trailer:** `Authorized-Task: PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001`.
+
+
+## 2027-01-02 — PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001 — M2 媒体失败审计稳定身份
+
+- **Status:** REGISTERED / narrow media-only implementation and synthetic regression included in this atomic commit / CI NOT VERIFIED.
+- **Parent registration:** `PM-M2-MEDIA-FAILURE-AUDIT-RESTART-LOCATION-ASSERTION-ALIGNMENT-001` is reference-only; its previous append and test-only scope are unchanged.
+- **User identity decision (15:49):** when `external_record_id` is missing or invalid, fallback stable identity is `source_locator + adapter`, not revision; content differences belong in `failure_digest`; if `source_locator` is also unavailable or unreliable, reject without creating an ID.
+- **Implementation:** media failure `audit_id` no longer depends on the rejected content digest. Fallback identity includes the local subject/account, adapter identity, and reliable source locator only. Fallback-mode revision is excluded. The raw-content digest is stored only as a one-way `failure_digest` input; changed content under the same identity fails closed instead of creating another audit record. No raw rejected media/text is persisted.
+- **Tests:** keep the first valid object fact and second blank sentinel. Preserve redaction and no-World-write checks. Align the existing test expectation to same-identity conflict; add synthetic missing/invalid ID, revision-independent replay, content-conflict, account-isolation, and unreliable-locator negative cases.
+- **Exact seven-path scope:** baseline, Task Board, this new append, `src/aios_core/ingest/reality.py`, `tests/integration/test_v3_reality_ingest.py`, new `tests/integration/test_sensor_pipeline.py`, and new `.github/workflows/p11-m2-media-failure-audit-stable-identity-restart.yml`.
+- **Baseline:** append only; 131/105/89 → 132/106/90. All prior entries and `pinned_sha` / allowed / protected / secret allowlist values remain unchanged.
+- **Workflow:** the dedicated workflow runs the existing targeted media rejection test plus the new sensor pipeline suite. Terminal exact-head evidence and 二狗 independent verification are still required; no PASS is claimed by registration.
+- **Guardrails:** synthetic local SQLite only; no cross-account/device/cloud sharing, admission expansion, credentials, personal data, paid services, main writes, force push, merge, PR body changes, comments, or reviewer requests.
+- **Required trailer:** `Authorized-Task: PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001`.
