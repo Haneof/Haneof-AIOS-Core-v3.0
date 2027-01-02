@@ -133,6 +133,9 @@
     "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001"
   ,
     "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001"
+  
+  ,
+    "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -267,6 +270,9 @@
     "PM-M3-M5-WITHDRAWN-SOURCE-SUMMARY-INVALIDATION-RECOVERY-001: authorized source-lifecycle Summary invalidation emits deduplicated stale_summary_preserves_source edges for pinned original Summary source_refs; only revision/propagation.py and dedicated workflow path trigger changed."
   ,
     "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001: Test-only T2 cutoff fixture alignment. Rebuild EvidenceSet revision 2 from persisted revision 1 after counter/context sources are committed; refresh KnowledgeWindow.world_revision while preserving knowledge_cutoff. Keep all historical negative and current positive support/counter/context assertions. No production or admission changes. NOT TESTED / NOT VERIFIED until focused exact-head workflow success and 二狗 independent verification."
+  
+  ,
+    "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001: Test-only account-local AI Self calibration regression alignment. Preserve User A's claim revision/counter evidence and AI-self calibration stale/recalibration lifecycle; require User B to retain only B's own USER_UNDERSTANDING claim and never read A's AI-self calibration. No production, source-admission, or cross-account sharing changes. Existing core-background-trusted-return-recovery-001 formal-core-gate full pytest is the exact-head acceptance workflow. NOT TESTED / NOT VERIFIED until terminal SUCCESS and 二狗 independent verification."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -800,5 +806,13 @@
     ]
   ,
     "PM-M6-T2-ACTIVE-CHAT-KNOWLEDGE-CUTOFF-EVIDENCE-REVISION-FIXTURE-ALIGNMENT-001": ["governance/baseline.json","governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md","governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M6_T2_ACTIVE_CHAT_KNOWLEDGE_CUTOFF_EVIDENCE_REVISION_FIXTURE_ALIGNMENT_001.md","tests/runtime/test_provider_memory_maintenance_runtime.py",".github/workflows/p11-m6-t2-active-chat-knowledge-cutoff-evidence.yml"]
+  
+  ,
+    "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_CROSS_ACCOUNT_AI_SELF_CALIBRATION_TEST_ALIGNMENT_001.md",
+      "tests/unit/test_memory_cross_user_conflict_evidence_lifecycle.py"
+    ]
   }
 }

@@ -60,7 +60,7 @@ def _commit_observation(
     )
 
 
-def test_user_claim_conflict_stales_shared_ai_self_calibration_then_rereads_by_subject(
+def test_user_claim_conflict_stales_account_local_ai_self_calibration_without_cross_user_read(
     tmp_path,
 ):
     db = tmp_path / "memory_cross_user_conflict_evidence_lifecycle.db"
@@ -260,8 +260,8 @@ def test_user_claim_conflict_stales_shared_ai_self_calibration_then_rereads_by_s
         "revision": 1,
     } in calibration_counter_set["member_refs"]
 
-    # A's private User Understanding must not be visible to B. B sees B's
-    # own private claim plus the shared AI-self calibration, never A's claim.
+    # A's private User Understanding and AI-self calibration are not visible
+    # to B. B sees only B's own private claim.
     current_a = service_a.current(
         domains=[
             AIWorldDomain.USER_UNDERSTANDING,
@@ -283,7 +283,7 @@ def test_user_claim_conflict_stales_shared_ai_self_calibration_then_rereads_by_s
 
     assert user_b_claim_id in visible_b
     assert user_a_claim_id not in visible_b
-    assert calibration_id in visible_b
-    assert visible_b[calibration_id].subject_id == AI_SELF_SUBJECT_ID
-    assert visible_b[calibration_id].revision == 3
-    assert "更完整详细" in visible_b[calibration_id].statement
+    assert calibration_id not in visible_b
+    assert visible_b[user_b_claim_id].subject_id == "user_B"
+    assert visible_b[user_b_claim_id].revision == 1
+    assert "详细、完整" in visible_b[user_b_claim_id].statement
