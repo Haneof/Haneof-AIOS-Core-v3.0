@@ -175,6 +175,26 @@ def test_archived_dimension_remains_terminal_and_historical_after_restart(tmp_pa
         archived_payload,
     )
 
+    # A foreign account cannot attempt a terminal transition, even when it
+    # supplies the current revision and otherwise-valid synthetic evidence.
+    cross_owner_world_revision = store.current_world_revision()
+    cross_owner_evidence_sets = store.list_payloads(object_type=ObjectType.EVIDENCE_SET)
+    cross_owner_dependencies = store.list_payloads(object_type=ObjectType.DEPENDENCY)
+    with pytest.raises(
+        ValueError,
+        match="dimension transition target crosses the runtime subject scope",
+    ):
+        _transition(
+            other_owner, proposed.dimension_id, 4, observation,
+            DimensionLifecycle.ACTIVE,
+            "Synthetic: foreign owner must not transition another account's dimension.",
+            NOW + timedelta(days=4),
+        )
+    assert store.current_world_revision() == cross_owner_world_revision
+    assert store.list_payloads(object_type=ObjectType.EVIDENCE_SET) == cross_owner_evidence_sets
+    assert store.list_payloads(object_type=ObjectType.DEPENDENCY) == cross_owner_dependencies
+    assert store.get_payload(proposed.dimension_id) == archived_payload
+
     recalled = index.recall_candidates(
         "Synthetic Archived Terminal Guard",
         object_types=[ObjectType.DIMENSION_DEFINITION.value],

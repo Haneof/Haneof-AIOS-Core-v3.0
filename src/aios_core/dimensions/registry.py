@@ -686,6 +686,15 @@ class DimensionRegistryService:
             raise
         if payload.get("object_type") != ObjectType.DIMENSION_DEFINITION.value:
             raise ValueError("dimension_ref must point to DimensionDefinition")
+        if str(payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError(
+                "dimension transition target crosses the runtime subject scope"
+            )
+        current_payload = self.store.get_payload(request.dimension_ref.object_id)
+        if str(current_payload.get("subject_id") or "") != self.subject_id:
+            raise ValueError(
+                "dimension transition target crosses the runtime subject scope"
+            )
 
         # Resolve the durable operation identity from the PINNED revision only,
         # so an identical recovered replay keeps the original identity even
@@ -741,16 +750,25 @@ class DimensionRegistryService:
                 ),
                 world_revision=replay.world_revision,
             )
-        current_payload = self.store.get_payload(request.dimension_ref.object_id)
         if int(current_payload["revision"]) != int(request.dimension_ref.revision):
             raise ValueError("only the current DimensionDefinition revision may transition")
 
         current = DimensionDefinition.model_validate(payload)
         target = DimensionLifecycle(request.new_lifecycle)
-        # An exact replay is returned above before this gate. A source-invalid
-        # current definition may only be repaired through an evidence-backed
-        # terminal rejection; all other lifecycle promotions require an admitted
-        # existing definition, and every transition still needs admitted new refs.
+        # Check lifecycle legality before ordinary-source admission. This keeps
+        # terminal-state rejections deterministic without changing the global
+        # source-admission policy. Exact replay is still returned above.
+        if target not in _ALLOWED_TRANSITIONS.get(current.lifecycle, frozenset()):
+            raise ValueError(
+                f"illegal dimension lifecycle transition: "
+                f"{current.lifecycle.value} -> {target.value}"
+            )
+
+        # Legal transitions retain the existing admission boundary. A
+        # source-invalid definition may only be repaired through an
+        # evidence-backed terminal rejection; all other promotions require
+        # an admitted existing definition, and every transition still needs
+        # admitted new refs.
         if (
             not self._is_admitted(
                 request.dimension_ref.object_id,
@@ -761,15 +779,6 @@ class DimensionRegistryService:
         ):
             raise ValueError(
                 "dimension transition target rejected by source admission policy"
-            )
-        if current.subject_id != self.subject_id:
-            raise ValueError(
-                "dimension transition target crosses the runtime subject scope"
-            )
-        if target not in _ALLOWED_TRANSITIONS.get(current.lifecycle, frozenset()):
-            raise ValueError(
-                f"illegal dimension lifecycle transition: "
-                f"{current.lifecycle.value} -> {target.value}"
             )
 
         self._validate_refs_exist(request.evidence_refs, known_at=changed)
