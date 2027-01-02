@@ -138,7 +138,8 @@
     "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001",
     "PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001",
     "PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001",
-    "PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001"
+    "PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001",
+    "PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -278,7 +279,8 @@
     "PM-M7-CROSS-ACCOUNT-AI-SELF-CALIBRATION-TEST-ALIGNMENT-001: Test-only account-local AI Self calibration regression alignment. Preserve User A's claim revision/counter evidence and AI-self calibration stale/recalibration lifecycle; require User B to retain only B's own USER_UNDERSTANDING claim and never read A's AI-self calibration. No production, source-admission, or cross-account sharing changes. Existing core-background-trusted-return-recovery-001 formal-core-gate full pytest is the exact-head acceptance workflow. NOT TESTED / NOT VERIFIED until terminal SUCCESS and 二狗 independent verification.",
     "2027-01-02 user-authorized scope extension PM-M4-ARCHIVED-TERMINAL-RESTART-GUARD-001: explicit same-account current Archived DimensionDefinition is visible only through include_terminal=True registry reads; default reads are active-only; type/owner/current revision and same-owner admitted source refs remain required; global source admission unchanged.",
     "2027-01-02 user-authorized PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001: explicit include_terminal=True registry reads may expose only same-owner current MERGED/SPLIT DimensionDefinition records after exact type/identity/owner/revision and same-owner admitted pinned-source checks; default reads remain active-only and ordinary source admission remains unchanged. No REJECTED visibility or other HOLD changes. NOT VERIFIED until focused exact-head workflow SUCCESS and 二狗 independent verification.",
-    "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001 registers media failure audit stable identity. 15:49 user decision: missing/invalid external_record_id falls back to source_locator + adapter, excluding external_revision; content changes are distinguished only by failure_digest; when source_locator is unavailable or unreliable, reject without creating an audit ID. Preserve owner-local account isolation, synthetic negative tests, no source-admission expansion, and seven-path scope."
+    "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001 registers media failure audit stable identity. 15:49 user decision: missing/invalid external_record_id falls back to source_locator + adapter, excluding external_revision; content changes are distinguished only by failure_digest; when source_locator is unavailable or unreliable, reject without creating an audit ID. Preserve owner-local account isolation, synthetic negative tests, no source-admission expansion, and seven-path scope.",
+    "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001 aligns the legacy media failure fallback identity test and restart replay fixture to the 15:49 source_locator+adapter fallback rule; exact retries reuse one audit ID, changed content conflicts through failure_digest, rejected fixture remains invalid, owner-local sensor audit isolation is rechecked after SQLite restart, and both dedicated media workflows execute the aligned regressions. TEST-ONLY; no production/source-admission changes. NOT VERIFIED until final exact-head checks and both focused workflows are terminal SUCCESS."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -846,6 +848,16 @@
         "tests/integration/test_sensor_pipeline.py",
         ".github/workflows/p11-m2-media-failure-audit-stable-identity-restart.yml"
       ]
-
+,
+    "PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_MEDIA_FAILURE_AUDIT_TEST_ALIGNMENT_001.md",
+      "tests/integration/test_v3_reality_ingest.py",
+      "tests/integration/test_v3_media_failure_audit_restart_replay.py",
+      "tests/integration/test_sensor_pipeline.py",
+      ".github/workflows/p11-m2-media-failure-audit-stable-identity-restart.yml",
+      ".github/workflows/p11-m2-media-failure-audit-restart-replay.yml"
+    ]
   }
 }

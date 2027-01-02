@@ -135,6 +135,48 @@ def test_media_failure_fallback_identity_is_owner_local_on_shared_device_store(t
     assert alpha_receipt.audit_observation_id in alpha_visible
     assert beta_receipt.audit_observation_id in beta_visible
 
+    revision_after_ingest = store.current_world_revision()
+    del alpha, beta, index, store
+
+    # Reopen the same device-local database and rebuild all derived state.
+    reopened_store = SQLiteWorldStore(tmp_path / "sensor_pipeline.sqlite")
+    reopened_index = WorldSearchIndex(
+        tmp_path / "sensor_pipeline.sqlite",
+        store=reopened_store,
+    )
+    reopened_index.rebuild()
+
+    alpha_after_restart = reopened_store.get_payload(
+        alpha_receipt.audit_observation_id,
+        revision=1,
+    )
+    beta_after_restart = reopened_store.get_payload(
+        beta_receipt.audit_observation_id,
+        revision=1,
+    )
+    assert alpha_after_restart["subject_id"] == "account_alpha"
+    assert beta_after_restart["subject_id"] == "account_beta"
+
+    beta_visible_after_restart = {
+        item["object_id"]
+        for item in reopened_store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="account_beta",
+        )
+    }
+    alpha_visible_after_restart = {
+        item["object_id"]
+        for item in reopened_store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="account_alpha",
+        )
+    }
+    assert alpha_receipt.audit_observation_id not in beta_visible_after_restart
+    assert beta_receipt.audit_observation_id not in alpha_visible_after_restart
+    assert alpha_receipt.audit_observation_id in alpha_visible_after_restart
+    assert beta_receipt.audit_observation_id in beta_visible_after_restart
+    assert reopened_store.current_world_revision() == revision_after_ingest
+
 
 def test_media_failure_without_reliable_locator_is_rejected_without_audit_id_or_write(
     tmp_path,

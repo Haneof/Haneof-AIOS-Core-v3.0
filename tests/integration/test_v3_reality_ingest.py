@@ -357,7 +357,9 @@ def test_synthetic_invalid_reality_mappings_without_id_keep_distinct_failure_aud
     assert store.current_world_revision() == 2
 
 
-def test_invalid_media_mapping_without_external_id_has_distinct_audit_identity(tmp_path):
+def test_invalid_media_descriptor_without_external_id_uses_locator_identity_and_content_digest_conflict(
+    tmp_path,
+):
     store, _, service = _world(tmp_path)
     camera = SourceAdapterSpec(
         adapter_id="camera.caption.missing-id.v1",
@@ -372,23 +374,53 @@ def test_invalid_media_mapping_without_external_id_has_distinct_audit_identity(t
         "descriptor_kind": "image_caption",
         "source_locator": "media://camera/unknown",
     }
-    first = service.ingest_media_descriptor(
-        camera,
-        {**base, "descriptor": "第一条无效描述"},
-    )
-    second = service.ingest_media_descriptor(
-        camera,
-        {**base, "descriptor": "第二条不同的无效描述"},
-    )
-    assert first.audit_observation_id != second.audit_observation_id
+    first_mapping = {
+        **base,
+        "descriptor": "synthetic_test_only first rejected descriptor",
+    }
+
+    first = service.ingest_media_descriptor(camera, first_mapping)
+    assert first.audit_observation_id is not None
+    revision_after_first = store.current_world_revision()
+
+    # Exact retry: same owner + adapter + locator identity, no additional write.
+    replay = service.ingest_media_descriptor(camera, first_mapping)
+    assert replay.audit_observation_id == first.audit_observation_id
+    assert store.current_world_revision() == revision_after_first
+
     first_payload = store.get_payload(first.audit_observation_id, revision=1)
-    second_payload = store.get_payload(second.audit_observation_id, revision=1)
-    first_errors = first_payload["value"]["field_errors"]
-    second_errors = second_payload["value"]["field_errors"]
-    assert any(item["location"] == "$input" for item in first_errors)
-    assert any(item["location"] == "$input" for item in second_errors)
-    assert "第一条无效描述" not in str(first_payload)
-    assert "第二条不同的无效描述" not in str(second_payload)
+    assert first_payload["source_kind"] == "ingest_audit"
+    assert first_payload["value"]["external_record_id"] is None
+    assert first_payload["metadata"]["failure_digest"]
+    assert any(
+        item["location"] == "external_record_id"
+        for item in first_payload["value"]["field_errors"]
+    )
+    assert not any(
+        item["location"] == "$input"
+        for item in first_payload["value"]["field_errors"]
+    )
+    assert "synthetic_test_only first rejected descriptor" not in str(first_payload)
+    assert not any(
+        item.get("source_kind") == "camera"
+        and (item.get("raw_locator") or "") == base["source_locator"]
+        for item in store.iter_latest_payloads(
+            object_type=ObjectType.OBSERVATION,
+            subject_id="user_1",
+        )
+    )
+
+    # Same owner + adapter + locator, changed content: same ID, digest conflict.
+    changed_mapping = {
+        **base,
+        "descriptor": "synthetic_test_only second rejected descriptor",
+    }
+    with pytest.raises(ValueError, match="ingest failure identity conflict"):
+        service.ingest_media_descriptor(camera, changed_mapping)
+
+    assert store.current_world_revision() == revision_after_first
+    assert store.get_payload(first.audit_observation_id, revision=1) == first_payload
+    assert "synthetic_test_only second rejected descriptor" not in str(first_payload)
 
 
 def test_invalid_binary_record_creates_auditable_ingest_failure(tmp_path):

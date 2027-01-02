@@ -81,8 +81,18 @@ def test_media_failure_audit_exact_replay_is_redacted_and_write_free_after_resta
     assert replay.audit_observation_id == first.audit_observation_id
     assert reopened_store.current_world_revision() == original_world_revision
     assert reopened_store.get_payload(first.audit_observation_id, revision=1) == original_audit_payload
+    assert (
+        "synthetic_test_only changed rejected descriptor"
+        not in str(original_audit_payload)
+    )
 
-    changed_mapping = _rejected_mapping("synthetic_test_only changed rejected fact sentinel")
+    # Keep the second object_fact blank so this remains a rejected descriptor.
+    # Change another content field to exercise failure_digest conflict.
+    changed_mapping = _rejected_mapping("   ")
+    changed_mapping["descriptor"] = (
+        "synthetic_test_only changed rejected descriptor"
+    )
+    assert changed_mapping["object_facts"][1].strip() == ""
     from pytest import raises
 
     with raises(ValueError, match="ingest failure identity conflict"):

@@ -4105,3 +4105,28 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Workflow:** the dedicated workflow runs the existing targeted media rejection test plus the new sensor pipeline suite. Terminal exact-head evidence and 二狗 independent verification are still required; no PASS is claimed by registration.
 - **Guardrails:** synthetic local SQLite only; no cross-account/device/cloud sharing, admission expansion, credentials, personal data, paid services, main writes, force push, merge, PR body changes, comments, or reviewer requests.
 - **Required trailer:** `Authorized-Task: PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001`.
+
+
+## 2027-01-02 — PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001 — media failure audit legacy test alignment
+
+- **Status:** REGISTERED / TEST-ONLY ALIGNMENT IN ONE ATOMIC COMMIT / CI NOT VERIFIED.
+- **Parent:** `PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001`; parent production identity implementation and its append-only registration remain unchanged.
+- **Controlling decision (2027-01-02 15:49):** when external_record_id is missing or invalid, fallback identity is local subject/account + adapter identity + reliable source_locator; external_revision and content are excluded from the identity. Content changes are represented by failure_digest and must conflict under the same audit identity. An unreliable locator is rejected without an audit ID or World write.
+- **Legacy test root cause A:** `test_invalid_media_mapping_without_external_id_has_distinct_audit_identity` expected different audit IDs for different rejected descriptor content under the same adapter and source_locator. This contradicts the controlling fallback identity rule. Replace the obsolete distinct-ID expectation with exact retry ID reuse and a changed-content identity-conflict assertion, both without a second World write. Keep rejection, redaction, field-error and no-fact-write guarantees.
+- **Legacy test root cause B:** restart-replay test changed the second `object_facts` item from blank to nonblank. The fixture therefore stopped being invalid and no longer exercised the failure-audit path. Keep the blank sentinel and vary the descriptor string instead; explicitly assert the sentinel remains blank. Keep restart, exact replay, redaction, no-fact-write, World-revision and persisted-payload assertions.
+- **Account isolation:** extend the existing synthetic shared-device-store sensor test across SQLite close/reopen and index rebuild. Preserve the existing bidirectional account visibility negatives and distinct owner-local audit IDs; after restart each owner sees only its own audit and reads do not write to World.
+- **Workflow alignment:** the stable-identity workflow must run the new missing-ID identity test, the existing empty-object-fact redaction/idempotency test, restart-replay test and complete sensor-pipeline suite. The old restart-replay workflow must also invoke these stable-identity regressions; path filters in both PR and push triggers must include the new append and relevant tests.
+- **Exact eight-path scope:**
+  1. `governance/baseline.json` — append one task ID, note and scope only.
+  2. `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md` — append this registration.
+  3. `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M2_MEDIA_FAILURE_AUDIT_TEST_ALIGNMENT_001.md` — append-only task record.
+  4. `tests/integration/test_v3_reality_ingest.py` — replace stale fallback-ID assertion with same-ID replay / changed-content conflict checks.
+  5. `tests/integration/test_v3_media_failure_audit_restart_replay.py` — preserve invalid blank sentinel while changing another content field.
+  6. `tests/integration/test_sensor_pipeline.py` — extend existing account-isolation regression through SQLite restart.
+  7. `.github/workflows/p11-m2-media-failure-audit-stable-identity-restart.yml` — add restart test path and execute aligned regression set.
+  8. `.github/workflows/p11-m2-media-failure-audit-restart-replay.yml` — trigger on aligned test paths and execute stable-identity regressions alongside restart replay.
+- **No production changes:** do not edit `src/aios_core/ingest/reality.py`, source admission, ordinary ingest identity, or any other production module. Existing parent implementation is the contract under test.
+- **Baseline append only:** pre-task counts are task_id 132 / notes 106 / task_scopes 90; expected after this registration 133 / 107 / 91. Preserve every prior entry, `pinned_sha`, `allowed_paths`, `protected_paths` and the complete `secret_allowlist` exactly.
+- **Acceptance:** both dedicated media workflows must execute the aligned tests and reach terminal SUCCESS on the final exact PR head; full exact-head CI must be terminal; 二狗 independently verifies exact-head results and the fallback identity, changed-content conflict, redaction, no-write and cross-account restart assertions. Skipped, queued, in-progress, cancelled, absent or failed checks remain NOT VERIFIED.
+- **Guardrails:** synthetic local SQLite only; no real credentials/personal data, paid services, cloud or cross-device sharing, source-admission expansion, main/base writes, force push, merge, PR body/metadata edits, public comments or reviewer requests. Keep all unrelated HOLD / RECONCILE_REQUIRED items fail-closed.
+- **Required trailer:** `Authorized-Task: PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001`.
