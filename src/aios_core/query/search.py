@@ -193,6 +193,12 @@ def index_texts_for(payload: dict, object_type: str) -> list[str]:
             )
         elif isinstance(value, str) and value.strip():
             texts.append(value.strip())
+    if object_type == "dimension_definition":
+        metadata = payload.get("metadata")
+        if isinstance(metadata, dict):
+            dimension_key = metadata.get("dimension_key")
+            if isinstance(dimension_key, str) and dimension_key.strip():
+                texts.append(dimension_key.strip())
     return texts
 
 

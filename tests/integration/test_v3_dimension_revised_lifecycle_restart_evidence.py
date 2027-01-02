@@ -43,7 +43,7 @@ def _seed(store):
         source_kind="conversation",
         modality="text",
         value="Synthetic evidence for explicit Revised lifecycle path.",
-        metadata={"dimension": "dim:user_ai_interaction"},
+        metadata={"dimension": "dim:user_ai_interaction", "dimension_key": KEY},
     )
     store.commit(
         [observation],
@@ -158,11 +158,26 @@ def test_revised_lifecycle_path_is_evidence_backed_and_continues_after_restart(t
     assert current.lifecycle is DimensionLifecycle.TRIAL
     assert [item.object_id for item in service.current_dimensions()] == [dimension_id]
     indexed = index.recall_candidates(
-        KEY, object_types=[ObjectType.DIMENSION_DEFINITION.value]
+        KEY,
+        subject=OWNER,
+        object_types=[ObjectType.DIMENSION_DEFINITION.value],
     )
     assert [(hit.object_id, hit.revision) for hit in indexed.hits if hit.object_id == dimension_id] == [
         (dimension_id, 5)
     ]
+    assert all(hit.subject_id == OWNER for hit in indexed.hits)
+    foreign_owner_indexed = index.recall_candidates(
+        KEY,
+        subject="synthetic_foreign_revised_lifecycle_owner",
+        object_types=[ObjectType.DIMENSION_DEFINITION.value],
+    )
+    assert foreign_owner_indexed.hits == []
+    non_definition_indexed = index.recall_candidates(
+        KEY,
+        subject=OWNER,
+        object_types=[ObjectType.OBSERVATION.value],
+    )
+    assert non_definition_indexed.hits == []
 
     definition = store.get_payload(dimension_id)
     history = definition["metadata"]["lifecycle_history"]

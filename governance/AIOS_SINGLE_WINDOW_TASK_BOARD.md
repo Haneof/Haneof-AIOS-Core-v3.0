@@ -3979,3 +3979,20 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Historical governance boundary:** the earlier production change associated with PM-CLEANING-SECOND-PASS-DECISION-BINDING-001 is not backfilled, retroactively registered, or given a new trailer here.
 - **Acceptance:** focused target tests and p16-convergence-gate on the final exact PR head must reach terminal SUCCESS, followed by 二狗 independent verification. Current status remains NOT TESTED / NOT VERIFIED.
 - **Required trailer:** Authorized-Task: PM-M2-GARBAGE-RETRACTION-TWO-PASS-TEST-ALIGNMENT-001.
+
+
+
+## 2027-01-02 — PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001 — M4 DimensionDefinition dimension_key search projection
+
+- **Status:** REGISTERED / SEARCH-PROJECTION IMPLEMENTED / RESTART-REGRESSION UPDATED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
+- **Workstream:** M4 — owner-scoped revised dimension lifecycle search and restart recall.
+- **Exact-head failure evidence:** PR #463 pre-change head `b3270f0e3c361796334b6190367a819027776a80`; `revised-lifecycle-restart-evidence` fails at `tests/integration/test_v3_dimension_revised_lifecycle_restart_evidence.py:163` because `recall_candidates(KEY, object_types=[dimension_definition])` returns no current DimensionDefinition hit.
+- **Root cause:** `_TEXT_FIELDS["dimension_definition"]` projects only top-level name, description and expected_value. `index_texts_for()` omits explicit `metadata.dimension_key`; `_index_row()` therefore has no key token to place into `search_postings/search_doc`. This is a production projection omission, not a lifecycle assertion failure.
+- **Exact production correction:** in `src/aios_core/query/search.py::index_texts_for`, append only a stripped non-empty string `metadata.dimension_key` when `object_type == "dimension_definition"`. Do not project all metadata; do not change `derive_dimension()`, other object types, source admission, or durable World payloads.
+- **Test correction:** keep the full synthetic lifecycle/restart path and all assertions. Scope positive recall to `subject=OWNER`; assert exact `(dimension_id, 5)` and owner; assert a foreign subject receives no DimensionDefinition hit; add a `dimension_key` sentinel to synthetic Observation metadata and assert Observation-only recall does not expose it. No prior assertion is removed or weakened.
+- **Exact six-file scope:** `governance/baseline.json`; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md`; `governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_DIMENSION_KEY_SEARCH_PROJECTION_001.md`; `src/aios_core/query/search.py`; `tests/integration/test_v3_dimension_revised_lifecycle_restart_evidence.py`; `.github/workflows/p11-m4-dimension-revised-lifecycle-restart-evidence.yml`.
+- **Baseline append only:** task_id 124→125, notes 98→99, task_scopes 82→83. Preserve all historical rows, `pinned_sha`, `allowed_paths`, `protected_paths`, `secret_allowlist`, and unrelated fields.
+- **Workflow reuse:** reuse `.github/workflows/p11-m4-dimension-revised-lifecycle-restart-evidence.yml`; add only `src/aios_core/query/search.py` to both `pull_request.paths` and `push.paths`. No other workflow changes.
+- **Acceptance:** target restart test and reused exact-head workflow must execute and reach terminal SUCCESS on final PR head; 二狗 independently verifies. Until then NOT TESTED / NOT VERIFIED.
+- **Isolation / guardrails:** synthetic local SQLite only; preserve device/account isolation; no source-admission widening, metadata-wide projection, other object-type changes, cloud sharing, credentials, personal data, paid services, protected baseline edits, base/main writes, force push, merge, PR body/metadata edits, comments or reviewers. All prior HOLD / RECONCILE_REQUIRED items remain fail-closed and unchanged.
+- **Required trailer:** `Authorized-Task: PM-M4-DIMENSION-KEY-SEARCH-PROJECTION-001`.
