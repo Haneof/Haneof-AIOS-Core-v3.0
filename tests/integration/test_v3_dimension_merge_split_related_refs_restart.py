@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aios_core.contracts.enums import DimensionLifecycle, SourceClass
+from aios_core.contracts.enums import DimensionLifecycle, ObjectType, SourceClass
 from aios_core.contracts.models import Observation
 from aios_core.contracts.operations import OperationRequest
 from aios_core.contracts.refs import ObjectRef
@@ -171,6 +171,61 @@ def test_merge_and_split_keep_exact_related_dimension_revisions_after_restart(
     assert len(terminal) == 1
     assert terminal[0].revision == receipt.new_revision
     assert terminal[0].lifecycle == target_lifecycle
+
+    # Explicit registry inspection does not make this terminal record an
+    # ordinary memory source. The exception is current, typed and owner-local.
+    terminal_payload = store.get_payload(source_id)
+    assert service.source_admission.is_admitted(
+        source_id,
+        ObjectType.DIMENSION_DEFINITION.value,
+        terminal_payload,
+    ) is False
+    assert service._is_merge_split_terminal_registry_readable(
+        source_id,
+        terminal_payload,
+    )
+    assert source_id not in {
+        item.object_id for item in service.current_dimensions()
+    }
+
+    stale_terminal_payload = {
+        **terminal_payload,
+        "revision": terminal_payload["revision"] - 1,
+    }
+    assert not service._is_merge_split_terminal_registry_readable(
+        source_id,
+        stale_terminal_payload,
+    )
+    wrong_type_payload = {
+        **terminal_payload,
+        "object_type": ObjectType.OBSERVATION.value,
+    }
+    assert not service._is_merge_split_terminal_registry_readable(
+        source_id,
+        wrong_type_payload,
+    )
+
+    foreign_service = DimensionRegistryService(
+        store=store,
+        index=index,
+        subject_id="user_2",
+    )
+    assert source_id not in {
+        item.object_id
+        for item in foreign_service.current_dimensions(include_terminal=True)
+    }
+    assert not foreign_service._is_merge_split_terminal_registry_readable(
+        source_id,
+        terminal_payload,
+    )
+
+    found_by_key = service.find_by_key(
+        str(terminal[0].metadata.get("dimension_key") or "")
+    )
+    assert found_by_key is not None
+    assert found_by_key.object_id == source_id
+    assert found_by_key.revision == receipt.new_revision
+    assert found_by_key.lifecycle == target_lifecycle
 
     world_revision_before_reversal = store.current_world_revision()
     evidence_before_reversal = store.list_payloads(object_type="evidence_set")

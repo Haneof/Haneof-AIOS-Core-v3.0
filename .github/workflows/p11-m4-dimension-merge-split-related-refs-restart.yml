@@ -5,12 +5,20 @@ on:
     branches: [main]
     paths:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_MERGE_SPLIT_RELATED-REF_RESTART_001.md"
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_MERGE_SPLIT_TERMINAL_READ_ADMISSION_001.md"
+      - "src/aios_core/dimensions/registry.py"
       - "tests/integration/test_v3_dimension_merge_split_related_refs_restart.py"
       - ".github/workflows/p11-m4-dimension-merge-split-related-refs-restart.yml"
   push:
     branches: [main]
     paths:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M4_MERGE_SPLIT_RELATED-REF_RESTART_001.md"
+      - "governance/baseline.json"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md"
+      - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_MERGE_SPLIT_TERMINAL_READ_ADMISSION_001.md"
+      - "src/aios_core/dimensions/registry.py"
       - "tests/integration/test_v3_dimension_merge_split_related_refs_restart.py"
       - ".github/workflows/p11-m4-dimension-merge-split-related-refs-restart.yml"
 
