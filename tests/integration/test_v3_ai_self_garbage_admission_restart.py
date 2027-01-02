@@ -60,7 +60,7 @@ def _seed_world(db):
     return store, index, facts
 
 
-def test_shared_ai_self_claim_stays_hidden_after_private_source_garbage_and_restart(tmp_path):
+def test_ai_self_claim_is_owner_local_and_hidden_after_private_source_garbage_and_restart(tmp_path):
     db = tmp_path / "shared-ai-self-garbage-restart.sqlite"
     store, index, facts = _seed_world(db)
     service_a = AIWorldCognitionService(store=store, index=index, user_id="user_A")
@@ -69,7 +69,7 @@ def test_shared_ai_self_claim_stays_hidden_after_private_source_garbage_and_rest
     shared_claim = service_a.commit(
         AIWorldClaimRequest(
             domain=AIWorldDomain.SELF,
-            statement="[SYNTHETIC] Shared AI-self learning derived from one private source.",
+            statement="[SYNTHETIC] User A's owner-local AI-self learning derived from one private source.",
             evidence_refs=(ObjectRef(object_id=facts["user_A"].object_id, revision=1),),
             confidence=0.9,
             scope_key="synthetic.ai_self.private_source_garbage_restart",
@@ -81,12 +81,22 @@ def test_shared_ai_self_claim_stays_hidden_after_private_source_garbage_and_rest
     assert shared_claim.subject_id == AI_SELF_SUBJECT_ID
     assert {
         view.object_id
-        for view in service_b_before.current(domains=[AIWorldDomain.SELF])
+        for view in service_a.current(domains=[AIWorldDomain.SELF])
     } == {shared_claim_id}
     assert {
         item["object_id"]
-        for item in service_b_before.core_context(per_domain=10)[AIWorldDomain.SELF.value]
+        for item in service_a.core_context(per_domain=10)[AIWorldDomain.SELF.value]
     } == {shared_claim_id}
+    assert {
+        item["object_id"]
+        for item in service_a.snapshot(per_domain=10)[AIWorldDomain.SELF.value]
+    } == {shared_claim_id}
+
+    # A different account on the same device cannot read User A's AI-self Claim,
+    # even before the private source is reviewed as garbage.
+    assert service_b_before.current(domains=[AIWorldDomain.SELF]) == ()
+    assert service_b_before.core_context(per_domain=10)[AIWorldDomain.SELF.value] == []
+    assert service_b_before.snapshot(per_domain=10)[AIWorldDomain.SELF.value] == []
 
     source_claim = CognitionWritebackService(
         store=store,
@@ -127,13 +137,28 @@ def test_shared_ai_self_claim_stays_hidden_after_private_source_garbage_and_rest
     reopened_store = SQLiteWorldStore(db)
     reopened_index = WorldSearchIndex(db, store=reopened_store)
     reopened_index.rebuild()
+    service_a_after = AIWorldCognitionService(
+        store=reopened_store,
+        index=reopened_index,
+        user_id="user_A",
+    )
     service_b_after = AIWorldCognitionService(
         store=reopened_store,
         index=reopened_index,
         user_id="user_B",
     )
 
-    assert reopened_store.get_payload(shared_claim_id, revision=1)["subject_id"] == AI_SELF_SUBJECT_ID
+    persisted_shared_claim = reopened_store.get_payload(shared_claim_id, revision=1)
+    assert persisted_shared_claim["subject_id"] == AI_SELF_SUBJECT_ID
+    assert persisted_shared_claim["metadata"]["ai_self_owner_id"] == "user_A"
+
+    # Garbage admission is independent of account visibility: the owner can no
+    # longer read the Claim after its exact private source was confirmed garbage.
+    assert service_a_after.current(domains=[AIWorldDomain.SELF]) == ()
+    assert service_a_after.core_context(per_domain=10)[AIWorldDomain.SELF.value] == []
+    assert service_a_after.snapshot(per_domain=10)[AIWorldDomain.SELF.value] == []
+
+    # The other account remains isolated after a cold restart as well.
     assert service_b_after.current(domains=[AIWorldDomain.SELF]) == ()
     assert service_b_after.core_context(per_domain=10)[AIWorldDomain.SELF.value] == []
     assert service_b_after.snapshot(per_domain=10)[AIWorldDomain.SELF.value] == []
