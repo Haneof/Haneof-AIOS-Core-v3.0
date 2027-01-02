@@ -14,3 +14,23 @@
 - Acceptance: the target test must execute and exact-head CI must reach terminal SUCCESS, followed by independent verification by 二狗. Until then NOT TESTED / NOT VERIFIED.
 - Guardrails: synthetic local data only; preserve account/device isolation and no source-admission expansion; no credentials, personal data, paid service, main/base write, merge, force push, PR metadata/body edit, public comment, reviewer request, or unrelated HOLD change.
 - Required commit trailer: `Authorized-Task: PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001`.
+
+
+## 2027-01-02 follow-up diagnostic and acceptance
+
+Status: REGISTERED (existing task ID; no duplicate baseline registration) / IMPLEMENTED / NOT TESTED / NOT VERIFIED.
+
+Preparation head: `4422128fe2c27ef303cee4c18950cdaf3744ae33`. The exact-head test failure was in the final-model assertion that prohibited the seeded object_id entirely. That expectation is invalid across the runtime's stability retry: revision 1 is first checked and correctly rejected as `superseded_revision`; the unstable context is discarded when the World revision fence detects the concurrent write; after index catch-up the stable context may admit the same object_id at current revision 2. The initial bundle's audit-only guard_rejections entry is not expected to survive into the final bundle.
+
+Test-only change in `tests/integration/test_v3_prompt_guard_memory_flow.py`:
+- Capture exact prompt-guard results for this object at each revision.
+- Assert revision 1 is rejected (`ok=False`, `reason=superseded_revision`).
+- Assert revision 2 is accepted (`ok=True`, `reason=ok`) and the final model cockpit contains exactly that object_id at revision 2 with the corrected excerpt.
+- Assert the final cockpit contains no old revision-1 text anywhere.
+- Retain final SQLite revision 2 and exact corrected content assertions.
+
+Only three files change in this follow-up: this Task Board under the original task heading; this existing append record; and the one named integration test. No baseline edit, no production-code edit, no workflow edit, no source-admission expansion, no change to local device/account isolation, and no old assertion weakened or removed. Reuse existing exact-head CI.
+
+Acceptance: execute the focused test, obtain terminal SUCCESS for the new exact head, and have 二狗 independently verify the evidence. Until then: NOT TESTED / NOT VERIFIED; M1–M7 remain PARTIAL, 24 items NOT VERIFIED, PASS 0.
+
+Authorized-Task: PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001

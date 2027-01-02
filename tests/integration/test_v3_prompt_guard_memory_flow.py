@@ -13,6 +13,8 @@ from aios_core.runtime.turn_runtime import FusedTurnRuntime
 from aios_core.storage.sqlite_store import SQLiteWorldStore
 
 NOW = __import__("datetime").datetime(2026, 12, 20, 12, 0, tzinfo=__import__("datetime").timezone.utc)
+OLD_VALUE = "智能索引和智能推荐一定要分开。"
+NEW_VALUE = "用户已更正：索引与推荐必须明确分层。"
 
 
 def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
@@ -23,7 +25,7 @@ def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
     seeded = ConversationIngestor(store).commit_turn(
         session_id="prompt-guard-seed",
         turn_index=1,
-        user_text="智能索引和智能推荐一定要分开。",
+        user_text=OLD_VALUE,
         assistant_text="索引是公共能力，推荐机制调用索引。",
         occurred_at=NOW - timedelta(days=2),
     )
@@ -32,6 +34,7 @@ def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
 
     original_check = index.check_prompt_card
     raced = {"done": False}
+    guard_results = []
 
     def revise_after_recall(object_id, revision, object_type, **kwargs):
         # Inject a legitimate World revision after recall has selected rev1 but
@@ -41,7 +44,7 @@ def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
             replacement = previous.model_copy(
                 update={
                     "revision": 2,
-                    "value": "用户已更正：索引与推荐必须明确分层。",
+                    "value": NEW_VALUE,
                     "learned_at": NOW - timedelta(hours=1),
                     "recorded_at": NOW,
                 }
@@ -57,27 +60,39 @@ def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
                 ),
             )
             raced["done"] = True
-        return original_check(
+        check = original_check(
             object_id,
             revision,
             object_type,
             **kwargs,
         )
+        if object_id == seeded.user_observation_id:
+            guard_results.append(
+                {
+                    "revision": revision,
+                    "ok": check.ok,
+                    "reason": check.reason,
+                }
+            )
+        return check
 
     monkeypatch.setattr(index, "check_prompt_card", revise_after_recall)
 
     def model(snapshot):
-        cards = snapshot.cockpit["memory_cards"]
-        assert seeded.user_observation_id not in {card["object_id"] for card in cards}
-        rejected = [
-            item
-            for item in snapshot.cockpit["guard_rejections"]
-            if item["object_id"] == seeded.user_observation_id
+        cockpit = snapshot.cockpit
+        cards = [
+            card
+            for card in cockpit["memory_cards"]
+            if card["object_id"] == seeded.user_observation_id
         ]
-        assert rejected
-        assert rejected[0]["revision"] == 1
-        assert rejected[0]["reason"] == "superseded_revision"
-        return ModelDirective(response="已拒绝过期记忆卡，继续使用当前 World 状态。")
+        # The first, unstable bundle rejects revision 1. The stable retry may
+        # deliver the same object identity only at its current revision 2.
+        assert len(cards) == 1
+        assert cards[0]["revision"] == 2
+        assert NEW_VALUE in cards[0]["excerpt"]
+        # No stale revision-1 text may survive anywhere in the final model context.
+        assert OLD_VALUE not in repr(cockpit)
+        return ModelDirective(response="已拒绝过期记忆卡，并使用当前 revision 2。")
 
     runtime = FusedTurnRuntime(
         store=store,
@@ -93,8 +108,20 @@ def test_fused_turn_rechecks_world_after_recall_and_rejects_superseded_card(
     )
 
     assert raced["done"] is True
-    assert result.runtime.response == "已拒绝过期记忆卡，继续使用当前 World 状态。"
-    assert store.get_payload(seeded.user_observation_id)["revision"] == 2
-    assert store.get_payload(seeded.user_observation_id)["value"] == (
-        "用户已更正：索引与推荐必须明确分层。"
+    stale_checks = [
+        item for item in guard_results
+        if item["revision"] == 1
+    ]
+    assert stale_checks
+    assert any(
+        item["ok"] is False and item["reason"] == "superseded_revision"
+        for item in stale_checks
     )
+    # The stable retry revalidates and accepts revision 2 for the same object_id.
+    assert any(
+        item["revision"] == 2 and item["ok"] is True and item["reason"] == "ok"
+        for item in guard_results
+    )
+    assert result.runtime.response == "已拒绝过期记忆卡，并使用当前 revision 2。"
+    assert store.get_payload(seeded.user_observation_id)["revision"] == 2
+    assert store.get_payload(seeded.user_observation_id)["value"] == NEW_VALUE

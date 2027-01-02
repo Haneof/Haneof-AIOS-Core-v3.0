@@ -3819,6 +3819,13 @@ Authorized-Task: PM-M7-PARTIAL-BOOTSTRAP-EXISTING-DIMENSION-PRESERVATION-001
 - **Guardrails:** synthetic/local test data only; preserve per-account and per-device isolation; no source-admission expansion. #463 remains Open·Draft·unmerged. No main/base write, force push, merge, PR metadata/body update, public comment, reviewer request, credentials, or paid services.
 - **Required trailer:** `Authorized-Task: PM-M6-PROMPT-GUARD-MEMORY-FLOW-COCKPIT-CARD-DICT-ACCESS-ALIGNMENT-001`.
 
+
+- **2027-01-02 follow-up diagnostic:** On preparation head `4422128fe2c27ef303cee4c18950cdaf3744ae33`, the exact-head prompt-guard test failed because its final-model assertion required the seeded object_id to be absent from `memory_cards`. That assertion conflated object identity with revision identity.
+- **Root cause:** the fixture injects a legitimate revision 2 after recall selected revision 1. The prompt delivery guard correctly rejects revision 1 with `superseded_revision`. The World-revision stability fence then discards that unstable context bundle, catches the index up, and retries against a stable World snapshot. The final model context can therefore contain the same object_id at revision 2. The first attempt's audit-only `guard_rejections` record belongs to the discarded bundle and is not required to appear in the final cockpit.
+- **Test-only correction:** capture the exact `check_prompt_card` result for the seeded object at each revision. Retain a positive rejection proof for revision 1 (`ok=False`, reason `superseded_revision`); require the stable retry to accept revision 2 (`ok=True`, reason `ok`); require the final model context to contain exactly the same object_id at revision 2 with the corrected excerpt, and to contain no revision-1 old text anywhere in the cockpit. Keep the final SQLite revision-2 and exact corrected-value assertions.
+- **Preservation:** no final revalidation removed; no assertion reduced to object-id-only or mere non-crash behavior. No production code, retrieval, prompt assembly, runtime, source admission, workflow, or unrelated test changed. Device/account isolation remains local; no cross-account, cross-device, or cloud sharing.
+- **Acceptance:** focused test execution and exact-head CI terminal SUCCESS on the resulting head, followed by 二狗 independent verification. Status for this follow-up remains **REGISTERED (existing task) / IMPLEMENTED / NOT TESTED / NOT VERIFIED**; no PASS or repaired claim before evidence.
+
 ## 2027-01-02 — PM-AUDIT-REMEDIATION-ACTIVE-WINDOW-SYNTHETIC-OWNER-FIXTURE-ALIGNMENT-001 — M4/M5 ActiveRollingWindow synthetic owner fixture alignment
 
 - **Status:** REGISTERED / TEST-ONLY FIXTURE ALIGNMENT IMPLEMENTED IN THIS ATOMIC COMMIT / NOT TESTED / NOT VERIFIED.
