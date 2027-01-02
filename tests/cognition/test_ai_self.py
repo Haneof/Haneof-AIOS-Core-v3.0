@@ -577,7 +577,7 @@ def test_record_promise_rejects_unpinned_stale_foreign_and_future_context(tmp_pa
         source_subject_id="user_2",
         learned_offset=timedelta(seconds=-1),
     )
-    with pytest.raises(ValueError, match="crosses AI-self/user subject boundary"):
+    with pytest.raises(ValueError, match="context evidence rejected by source admission policy"):
         tracker.record_promise(
             description="Reject foreign subject context.",
             context_evidence_refs=[ObjectRef(object_id=foreign.object_id, revision=1)],
