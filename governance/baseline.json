@@ -140,7 +140,8 @@
     "PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001",
     "PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001",
     "PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001",
-    "PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001"
+    "PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001",
+    "PM-M4-MERGE-SPLIT-LIST-PAYLOADS-OBJECT-TYPE-ENUM-ALIGNMENT-001"
   ],
   "allowed_paths": [
     "governance/",
@@ -282,7 +283,8 @@
     "2027-01-02 user-authorized PM-M4-MERGE-SPLIT-TERMINAL-READ-ADMISSION-001: explicit include_terminal=True registry reads may expose only same-owner current MERGED/SPLIT DimensionDefinition records after exact type/identity/owner/revision and same-owner admitted pinned-source checks; default reads remain active-only and ordinary source admission remains unchanged. No REJECTED visibility or other HOLD changes. NOT VERIFIED until focused exact-head workflow SUCCESS and 二狗 independent verification.",
     "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-STABLE-IDENTITY-SCOPE-EXTENSION-001 registers media failure audit stable identity. 15:49 user decision: missing/invalid external_record_id falls back to source_locator + adapter, excluding external_revision; content changes are distinguished only by failure_digest; when source_locator is unavailable or unreliable, reject without creating an audit ID. Preserve owner-local account isolation, synthetic negative tests, no source-admission expansion, and seven-path scope.",
     "2027-01-02 PM dispatch: PM-M2-MEDIA-FAILURE-AUDIT-TEST-ALIGNMENT-001 aligns the legacy media failure fallback identity test and restart replay fixture to the 15:49 source_locator+adapter fallback rule; exact retries reuse one audit ID, changed content conflicts through failure_digest, rejected fixture remains invalid, owner-local sensor audit isolation is rechecked after SQLite restart, and both dedicated media workflows execute the aligned regressions. TEST-ONLY; no production/source-admission changes. NOT VERIFIED until final exact-head checks and both focused workflows are terminal SUCCESS.",
-    "2027-01-02 registration: PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001 aligns the synthetic AI-self garbage-admission restart regression with device-local/account-local isolation. User A sees its own SELF Claim before source-garbage confirmation; User B is denied before and after; after restart User A is also denied once its private source is confirmed garbage. Test/workflow only; no production or source-admission change."
+    "2027-01-02 registration: PM-M7-AI-SELF-GARBAGE-ADMISSION-OWNER-ISOLATION-TEST-ALIGNMENT-001 aligns the synthetic AI-self garbage-admission restart regression with device-local/account-local isolation. User A sees its own SELF Claim before source-garbage confirmation; User B is denied before and after; after restart User A is also denied once its private source is confirmed garbage. Test/workflow only; no production or source-admission change.",
+    "2027-01-02 registration: PM-M4-MERGE-SPLIT-LIST-PAYLOADS-OBJECT-TYPE-ENUM-ALIGNMENT-001 records the four ObjectType enum argument corrections in the existing Merge/Split restart regression. Both MERGED and SPLIT cases retain lifecycle/restart/replay, foreign-account negatives, and no-write assertions; no production or source-admission changes. NOT VERIFIED until dedicated exact-head workflow SUCCESS and 二狗 independent verification."
   ],
   "task_scopes": {
     "PM-MEMORY-CREDENTIAL-INGRESS-GUARD-INTEGRATION-001": [
@@ -867,6 +869,13 @@
       "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M7_AI_SELF_GARBAGE_ADMISSION_OWNER_ISOLATION_TEST_ALIGNMENT_001.md",
       "tests/integration/test_v3_ai_self_garbage_admission_restart.py",
       ".github/workflows/p11-m7-shared-ai-self-garbage-admission-restart.yml"
+    ],
+    "PM-M4-MERGE-SPLIT-LIST-PAYLOADS-OBJECT-TYPE-ENUM-ALIGNMENT-001": [
+      "governance/baseline.json",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD.md",
+      "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2027-01-02_PM-M4_MERGE_SPLIT_LIST_PAYLOADS_OBJECT_TYPE_ENUM_ALIGNMENT_001.md",
+      "tests/integration/test_v3_dimension_merge_split_related_refs_restart.py",
+      ".github/workflows/p11-m4-dimension-merge-split-related-refs-restart.yml"
     ]
   }
 }

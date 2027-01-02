@@ -228,8 +228,8 @@ def test_merge_and_split_keep_exact_related_dimension_revisions_after_restart(
     assert found_by_key.lifecycle == target_lifecycle
 
     world_revision_before_reversal = store.current_world_revision()
-    evidence_before_reversal = store.list_payloads(object_type="evidence_set")
-    dependencies_before_reversal = store.list_payloads(object_type="dependency")
+    evidence_before_reversal = store.list_payloads(object_type=ObjectType.EVIDENCE_SET)
+    dependencies_before_reversal = store.list_payloads(object_type=ObjectType.DEPENDENCY)
     with pytest.raises(
         ValueError,
         match=f"illegal dimension lifecycle transition: {target_lifecycle.value} -> active",
@@ -244,7 +244,7 @@ def test_merge_and_split_keep_exact_related_dimension_revisions_after_restart(
             changed_at=changed_at + timedelta(days=1),
         )
     assert store.current_world_revision() == world_revision_before_reversal
-    assert store.list_payloads(object_type="evidence_set") == evidence_before_reversal
-    assert store.list_payloads(object_type="dependency") == dependencies_before_reversal
+    assert store.list_payloads(object_type=ObjectType.EVIDENCE_SET) == evidence_before_reversal
+    assert store.list_payloads(object_type=ObjectType.DEPENDENCY) == dependencies_before_reversal
     assert store.get_payload(source_id)["revision"] == receipt.new_revision
     assert store.get_payload(source_id)["lifecycle"] == target_lifecycle.value
