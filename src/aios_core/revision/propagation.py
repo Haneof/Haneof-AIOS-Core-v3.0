@@ -181,12 +181,30 @@ def plan_invalidation(
         obj = canonical_model_for_object_type(kind).model_validate(data)
         objects.append(obj)
         stale.append(key)
-        for causal_ref in direct_causes:
+        # Keep the original direct-cause edges and give every edge type a
+        # distinct deterministic identity. Source-lifecycle Summary staleness
+        # additionally preserves the Summary's complete original pinned closure.
+        emitted_edges: set[tuple[str, int, str, int, str]] = set()
+
+        def append_stale_dependency(
+            dependency_ref: ObjectRef, dependency_type: str,
+        ) -> None:
+            if dependency_ref.revision is None:
+                return
+            edge_key = (
+                obj.object_id, int(obj.revision),
+                dependency_ref.object_id, int(dependency_ref.revision),
+                dependency_type,
+            )
+            if edge_key in emitted_edges:
+                return
+            emitted_edges.add(edge_key)
             identity = [
                 obj.object_id,
                 obj.revision,
-                causal_ref.object_id,
-                causal_ref.revision,
+                dependency_ref.object_id,
+                dependency_ref.revision,
+                dependency_type,
             ]
             suffix = hashlib.sha256(
                 canonical_json_dumps(identity).encode()
@@ -196,7 +214,54 @@ def plan_invalidation(
                 learned_at=changed_at, recorded_at=changed_at,
                 created_by="cognition_revision:propagation",
                 dependent_ref=ObjectRef(object_id=obj.object_id, revision=obj.revision),
-                dependency_ref=causal_ref,
-                dependency_type=stale_dependency_type,
+                dependency_ref=dependency_ref,
+                dependency_type=dependency_type,
             ))
+
+        for causal_ref in direct_causes:
+            append_stale_dependency(causal_ref, stale_dependency_type)
+
+        if (
+            kind is ObjectType.SUMMARY
+            and stale_dependency_type == "stale_due_to_source_lifecycle"
+        ):
+            preserved_source_keys: set[tuple[str, int]] = set()
+            for raw_source_ref in latest.get("source_refs") or ():
+                if not isinstance(raw_source_ref, dict):
+                    continue
+                source_object_id = raw_source_ref.get("object_id")
+                source_revision = raw_source_ref.get("revision")
+                if not isinstance(source_object_id, str) or not source_object_id:
+                    continue
+                if source_revision is None:
+                    continue
+                source_ref = ObjectRef(
+                    object_id=source_object_id,
+                    revision=int(source_revision),
+                )
+                source_key = (source_ref.object_id, int(source_ref.revision))
+                if source_key in preserved_source_keys:
+                    continue
+                preserved_source_keys.add(source_key)
+                if source_ref.object_id == obj.object_id:
+                    continue
+
+                source_payload = payload(source_ref)
+                if source_payload["subject_id"] not in allowed:
+                    continue
+                if ai_self_owner_id is not None:
+                    endpoint_payloads = (latest, source_payload)
+                    owner_tags = [
+                        _ai_self_owner(item)
+                        for item in endpoint_payloads
+                        if item["subject_id"] == "ai_agent_self"
+                    ]
+                    if any(
+                        tag is not None and tag != ai_self_owner_id
+                        for tag in owner_tags
+                    ):
+                        continue
+                append_stale_dependency(
+                    source_ref, "stale_summary_preserves_source"
+                )
     return InvalidationPlan(tuple(objects), tuple(stale), tuple(skipped))

@@ -6,12 +6,14 @@ on:
     paths:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_M5_WITHDRAWN_SOURCE_SUMMARY_INVALIDATION_RECOVERY_001.md"
       - "tests/integration/test_v3_withdrawn_source_stales_and_recovers_summary.py"
+      - "src/aios_core/revision/propagation.py"
       - ".github/workflows/p11-m3-m5-withdrawn-source-summary-invalidation-recovery.yml"
   push:
     branches: [main]
     paths:
       - "governance/AIOS_SINGLE_WINDOW_TASK_BOARD_APPEND/2026-12-30_PM-M3_M5_WITHDRAWN_SOURCE_SUMMARY_INVALIDATION_RECOVERY_001.md"
       - "tests/integration/test_v3_withdrawn_source_stales_and_recovers_summary.py"
+      - "src/aios_core/revision/propagation.py"
       - ".github/workflows/p11-m3-m5-withdrawn-source-summary-invalidation-recovery.yml"
 
 concurrency:
